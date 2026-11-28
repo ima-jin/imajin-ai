@@ -1,11 +1,12 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, writeFile, rm, access } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, access, utimes } from 'node:fs/promises';
+import { writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import nodeConsole from 'node:console';
 import { afterEach, expect, it, vi } from 'vitest';
-import { main, deliverWatchdog, acquireStateLock } from '../../deploy/liveness-probe.mjs';
+import { main, deliverWatchdog, acquireStateLock, POLICY } from '../../deploy/liveness-probe.mjs';
 
 const { command } = vi.hoisted(() => ({ command: vi.fn() }));
 vi.mock('node:child_process', () => {
@@ -204,6 +205,64 @@ it.each(['0', '', '-1', 'not-a-pid', '1.5'])('does not steal a lock with invalid
   expect(await readFile(path, 'utf8')).toBe(owner);
 });
 
+it.each(['', '\n', 'not-a-pid', '0', '-1', '1.5'])('recovers aged ownerless lock %j without losing real state', async owner => {
+  const f = await inventoryFixture();
+  const entry = { pid: 123, firstSeen: 1, failures: 2, lastRestart: 12345 };
+  const event = { app: 'prod-jin', id: 'preserved-after-empty-lock', outcome: 'requested' };
+  await writeFile(f.statePath, JSON.stringify({ apps: { 'prod-jin': entry }, events: [{ event, delivered: false }] }));
+  await writeFile(`${f.statePath}.lock`, owner);
+  const old = new Date(Date.now() - 4 * POLICY.intervalMs);
+  await utimes(`${f.statePath}.lock`, old, old);
+  expect(await main(f.args)).toBe(false); // The real undelivered receipt still makes the gate red.
+  const state = JSON.parse(await readFile(f.statePath, 'utf8'));
+  expect(state.apps['prod-jin']).toEqual({ ...entry, failures: 0 });
+  expect(state.events).toEqual([{ event, delivered: false }]);
+  expect(f.requests).toEqual(['/api/health?liveness=1', '/health']);
+  expect(command.mock.calls.some(([, args]) => args[0] === 'restart')).toBe(false);
+});
+
+it.each([3 * POLICY.intervalMs - 1, 3 * POLICY.intervalMs])('expires an empty lock only at the grace boundary: %s ms', async age => {
+  work = await mkdtemp(join(tmpdir(), 'watchdog-lock-age-'));
+  const path = join(work, 'prod.json.lock');
+  await writeFile(path, '');
+  const now = 1_800_000_000_000;
+  const timestamp = new Date(now - age);
+  await utimes(path, timestamp, timestamp);
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  const kill = vi.spyOn(process, 'kill');
+  if (age < 3 * POLICY.intervalMs) {
+    await expect(acquireStateLock(path)).rejects.toThrow('Invalid lock owner');
+  } else {
+    const lock = await acquireStateLock(path);
+    await lock.close();
+  }
+  expect(kill).not.toHaveBeenCalled();
+});
+
+it('does not expire a live PID even when the lock is very old', async () => {
+  const f = await inventoryFixture();
+  await writeFile(`${f.statePath}.lock`, String(process.pid));
+  const old = new Date(Date.now() - 86_400_000);
+  await utimes(`${f.statePath}.lock`, old, old);
+  await expect(main(f.args)).rejects.toThrow('(EEXIST)');
+  expect(await readFile(`${f.statePath}.lock`, 'utf8')).toBe(String(process.pid));
+  expect(command).not.toHaveBeenCalled();
+});
+
+it('does not reclaim a lock modified during owner verification', async () => {
+  work = await mkdtemp(join(tmpdir(), 'watchdog-lock-changed-'));
+  const path = join(work, 'prod.json.lock');
+  await writeFile(path, '2147483647');
+  vi.spyOn(process, 'kill').mockImplementation(() => {
+    writeFileSync(path, String(process.pid));
+    const timestamp = new Date(Date.now() + 1_000);
+    utimesSync(path, timestamp, timestamp);
+    throw Object.assign(new Error('Old owner disappeared'), { code: 'ESRCH' });
+  });
+  await expect(acquireStateLock(path)).rejects.toMatchObject({ code: 'EEXIST' });
+  expect(await readFile(path, 'utf8')).toBe(String(process.pid));
+});
+
 it('does not steal a live lock', async () => {
   const f = await inventoryFixture();
   await writeFile(`${f.statePath}.lock`, String(process.pid));
@@ -216,6 +275,8 @@ it('does not treat a denied owner lookup as a dead process', async () => {
   work = await mkdtemp(join(tmpdir(), 'watchdog-lock-permission-'));
   const path = join(work, 'prod.json.lock');
   await writeFile(path, '123');
+  const old = new Date(Date.now() - 4 * POLICY.intervalMs);
+  await utimes(path, old, old);
   vi.spyOn(process, 'kill').mockImplementation(() => {
     throw Object.assign(new Error('Do not print process details'), { code: 'EPERM' });
   });
@@ -223,10 +284,12 @@ it('does not treat a denied owner lookup as a dead process', async () => {
   expect(await readFile(path, 'utf8')).toBe('123');
 });
 
-it('allows only one concurrent reclaimer to acquire an abandoned lock', async () => {
+it.each(['2147483647', ''])('allows only one concurrent reclaimer for abandoned owner %j', async owner => {
   work = await mkdtemp(join(tmpdir(), 'watchdog-lock-race-'));
   const path = join(work, 'prod.json.lock');
-  await writeFile(path, '2147483647');
+  await writeFile(path, owner);
+  const old = new Date(Date.now() - 4 * POLICY.intervalMs);
+  await utimes(path, old, old);
   const attempts = await Promise.allSettled([acquireStateLock(path), acquireStateLock(path)]);
   const winners = attempts.filter(result => result.status === 'fulfilled');
   expect(winners).toHaveLength(1);

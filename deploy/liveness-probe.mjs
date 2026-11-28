@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename, mkdir, open, unlink } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, open, unlink, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath, URL } from 'node:url';
 import { homedir } from 'node:os';
@@ -16,6 +16,7 @@ const POLICY = Object.freeze({
   intervalMs: 15_000, timeoutMs: 5_000, failures: 3,
   startupGraceMs: 90_000, cooldownMs: 300_000,
 });
+const LOCK_OWNER_GRACE_MS = 3 * POLICY.intervalMs;
 
 const ERROR_CODES = new Set([
   'EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EISDIR', 'EEXIST', 'ENOSPC',
@@ -40,7 +41,22 @@ async function stateOperation(operation, path, action) {
   }
 }
 
-/** Only ESRCH proves a dead owner; permission errors and invalid PIDs fail closed. */
+async function canRecoverLock(path) {
+  const before = await stat(path);
+  const owner = Number(await readFile(path, 'utf8'));
+  if (Number.isSafeInteger(owner) && owner > 0) {
+    try { process.kill(owner, 0); return false; }
+    catch (error) { if (error.code !== 'ESRCH') throw error; }
+  } else if (Date.now() - before.mtimeMs < LOCK_OWNER_GRACE_MS) {
+    // Exclusive creation can be interrupted before the owner PID is written.
+    // Give an in-flight creator several intervals to finish that write.
+    throw new Error('Invalid lock owner');
+  }
+  const after = await stat(path);
+  return ['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs'].every(key => before[key] === after[key]);
+}
+
+/** Dead PIDs or aged ownerless locks are recoverable; live owners never expire. */
 async function acquireStateLock(path) {
   const create = () => open(path, 'wx', 0o600);
   try { return await create(); }
@@ -50,15 +66,11 @@ async function acquireStateLock(path) {
   const recoveryPath = `${path}.recovery`;
   const recovery = await stateOperation('lock recovery', recoveryPath, () => open(recoveryPath, 'wx', 0o600));
   try {
-    const owner = Number(await readFile(path, 'utf8'));
-    if (!Number.isSafeInteger(owner) || owner < 1) throw new Error('Invalid lock owner');
-    try { process.kill(owner, 0); }
-    catch (error) {
-      if (error.code !== 'ESRCH') throw error;
+    if (await canRecoverLock(path)) {
       await unlink(path);
       return await create();
     }
-    throw Object.assign(new Error('Lock owner is alive'), { code: 'EEXIST' });
+    throw Object.assign(new Error('Lock is held or changed'), { code: 'EEXIST' });
   } finally {
     await recovery.close();
     await unlink(recoveryPath);

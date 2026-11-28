@@ -39,8 +39,11 @@ Restart attempts are saved **before** the command in
 and an ops-event outbox. Writes use an atomic rename; a per-environment lock
 prevents two probes racing. SIGTERM/SIGINT finish the current bounded sweep,
 then remove the lock. After SIGKILL/host failure, the next probe reclaims the
-lock only when its recorded PID is provably absent. Live or unverifiable owners
-fail closed. Recovery is serialized by an exclusive `.lock.recovery` file;
+lock when its recorded PID is provably absent. An empty or unparseable owner
+expires after three probe intervals (45 seconds), allowing recovery when a
+process died between exclusive creation and writing its PID. Fresh ownerless
+locks, live PIDs of any age, permission-denied lookups and locks whose metadata
+changes during verification fail closed. Recovery is serialized by an exclusive `.lock.recovery` file;
 an interrupted recovery fails closed and names the lock in the diagnostic.
 Inspect ownership before removing a leftover recovery marker;
 **never discard the state/outbox** to restart the probe.
