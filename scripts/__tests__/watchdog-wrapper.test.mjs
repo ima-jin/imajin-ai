@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,10 +24,20 @@ afterEach(async () => {
 });
 
 async function faultFixture(source, statePath, ecosystem) {
+  const oldLock = async owner => {
+    await writeFile(`${statePath}.lock`, owner);
+    const old = new Date(Date.now() - 120_000);
+    await utimes(`${statePath}.lock`, old, old);
+  };
   const faults = {
     'abandoned-lock': () => writeFile(`${statePath}.lock`, '2147483647', { mode: 0o600 }),
     'live-lock': () => writeFile(`${statePath}.lock`, String(process.pid)),
     'invalid-lock': () => writeFile(`${statePath}.lock`, '0'),
+    'old-empty-lock': () => oldLock(''),
+    'old-malformed-lock': () => oldLock('not-a-pid'),
+    'fresh-empty-lock': () => writeFile(`${statePath}.lock`, ''),
+    'kernel-failure': () => oldLock(''),
+    'failed-delivery': () => oldLock(''),
     'recovery-busy': async () => {
       await writeFile(`${statePath}.lock`, '2147483647');
       await writeFile(`${statePath}.lock.recovery`, 'busy');
@@ -46,6 +56,7 @@ function checkResult(result, source, statePath, ecosystem, scope) {
   const diagnostic = {
     'live-lock': ['state lock', `${statePath}.lock`, 'EEXIST'],
     'invalid-lock': ['state lock', `${statePath}.lock`, 'INVALID_OR_UNAVAILABLE'],
+    'fresh-empty-lock': ['state lock', `${statePath}.lock`, 'INVALID_OR_UNAVAILABLE'],
     'recovery-busy': ['state lock recovery', `${statePath}.lock.recovery`, 'EEXIST'],
     'invalid-state': ['state read/parse', statePath, 'INVALID_OR_UNAVAILABLE'],
     'state-write': ['state write', `${statePath}.tmp`],
@@ -62,6 +73,7 @@ function checkResult(result, source, statePath, ecosystem, scope) {
 }
 
 const sources = ['cron', 'post-deploy', 'dry-run', 'no-webhook-healthy', 'failed-delivery', 'abandoned-lock',
+  'old-empty-lock', 'old-malformed-lock', 'fresh-empty-lock',
   'live-lock', 'invalid-lock', 'recovery-busy', 'invalid-state', 'state-write', 'invalid-config', 'pm2-unavailable', 'kernel-failure'];
 it.each(['dev', 'prod'].flatMap(scope => sources.map(source => [scope, source])))('verifies %s %s without leaking its URL', async (scope, source) => {
   const workflow = parse(await readFile(join(root, `.github/workflows/deploy-${scope}.yml`), 'utf8'));
