@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
-const { auth, select, read, limit, where } = vi.hoisted(() => ({
-  auth: vi.fn(), select: vi.fn(), read: vi.fn(), limit: vi.fn(), where: vi.fn(),
+const { auth, select, read, limit, where, token } = vi.hoisted(() => ({
+  auth: vi.fn(), select: vi.fn(), read: vi.fn(), limit: vi.fn(), where: vi.fn(), token: vi.fn(),
 }));
+vi.mock('@/src/lib/github/org-provisioning', () => ({ tryGetInstallationToken: token }));
 vi.mock('@imajin/auth', () => ({ requireAppAuth: auth }));
 vi.mock('node:fs/promises', () => ({ readFile: read }));
 vi.mock('drizzle-orm', () => ({
@@ -15,9 +16,13 @@ vi.mock('@/src/db', () => ({
   db: { select }, identities: { id: 'identity', subtype: 'subtype' },
   agentProvisions: { agentDid: 'agent', servingDid: 'owner', status: 'status' },
 }));
-import { authorizePassthroughAgent, approvedPassthroughRelease, productionReleaseSha, RELEASE_PATH } from '../passthrough-release';
-import { GET } from '@/app/auth/api/agents/passthrough/release/route';
-import { GET as artifactGET } from '@/app/auth/api/agents/passthrough/release/[sha]/artifact/route';
+let release: typeof import('../passthrough-release');
+let GET: typeof import('@/app/auth/api/agents/passthrough/release/route').GET;
+let artifactGET: typeof import('@/app/auth/api/agents/passthrough/release/[sha]/artifact/route').GET;
+const RELEASE_PATH = '/auth/api/agents/passthrough/release';
+const authorizePassthroughAgent = (request: Request) => release.authorizePassthroughAgent(request);
+const approvedPassthroughRelease = () => release.approvedPassthroughRelease();
+const productionReleaseSha = () => release.productionReleaseSha();
 
 const sha = 'a'.repeat(40);
 const artifact = Buffer.from('prebuilt compressed module');
@@ -25,8 +30,13 @@ const metadata = { sha, sha256: createHash('sha256').update(artifact).digest('he
 const request = () => new Request('https://kernel.example' + RELEASE_PATH, { headers: { Authorization: 'Bearer test-caller' } });
 const ctx = (value = sha) => ({ params: Promise.resolve({ sha: value }) });
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
   vi.resetAllMocks();
+  token.mockResolvedValue(null);
+  release = await import('../passthrough-release');
+  ({ GET } = await import('@/app/auth/api/agents/passthrough/release/route'));
+  ({ GET: artifactGET } = await import('@/app/auth/api/agents/passthrough/release/[sha]/artifact/route'));
   auth.mockResolvedValue({ appAuth: { appDid: 'did:imajin:agent', userDid: 'did:imajin:org' } });
   where.mockReturnValue({ limit });
   select.mockReturnValue({ from: () => ({ where }) });
@@ -35,7 +45,96 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json([{ id: 10, environment: 'production', sha }]))
     .mockResolvedValueOnce(Response.json([{ state: 'success' }])));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('production lookup cache', () => {
+  const expire = () => vi.advanceTimersByTime(5 * 60_000);
+  const seedEtags = () => vi.mocked(fetch).mockReset()
+    .mockResolvedValueOnce(Response.json([{ id: 10, environment: 'production', sha }], { headers: { ETag: '"deployments"' } }))
+    .mockResolvedValueOnce(Response.json([{ state: 'success' }], { headers: { ETag: '"status"' } }));
+
+  it('reuses a fresh approval across concurrent and subsequent box checks', async () => {
+    expect(await Promise.all([productionReleaseSha(), productionReleaseSha()])).toEqual([sha, sha]);
+    expect(await productionReleaseSha()).toBe(sha);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(token).toHaveBeenCalledTimes(1);
+  });
+  it('uses the vault-backed installation token only in GitHub request headers', async () => {
+    const credential = randomUUID();
+    token.mockResolvedValue(credential);
+    await productionReleaseSha();
+    for (const [url, init] of vi.mocked(fetch).mock.calls) {
+      expect(String(url)).not.toContain(credential);
+      expect(init?.headers).toMatchObject({ Authorization: `Bearer ${credential}` });
+    }
+  });
+  it('allows cached public reads when the kernel credential is absent', async () => {
+    await productionReleaseSha();
+    await productionReleaseSha();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of vi.mocked(fetch).mock.calls) {
+      expect(init?.headers).not.toHaveProperty('Authorization');
+    }
+  });
+  it('revalidates both lists after TTL and reuses 304 bodies without parsing JSON', async () => {
+    vi.useFakeTimers();
+    seedEtags();
+    await productionReleaseSha();
+    expire();
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 304 }));
+    expect(await productionReleaseSha()).toBe(sha);
+    expect(fetch).toHaveBeenNthCalledWith(3, expect.any(String),
+      expect.objectContaining({ headers: expect.objectContaining({ 'If-None-Match': '"deployments"' }) }));
+    expect(fetch).toHaveBeenNthCalledWith(4, expect.any(String),
+      expect.objectContaining({ headers: expect.objectContaining({ 'If-None-Match': '"status"' }) }));
+    expect(await productionReleaseSha()).toBe(sha);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+  it('observes a changed latest status even when the deployment listing is unchanged', async () => {
+    vi.useFakeTimers();
+    seedEtags();
+    await productionReleaseSha();
+    expire();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 304 }))
+      .mockResolvedValueOnce(Response.json([{ state: 'inactive' }]));
+    await expect(productionReleaseSha()).rejects.toThrow('No production-approved');
+  });
+  it('replaces an expired approval when GitHub returns a new deployment', async () => {
+    vi.useFakeTimers();
+    await productionReleaseSha();
+    expire();
+    const nextSha = 'b'.repeat(40);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json([{ id: 11, environment: 'production', sha: nextSha }]))
+      .mockResolvedValueOnce(Response.json([{ state: 'success' }]));
+    expect(await productionReleaseSha()).toBe(nextSha);
+  });
+  it('rejects an unexpected 304 without a cached body, then permits retry', async () => {
+    vi.mocked(fetch).mockReset().mockResolvedValueOnce(new Response(null, { status: 304 }));
+    await expect(productionReleaseSha()).rejects.toThrow('lookup unavailable');
+    seedEtags();
+    expect(await productionReleaseSha()).toBe(sha);
+  });
+  it('never extends an expired approval on provider failure', async () => {
+    vi.useFakeTimers();
+    await productionReleaseSha();
+    expire();
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 403 }));
+    await expect(productionReleaseSha()).rejects.toThrow('lookup unavailable');
+    await expect(productionReleaseSha()).rejects.toThrow('lookup unavailable');
+  });
+  it('does not downgrade vault or mint failures to unauthenticated requests', async () => {
+    token.mockRejectedValue(new Error('credential unavailable'));
+    await expect(productionReleaseSha()).rejects.toThrow('credential unavailable');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('rejects a non-list response', async () => {
+    vi.mocked(fetch).mockReset().mockResolvedValueOnce(Response.json({}));
+    await expect(productionReleaseSha()).rejects.toThrow('Invalid production deployment response');
+  });
+});
 
 describe('provisioned-agent release boundary', () => {
   it('returns 401 without agent Authorization and never reads authority or files', async () => {
