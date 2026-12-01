@@ -42,21 +42,21 @@ export async function install(pluginConfig, {
   ];
   if (dryRun) return steps;
   const release = validateRelease(await loadRelease());
-  for (const directory of [LIBEXEC, '/var/lib/imajin', STATE, '/etc/imajin', UNITS]) {
+  await Promise.all([LIBEXEC, '/var/lib/imajin', STATE, '/etc/imajin', UNITS].map(async directory => {
     await mkdir(`${root}${directory}`, { recursive: true, mode: 0o755 });
     await trust(`${root}${directory}`);
     if (['/var/lib/imajin', STATE].includes(directory)) await chmod(`${root}${directory}`, 0o755);
-  }
-  for (const path of [`${LIBEXEC}/update.mjs`, '/etc/imajin/agent-passthrough.json', `${UNITS}/${UPDATE_SERVICE}`, `${UNITS}/${TIMER}`]) {
+  }));
+  await Promise.all([`${LIBEXEC}/update.mjs`, '/etc/imajin/agent-passthrough.json', `${UNITS}/${UPDATE_SERVICE}`, `${UNITS}/${TIMER}`].map(async path => {
     try { await lstat(`${root}${path}`); } catch (error) {
-      if (error.code === 'ENOENT') continue;
+      if (error.code === 'ENOENT') return;
       throw error;
     }
     await trust(`${root}${path}`);
-  }
+  }));
   // A dedicated runtime account has no access to the updater's agent keypair.
-  try { execute('id', '-u', 'imajin-infer'); } catch {
-    execute('useradd', '--system', '--user-group', '--no-create-home', '--shell', '/usr/sbin/nologin', 'imajin-infer');
+  try { execute('/usr/bin/id', '-u', 'imajin-infer'); } catch {
+    execute('/usr/sbin/useradd', '--system', '--user-group', '--no-create-home', '--shell', '/usr/sbin/nologin', 'imajin-infer');
   }
   await copyFile(fileURLToPath(new URL('./update.mjs', import.meta.url)), `${root}${LIBEXEC}/update.mjs`);
   await chmod(`${root}${LIBEXEC}/update.mjs`, 0o644);

@@ -91,6 +91,14 @@ describe('agent bundle install and updater', () => {
     expect(deps.check.mock.calls).toEqual([[8787], [8788], [8787], [8787]]);
   });
 
+  it('reports an unhealthy rollback instead of claiming recovery', async () => {
+    await writeFile(join(deps.units, SERVICE), 'prior agent unit');
+    deps.check.mockResolvedValueOnce().mockResolvedValueOnce()
+      .mockRejectedValueOnce(new Error('live failed')).mockRejectedValueOnce(new Error('rollback failed'));
+    await expect(promote(config, release, artifact, deps)).rejects.toThrow('rollback is unhealthy');
+    expect(await readFile(join(deps.units, SERVICE), 'utf8')).toBe('prior agent unit');
+  });
+
   it('refuses takeover if the existing live service is not healthy in agent mode', async () => {
     await writeFile(join(deps.units, SERVICE), 'old host-static unit');
     deps.check.mockRejectedValueOnce(new Error('not agent-mode'));
@@ -147,6 +155,14 @@ describe('agent bundle install and updater', () => {
     expect(fetch.mock.calls[0][1].redirect).toBe('error');
   });
   it.each([
+    { ok: true, authMode: 'host-static', credentialRequired: true },
+    { ok: false, authMode: 'agent', credentialRequired: true },
+    { ok: true, authMode: 'agent', credentialRequired: false },
+  ])('refuses non-agent or non-ready health %j', async body => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(body)));
+    await expect(health(8788, 1)).rejects.toThrow('Agent-mode health');
+  });
+  it.each([
     { uid: 1000, mode: 0o755, isSymbolicLink: () => false },
     { uid: 0, mode: 0o777, isSymbolicLink: () => false },
     { uid: 0, mode: 0o755, isSymbolicLink: () => true },
@@ -200,6 +216,7 @@ describe('agent bundle install and updater', () => {
 
   it('verifies digest before decompression, filesystem or systemd access', async () => {
     await expect(promote(config, release, Buffer.from('not gzip'), deps)).rejects.toThrow('digest');
+    await expect(promote(config, { ...release, sha256: '0'.repeat(64) }, artifact, deps)).rejects.toThrow('digest');
     expect(deps.ctl).not.toHaveBeenCalled();
     expect(deps.candidate).not.toHaveBeenCalled();
     expect(verifyArtifact(release, artifact).toString()).toContain('prebuilt');

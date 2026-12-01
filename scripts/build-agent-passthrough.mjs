@@ -11,9 +11,10 @@ const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
 const require = createRequire(import.meta.url);
 // tsx already pins esbuild in the frozen lockfile; no build tool on agent VMs.
 const { build } = createRequire(require.resolve('tsx/package.json'))('esbuild');
-const sha = execFileSync('git', ['-c', `safe.directory=${root}`, 'rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+const git = process.platform === 'win32' ? 'C:\\Program Files\\Git\\cmd\\git.exe' : '/usr/bin/git';
+const sha = execFileSync(git, ['-c', `safe.directory=${root}`, 'rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid build SHA');
-const output = resolve(process.argv[2] ?? resolve(root, 'data/infer-passthrough'));
+const output = resolve(root, 'data/infer-passthrough');
 await mkdir(output, { recursive: true });
 // Auth is built by production's package prerequisite, before this step.
 await readFile(resolve(root, 'packages/auth/dist/index.js'));

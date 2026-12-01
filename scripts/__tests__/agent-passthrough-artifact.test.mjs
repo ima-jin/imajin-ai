@@ -23,12 +23,12 @@ it('prebuilt artifact boots without dependencies and discovers models with calle
     execFileSync('pnpm', ['exec', 'turbo', 'run', 'build', '--filter=@imajin/auth...', '--output-logs=errors-only'], {
       cwd: root, stdio: 'pipe', timeout: 90_000, shell: process.platform === 'win32',
     });
-    execFileSync(process.execPath, ['scripts/build-agent-passthrough.mjs', directory], {
+    execFileSync(process.execPath, ['scripts/build-agent-passthrough.mjs'], {
       cwd: root, stdio: 'pipe', timeout: 30_000,
     });
     const sha = execFileSync('git', ['-c', `safe.directory=${root}`, 'rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-    const artifact = await readFile(join(directory, `${sha}.mjs.gz`));
-    const metadata = JSON.parse(await readFile(join(directory, `${sha}.json`), 'utf8'));
+    const artifact = await readFile(join(root, 'data/infer-passthrough', `${sha}.mjs.gz`));
+    const metadata = JSON.parse(await readFile(join(root, 'data/infer-passthrough', `${sha}.json`), 'utf8'));
     expect(metadata.sha256).toBe(createHash('sha256').update(artifact).digest('hex'));
     await writeFile(join(directory, 'server.mjs'), gunzipSync(artifact));
     kernel.listen(0, '127.0.0.1');

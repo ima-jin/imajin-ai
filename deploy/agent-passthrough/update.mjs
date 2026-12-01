@@ -91,19 +91,20 @@ export function verifyArtifact(release, artifact) {
 }
 
 export function systemd(...args) {
-  return execFileSync('systemctl', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return execFileSync('/usr/bin/systemctl', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-export async function health(port) {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/health`, {
-        redirect: 'error', signal: AbortSignal.timeout(3000),
-      });
-      const body = await response.json();
-      if (response.ok && body.ok === true && body.authMode === 'agent' && body.credentialRequired === true) return;
-    } catch { /* Only fixed, non-secret diagnostics leave this updater. */ }
+export async function health(port, remaining = 10) {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/health`, {
+      redirect: 'error', signal: AbortSignal.timeout(3000),
+    });
+    const body = await response.json();
+    if (response.ok && body.ok === true && body.authMode === 'agent' && body.credentialRequired === true) return;
+  } catch { /* Only fixed, non-secret diagnostics leave this updater. */ }
+  if (remaining > 1) {
     await new Promise(resolve => setTimeout(resolve, 1000));
+    return health(port, remaining - 1);
   }
   throw new Error('Agent-mode health check failed');
 }
@@ -186,7 +187,7 @@ export async function promote(config, release, artifact, {
   state = STATE, units = UNITS, ctl = systemd, check = health, trust = trustedPath,
   checkContinue = () => { /* CLI supplies interruption state. */ },
   point = target => pointCurrent(state, target),
-  candidate = (directory) => execFileSync('systemd-run', [
+  candidate = (directory) => execFileSync('/usr/bin/systemd-run', [
     '--unit=infer-passthrough-candidate', '--collect', '--service-type=exec',
     '--uid=imajin-infer', `--working-directory=${directory}`,
     '--property=NoNewPrivileges=true', '--property=ProtectSystem=strict',
@@ -275,9 +276,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.on('SIGINT', interrupt);
   try {
     if (process.getuid?.() !== 0 || process.argv.length !== 2) throw new Error('Root required');
-    for (const path of [STATE, UNITS, '/etc/imajin/agent-passthrough.json', fileURLToPath(import.meta.url)]) {
-      await trustedPath(path);
-    }
+    await Promise.all([STATE, UNITS, '/etc/imajin/agent-passthrough.json', fileURLToPath(import.meta.url)]
+      .map(path => trustedPath(path)));
     const config = JSON.parse(await readFile('/etc/imajin/agent-passthrough.json', 'utf8'));
     console.log(`agent-passthrough: ${await update(config, {
       checkContinue: () => { if (interrupted) throw new Error('Update interrupted'); },
