@@ -26,7 +26,7 @@ it('prebuilt artifact boots without dependencies and discovers models with calle
     execFileSync(process.execPath, ['scripts/build-agent-passthrough.mjs', directory], {
       cwd: root, stdio: 'pipe', timeout: 30_000,
     });
-    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const sha = execFileSync('git', ['-c', `safe.directory=${root}`, 'rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
     const artifact = await readFile(join(directory, `${sha}.mjs.gz`));
     const metadata = JSON.parse(await readFile(join(directory, `${sha}.json`), 'utf8'));
     expect(metadata.sha256).toBe(createHash('sha256').update(artifact).digest('hex'));
