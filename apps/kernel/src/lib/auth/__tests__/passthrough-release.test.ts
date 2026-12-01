@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 
-const { auth, select, read, limit } = vi.hoisted(() => ({
-  auth: vi.fn(), select: vi.fn(), read: vi.fn(), limit: vi.fn(),
+const { auth, select, read, limit, where } = vi.hoisted(() => ({
+  auth: vi.fn(), select: vi.fn(), read: vi.fn(), limit: vi.fn(), where: vi.fn(),
 }));
 vi.mock('@imajin/auth', () => ({ requireAppAuth: auth }));
 vi.mock('node:fs/promises', () => ({ readFile: read }));
+vi.mock('drizzle-orm', () => ({
+  eq: (field: string, value: unknown) => ({ eq: [field, value] }),
+  ne: (field: string, value: unknown) => ({ ne: [field, value] }),
+  and: (...conditions: unknown[]) => ({ and: conditions }),
+}));
 vi.mock('@/src/db', () => ({
   db: { select }, identities: { id: 'identity', subtype: 'subtype' },
   agentProvisions: { agentDid: 'agent', servingDid: 'owner', status: 'status' },
@@ -23,7 +28,8 @@ const ctx = (value = sha) => ({ params: Promise.resolve({ sha: value }) });
 beforeEach(() => {
   vi.resetAllMocks();
   auth.mockResolvedValue({ appAuth: { appDid: 'did:imajin:agent', userDid: 'did:imajin:org' } });
-  select.mockReturnValue({ from: () => ({ where: () => ({ limit }) }) });
+  where.mockReturnValue({ limit });
+  select.mockReturnValue({ from: () => ({ where }) });
   limit.mockResolvedValueOnce([{ id: 'did:imajin:agent' }]).mockResolvedValueOnce([{ id: 'provision' }]);
   read.mockImplementation(async path => String(path).endsWith('.json') ? JSON.stringify(metadata) : artifact);
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json([{ id: 10, environment: 'production', sha }]))
@@ -63,6 +69,10 @@ describe('provisioned-agent release boundary', () => {
     expect(await response.json()).toEqual({ ...metadata, format: 'mjs.gz', artifactPath: `${RELEASE_PATH}/${sha}/artifact` });
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(auth).toHaveBeenCalledWith(expect.any(Request), { service: 'auth' });
+    expect(where.mock.calls.map(call => call[0])).toEqual([
+      { and: [{ eq: ['identity', 'did:imajin:agent'] }, { eq: ['subtype', 'agent'] }] },
+      { and: [{ eq: ['agent', 'did:imajin:agent'] }, { eq: ['owner', 'did:imajin:org'] }, { ne: ['status', 'revoked'] }] },
+    ]);
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('environment=production'), expect.objectContaining({ redirect: 'error', cache: 'no-store' }));
   });
   it('uses newest status only; an old success cannot override a newer refusal', async () => {
