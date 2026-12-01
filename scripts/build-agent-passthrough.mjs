@@ -22,7 +22,7 @@ const result = await build({
   bundle: true, packages: 'bundle', platform: 'node', target: 'node22', format: 'esm',
   write: false, metafile: true,
   // Some dependencies use createRequire even in ESM output.
-  banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
+  banner: { js: "import { createRequire as __createRequire } from 'node:module'; import { fileURLToPath as __fileURLToPath } from 'node:url'; import { dirname as __dirnameOf } from 'node:path'; const require = __createRequire(import.meta.url); const __filename = __fileURLToPath(import.meta.url); const __dirname = __dirnameOf(__filename);" },
 });
 if (Object.values(result.metafile.outputs).some(output => output.imports.some(item => !item.path.startsWith('node:') && !require('node:module').isBuiltin(item.path)))) {
   throw new Error('Artifact contains an unbundled dependency');

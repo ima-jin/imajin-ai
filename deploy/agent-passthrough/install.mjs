@@ -1,7 +1,7 @@
-import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, copyFile, lstat, chmod } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { validateConfig, STATE, UNITS, SERVICE, systemd } from './update.mjs';
+import { validateConfig, validateRelease, trustedPath, STATE, UNITS, SERVICE, systemd } from './update.mjs';
 
 export const LIBEXEC = '/usr/local/libexec/imajin-agent-passthrough';
 export const TIMER = 'imajin-agent-passthrough-update.timer';
@@ -27,7 +27,8 @@ WantedBy=timers.target
 `;
 
 export async function install(pluginConfig, {
-  dryRun = false, root = '', ctl = systemd,
+  dryRun = false, root = '', ctl = systemd, trust = trustedPath,
+  loadRelease = async () => JSON.parse(await readFile(new URL('./release.json', import.meta.url), 'utf8')),
   execute = (...args) => execFileSync(args[0], args.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] }),
 } = {}) {
   const config = validateConfig(pluginConfig);
@@ -40,16 +41,26 @@ export async function install(pluginConfig, {
     'MCP registration pending: waiting on ima-jin/openclaw-imajin-plugin#152',
   ];
   if (dryRun) return steps;
+  const release = validateRelease(await loadRelease());
   for (const directory of [LIBEXEC, STATE, '/etc/imajin', UNITS]) {
     await mkdir(`${root}${directory}`, { recursive: true, mode: 0o755 });
+    await trust(`${root}${directory}`);
+  }
+  for (const path of [`${LIBEXEC}/update.mjs`, '/etc/imajin/agent-passthrough.json', `${UNITS}/${UPDATE_SERVICE}`, `${UNITS}/${TIMER}`]) {
+    try { await lstat(`${root}${path}`); } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+    await trust(`${root}${path}`);
   }
   // A dedicated runtime account has no access to the updater's agent keypair.
   try { execute('id', '-u', 'imajin-infer'); } catch {
     execute('useradd', '--system', '--user-group', '--no-create-home', '--shell', '/usr/sbin/nologin', 'imajin-infer');
   }
   await copyFile(fileURLToPath(new URL('./update.mjs', import.meta.url)), `${root}${LIBEXEC}/update.mjs`);
-  const release = JSON.parse(await readFile(new URL('./release.json', import.meta.url), 'utf8'));
+  await chmod(`${root}${LIBEXEC}/update.mjs`, 0o644);
   await writeFile(`${root}/etc/imajin/agent-passthrough.json`, JSON.stringify({ ...config, initialSha: release.sha }), { mode: 0o600 });
+  await chmod(`${root}/etc/imajin/agent-passthrough.json`, 0o600);
   await writeFile(`${root}${UNITS}/${UPDATE_SERVICE}`, UPDATE_UNIT, { mode: 0o644 });
   await writeFile(`${root}${UNITS}/${TIMER}`, TIMER_UNIT, { mode: 0o644 });
   ctl('daemon-reload');

@@ -1,15 +1,25 @@
 import { createHash, createPrivateKey, randomBytes, sign } from 'node:crypto';
-import { readFile, writeFile, mkdir, rename, readlink, symlink, lstat, rm, cp } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, readlink, symlink, lstat, rm, cp, chmod } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
-import { join, isAbsolute } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join, isAbsolute, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const RELEASE_PATH = '/auth/api/agents/passthrough/release';
 export const STATE = '/var/lib/imajin/agent-passthrough';
 export const UNITS = '/etc/systemd/system';
 export const SERVICE = 'infer-passthrough.service';
 export const MAX_ARTIFACT = 32 * 1024 * 1024;
+
+export async function trustedPath(path, inspect = lstat) {
+  for (let current = path; ; current = dirname(current)) {
+    const info = await inspect(current);
+    if (info.isSymbolicLink() || info.uid !== 0 || (info.mode & 0o022) !== 0) {
+      throw new Error('Updater paths must be root-owned and not writable by other users');
+    }
+    if (dirname(current) === current) break;
+  }
+}
 
 export function validateConfig(config) {
   const url = new URL(config.nodeUrl);
@@ -39,12 +49,12 @@ export async function httpsRead(url, options = {}, limit = MAX_ARTIFACT) {
 }
 
 /** Same signed app-token mint contract used by the agent plugin; no persisted bearer. */
-export async function agentToken(config, read = httpsRead) {
-  const keyInfo = await lstat(config.keypairPath);
+export async function agentToken(config, read = httpsRead, { inspect = lstat, readKey = readFile } = {}) {
+  const keyInfo = await inspect(config.keypairPath);
   if (!keyInfo.isFile() || keyInfo.isSymbolicLink() || (keyInfo.mode & 0o077) !== 0) {
     throw new Error('Agent keypair must be a private regular file');
   }
-  const keypair = JSON.parse(await readFile(config.keypairPath, 'utf8'));
+  const keypair = JSON.parse(await readKey(config.keypairPath, 'utf8'));
   if (keypair.did && keypair.did !== config.did) throw new Error('Agent keypair DID mismatch');
   let seed = keypair.privateKey;
   if (typeof seed !== 'string') throw new Error('Agent keypair missing');
@@ -136,9 +146,44 @@ async function pointCurrent(state, target) {
   await rename(temporary, join(state, 'current'));
 }
 
+async function snapshotService(state, units, ctl, check, trust) {
+  const unit = join(units, SERVICE);
+  const dropins = `${unit}.d`;
+  const backup = join(state, `takeover-${Date.now()}-${randomBytes(4).toString('hex')}`);
+  await mkdir(backup, { mode: 0o700 });
+  const hadUnit = await exists(unit);
+  const hadDropins = await exists(dropins);
+  if (hadUnit) await trust(unit);
+  if (hadDropins) await trust(dropins);
+  let wasActive = false;
+  try { wasActive = ctl('is-active', SERVICE) === 'active'; } catch { /* Fresh install. */ }
+  // Never restore a host-static service in front of provisioned agent traffic.
+  if (wasActive && hadUnit) await check(8787);
+  if (hadUnit) await cp(unit, join(backup, 'service'), { recursive: true, dereference: false });
+  return { unit, dropins, backup, hadUnit, hadDropins, wasActive };
+}
+
+async function restoreService(snapshot, state, prior, point, ctl, check) {
+  const { unit, dropins, backup, hadUnit, hadDropins, wasActive } = snapshot;
+  try {
+    if (prior) await point(prior);
+    else await rm(join(state, 'current'), { force: true });
+    if (hadUnit) await cp(join(backup, 'service'), unit, { recursive: true, dereference: false });
+    else await rm(unit, { force: true });
+    if (hadDropins && await exists(join(backup, 'dropins'))) await rename(join(backup, 'dropins'), dropins);
+    ctl('daemon-reload');
+    if (wasActive) {
+      ctl('restart', SERVICE);
+      await check(8787);
+    } else ctl('stop', SERVICE);
+  } catch {
+    throw new Error('Update failed and rollback is unhealthy; operator attention required');
+  }
+}
+
 /** Filesystem/systemd seam also exercises hand-installed units and drop-in rollback. */
 export async function promote(config, release, artifact, {
-  state = STATE, units = UNITS, ctl = systemd, check = health,
+  state = STATE, units = UNITS, ctl = systemd, check = health, trust = trustedPath,
   point = target => pointCurrent(state, target),
   candidate = (directory) => execFileSync('systemd-run', [
     '--unit=infer-passthrough-candidate', '--collect', '--service-type=exec',
@@ -153,6 +198,8 @@ export async function promote(config, release, artifact, {
 } = {}) {
   const source = verifyArtifact(release, artifact);
   await mkdir(state, { recursive: true, mode: 0o755 });
+  await trust(state);
+  await trust(units);
   const current = join(state, 'current');
   const target = join(state, 'releases', release.sha);
   const prior = await exists(current) ? await readlink(current) : null;
@@ -160,17 +207,17 @@ export async function promote(config, release, artifact, {
     await check(8787);
     return 'same-SHA no-op';
   }
+  await mkdir(join(state, 'releases'), { recursive: true, mode: 0o755 });
+  await trust(join(state, 'releases'));
+  await chmod(join(state, 'releases'), 0o755);
   await mkdir(target, { recursive: true, mode: 0o755 });
+  await trust(target);
+  await chmod(target, 0o755);
+  if (await exists(join(target, 'server.mjs'))) await trust(join(target, 'server.mjs'));
   await writeFile(join(target, 'server.mjs'), source, { mode: 0o644 });
-  const unit = join(units, SERVICE);
-  const dropins = `${unit}.d`;
-  const backup = join(state, `takeover-${Date.now()}-${randomBytes(4).toString('hex')}`);
-  await mkdir(backup, { mode: 0o700 });
-  const hadUnit = await exists(unit);
-  const hadDropins = await exists(dropins);
-  let wasActive = false;
-  try { wasActive = ctl('is-active', SERVICE) === 'active'; } catch { /* Fresh install. */ }
-  if (hadUnit) await cp(unit, join(backup, 'service'), { recursive: true, dereference: false });
+  await chmod(join(target, 'server.mjs'), 0o644);
+  const snapshot = await snapshotService(state, units, ctl, check, trust);
+  const { unit, dropins, backup, hadDropins } = snapshot;
   let candidateStarted = false;
   let changed = false;
   try {
@@ -191,16 +238,7 @@ export async function promote(config, release, artifact, {
     return 'promoted';
   } catch {
     if (changed) {
-      if (prior) await point(prior);
-      else await rm(current, { force: true });
-      if (hadUnit) await cp(join(backup, 'service'), unit, { recursive: true, dereference: false });
-      else await rm(unit, { force: true });
-      if (hadDropins && await exists(join(backup, 'dropins'))) await rename(join(backup, 'dropins'), dropins);
-      ctl('daemon-reload');
-      if (wasActive) {
-        ctl('restart', SERVICE);
-        await check(8787);
-      } else ctl('stop', SERVICE);
+      await restoreService(snapshot, state, prior, point, ctl, check);
     }
     throw new Error('Update failed; previous service restored');
   } finally {
@@ -212,7 +250,7 @@ export async function update(config, dependencies = {}) {
   const initialSha = config.initialSha;
   config = validateConfig(config);
   const read = dependencies.read ?? httpsRead;
-  const token = await agentToken(config, read);
+  const token = await agentToken(config, read, dependencies.keyFiles);
   const options = { headers: { Authorization: `Bearer ${token}` } };
   const release = validateRelease(JSON.parse((await read(`${config.nodeUrl}${RELEASE_PATH}`, options, 64 * 1024)).toString()));
   if (initialSha && !await exists(join(dependencies.state ?? STATE, 'current')) && release.sha !== initialSha) {
@@ -225,6 +263,9 @@ export async function update(config, dependencies = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     if (process.getuid?.() !== 0 || process.argv.length !== 2) throw new Error('Root required');
+    for (const path of [STATE, UNITS, '/etc/imajin/agent-passthrough.json', fileURLToPath(import.meta.url)]) {
+      await trustedPath(path);
+    }
     const config = JSON.parse(await readFile('/etc/imajin/agent-passthrough.json', 'utf8'));
     console.log(`agent-passthrough: ${await update(config)}`);
   } catch {

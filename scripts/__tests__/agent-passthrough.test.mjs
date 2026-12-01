@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, writeFile, readFile, readlink, rm, symlink } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { createHash } from 'node:crypto';
-import { promote, validateConfig, validateRelease, verifyArtifact, httpsRead, RELEASE_PATH, SERVICE } from '../../deploy/agent-passthrough/update.mjs';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import { promote, update, agentToken, health, validateConfig, validateRelease, verifyArtifact, httpsRead, trustedPath, RELEASE_PATH, SERVICE } from '../../deploy/agent-passthrough/update.mjs';
 import { install, UPDATE_UNIT, TIMER_UNIT } from '../../deploy/agent-passthrough/install.mjs';
 
 const config = { nodeUrl: 'https://kernel.example', did: 'did:imajin:agent', actAs: 'did:imajin:org', keypairPath: join(tmpdir(), 'agent.json') };
@@ -18,7 +18,7 @@ let deps;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'imajin-updater-'));
   deps = { state: join(root, 'state'), units: join(root, 'units'),
-    ctl: vi.fn(() => 'active'), check: vi.fn(), candidate: vi.fn() };
+    ctl: vi.fn(() => 'active'), check: vi.fn(), candidate: vi.fn(), trust: vi.fn() };
   await mkdir(deps.units);
   if (process.platform === 'win32') {
     // NTFS cannot atomically replace a directory junction. Model POSIX rename
@@ -32,6 +32,108 @@ beforeEach(async () => {
 afterEach(async () => { vi.unstubAllGlobals(); await rm(root, { recursive: true, force: true }); });
 
 describe('agent bundle install and updater', () => {
+  function keyFiles(patch = {}) {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    return { publicKey, files: {
+      inspect: async () => ({ isFile: () => true, isSymbolicLink: () => false, mode: 0o600 }),
+      readKey: async () => JSON.stringify({ privateKey: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('hex'), did: config.did, ...patch }),
+    } };
+  }
+
+  it('signs the agent/owner mint contract with an in-memory ephemeral key, not a host credential', async () => {
+    const { publicKey, files } = keyFiles();
+    const read = vi.fn(async (_url, options) => {
+      const body = JSON.parse(options.body);
+      expect(body.appDid).toBe(config.did);
+      expect(body.principalDid).toBe(config.actAs);
+      expect(verify(null, Buffer.from(`${config.did}:${config.actAs}:${body.nonce}:${body.timestamp}`),
+        publicKey, Buffer.from(body.signature, 'hex'))).toBe(true);
+      expect(body).not.toHaveProperty('privateKey');
+      return Buffer.from(JSON.stringify({ token: 'ephemeral-fake-response' }));
+    });
+    expect(await agentToken(config, read, files)).toBe('ephemeral-fake-response');
+    expect(read.mock.calls[0][0]).toBe(`${config.nodeUrl}/auth/api/apps/token`);
+  });
+
+  it('refuses takeover if the existing live service is not healthy in agent mode', async () => {
+    await writeFile(join(deps.units, SERVICE), 'old host-static unit');
+    deps.check.mockRejectedValueOnce(new Error('not agent-mode'));
+    await expect(promote(config, release, artifact, deps)).rejects.toThrow('not agent-mode');
+    expect(deps.candidate).not.toHaveBeenCalled();
+    expect(deps.ctl).not.toHaveBeenCalledWith('restart', SERVICE);
+    expect(await readFile(join(deps.units, SERVICE), 'utf8')).toBe('old host-static unit');
+  });
+
+  it.each([
+    { did: 'did:imajin:someone-else' }, { privateKey: '' }, { privateKey: undefined },
+  ])('refuses mismatched or invalid keypair %j', async patch => {
+    const { files } = keyFiles(patch);
+    await expect(agentToken(config, vi.fn(), files)).rejects.toThrow();
+  });
+
+  it.each([
+    { isFile: () => false, isSymbolicLink: () => false, mode: 0o600 },
+    { isFile: () => true, isSymbolicLink: () => true, mode: 0o600 },
+    { isFile: () => true, isSymbolicLink: () => false, mode: 0o644 },
+  ])('refuses an unsafe keypair file', async info => {
+    const { files } = keyFiles();
+    await expect(agentToken(config, vi.fn(), { ...files, inspect: async () => info })).rejects.toThrow('private regular');
+  });
+
+  it('rejects an invalid mint response without touching systemd', async () => {
+    const { files } = keyFiles();
+    await expect(agentToken(config, async () => Buffer.from('{}'), files)).rejects.toThrow('unavailable');
+  });
+
+  it('pulls metadata and bytes with only the agent bearer and promotes them', async () => {
+    const { files } = keyFiles();
+    const read = vi.fn().mockResolvedValueOnce(Buffer.from(JSON.stringify({ token: 'ephemeral-fake-response' })))
+      .mockResolvedValueOnce(Buffer.from(JSON.stringify(release))).mockResolvedValueOnce(artifact);
+    await expect(update(config, { ...deps, read, keyFiles: files })).resolves.toBe('promoted');
+    expect(read.mock.calls[1][0]).toBe(config.nodeUrl + RELEASE_PATH);
+    expect(read.mock.calls[2][0]).toBe(config.nodeUrl + release.artifactPath);
+    expect(read.mock.calls[1][1].headers).toEqual({ Authorization: 'Bearer ephemeral-fake-response' });
+  });
+
+  it('rejects an initial bundle SHA that is no longer current production', async () => {
+    const { files } = keyFiles();
+    const read = vi.fn().mockResolvedValueOnce(Buffer.from(JSON.stringify({ token: 'ephemeral-fake-response' })))
+      .mockResolvedValueOnce(Buffer.from(JSON.stringify(release)));
+    await expect(update({ ...config, initialSha: 'b'.repeat(40) }, { ...deps, read, keyFiles: files })).rejects.toThrow('pin changed');
+    expect(deps.candidate).not.toHaveBeenCalled();
+  });
+
+  it('agent-mode health uses fixed loopback with redirects refused', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true, authMode: 'agent', credentialRequired: true }));
+    vi.stubGlobal('fetch', fetch);
+    await health(8788);
+    expect(fetch.mock.calls[0][0]).toBe('http://127.0.0.1:8788/health');
+    expect(fetch.mock.calls[0][1].redirect).toBe('error');
+  });
+  it.each([
+    { uid: 1000, mode: 0o755, isSymbolicLink: () => false },
+    { uid: 0, mode: 0o777, isSymbolicLink: () => false },
+    { uid: 0, mode: 0o755, isSymbolicLink: () => true },
+  ])('rejects untrusted privileged path metadata', async info => {
+    await expect(trustedPath(root, async () => info)).rejects.toThrow('root-owned');
+  });
+  it('installs a timer in a temporary prefix and starts it only after initial update succeeds', async () => {
+    const ctl = vi.fn();
+    const execute = vi.fn();
+    await install(config, { root, ctl, execute, trust: vi.fn(), loadRelease: async () => release });
+    expect(ctl.mock.calls).toEqual([
+      ['daemon-reload'], ['start', 'imajin-agent-passthrough-update.service'],
+      ['enable', SERVICE], ['enable', '--now', 'imajin-agent-passthrough-update.timer'],
+    ]);
+    const installed = JSON.parse(await readFile(`${root}/etc/imajin/agent-passthrough.json`, 'utf8'));
+    expect(installed).toEqual({ ...config, initialSha: sha });
+    expect(await readFile(`${root}/usr/local/libexec/imajin-agent-passthrough/update.mjs`, 'utf8')).toContain('verifyArtifact');
+  });
+  it('does not enable the timer when the initial update fails', async () => {
+    const ctl = vi.fn(command => { if (command === 'start') throw new Error('initial update refused'); });
+    await expect(install(config, { root, ctl, execute: vi.fn(), trust: vi.fn(), loadRelease: async () => release })).rejects.toThrow('refused');
+    expect(ctl).not.toHaveBeenCalledWith('enable', '--now', 'imajin-agent-passthrough-update.timer');
+  });
   it('dry-runs without filesystem, user or systemd mutations', async () => {
     const ctl = vi.fn();
     const execute = vi.fn();
@@ -91,7 +193,7 @@ describe('agent bundle install and updater', () => {
 
   it('candidate failure leaves the hand-installed service untouched', async () => {
     await writeFile(join(deps.units, SERVICE), 'old WorkingDirectory=/home/agent/v0.8.38\n');
-    deps.check.mockRejectedValueOnce(new Error('candidate failed'));
+    deps.check.mockResolvedValueOnce().mockRejectedValueOnce(new Error('candidate failed'));
     await expect(promote(config, release, artifact, deps)).rejects.toThrow('restored');
     expect(await readFile(join(deps.units, SERVICE), 'utf8')).toContain('v0.8.38');
     expect(deps.ctl).not.toHaveBeenCalledWith('restart', SERVICE);
@@ -112,11 +214,11 @@ describe('agent bundle install and updater', () => {
     await writeFile(join(deps.units, SERVICE), old);
     await mkdir(join(deps.units, `${SERVICE}.d`));
     await writeFile(join(deps.units, `${SERVICE}.d`, 'override.conf'), override);
-    deps.check.mockResolvedValueOnce().mockRejectedValueOnce(new Error('live failed')).mockResolvedValueOnce();
+    deps.check.mockResolvedValueOnce().mockResolvedValueOnce().mockRejectedValueOnce(new Error('live failed')).mockResolvedValueOnce();
     await expect(promote(config, release, artifact, deps)).rejects.toThrow('restored');
     expect(await readFile(join(deps.units, SERVICE), 'utf8')).toBe(old);
     expect(await readFile(join(deps.units, `${SERVICE}.d`, 'override.conf'), 'utf8')).toBe(override);
-    expect(deps.check.mock.calls).toEqual([[8788], [8787], [8787]]);
+    expect(deps.check.mock.calls).toEqual([[8787], [8788], [8787], [8787]]);
   });
 
   it('failed promotion restores an existing current release link', async () => {
