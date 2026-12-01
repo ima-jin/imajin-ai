@@ -172,7 +172,8 @@ describe('agent bundle install and updater', () => {
   it('installs a timer in a temporary prefix and starts it only after initial update succeeds', async () => {
     const ctl = vi.fn();
     const execute = vi.fn();
-    await install(config, { root, ctl, execute, trust: vi.fn(), loadRelease: async () => release });
+    const result = await install(config, { root, ctl, execute, trust: vi.fn(), loadRelease: async () => release });
+    expect(result.installed).toBe(true);
     expect(ctl.mock.calls).toEqual([
       ['daemon-reload'], ['start', 'imajin-agent-passthrough-update.service'],
       ['enable', SERVICE], ['enable', '--now', 'imajin-agent-passthrough-update.timer'],
@@ -189,7 +190,8 @@ describe('agent bundle install and updater', () => {
   it('dry-runs without filesystem, user or systemd mutations', async () => {
     const ctl = vi.fn();
     const execute = vi.fn();
-    const output = await install(config, { dryRun: true, ctl, execute });
+    const { steps: output, installed } = await install(config, { dryRun: true, ctl, execute });
+    expect(installed).toBe(false);
     expect(output.join('\n')).toContain('candidate 127.0.0.1:8788');
     expect(output.join('\n')).toContain('waiting on ima-jin/openclaw-imajin-plugin#152');
     expect(ctl).not.toHaveBeenCalled();

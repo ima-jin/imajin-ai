@@ -40,7 +40,7 @@ export async function install(pluginConfig, {
     'Enable passthrough service and 15-minute kernel-attested updater timer',
     'MCP registration pending: waiting on ima-jin/openclaw-imajin-plugin#152',
   ];
-  if (dryRun) return steps;
+  if (dryRun) return { steps, installed: false };
   const release = validateRelease(await loadRelease());
   await Promise.all([LIBEXEC, '/var/lib/imajin', STATE, '/etc/imajin', UNITS].map(async directory => {
     await mkdir(`${root}${directory}`, { recursive: true, mode: 0o755 });
@@ -69,7 +69,7 @@ export async function install(pluginConfig, {
   ctl('start', UPDATE_SERVICE);
   ctl('enable', SERVICE);
   ctl('enable', '--now', TIMER);
-  return steps;
+  return { steps, installed: true };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -79,7 +79,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (dryRun) args.shift();
     if (args.length !== 1 || (!dryRun && process.getuid?.() !== 0)) throw new Error('Usage: root node install.mjs [--dry-run] /absolute/openclaw.json');
     const document = JSON.parse(await readFile(args[0], 'utf8'));
-    const steps = await install(document.plugins.entries.imajin.config, { dryRun });
+    const { steps } = await install(document.plugins.entries.imajin.config, { dryRun });
     for (const step of steps) console.log(`agent-passthrough: ${dryRun ? 'dry-run: ' : ''}${step}`);
   } catch {
     console.error('Agent passthrough install failed; check config, Node 22+, systemd and service rollback state');
