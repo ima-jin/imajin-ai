@@ -4,9 +4,8 @@
  * These tools are thin proxies to the out-of-process corpus service
  * (apps/corpus): no indexing/search logic lives in the kernel, so what is
  * worth testing here is the auth-gate + proxy contract itself —
- *   - the acting DID (`ctx.did`) is used as the `:did` path parameter, never
- *     anything from tool arguments, so one DID can never reach another's
- *     corpus;
+ *   - own-DID behavior is preserved; explicit target corpora require live
+ *     owner-issued grants and receive target-bound claims and audit records;
  *   - `corpus:read` / `corpus:write` are enforced per-tool through the same
  *     gate every other MCP tool uses (server.ts `requiredScope`);
  *   - the HTTP call shape (method, URL, body) matches apps/corpus/src/routes.ts.

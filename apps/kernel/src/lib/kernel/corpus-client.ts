@@ -119,7 +119,7 @@ async function readGrantedCorpora<T>(did: string, read: (ownerDid: string) => Pr
   const owners = [did, ...await grantedCorpusOwners(did)];
   const values: { ownerDid: string; value: T }[] = [];
   await forEachSequential(owners, async ownerDid => {
-    if (!await authorizeCorpusOwner(did, ownerDid, 'corpus:read')) throw new CorpusServiceError(403, 'Corpus grant is no longer active');
+    if (!await authorizeCorpusOwner(did, ownerDid, 'corpus:read')) throw new CorpusServiceError(403, 'An owner-issued corpus:read grant is required');
     values.push({ ownerDid, value: await read(ownerDid) });
   });
   return values;

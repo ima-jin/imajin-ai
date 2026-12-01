@@ -15,7 +15,7 @@
  *
  * Template: modelled on tools/inference.ts + tools/warp.ts (thin proxy to an
  * out-of-process service, in-band error return, ctx.did as the owner key).
- * RFC-32 federated-growth contract: only this file + tools/index.ts change.
+ * Shared transport owns grant checks, claim minting and delegated access audit.
  */
 import type { McpTool } from '../types';
 import { str, num, json } from './utils';
@@ -57,7 +57,7 @@ async function corpusRequest(
 
 const targetSchema = {
   type: 'string',
-  pattern: '^did:[a-z0-9]+:[^\\s]+$',
+  pattern: String.raw`^did:[a-z0-9]+:[^\s]+$`,
   description: 'Target principal or source-owner corpus DID. Requires its live owner-issued grant; omission preserves own-DID access.',
 } as const;
 
