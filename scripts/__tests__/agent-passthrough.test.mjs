@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, readlink, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readlink, rm, symlink, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -53,6 +53,20 @@ describe('agent bundle install and updater', () => {
     });
     expect(await agentToken(config, read, files)).toBe('ephemeral-fake-response');
     expect(read.mock.calls[0][0]).toBe(`${config.nodeUrl}/auth/api/apps/token`);
+  });
+
+  it('stages runtime-readable code even with the timer umask 0077', async () => {
+    const previous = process.umask(0o077);
+    try {
+      await expect(promote(config, release, artifact, deps)).resolves.toBe('promoted');
+      expect(await readFile(join(deps.state, 'current', 'server.mjs'), 'utf8')).toContain('prebuilt');
+      if (process.platform !== 'win32') {
+        for (const path of [deps.state, join(deps.state, 'releases'), join(deps.state, 'releases', sha)]) {
+          expect((await stat(path)).mode & 0o777).toBe(0o755);
+        }
+        expect((await stat(join(deps.state, 'current', 'server.mjs'))).mode & 0o777).toBe(0o644);
+      }
+    } finally { process.umask(previous); }
   });
 
   it('a stop request during candidate validation never switches the live service', async () => {

@@ -42,9 +42,10 @@ export async function install(pluginConfig, {
   ];
   if (dryRun) return steps;
   const release = validateRelease(await loadRelease());
-  for (const directory of [LIBEXEC, STATE, '/etc/imajin', UNITS]) {
+  for (const directory of [LIBEXEC, '/var/lib/imajin', STATE, '/etc/imajin', UNITS]) {
     await mkdir(`${root}${directory}`, { recursive: true, mode: 0o755 });
     await trust(`${root}${directory}`);
+    if (['/var/lib/imajin', STATE].includes(directory)) await chmod(`${root}${directory}`, 0o755);
   }
   for (const path of [`${LIBEXEC}/update.mjs`, '/etc/imajin/agent-passthrough.json', `${UNITS}/${UPDATE_SERVICE}`, `${UNITS}/${TIMER}`]) {
     try { await lstat(`${root}${path}`); } catch (error) {

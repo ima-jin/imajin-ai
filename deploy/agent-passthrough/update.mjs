@@ -200,6 +200,7 @@ export async function promote(config, release, artifact, {
   const source = verifyArtifact(release, artifact);
   await mkdir(state, { recursive: true, mode: 0o755 });
   await trust(state);
+  await chmod(state, 0o755);
   await trust(units);
   const current = join(state, 'current');
   const target = join(state, 'releases', release.sha);
