@@ -155,6 +155,7 @@ function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string): string 
           config: {
             nodeUrl: kernelBaseUrl,
             did: envelope.agentDid,
+            actAs: envelope.ownerDid,
             keypairPath: `/path/to/.agent-${envelope.handle}.json`,
           },
         },
