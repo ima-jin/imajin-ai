@@ -604,6 +604,70 @@ export async function listGrantsForDelegator(delegatorDid: string): Promise<Dele
 
 export type GrantStatusLabel = 'active' | 'expiring' | 'expired' | 'revoked';
 
+export interface AgentGrant {
+  grantId: string;
+  agentDid: string;
+  delegatorDid: string;
+  onBehalfOf: string[];
+  capabilities: string[];
+  audience: DelegationAudience;
+  issuedAt: string;
+  expiresAt: string;
+  status: 'active' | 'expired' | 'revoked';
+  revokedAt: string | null;
+  /** Renewal requires the issuer's existing management rail, never this agent read. */
+  renewable: boolean;
+}
+
+/** Fresh grantee-only metadata projection; never reads custody or writes lastUsedAt. */
+export async function listGrantsForAgent(agentDid: string, includeExpired = false): Promise<AgentGrant[]> {
+  const now = new Date();
+  const rows = await db.select({
+    id: delegationGrants.id,
+    agentDid: delegationGrants.agentDid,
+    delegatorDid: delegationGrants.delegatorDid,
+    onBehalfOf: delegationGrants.onBehalfOf,
+    audience: delegationGrants.audience,
+    issuedAt: delegationGrants.issuedAt,
+    expiresAt: delegationGrants.expiresAt,
+    status: delegationGrants.status,
+    revokedAt: delegationGrants.revokedAt,
+  }).from(delegationGrants).where(and(
+    eq(delegationGrants.agentDid, agentDid),
+    ...(!includeExpired ? [
+      eq(delegationGrants.status, 'active'),
+      gt(delegationGrants.expiresAt, now),
+    ] : []),
+  ));
+  if (rows.length === 0) return [];
+  const capabilities = await db.select({
+    grantId: delegationGrantCapabilities.grantId,
+    capability: delegationGrantCapabilities.capability,
+  }).from(delegationGrantCapabilities).where(and(
+    inArray(delegationGrantCapabilities.grantId, rows.map(row => row.id)),
+    eq(delegationGrantCapabilities.status, 'active'),
+  ));
+  const byGrant = new Map<string, string[]>();
+  for (const row of capabilities) {
+    const scopes = byGrant.get(row.grantId) ?? [];
+    scopes.push(row.capability);
+    byGrant.set(row.grantId, scopes);
+  }
+  return rows.map((row): AgentGrant => ({
+    grantId: row.id,
+    agentDid: row.agentDid,
+    delegatorDid: row.delegatorDid,
+    onBehalfOf: row.onBehalfOf,
+    capabilities: (byGrant.get(row.id) ?? []).sort(),
+    audience: row.audience,
+    issuedAt: row.issuedAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+    status: row.status === 'revoked' ? 'revoked' : row.expiresAt <= now ? 'expired' : 'active',
+    revokedAt: row.revokedAt?.toISOString() ?? null,
+    renewable: row.status === 'active',
+  })).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt) || a.grantId.localeCompare(b.grantId));
+}
+
 /** A grant is "expiring" inside this window — a UI nudge to renew, not an enforcement boundary. */
 const EXPIRING_SOON_WINDOW_MS = 24 * 60 * 60 * 1000;
 

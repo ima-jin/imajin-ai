@@ -199,6 +199,7 @@ import {
   renewGrant,
   introspectGrant,
   listGrantsForDelegator,
+  listGrantsForAgent,
   listGrantDetailsForDelegator,
   grantStatusLabel,
 } from '../grants';
@@ -207,6 +208,65 @@ const DELEGATOR = 'did:imajin:ryan';
 const AGENT = 'did:imajin:matchmaker-agent';
 const OTHER_AGENT = 'did:imajin:other-agent';
 const TARGET = 'did:imajin:contact-x';
+
+describe('listGrantsForAgent — self-introspection', () => {
+  async function corpusGrant(agentDid = AGENT, delegatorDid = DELEGATOR) {
+    const result = await issueGrant({
+      delegatorDid, agentDid, capabilities: ['corpus:read', 'corpus:write'],
+      audience: { type: 'dids', values: [TARGET] }, onBehalfOf: [TARGET],
+    });
+    if ('error' in result) throw new Error(result.error);
+    return result.grant.grantId;
+  }
+
+  it('lists the caller grantee across personal and org issuers with only documented metadata', async () => {
+    const id = await corpusGrant();
+    await corpusGrant(AGENT, 'did:imajin:org');
+    await corpusGrant(OTHER_AGENT);
+    expect(await listGrantsForAgent('did:imajin:ungranted')).toEqual([]);
+    const grants = await listGrantsForAgent(AGENT);
+    expect(grants).toHaveLength(2);
+    expect(grants.map(grant => grant.delegatorDid).sort()).toEqual([DELEGATOR, 'did:imajin:org'].sort());
+    expect(grants.find(grant => grant.grantId === id)).toEqual({
+      grantId: id, agentDid: AGENT, delegatorDid: DELEGATOR, onBehalfOf: [TARGET],
+      capabilities: ['corpus:read', 'corpus:write'], audience: { type: 'dids', values: [TARGET] },
+      issuedAt: expect.any(String), expiresAt: expect.any(String),
+      status: 'active', revokedAt: null, renewable: true,
+    });
+    expect((await listGrantsForAgent(OTHER_AGENT)).map(grant => grant.agentDid)).toEqual([OTHER_AGENT]);
+  });
+
+  it('observes capability and whole-grant revocation on the very next read without deleting history', async () => {
+    const id = await corpusGrant();
+    await revokeGrantCapability({ grantId: id, capability: 'corpus:write', requestedBy: DELEGATOR });
+    expect((await listGrantsForAgent(AGENT))[0].capabilities).toEqual(['corpus:read']);
+    await revokeGrant({ grantId: id, requestedBy: DELEGATOR });
+    expect(await listGrantsForAgent(AGENT)).toEqual([]);
+    expect(await listGrantsForAgent(AGENT, true)).toEqual([
+      expect.objectContaining({ grantId: id, status: 'revoked', renewable: false, revokedAt: expect.any(String) }),
+    ]);
+    expect(grantsStore.has(id)).toBe(true);
+  });
+
+  it('excludes expired grants including the exact deadline and flags them only on explicit inclusion', async () => {
+    const id = await corpusGrant();
+    const other = await corpusGrant(OTHER_AGENT);
+    grantsStore.get(id)!.expiresAt = new Date(0);
+    grantsStore.get(other)!.expiresAt = new Date(0);
+    expect(await listGrantsForAgent(AGENT)).toEqual([]);
+    expect(await listGrantsForAgent(AGENT, true)).toEqual([
+      expect.objectContaining({ grantId: id, status: 'expired', renewable: true }),
+    ]);
+  });
+
+  it('does not report revoked scopes even with history included, and never changes lastUsedAt', async () => {
+    const id = await corpusGrant();
+    await revokeGrantCapability({ grantId: id, capability: 'corpus:read', requestedBy: DELEGATOR });
+    await revokeGrantCapability({ grantId: id, capability: 'corpus:write', requestedBy: DELEGATOR });
+    expect((await listGrantsForAgent(AGENT, true))[0].capabilities).toEqual([]);
+    expect(grantsStore.get(id)?.lastUsedAt).toBeUndefined();
+  });
+});
 
 describe('Cloudflare grant audiences', () => {
   it('refuses all-zone or person-targeted audiences and refuses adding Cloudflare to an unbounded grant', async () => {
