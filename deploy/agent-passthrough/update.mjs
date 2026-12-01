@@ -184,6 +184,7 @@ async function restoreService(snapshot, state, prior, point, ctl, check) {
 /** Filesystem/systemd seam also exercises hand-installed units and drop-in rollback. */
 export async function promote(config, release, artifact, {
   state = STATE, units = UNITS, ctl = systemd, check = health, trust = trustedPath,
+  checkContinue = () => { /* CLI supplies interruption state. */ },
   point = target => pointCurrent(state, target),
   candidate = (directory) => execFileSync('systemd-run', [
     '--unit=infer-passthrough-candidate', '--collect', '--service-type=exec',
@@ -221,9 +222,11 @@ export async function promote(config, release, artifact, {
   let candidateStarted = false;
   let changed = false;
   try {
+    checkContinue();
     candidateStarted = true;
     await candidate(target);
     await check(8788);
+    checkContinue();
     ctl('is-active', '--quiet', 'infer-passthrough-candidate.service');
     ctl('stop', 'infer-passthrough-candidate.service');
     candidateStarted = false;
@@ -232,9 +235,11 @@ export async function promote(config, release, artifact, {
     await writeFile(`${unit}.next`, serviceUnit(config, current), { mode: 0o644 });
     await rename(`${unit}.next`, unit);
     await point(target);
+    checkContinue();
     ctl('daemon-reload');
     ctl('restart', SERVICE);
     await check(8787);
+    checkContinue();
     return 'promoted';
   } catch {
     if (changed) {
@@ -251,23 +256,31 @@ export async function update(config, dependencies = {}) {
   config = validateConfig(config);
   const read = dependencies.read ?? httpsRead;
   const token = await agentToken(config, read, dependencies.keyFiles);
+  dependencies.checkContinue?.();
   const options = { headers: { Authorization: `Bearer ${token}` } };
   const release = validateRelease(JSON.parse((await read(`${config.nodeUrl}${RELEASE_PATH}`, options, 64 * 1024)).toString()));
   if (initialSha && !await exists(join(dependencies.state ?? STATE, 'current')) && release.sha !== initialSha) {
     throw new Error('Initial production pin changed; download a fresh provision bundle');
   }
   const artifact = await read(`${config.nodeUrl}${release.artifactPath}`, options, release.bytes);
+  dependencies.checkContinue?.();
   return promote(config, release, artifact, dependencies);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let interrupted = false;
+  const interrupt = () => { interrupted = true; };
+  process.on('SIGTERM', interrupt);
+  process.on('SIGINT', interrupt);
   try {
     if (process.getuid?.() !== 0 || process.argv.length !== 2) throw new Error('Root required');
     for (const path of [STATE, UNITS, '/etc/imajin/agent-passthrough.json', fileURLToPath(import.meta.url)]) {
       await trustedPath(path);
     }
     const config = JSON.parse(await readFile('/etc/imajin/agent-passthrough.json', 'utf8'));
-    console.log(`agent-passthrough: ${await update(config)}`);
+    console.log(`agent-passthrough: ${await update(config, {
+      checkContinue: () => { if (interrupted) throw new Error('Update interrupted'); },
+    })}`);
   } catch {
     console.error('agent-passthrough update refused or failed; inspect service and retained rollback files');
     process.exitCode = 1;

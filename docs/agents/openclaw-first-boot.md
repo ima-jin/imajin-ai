@@ -79,8 +79,9 @@ root-only `takeover-*` directories under `/var/lib/imajin/agent-passthrough`.
 Failed candidate checks leave live service untouched. Failed promotion restores
 the previous current link, unit, drop-ins and running state, then checks rollback
 health. A failed rollback reports operator attention instead of claiming success.
-An interrupted or timed-out root process can require recovery from these retained
-files; inspect the journal and service state before retrying.
+Normal systemd stop/timeout signals request rollback at the next transaction
+boundary. A power loss or uncatchable kill can require recovery from the
+retained files; inspect the journal and service state before retrying.
 
 ```bash
 systemctl status infer-passthrough.service imajin-agent-passthrough-update.timer

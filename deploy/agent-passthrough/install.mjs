@@ -12,7 +12,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/flock -n ${STATE}/update.lock /usr/bin/node ${LIBEXEC}/update.mjs
-TimeoutStartSec=180
+TimeoutStartSec=300
 UMask=0077
 `;
 export const TIMER_UNIT = `[Unit]

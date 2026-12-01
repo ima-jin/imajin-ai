@@ -55,6 +55,28 @@ describe('agent bundle install and updater', () => {
     expect(read.mock.calls[0][0]).toBe(`${config.nodeUrl}/auth/api/apps/token`);
   });
 
+  it('a stop request during candidate validation never switches the live service', async () => {
+    let interrupted = false;
+    deps.checkContinue = () => { if (interrupted) throw new Error('interrupted'); };
+    deps.candidate.mockImplementation(() => { interrupted = true; });
+    await expect(promote(config, release, artifact, deps)).rejects.toThrow('restored');
+    expect(deps.ctl).not.toHaveBeenCalledWith('restart', SERVICE);
+    expect(deps.ctl).toHaveBeenCalledWith('stop', 'infer-passthrough-candidate.service');
+  });
+
+  it('a stop request after restart restores the prior service and verifies rollback', async () => {
+    await writeFile(join(deps.units, SERVICE), 'prior agent unit');
+    let interrupted = false;
+    deps.checkContinue = () => { if (interrupted) throw new Error('interrupted'); };
+    deps.ctl.mockImplementation(command => {
+      if (command === 'restart') interrupted = true;
+      return 'active';
+    });
+    await expect(promote(config, release, artifact, deps)).rejects.toThrow('restored');
+    expect(await readFile(join(deps.units, SERVICE), 'utf8')).toBe('prior agent unit');
+    expect(deps.check.mock.calls).toEqual([[8787], [8788], [8787], [8787]]);
+  });
+
   it('refuses takeover if the existing live service is not healthy in agent mode', async () => {
     await writeFile(join(deps.units, SERVICE), 'old host-static unit');
     deps.check.mockRejectedValueOnce(new Error('not agent-mode'));
