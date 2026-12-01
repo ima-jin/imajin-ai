@@ -36,6 +36,12 @@ describe('renderOpenClaw', () => {
     ]);
   });
 
+  it.each(['did:imajin:person', 'did:imajin:business'])('sets actAs to the effective owning DID %s, never the session DID', ownerDid => {
+    const rendered = renderOpenClaw(generateEnvelope({ ...input, ownerDid }));
+    const document = JSON.parse(rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!.content);
+    expect(document.plugins.entries.imajin.config.actAs).toBe(ownerDid);
+  });
+
   it('maps the envelope workspace files onto openclaw/*.md unmodified — no persona-squash step needed', () => {
     const soul = tree.files.find((f) => f.relativePath === 'openclaw/SOUL.md');
     const agents = tree.files.find((f) => f.relativePath === 'openclaw/AGENTS.md');

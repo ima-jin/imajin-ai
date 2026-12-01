@@ -89,6 +89,11 @@ jobs:
       - name: Build workspace packages (provisioning prerequisite)
         run: pnpm -r --filter './packages/**' build
 
+      # Built off-box for agent VMs. This is metadata, not release authority:
+      # the kernel only serves the SHA with a successful production deployment.
+      - name: Prebuild SHA-addressed agent passthrough artifact
+        run: node scripts/build-agent-passthrough.mjs
+
       # #2960: migrate before provisioning imports the current identity schema.
       # Both must precede build-changed.sh: build.sh can restart services.
       - name: Run migrations
