@@ -97,15 +97,16 @@ export class CorpusServiceError extends Error {
  * tools' proxy). Throws `CorpusServiceError` on a non-2xx response so route
  * handlers can map it to an appropriate HTTP status instead of a blanket 500.
  */
-async function corpusRequest(
+export async function corpusRequest(
   method: 'GET' | 'POST' | 'DELETE',
   did: string,
   scope: CorpusAccessScope,
   path: string,
   body?: unknown,
   targetDid?: string,
+  tool?: string,
 ): Promise<unknown> {
-  const result = await corpusHttpRequest(method, did, scope, path, body, targetDid);
+  const result = await corpusHttpRequest(method, did, scope, path, body, targetDid, tool);
   if (!result.ok) {
     throw new CorpusServiceError(result.status, corpusErrorMessage(result));
   }
@@ -152,10 +153,16 @@ export async function fetchCorpusStatus(did: string): Promise<CorpusStatus> {
  * caller-supplied value. Unscoped reads also cover the same currently granted
  * owner partitions as the status view, with the same fail-closed checks.
  */
-export async function searchCorpus(did: string, params: CorpusSearchParams): Promise<CorpusSearchResult> {
-  if (params.source) return corpusRequest('POST', did, 'corpus:read', '/search', params) as Promise<CorpusSearchResult>;
+export async function searchCorpus(
+  did: string,
+  params: CorpusSearchParams,
+  context: { targetDid?: string; tool?: string } = {},
+): Promise<CorpusSearchResult> {
+  if (params.source || context.targetDid !== undefined) {
+    return corpusRequest('POST', did, 'corpus:read', '/search', params, context.targetDid, context.tool) as Promise<CorpusSearchResult>;
+  }
   const responses = await readGrantedCorpora(did, ownerDid =>
-    corpusRequest('POST', did, 'corpus:read', '/search', params, ownerDid) as Promise<CorpusSearchResult>);
+    corpusRequest('POST', did, 'corpus:read', '/search', params, ownerDid, context.tool) as Promise<CorpusSearchResult>);
   if (responses.length === 1) return responses[0].value;
   return mergeSearchResults(responses.map(response => response.value), params);
 }

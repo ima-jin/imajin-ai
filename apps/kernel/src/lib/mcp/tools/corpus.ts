@@ -6,10 +6,8 @@
  * nothing but:
  *   1. Check the caller's scope (`corpus:read` / `corpus:write`), via the same
  *      per-tool `requiredScope` gate every other MCP tool uses (server.ts).
- *   2. Proxy the call to the corpus service over the internal network, with
- *      `ctx.did` — the resource-owner DID from the verified access token — as
- *      the `:did` path parameter. No tool here can reach another DID's corpus:
- *      the DID is never taken from tool arguments, only from `ctx`.
+ *   2. Resolve an optional onBehalfOf corpus target, checking its live
+ *      owner-issued grant in the shared transport before minting a claim.
  *   3. Return whatever the corpus service answered.
  *
  * No indexing/search/sync logic lives here — see apps/corpus/src/engine for
@@ -22,8 +20,7 @@
 import type { McpTool } from '../types';
 import { str, num, json } from './utils';
 import type { CorpusAccessScope } from '../../kernel/corpus-access-claim';
-import { corpusErrorMessage, corpusHttpRequest } from '../../kernel/corpus-http';
-import { searchCorpus, CorpusServiceError, type CorpusSearchParams } from '../../kernel/corpus-client';
+import { corpusRequest as requestCorpus, searchCorpus, CorpusServiceError, type CorpusSearchParams } from '../../kernel/corpus-client';
 
 // ── HTTP proxy ─────────────────────────────────────────────────────────────
 
@@ -37,28 +34,40 @@ import { searchCorpus, CorpusServiceError, type CorpusSearchParams } from '../..
  * in-band `isError` result, same as every other tool's failure path.
  */
 async function corpusRequest(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   did: string,
   scope: CorpusAccessScope,
   path: string,
   body?: unknown,
+  context?: { targetDid?: string; tool: string },
 ): Promise<unknown> {
-  if (path === '/search') {
-    try {
-      return await searchCorpus(did, body as CorpusSearchParams);
-    } catch (error) {
-      if (error instanceof CorpusServiceError) throw new Error(`corpus_service_error: ${error.status} ${error.message}`);
-      throw error;
+  try {
+    return path === '/search'
+      ? await searchCorpus(did, body as CorpusSearchParams, context)
+      : await requestCorpus(method, did, scope, path, body, context?.targetDid, context?.tool);
+  } catch (error) {
+    if (error instanceof CorpusServiceError) {
+      error.message = `corpus_service_error: ${error.status} ${error.message}`;
     }
+    throw error;
   }
-  const result = await corpusHttpRequest(method, did, scope, path, body);
-  if (!result.ok) {
-    throw new Error(`corpus_service_error: ${result.status} ${corpusErrorMessage(result)}`);
-  }
-  return result.payload;
 }
 
 // ── Arg helpers ─────────────────────────────────────────────────────────────
+
+const targetSchema = {
+  type: 'string',
+  pattern: '^did:[a-z0-9]+:[^\\s]+$',
+  description: 'Target principal or source-owner corpus DID. Requires its live owner-issued grant; omission preserves own-DID access.',
+} as const;
+
+function operationContext(args: Record<string, unknown>, tool: string) {
+  const targetDid = args.onBehalfOf;
+  if (targetDid !== undefined && (typeof targetDid !== 'string' || !/^did:[a-z0-9]+:[^\s]+$/.test(targetDid))) {
+    throw new CorpusServiceError(400, 'onBehalfOf must be a DID');
+  }
+  return { targetDid: targetDid as string | undefined, tool };
+}
 
 /** A single string, or an array of strings — the shape `state`/`type` take. */
 function stringOrStringArray(args: Record<string, unknown>, key: string): string | string[] | undefined {
@@ -88,6 +97,7 @@ const searchTool: McpTool = {
   inputSchema: {
     type: 'object',
     properties: {
+      onBehalfOf: targetSchema,
       query: { type: 'string', description: 'Search query text.' },
       sourceType: { type: 'string', description: 'Filter by source type, e.g. "github" or "discord".' },
       source: { type: 'string', description: 'Filter by a specific source, e.g. "github:ima-jin/imajin-ai".' },
@@ -114,7 +124,7 @@ const searchTool: McpTool = {
   },
   async handler(args, ctx) {
     const query = str(args, 'query');
-    if (query === undefined) throw new Error('query is required');
+    if (query === undefined) throw new CorpusServiceError(400, 'query is required');
 
     const sourceType = str(args, 'sourceType');
     const source = str(args, 'source');
@@ -137,7 +147,7 @@ const searchTool: McpTool = {
       ...(limit === undefined ? {} : { limit }),
       ...(budget === undefined ? {} : { budget }),
       ...(ref === undefined ? {} : { ref }),
-    });
+    }, operationContext(args, 'corpus_search'));
 
     return json(result);
   },
@@ -152,6 +162,7 @@ const loadTool: McpTool = {
   inputSchema: {
     type: 'object',
     properties: {
+      onBehalfOf: targetSchema,
       source: { type: 'string', description: 'The source these documents came from, e.g. "github:ima-jin/imajin-ai".' },
       documents: {
         type: 'array',
@@ -164,12 +175,12 @@ const loadTool: McpTool = {
   },
   async handler(args, ctx) {
     const source = str(args, 'source');
-    if (source === undefined) throw new Error('source is required');
+    if (source === undefined) throw new CorpusServiceError(400, 'source is required');
 
     const documents = args.documents;
-    if (!Array.isArray(documents)) throw new Error('documents must be an array of ThreadDocument');
+    if (!Array.isArray(documents)) throw new CorpusServiceError(400, 'documents must be an array of ThreadDocument');
 
-    const result = await corpusRequest('POST', ctx.did, 'corpus:write', '/ingest', documents);
+    const result = await corpusRequest('POST', ctx.did, 'corpus:write', '/ingest', documents, operationContext(args, 'corpus_load'));
     return json(result);
   },
 };
@@ -183,13 +194,14 @@ const syncTool: McpTool = {
   inputSchema: {
     type: 'object',
     properties: {
+      onBehalfOf: targetSchema,
       source: { type: 'string', description: 'Optional source to sync. Omit to sync every source.' },
     },
     additionalProperties: false,
   },
   async handler(args, ctx) {
     const source = str(args, 'source');
-    const result = await corpusRequest('POST', ctx.did, 'corpus:write', '/sync', source === undefined ? {} : { source });
+    const result = await corpusRequest('POST', ctx.did, 'corpus:write', '/sync', source === undefined ? {} : { source }, operationContext(args, 'corpus_sync'));
     return json(result);
   },
 };
@@ -201,11 +213,53 @@ const statusTool: McpTool = {
   requiredScope: 'corpus:read',
   description:
     "Show what's indexed in your corpus — sources, thread counts, freshness. Requires an active corpus:read grant.",
-  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  async handler(_args, ctx) {
-    const result = await corpusRequest('GET', ctx.did, 'corpus:read', '/status');
+  inputSchema: { type: 'object', properties: { onBehalfOf: targetSchema }, additionalProperties: false },
+  async handler(args, ctx) {
+    const result = await corpusRequest('GET', ctx.did, 'corpus:read', '/status', undefined, operationContext(args, 'corpus_status'));
     return json(result);
   },
 };
 
-export const corpusTools: McpTool[] = [searchTool, loadTool, syncTool, statusTool];
+const sourcesListTool: McpTool = {
+  name: 'corpus_sources_list',
+  requiredScope: 'corpus:read',
+  description: 'List corpus sources and freshness. Requires corpus:read on the target corpus.',
+  inputSchema: statusTool.inputSchema,
+  async handler(args, ctx) {
+    return json(await corpusRequest('GET', ctx.did, 'corpus:read', '/status', undefined, operationContext(args, 'corpus_sources_list')));
+  },
+};
+
+function sourceTool(remove: boolean): McpTool {
+  const name = remove ? 'corpus_source_remove' : 'corpus_source_add';
+  return {
+    name,
+    requiredScope: 'corpus:write',
+    description: `${remove ? 'Remove' : 'Register'} a corpus source. Requires corpus:write on the target corpus. GitHub credentials use the owner connector reference only.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        onBehalfOf: targetSchema,
+        source: { type: 'string', minLength: 1 },
+        ...(!remove ? { credentialRef: { type: 'string', description: 'Owner GitHub connector reference, e.g. github:work. Never a token.' } } : {}),
+      },
+      required: ['source'],
+      additionalProperties: false,
+    },
+    async handler(args, ctx) {
+      const source = str(args, 'source');
+      if (!source?.trim()) throw new CorpusServiceError(400, 'source is required');
+      const credentialRef = args.credentialRef;
+      if (credentialRef !== undefined && (typeof credentialRef !== 'string' || !credentialRef.startsWith('github:') || credentialRef.length <= 7)) {
+        throw new CorpusServiceError(400, 'credentialRef must be an owner GitHub connector reference');
+      }
+      return json(await corpusRequest(
+        remove ? 'DELETE' : 'POST', ctx.did, 'corpus:write', remove ? '/source' : '/sources',
+        { source, ...(!remove && credentialRef !== undefined ? { credentialRef } : {}) },
+        operationContext(args, name),
+      ));
+    },
+  };
+}
+
+export const corpusTools: McpTool[] = [searchTool, loadTool, syncTool, statusTool, sourcesListTool, sourceTool(false), sourceTool(true)];
