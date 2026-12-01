@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { requireAppAuth, requireAuth } from '@imajin/auth';
 import { SESSION_COOKIE_NAME } from '@imajin/config';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -49,7 +49,7 @@ async function callingAgent(request: Request): Promise<{ did: string } | { error
 }
 
 /** GET /auth/api/agents/me/grants — no grant is required to inspect one's own grants. */
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   const headers = {
     ...corsHeaders(request),
     'Cache-Control': 'private, no-store',

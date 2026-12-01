@@ -653,19 +653,22 @@ export async function listGrantsForAgent(agentDid: string, includeExpired = fals
     scopes.push(row.capability);
     byGrant.set(row.grantId, scopes);
   }
-  return rows.map((row): AgentGrant => ({
-    grantId: row.id,
-    agentDid: row.agentDid,
-    delegatorDid: row.delegatorDid,
-    onBehalfOf: row.onBehalfOf,
-    capabilities: (byGrant.get(row.id) ?? []).sort(),
-    audience: row.audience,
-    issuedAt: row.issuedAt.toISOString(),
-    expiresAt: row.expiresAt.toISOString(),
-    status: row.status === 'revoked' ? 'revoked' : row.expiresAt <= now ? 'expired' : 'active',
-    revokedAt: row.revokedAt?.toISOString() ?? null,
-    renewable: row.status === 'active',
-  })).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt) || a.grantId.localeCompare(b.grantId));
+  return rows.map((row): AgentGrant => {
+    const leaseStatus = row.expiresAt <= now ? 'expired' : 'active';
+    return {
+      grantId: row.id,
+      agentDid: row.agentDid,
+      delegatorDid: row.delegatorDid,
+      onBehalfOf: row.onBehalfOf,
+      capabilities: (byGrant.get(row.id) ?? []).sort((a, b) => a.localeCompare(b)),
+      audience: row.audience,
+      issuedAt: row.issuedAt.toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
+      status: row.status === 'revoked' ? 'revoked' : leaseStatus,
+      revokedAt: row.revokedAt?.toISOString() ?? null,
+      renewable: row.status === 'active',
+    };
+  }).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt) || a.grantId.localeCompare(b.grantId));
 }
 
 /** A grant is "expiring" inside this window — a UI nudge to renew, not an enforcement boundary. */

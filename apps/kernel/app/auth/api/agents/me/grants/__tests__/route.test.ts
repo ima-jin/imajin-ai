@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
+import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   app: vi.fn(), auth: vi.fn(), list: vi.fn(), identity: vi.fn(),
@@ -14,10 +15,12 @@ vi.mock('@/src/db', () => ({
   db: { select: () => ({ from: () => ({ where: () => ({ limit: mocks.identity }) }) }) },
 }));
 import { GET, dynamic } from '../route';
+import { listApiSpecs } from '@/src/lib/kernel/api-specs';
+import { GET as authSpec } from '@/app/auth/api/spec/route';
 
 const AGENT = 'did:imajin:agent';
 const URL = 'http://localhost:3000/auth/api/agents/me/grants';
-const request = (query = '', headers: Record<string, string> = {}) => new Request(`${URL}${query}`, { headers });
+const request = (query = '', headers: Record<string, string> = {}) => new NextRequest(`${URL}${query}`, { headers });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -112,6 +115,17 @@ describe('GET my grants', () => {
     const req = () => request('', { authorization: 'Bearer fixture' });
     expect((await (await GET(req())).json()).grants).toEqual([{ grantId: 'grant_corpus' }]);
     expect((await (await GET(req())).json()).grants).toEqual([]);
+  });
+
+  it('is discoverable and served through the real auth spec handler', async () => {
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(resolve('apps/kernel'));
+    try {
+      expect(listApiSpecs().find(spec => spec.service === 'auth')?.paths).toContain('/api/agents/me/grants');
+      const served = parse(await (await authSpec()).text());
+      expect(served.paths['/api/agents/me/grants'].get.operationId).toBe('listMyAgentGrants');
+    } finally {
+      cwd.mockRestore();
+    }
   });
 
   it('publishes the stable route and response contract in the auth spec and agent guides', () => {

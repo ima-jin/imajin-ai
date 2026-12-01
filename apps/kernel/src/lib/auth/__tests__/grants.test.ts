@@ -251,12 +251,18 @@ describe('listGrantsForAgent — self-introspection', () => {
   it('excludes expired grants including the exact deadline and flags them only on explicit inclusion', async () => {
     const id = await corpusGrant();
     const other = await corpusGrant(OTHER_AGENT);
-    grantsStore.get(id)!.expiresAt = new Date(0);
-    grantsStore.get(other)!.expiresAt = new Date(0);
-    expect(await listGrantsForAgent(AGENT)).toEqual([]);
-    expect(await listGrantsForAgent(AGENT, true)).toEqual([
-      expect.objectContaining({ grantId: id, status: 'expired', renewable: true }),
-    ]);
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+      grantsStore.get(id)!.expiresAt = new Date();
+      grantsStore.get(other)!.expiresAt = new Date();
+      expect(await listGrantsForAgent(AGENT)).toEqual([]);
+      expect(await listGrantsForAgent(AGENT, true)).toEqual([
+        expect.objectContaining({ grantId: id, status: 'expired', renewable: true }),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not report revoked scopes even with history included, and never changes lastUsedAt', async () => {
