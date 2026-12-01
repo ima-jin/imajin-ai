@@ -30,6 +30,19 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
   });
 
   router.use('/corpus/:did', (request, response, next) => {
+    if (request.method !== 'POST' || request.path === '/search') return next();
+    const records = Array.isArray(request.body) ? request.body : [request.body];
+    try {
+      for (const record of records) {
+        if (typeof record?.source === 'string') engine.assertSourceAvailable(String(request.params.did), record.source);
+      }
+      return next();
+    } catch {
+      return response.status(410).json({ error: 'Corpus source is no longer active' });
+    }
+  });
+
+  router.use('/corpus/:did', (request, response, next) => {
     if (request.method !== 'POST' || !['/ingest', '/sources', '/sync', '/crawl'].includes(request.path)) return next();
     if (!isSourceRequest(request.body) || !isGitHubSource(request.body.source)) return next();
     if (request.corpusAccessClaim?.scope !== 'corpus:write') {
@@ -111,7 +124,7 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
   router.delete('/corpus/:did/source', (request, response) => {
     void handle(response, () => {
       const body = request.body as { source?: string };
-      return engine.deleteSource(request.params.did, body.source ?? '');
+      return engine.deleteSource(request.params.did, body.source ?? '', ingesterDidFor(request));
     });
   });
 

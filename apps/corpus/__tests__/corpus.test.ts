@@ -8,7 +8,15 @@ import { CorpusEngine } from '../src/engine';
 import type { ThreadDocument } from '../src/engine/types';
 import { createCorpusApp } from '../src/routes';
 import { mintTestClaimHeader } from '../src/__tests__/support/mint-test-claim';
+import { loadCorpusIdentity } from '../src/lib/corpus-identity';
 vi.mock('../src/lib/source-owner', () => ({ resolveCorpusDid: vi.fn(async () => 'did:example:alice') }));
+vi.mock('../src/lib/corpus-identity', async importOriginal => {
+  const { crypto } = await import('@imajin/auth');
+  return {
+    ...await importOriginal<typeof import('../src/lib/corpus-identity')>(),
+    loadCorpusIdentity: vi.fn(() => ({ did: 'did:imajin:corpus', privateKey: crypto.generateKeypair().privateKey })),
+  };
+});
 
 describe('CorpusEngine', () => {
   let dataDir: string;
@@ -115,7 +123,15 @@ describe('CorpusEngine', () => {
     });
   });
 
-  it('deletes all threads for a source', async () => {
+  it('refuses unsigned source removal and missing source validation', () => {
+    engine.ingest('did:example:alice', [thread({})]);
+    expect(() => engine.deleteSource('did:example:alice', '')).toThrow('source is required');
+    vi.mocked(loadCorpusIdentity).mockReturnValueOnce(null);
+    expect(() => engine.deleteSource('did:example:alice', 'github:ima-jin/imajin-ai')).toThrow('signing identity unavailable');
+    expect(engine.status('did:example:alice').threadCount).toBe(1);
+  });
+
+  it('hides every thread for a removed source', async () => {
     engine.ingest('did:example:alice', [
       thread({ id: '1', source: 'github:ima-jin/imajin-ai', title: 'GitHub bug', body: 'octocat' }),
       thread({ id: '2', source: 'slack:team', sourceType: 'slack', title: 'Slack bug', body: 'chatops' }),
@@ -147,6 +163,26 @@ describe('corpus routes', () => {
     rmSync(dataDir, { recursive: true, force: true });
     if (ORIGINAL_KERNEL_PUBLIC_KEY === undefined) delete process.env.CORPUS_KERNEL_PUBLIC_KEY;
     else process.env.CORPUS_KERNEL_PUBLIC_KEY = ORIGINAL_KERNEL_PUBLIC_KEY;
+  });
+
+  it('soft-removes over HTTP and refuses write reactivation before any adapter fetch', async () => {
+    const did = 'did:example:alice';
+    const source = 'github:ima-jin/imajin-ai';
+    engine.ingest(did, [thread({ body: 'removal ruling' })]);
+    const app = createCorpusApp(engine);
+    const url = `/corpus/${encodeURIComponent(did)}`;
+    const claim = (scope: 'corpus:read' | 'corpus:write') => mintTestClaimHeader(kernelKeypair.privateKey, { did, onBehalfOf: 'did:imajin:jin', scope });
+    await request(app).delete(`${url}/source`).set('Authorization', claim('corpus:read')).send({ source }).expect(403);
+    await request(app).delete(`${url}/source`).set('Authorization', claim('corpus:write')).send({ source }).expect(200, { deleted: 1 });
+    await request(app).delete(`${url}/source`).set('Authorization', claim('corpus:write')).send({ source }).expect(200, { deleted: 0 });
+    for (const path of ['sync', 'crawl', 'ingest', 'sources']) {
+      await request(app).post(`${url}/${path}`).set('Authorization', claim('corpus:write')).send({ source }).expect(410);
+    }
+    await request(app).post(`${url}/ingest`).set('Authorization', claim('corpus:write')).send([thread({})]).expect(410);
+    await request(app).get(`${url}/status`).set('Authorization', claim('corpus:read')).expect(200).expect(response => {
+      expect(response.body.sources).toEqual([]);
+      expect(response.body.threadCount).toBe(0);
+    });
   });
 
   it('supports ingest then search over HTTP', async () => {

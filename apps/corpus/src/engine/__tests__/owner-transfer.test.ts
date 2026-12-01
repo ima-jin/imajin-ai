@@ -79,7 +79,7 @@ describe('attested source-owner migration', () => {
     expect(store.status(to).sources[0]).toMatchObject({ source, ownerDid: to, threadCount: 1 });
     expect(() => store.searchAtRef(from, source, 'sha1', query)).toThrow('transferred');
     expect(() => store.ingest(from, [document])).toThrow('transferred');
-    expect(() => store.deleteSource(from, source)).toThrow('transferred');
+    expect(() => store.deleteSource(from, source, identity, from)).toThrow('transferred');
     expect(store.transferSource(from, to, source, identity)).toEqual({ moved: 0 });
     const old = open(dataDir, from);
     const current = open(dataDir, to);

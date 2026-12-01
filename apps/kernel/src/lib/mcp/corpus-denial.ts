@@ -3,6 +3,11 @@ export function corpusDenial(scope: string) {
     ? { structuredContent: { status: 403, requiredScope: scope } } : {};
 }
 
+export function corpusErrorDenial(error: unknown, scope: string) {
+  return error instanceof Error && 'status' in error && error.status === 403
+    ? corpusDenial(scope) : {};
+}
+
 /** Corpus permission refusals are HTTP 403 in both MCP transport eras. */
 export function corpusAuthorizationStatus(response: object): number | undefined {
   const result = (response as { result?: { structuredContent?: { status?: number; requiredScope?: string } } }).result;
