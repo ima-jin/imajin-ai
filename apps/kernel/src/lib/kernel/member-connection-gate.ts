@@ -11,6 +11,7 @@ export type ConnectionTransaction = Parameters<Parameters<typeof db.transaction>
 export interface ExternalMcpCaller { memberDid: string; appDid?: string; serviceToken?: boolean; caller?: ConnectionCaller }
 export interface MemberConnectionTarget {
   provider: string; scope: string; binding?: string; service?: string; upstreamId?: string; connectionId?: string;
+  permissions?: string[];
 }
 export const POSTMAN_CONNECTION = { provider: POSTMAN_PROVIDER, scope: EXTERNAL_MCP_SCOPE };
 export const connectionUnavailable = (code: ConnectionErrorCode = 'connection_not_loaded', fixActingDid?: string) =>

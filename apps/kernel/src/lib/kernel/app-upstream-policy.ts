@@ -35,6 +35,7 @@ export const upstreamSelector = z.object({ appDid: memberDidSchema, upstreamId: 
 export const upstreamConnectionInput = upstreamSelector.extend({
   // Member explicitly approves the destination rather than trusting an app's selector.
   origin,
+  binding: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   secret: z.string().min(1).max(4096).regex(/^[\x21-\x7e]+$/),
   orgContextDid: memberDidSchema.optional(),
 }).strict();

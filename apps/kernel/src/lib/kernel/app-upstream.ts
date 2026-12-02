@@ -1,5 +1,5 @@
 import { and, desc, eq, or, sql } from 'drizzle-orm';
-import { db, attestations, registryApps } from '@/src/db';
+import { db, attestations, connectors, registryApps } from '@/src/db';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import { auditMemberConnection, authorizeExternalMcp, disconnectExternalMcp } from './external-mcp';
 import { ExternalMcpError } from './external-mcp-policy';
@@ -7,11 +7,11 @@ import { forwardAppUpstream } from './external-mcp-transport';
 import { reserveExternalMcpCall } from './external-mcp-limits';
 import { admitUpstreamIntent, verifyUpstreamIntent } from './app-upstream-intent';
 import {
-  connectionUnavailable, requireConnectionApp, type ExternalMcpCaller,
+  connectionUnavailable, isLiveConnection, requireConnectionApp, type ExternalMcpCaller,
 } from './member-connection-gate';
 import {
   assertDeclaredCall, parseUpstream, storedUpstreamDeclarations, upstreamBinding, upstreamCallInput, upstreamDeclarations,
-  upstreamProvider, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE, type AppUpstream,
+  upstreamPermissions, upstreamProvider, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE, type AppUpstream,
 } from './app-upstream-policy';
 
 export function declareAppUpstreams(appDid: string, raw: unknown) {
@@ -48,14 +48,17 @@ export function declareAppUpstreams(appDid: string, raw: unknown) {
   });
 }
 /** Signed connection evidence retains personal revocation after an app/declaration disappears. */
-export async function disconnectAppUpstream(memberDid: string, appDid: string, upstreamId: string) {
+async function latestConnectionEvidence(memberDid: string, appDid: string, upstreamId: string) {
   const [evidence] = await db.select({ payload: attestations.payload }).from(attestations).where(and(
     eq(attestations.subjectDid, memberDid), eq(attestations.type, 'connector.external-mcp'),
     sql`${attestations.payload}->>'action' = 'connected'`,
     sql`${attestations.payload}->>'appDid' = ${appDid}`,
     sql`${attestations.payload}->>'upstreamId' = ${upstreamId}`,
   )).orderBy(desc(attestations.issuedAt)).limit(1);
-  const payload = evidence?.payload as Record<string, unknown> | undefined;
+  return evidence?.payload as Record<string, unknown> | undefined;
+}
+export async function disconnectAppUpstream(memberDid: string, appDid: string, upstreamId: string) {
+  const payload = await latestConnectionEvidence(memberDid, appDid, upstreamId);
   if (typeof payload?.connectionId !== 'string' || typeof payload.provider !== 'string') {
     return { disconnected: true };
   }
@@ -71,9 +74,27 @@ export async function resolveAppUpstream(appDid: string, upstreamId: string): Pr
   if (!target) throw new ExternalMcpError(403, 'Upstream not declared');
   return target;
 }
+/** Metadata only; current declarations are never presented as stale member consent. */
+export async function appUpstreamConsent(memberDid: string, appDid: string, target: AppUpstream, connected: boolean) {
+  const payload = await latestConnectionEvidence(memberDid, appDid, target.id);
+  const permissions = payload?.permissions;
+  const consentedPermissions = Array.isArray(permissions) && permissions.every(value => typeof value === 'string')
+    ? permissions : [];
+  if (connected) return {
+    reconnectNeeded: false, consentedPermissions: upstreamPermissions(target),
+  };
+  if (typeof payload?.connectionId !== 'string') return { reconnectNeeded: false, consentedPermissions: [] };
+  const [row] = await db.select().from(connectors).where(and(
+    eq(connectors.id, payload.connectionId), eq(connectors.ownerDid, memberDid), eq(connectors.purpose, 'inference'),
+  )).limit(1);
+  return {
+    reconnectNeeded: !!row && isLiveConnection(row) && row.upstreamBinding !== upstreamBinding(appDid, target),
+    consentedPermissions,
+  };
+}
 export function appConnectionTarget(appDid: string, target: AppUpstream, scope = UPSTREAM_READ_SCOPE) {
   const binding = upstreamBinding(appDid, target);
-  return { provider: upstreamProvider(target), binding, upstreamId: target.id, scope };
+  return { provider: upstreamProvider(target), binding, upstreamId: target.id, scope, permissions: upstreamPermissions(target) };
 }
 /** Authenticated app DID is supplied by requireAppAuth, never by the request body. */
 export async function invokeAppUpstream(caller: ExternalMcpCaller & { scopes?: readonly string[] }, raw: unknown) {

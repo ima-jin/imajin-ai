@@ -935,7 +935,8 @@ capabilities:
     services:
       - connections
     entry_points:
-      ui: []
+      ui:
+        - /connections/upstreams
       api:
         - PUT /connections/api/upstreams
         - POST /connections/api/upstreams/connection
@@ -951,8 +952,8 @@ capabilities:
         - apps/kernel/src/lib/kernel/external-mcp.ts
     maturity:
       value: works
-      rationale: The upstream contract and external transport are implemented and tested; there is no standalone
-        navigation home for app-upstream authority.
+      rationale: The member review, sealing, status and disconnect page is linked from Connections and covered by
+        component and route tests; live vault verification remains a post-merge check.
       paths:
         - apps/kernel/api-spec/connections.yaml
         - apps/kernel/src/lib/kernel/external-mcp.ts
@@ -967,10 +968,13 @@ capabilities:
     evidence:
       paths:
         - apps/kernel/api-spec/connections.yaml
+        - apps/kernel/app/connections/upstreams/page.tsx
+        - apps/kernel/app/connections/__tests__/upstreams.test.tsx
         - apps/kernel/src/lib/kernel/external-mcp.ts
         - apps/kernel/src/lib/kernel/__tests__/external-mcp.integration.test.ts
       tests:
         - apps/kernel/src/lib/kernel/__tests__/external-mcp.integration.test.ts
+        - apps/kernel/app/connections/__tests__/upstreams.test.tsx
       last_touched:
         date: 2026-11-06
         commit: ff36800145cf1344afd610bf0e7da941844c47b8
@@ -4861,6 +4865,9 @@ coverage:
     - path: apps/kernel/app/connections/pods/[id]/page.tsx
       capabilities:
         - connections
+    - path: apps/kernel/app/connections/upstreams/page.tsx
+      capabilities:
+        - upstream-credentials
     - path: apps/kernel/app/dev/agreement-preview/page.tsx
       capabilities:
         - preview-controls

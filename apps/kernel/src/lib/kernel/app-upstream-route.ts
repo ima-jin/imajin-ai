@@ -4,9 +4,9 @@ import { corsHeaders } from './cors';
 import { externalConnectionBody, personalMember } from './external-mcp-route';
 import { connectExternalMcp, externalMcpStatus } from './external-mcp';
 import { ExternalMcpError } from './external-mcp-policy';
-import { appConnectionTarget, declareAppUpstreams, disconnectAppUpstream, invokeAppUpstream, resolveAppUpstream } from './app-upstream';
+import { appConnectionTarget, appUpstreamConsent, declareAppUpstreams, disconnectAppUpstream, invokeAppUpstream, resolveAppUpstream } from './app-upstream';
 import {
-  parseUpstream, upstreamCallInput, upstreamConnectionInput, upstreamPermissions, upstreamSelector,
+  parseUpstream, upstreamBinding, upstreamCallInput, upstreamConnectionInput, upstreamPermissions, upstreamSelector,
   UPSTREAM_READ_SCOPE,
 } from './app-upstream-policy';
 
@@ -24,10 +24,14 @@ async function personalConnection(request: NextRequest) {
     const input = parseUpstream(upstreamConnectionInput, raw);
     const target = await resolveAppUpstream(input.appDid, input.upstreamId);
     if (input.origin !== target.origin) throw new ExternalMcpError(409, 'Upstream destination changed; review before connecting');
+    if (input.binding && input.binding !== upstreamBinding(input.appDid, target)) {
+      throw new ExternalMcpError(409, 'Upstream permissions changed; review before connecting');
+    }
     const connected = await connectExternalMcp(memberDid, {
       secret: input.secret, ...(input.orgContextDid ? { orgContextDid: input.orgContextDid } : {}),
     }, appConnectionTarget(input.appDid, target), input.appDid);
-    return { ...connected, permissions: upstreamPermissions(target) };
+    return { ...connected, permissions: upstreamPermissions(target),
+      consentedPermissions: upstreamPermissions(target), reconnectNeeded: false };
   }
   const input = parseUpstream(upstreamSelector, raw);
   // Personal revoke must work even after the app or its declaration was removed.
@@ -36,7 +40,8 @@ async function personalConnection(request: NextRequest) {
   }
   const target = await resolveAppUpstream(input.appDid, input.upstreamId);
   const status = await externalMcpStatus(memberDid, appConnectionTarget(input.appDid, target));
-  return { ...status, permissions: upstreamPermissions(target) };
+  return { ...status, permissions: upstreamPermissions(target),
+    ...await appUpstreamConsent(memberDid, input.appDid, target, status.connected) };
 }
 export async function appUpstreamRoute(request: NextRequest, kind: 'declarations' | 'connection' | 'call') {
   const headers = { ...corsHeaders(request), 'Cache-Control': 'no-store' };
@@ -47,7 +52,10 @@ export async function appUpstreamRoute(request: NextRequest, kind: 'declarations
     if (kind === 'declarations' && request.method === 'GET') {
       await personalMember(request);
       const input = parseUpstream(upstreamSelector, Object.fromEntries(request.nextUrl.searchParams));
-      return NextResponse.json(await resolveAppUpstream(input.appDid, input.upstreamId), { headers });
+      const target = await resolveAppUpstream(input.appDid, input.upstreamId);
+      return NextResponse.json({
+        ...target, permissions: upstreamPermissions(target), binding: upstreamBinding(input.appDid, target),
+      }, { headers });
     }
     const app = await service(request);
     const raw = await externalConnectionBody(request);

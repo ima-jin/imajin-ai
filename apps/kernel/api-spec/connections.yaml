@@ -141,7 +141,7 @@ components:
     AppUpstreamConnection:
       type: object
       additionalProperties: false
-      required: [provider, connected, orgContextDid, permissions]
+      required: [provider, connected, orgContextDid, permissions, consentedPermissions, reconnectNeeded]
       properties:
         provider: { type: string }
         connected: { type: boolean }
@@ -152,8 +152,15 @@ components:
           items: { type: string, example: "GET /me" }
           description: >-
             Sorted plain-text METHOD /path list for the current declaration, shown
-            to the member at this API-only connect step. When connected=false this
+            to the member before sealing. When connected=false this
             is a review list, not evidence that the member approved the changed list.
+        consentedPermissions:
+          type: array
+          items: { type: string }
+          description: Last recorded member-approved list; empty if historical consent metadata is unavailable.
+        reconnectNeeded:
+          type: boolean
+          description: A retained live connection has a different declaration binding. False after disconnect.
     ConnectorConnection:
       type: object
       required: [slot, label, accountEmail, connected]
@@ -599,10 +606,20 @@ paths:
         - { name: upstreamId, in: query, required: true, schema: { type: string } }
       responses:
         "200":
-          description: Non-secret declaration; personal human session only, no-store
+          description: Non-secret declaration plus sorted permissions and binding hash; personal human session only, no-store
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/AppUpstream" }
+              schema:
+                type: object
+                required: [id, origin, paths, permissions, binding]
+                properties:
+                  id: { type: string }
+                  origin: { type: string }
+                  paths: { $ref: "#/components/schemas/AppUpstream/properties/paths" }
+                  credentialHeader: { type: string }
+                  credentialPrefix: { type: string }
+                  permissions: { type: array, items: { type: string }, description: Sorted exact method/path pairs }
+                  binding: { type: string, pattern: '^[a-f0-9]{64}$', description: Submit with the reviewed destination when sealing }
         "400": { description: Invalid selector }
         "401": { description: Personal session required }
         "403": { description: App inactive, not operator-approved, or upstream absent }
@@ -658,7 +675,7 @@ paths:
         - { name: upstreamId, in: query, required: true, schema: { type: string } }
       responses:
         "200":
-          description: "Non-secret status plus current plain-text permissions; no-store"
+          description: "Non-secret status plus current permissions, consentedPermissions and reconnectNeeded; no-store"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AppUpstreamConnection" }
@@ -678,8 +695,11 @@ paths:
         and canonical path/method binding, optional org_context_did and signed
         lifecycle history. Any path/method addition or removal requires reconnecting;
         ordering alone does not. Earlier destination-only bindings require one reconnect.
-        This connect step is API-only: connect/status responses return a sorted,
-        deduplicated permissions list such as ["GET /me"] for member review. Tier 0 only.
+        Members review and seal on /connections/upstreams?appDid=...&upstreamId=....
+        Connect/status responses return a sorted, deduplicated permissions list
+        such as ["GET /me"] for member review. Tier 0 only.
+        The optional binding from GET /api/upstreams is checked before sealing:
+        stale review of permissions, header, prefix or destination returns 409.
         Connecting grants no app authority: use existing OAuth consent for
         connectors:upstream:read and optionally connectors:upstream:write.
       security:
@@ -696,6 +716,7 @@ paths:
                 appDid: { type: string }
                 upstreamId: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
                 origin: { type: string }
+                binding: { type: string, pattern: '^[a-f0-9]{64}$' }
                 secret: { type: string, writeOnly: true, minLength: 1, maxLength: 4096, pattern: '^[!-~]+$' }
                 orgContextDid: { type: string }
       responses:
@@ -707,7 +728,7 @@ paths:
         "400": { description: Invalid input or unsafe metadata }
         "401": { description: Personal session required }
         "403": { description: Not a personal human or active org member, or declaration unavailable }
-        "409": { description: Destination changed or Tier 1 unsupported }
+        "409": { description: Reviewed declaration changed or Tier 1 unsupported }
         "413": { description: Body exceeds 16 KiB }
         "503": { description: Signing or vault/store unavailable }
     delete:

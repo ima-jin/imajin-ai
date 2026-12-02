@@ -269,6 +269,9 @@ export default function ConnectionsPage() {
     <div className="max-w-2xl mx-auto">
       {/* Bump entry button */}
       <div className="flex justify-end mb-4">
+        <a href="/connections/upstreams" className="mr-4 flex items-center text-sm text-amber-400">
+          App upstream connections
+        </a>
         <a
           href="/bump"
           className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-orange-500/10 border border-white/10 hover:border-orange-500/30 text-gray-400 hover:text-orange-400 rounded-lg transition text-sm min-h-[48px] no-underline"
