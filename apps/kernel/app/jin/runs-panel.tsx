@@ -1,5 +1,8 @@
 'use client';
 
+import { SummaryCard, SummaryList } from '@imajin/ui';
+import { runNeedsAction, approvalNeedsAction } from './summary-attention';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LoopJson, LoopEventJson } from '@/src/lib/loops/serialize';
 import type { LoopsPage } from '@/src/lib/loops/query';
@@ -88,10 +91,9 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
   const threads = visibleRuns(loops);
 
   return (
-    <section className="mt-8 min-w-0" data-testid="runs-lane">
+    <SummaryCard title="Runs" count={loops.length} needsAction={loops.some(runNeedsAction) || approvals.approvals.some(approvalNeedsAction) || !!error || !!approvals.error || conflicts.length > 0} className="min-w-0" data-testid="runs-lane">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-gray-100">Runs</h2>
           <p className="text-xs text-gray-500">Signed loop registry · loop-addressed commands</p>
           <a href="/jin/brief-settings" className="inline-flex min-h-11 items-center text-xs text-indigo-300">Brief storage settings</a>
         </div>
@@ -104,7 +106,6 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
         <RunApprovalRows cards={approvals.approvals.filter((card) => !!card.sessionBinding && card.status !== 'pending')} controller={approvals} />
       </div>}
       {error && <p role="alert" className="mb-3 text-sm text-red-300">{error}</p>}
-      <RunsHorizon loopIds={loops.map(loop => loop.loopId).sort((a, b) => a.localeCompare(b))} onDenied={hide} onSelect={setSelected} client={client} hasMore={!!nextCursor} />
       <div className="mb-4 min-w-0 space-y-2" data-testid="blocked-on-you">
         <h3 className="text-sm font-semibold text-amber-200">Blocked on you</h3>
         <ApprovalControllerNotices controller={approvals} />
@@ -115,9 +116,9 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
       </div>
       <h3 className="mb-2 text-sm font-semibold">Threads</h3>
       {threads.length === 0 && <p className="text-sm text-gray-500">No loops recorded.</p>}
-      <ul className="space-y-2">
-        {runTree(threads).map(({ loop, depth, orphan }) => (
-          <li key={loop.loopId} id={`run-${encodeURIComponent(loop.loopId)}`} className="min-w-0 rounded-lg border border-gray-800" style={{ marginLeft: `${Math.min(depth, 3) * 8}px` }} data-testid="run-card">
+      <div className="space-y-2" role="list" aria-label="Run threads">
+        <SummaryList items={runTree(threads)} needsAction={({ loop }) => runNeedsAction(loop)} renderItem={({ loop, depth, orphan }) => (
+          <div role="listitem" key={loop.loopId} id={`run-${encodeURIComponent(loop.loopId)}`} className="min-w-0 rounded-lg border border-gray-800" style={{ marginLeft: `${Math.min(depth, 3) * 8}px` }} data-testid="run-card">
             <button
               type="button"
               aria-expanded={selected === loop.loopId}
@@ -143,9 +144,10 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
                 <RunApprovalRows cards={approvals.approvals.filter((card) => card.sessionBinding?.loopId === selected)} controller={approvals} />
               </div>
             )}
-          </li>
-        ))}
-      </ul>
+          </div>
+        )} />
+      </div>
+      <RunsHorizon loopIds={loops.map(loop => loop.loopId).sort((a, b) => a.localeCompare(b))} onDenied={hide} onSelect={setSelected} client={client} hasMore={!!nextCursor} />
       {loops.some(loop => loop.state.toLowerCase() === 'archived') && <details className="mt-3">
         <summary className="min-h-11 cursor-pointer py-3 text-xs text-gray-400">Archived run history</summary>
         {loops.filter(loop => loop.state.toLowerCase() === 'archived').map(loop => <button
@@ -165,6 +167,6 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
           {loading ? 'Loading runs…' : 'Load more runs'}
         </button>
       )}
-    </section>
+    </SummaryCard>
   );
 }

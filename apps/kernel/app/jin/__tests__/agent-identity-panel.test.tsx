@@ -31,6 +31,17 @@ function install(value: unknown = body) {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); acting.headers = {}; });
 
 describe('/jin agent identity cards', () => {
+  it.each([null, org])('labels signing and actAs DIDs side by side (actAs: %s)', actAs => {
+    const { container } = render(<AgentIdentityCard card={{ ...card, identity: { ...card.identity, actAs } }} />);
+    const signing = screen.getByText('Signing DID — vault credential consumer and signatures');
+    const acting = screen.getByText('actAs DID — principal the agent acts for');
+    expect(signing.nextElementSibling?.textContent).toBe(card.identity.did);
+    expect(acting.nextElementSibling?.textContent).toBe(actAs ?? 'None — acts as itself');
+    expect(signing.closest('dl')).toBe(acting.closest('dl'));
+    expect(signing.closest('dl')?.className).toContain('sm:grid-cols-2');
+    expect(container.querySelector('input')).toBeNull();
+  });
+
   it('renders Artifact-Jin with org-held Anthropic, grant state, live check, grade and a red-row control', async () => {
     const mock = install();
     acting.headers = { 'X-Acting-As': org };

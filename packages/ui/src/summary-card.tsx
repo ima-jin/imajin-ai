@@ -23,7 +23,7 @@ export function SummaryCard({
   return (
     <section {...props} aria-label={props['aria-label'] ?? title} data-needs-action={needsAction}
       className={`min-w-0 border border-gray-700 bg-[#12121a] ${className}`}>
-      <div className="flex min-w-0 items-start gap-3">
+      <div className="flex flex-wrap min-w-0 items-start gap-3">
         <details ref={disclosure} className="min-w-0 flex-1">
           <summary className="min-h-11 cursor-pointer px-3 py-3 font-mono text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400">
             <h2 className="inline font-semibold text-gray-100">{title}</h2>

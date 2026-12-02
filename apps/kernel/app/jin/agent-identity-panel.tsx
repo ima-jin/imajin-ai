@@ -1,5 +1,8 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+import { agentNeedsAction } from './summary-attention';
+
 import { useEffect, useState } from 'react';
 import { getActingAsHeaders } from '@imajin/ui/server';
 import { AgentIdentityCard, type AgentCards } from './agent-identity-card';
@@ -50,9 +53,8 @@ export function AgentIdentityPanel() {
     };
   }, [revision]);
   if (!data && !error) return null;
-  return <section aria-label="Agent identity cards" className="mb-8 space-y-4 text-xs [overflow-wrap:anywhere]">
+  return <SummaryCard title="Agent identity cards" count={data?.cards.length} needsAction={error || !!data?.cards.some(agentNeedsAction)} aria-label="Agent identity cards" className="space-y-4 text-xs [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-base font-semibold">Agent identity cards</h2>
       <button type="button" onClick={() => setRevision(value => value + 1)} className="min-h-11 px-3 text-amber-300 underline">Refresh identity cards</button>
     </div>
     <p className="text-gray-400">Live kernel checks, refreshed every 30 seconds. Config is not proof of outbound identity.
@@ -61,5 +63,5 @@ export function AgentIdentityPanel() {
     {data && <p className="text-gray-400">Principal: {data.principalDid}</p>}
     {data?.cards.length === 0 && <p className="text-gray-400">No agents bound to this principal.</p>}
     {data?.cards.map(card => <AgentIdentityCard key={card.identity.did} card={card} />)}
-  </section>;
+  </SummaryCard>;
 }

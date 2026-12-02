@@ -51,63 +51,24 @@ export default function JinPage() {
         </div>
       </header>
 
-      <main className="px-6 py-4">
+      <main className="flex flex-col gap-3 px-6 py-4 [&>section]:order-2 [&>section[data-needs-action=true]]:order-1">
+        <OperatorApprovalsPanel />
+        <RunsPanel />
         <AgentIdentityPanel />
         <AlphaSubmissionsPanel />
         <DecisionsPanel />
-        {/* Vault key cards (#2247) — mint/grant/rotate/revoke as signed
-            canvas proposals; renders nothing for a non-admin. Rendered
-            ABOVE the operator-approvals panel so a freshly-raised vault
-            proposal's confirm card appears directly below it. */}
         <VaultKeysPanel />
         <VaultImportPanel />
         <CloudflarePanel />
-
-        {/* Delegate-grant bearers (#2252) — knock/manage self-service,
-            visible to any signed-in identity; renders nothing when signed
-            out. Rendered ABOVE the operator-approvals panel so a freshly
-            raised knock's confirm card appears directly below it, same
-            placement convention as VaultKeysPanel above. */}
         <AccessBearersPanel />
-
-        {/* Provision app (#2559) — form that proposes `apps.provision` via
-            the existing `POST /api/apps/provision`; operator-gated, renders
-            nothing otherwise. Rendered ABOVE the operator-approvals panel so
-            the raised proposal's confirm card appears directly below it. */}
         <ProvisionAppPanel />
         <AppSecretsPanel />
         <RegisteredAppsPanel />
         <RegisteredAppScopesPanel />
-
-        {/* Front door (#2598) — author the agent-reach gate: tiers, open /
-            published topics, deliver vs decline, daily cap. Operator-gated,
-            renders nothing otherwise. Writes through the existing
-            primitives only; a save is live on the next reach call. */}
         <FrontDoorPanel />
-
-        {/* Operator approvals (#2059, generalized #2152, GitHub folded in
-            #2293) — the single typed confirm queue: gateway restart/config,
-            vault, access, skill-workshop, gateway-exec, and github
-            proposals all ride this one rail. Visible only to the node
-            operator; renders nothing otherwise. */}
-        <OperatorApprovalsPanel />
-
-        {/* Grants lane (#2292) — standing-authority projection across every
-            grant source, one-tap revoke; operator-gated, renders nothing
-            otherwise. Rendered below OperatorApprovalsPanel so a freshly
-            raised revoke/decision surfaces above this read-only lane. */}
         <GrantsPanel />
-        <RunsPanel />
         <RecordPanel />
-
-        {/* Spend lane (#2725) — provider cost vs caps, 7-day trend, and
-            (labelled interim, until the #2290 loop registry) Warp run cost +
-            cost per closed issue. Read-only; operator-gated, renders nothing
-            otherwise. Mobile-first single column. */}
         <SpendPanel />
-
-        {/* Live per-turn agent usage feed (#1864) — a second panel on this
-            kernel ops page, alongside the confirm-rail proposals above. */}
         <UsageFeedPanel />
       </main>
     </div>

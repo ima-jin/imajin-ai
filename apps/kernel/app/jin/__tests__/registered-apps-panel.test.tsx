@@ -45,7 +45,7 @@ describe('Registered apps engine bay', () => {
     await screen.findByText('first-party seed · dormant');
     expect(screen.getByText(/none recorded/)).toBeDefined();
     expect(screen.getByText('MCP/DCR client · active')).toBeDefined();
-    const mainList = container.querySelector('section > ul')!;
+    const mainList = container.querySelector('section ul')!;
     expect(within(mainList).getAllByRole('listitem')).toHaveLength(2);
     expect(within(mainList).queryByText('Retired')).toBeNull();
     expect(within(mainList).queryByText('Retired seed')).toBeNull();

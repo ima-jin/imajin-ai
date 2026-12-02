@@ -1,4 +1,7 @@
 'use client';
+
+import { SummaryCard } from '@imajin/ui';
+import { approvalNeedsAction } from './summary-attention';
 import { VaultRenewalApproval } from './vault-renewal-approval';
 
 import { VaultImportApproval } from './vault-import-approval';
@@ -1622,10 +1625,9 @@ function OperatorApprovalsPanelInner() {
   if (!isOperator && !actAs && approvals.length === 0 && !controller.hasHistory) return null;
 
   return (
-    <section className="mt-8">
+    <SummaryCard title="Inbox" count={approvals.filter(approvalNeedsAction).length} needsAction={approvals.some(approvalNeedsAction) || !!controller.error || !!controller.personalInbox?.pending || !!controller.claimNotice || !!controller.revealedBearer || !!controller.revealedClaimCode || !!deepLinkedProposalId} className="min-w-0">
       <div className="flex items-center justify-between mb-3">
         <div>
-          <h2 className="text-base font-semibold text-gray-100">Inbox</h2>
           <p className="text-xs text-gray-500">Pending approvals across every connected source — approve from anywhere</p>
         </div>
         <button
@@ -1649,7 +1651,7 @@ function OperatorApprovalsPanelInner() {
         onHistoryChange={controller.setHistory}
         renderCards={(cards) => renderPanelBody(loading, cards, handleDecide, busyId, deepLinkedProposalId, { decisionsLocked: actAs !== null, reachActAsAllowed }, handleArchive)}
       />
-    </section>
+    </SummaryCard>
   );
 }
 

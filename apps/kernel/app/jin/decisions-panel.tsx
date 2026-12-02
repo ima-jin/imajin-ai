@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { SummaryCard } from '@imajin/ui';
+import { approvalNeedsAction } from './summary-attention';
 import {
   ApprovalCardRow,
   ApprovalControllerNotices,
@@ -89,14 +91,15 @@ export function DecisionsPanel() {
 
   if (!controller.isOperator && !controller.actAs && cards.length === 0) return null;
   return (
-    <>
+    <SummaryCard title="Decisions" count={cards.length}
+      needsAction={cards.some(approvalNeedsAction) || !!controller.error}
+      id="decisions" aria-label="Decisions">
       <nav aria-label="Jin lanes" className="mb-4 flex flex-wrap border-b border-gray-800 font-mono">
         <a href="#decisions" aria-label={`Decisions — ${open.length} open`} className="min-h-11 px-3 py-3 text-amber-400">
           Decisions <span aria-hidden="true">({open.length})</span>
         </a>
       </nav>
-      <section id="decisions" aria-label="Decisions" className="min-w-0 space-y-3">
-        <h2 className="font-mono text-base text-gray-100">Decisions</h2>
+      <div className="min-w-0 space-y-3">
         <p className="text-xs text-gray-500">Open decisions, oldest first. Expand a row to rule in place.</p>
         <ApprovalControllerNotices controller={controller} />
         <div className="grid min-w-0 gap-3 sm:grid-cols-2">
@@ -123,7 +126,7 @@ export function DecisionsPanel() {
         <DecisionGroup label="Ruled, pending apply" cards={pendingApply} controller={controller} />
         <DecisionGroup label="Applied" cards={applied} controller={controller} />
         <DecisionGroup label="Other ruled decisions" cards={other} controller={controller} />
-      </section>
-    </>
+      </div>
+    </SummaryCard>
   );
 }

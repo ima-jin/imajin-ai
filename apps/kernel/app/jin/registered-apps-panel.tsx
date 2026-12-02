@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 import { useEffect, useRef, useState } from 'react';
 import type { AppProvenancePoint, RegisteredApp } from '@/src/lib/apps/registered-apps';
 
@@ -150,8 +152,7 @@ export function RegisteredAppsPanel() {
   const expired = apps?.filter(app => app.status === 'expired') ?? [];
   const revoked = apps?.filter(app => app.status === 'revoked') ?? [];
   return (
-    <section aria-label="Registered apps" className="mt-8 min-w-0 space-y-3 text-xs [overflow-wrap:anywhere]">
-      <h2 className="text-base font-semibold text-gray-100">Registered apps</h2>
+    <SummaryCard title="Registered apps" count={apps?.length} needsAction={error} aria-label="Registered apps" className="min-w-0 space-y-3 text-xs [overflow-wrap:anywhere]">
       <p className="text-gray-400">Registry history, including legacy apps. Clear revokes access, never deletes history. Dormant means no recorded
         token mint, refresh or validation in 90 days; it does not expire or revoke anything.</p>
       {error && <p role="alert" className="text-red-400">Registered apps unavailable. Retrying automatically.</p>}
@@ -165,6 +166,6 @@ export function RegisteredAppsPanel() {
         <summary className="cursor-pointer py-2 text-gray-300">revoked ({revoked.length})</summary>
         <AppRows apps={revoked} onCleared={refresh} />
       </details>}
-    </section>
+    </SummaryCard>
   );
 }

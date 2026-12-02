@@ -1,4 +1,6 @@
 'use client';
+
+import { SummaryCard } from '@imajin/ui';
 import './cloudflare.css';
 
 import { approvalCardAnchorId } from './approval-anchor';
@@ -12,8 +14,7 @@ import { CloudflareClassification } from './cloudflare-classification';
 export function CloudflarePanel({ initialZone, initialSection = 'DNS' }: Readonly<{ initialZone?: CloudflareZone; initialSection?: Section }> = {}) {
   const model = useCloudflare();
   const { zone, setZone, section, setSection, busy, notice, proposal, settings, setRecords, setRules, setHistory, setHostnames, setSettings, setPreview, setNotice, run, load } = model;
-  return <section className="cloudflare-surface mt-8 min-w-0 space-y-3 border border-white/10 p-3" data-testid="cloudflare-panel">
-    <h2 className="font-mono text-base font-bold">Cloudflare operations</h2>
+  return <SummaryCard title="Cloudflare operations" count={model.records.length} needsAction={!!notice} className="cloudflare-surface  min-w-0 space-y-3 border border-white/10 p-3" data-testid="cloudflare-panel">
     <p className="text-sm text-[var(--text-secondary)]">Use an exact verified zone domain and its Cloudflare zone ID.
       Import and seal credentials through Import credential above; this panel never receives keys.
       Actions use your authenticated DID, not an acting identity. Revoking the zone capability stops future operations.</p>
@@ -48,5 +49,5 @@ export function CloudflarePanel({ initialZone, initialSection = 'DNS' }: Readonl
       {section === 'Custom hostnames' && <CloudflareHostnamesTab model={model} />}
       {section === 'Signed history' && <CloudflareHistoryTab model={model} />}
     </>}
-  </section>;
+  </SummaryCard>;
 }

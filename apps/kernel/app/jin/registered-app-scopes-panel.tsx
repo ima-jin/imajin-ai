@@ -1,5 +1,8 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+import { scopesNeedAction } from './summary-attention';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { APPROVALS_REFRESH_EVENT, approvalCardAnchorId } from './approval-anchor';
 import { isScopeState, ProvisionedAppScopes, type ScopeState } from './provisioned-app-scopes';
@@ -114,10 +117,9 @@ export function RegisteredAppScopesPanel() {
   if (!visible) return null;
 
   return (
-    <section className="mt-8 space-y-3 text-xs" aria-label="Registered app service scopes">
+    <SummaryCard title="Registered app service scopes" count={apps.length} needsAction={error || apps.some(scopesNeedAction)} className="space-y-3 text-xs" aria-label="Registered app service scopes">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold text-gray-100">Registered app service scopes</h2>
           <p className="text-gray-400">All registry apps, including self-registered apps. Requests are not grants.</p>
         </div>
         <button type="button" disabled={busy} onClick={() => void load()} className="px-3 py-2 text-gray-300 disabled:opacity-40">Refresh registered apps</button>
@@ -138,6 +140,6 @@ export function RegisteredAppScopesPanel() {
         ))}
       </ul>
       {nextCursor && <button type="button" disabled={busy} onClick={() => void load(nextCursor)} className="border border-gray-700 px-3 py-2 text-gray-200 disabled:opacity-40">Load more registered apps</button>}
-    </section>
+    </SummaryCard>
   );
 }

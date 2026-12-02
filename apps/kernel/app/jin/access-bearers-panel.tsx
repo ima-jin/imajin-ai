@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 /**
  * Delegate-grant bearer section on `/jin` (#2252, owner-initiated knock UI
  * #2367) — self-service for the signed-in human: "Issue a static bearer"
@@ -374,10 +376,9 @@ export function AccessBearersPanel() {
   if (!visible) return null;
 
   return (
-    <section className="mt-8" data-testid="access-bearers-panel">
+    <SummaryCard title="Delegate-grant bearers" count={bearers.length} needsAction={flash?.type === 'err' || !!handoffProposalId} className="min-w-0" data-testid="access-bearers-panel">
       <div className="flex items-center justify-between mb-3">
         <div>
-          <h2 className="text-base font-semibold text-gray-100">Delegate-grant bearers</h2>
           <p className="text-xs text-gray-500">Scoped, revocable bearer credentials for static-header clients (e.g. Muse Code) that can&apos;t do OAuth or hold an Imajin keypair.</p>
         </div>
         <button type="button" onClick={() => load()} className="text-xs text-gray-500 hover:text-gray-300 transition-colors">
@@ -400,6 +401,6 @@ export function AccessBearersPanel() {
       )}
 
       {renderBearersList(loading, bearers, handleRevoke, busyId)}
-    </section>
+    </SummaryCard>
   );
 }
