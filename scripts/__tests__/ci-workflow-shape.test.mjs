@@ -10,7 +10,7 @@
  *  2. Every such job that runs `pnpm install` mounts the runner host's
  *     persistent store dir and points pnpm's store-dir at the mount.
  *  3. ci.yml has workflow-level concurrency that cancels superseded
- *     pull_request runs and never cancels merge_group (or push/dispatch) runs,
+ *     PR/branch-dispatch runs and never cancels merge_group or main-push runs,
  *     and it still triggers on merge_group.
  *
  * And, for the Turborepo local cache (#2605):
@@ -32,6 +32,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import YAML from 'yaml';
+import { runInNewContext } from 'node:vm';
 
 const WORKFLOWS_DIR = fileURLToPath(new URL('../../.github/workflows/', import.meta.url));
 
@@ -256,19 +257,113 @@ describe('turbo.json pipelines (#2605)', () => {
   });
 });
 
-describe('ci.yml concurrency (#2601)', () => {
+// These workflow expressions use the shared Actions/JavaScript subset:
+// property access, string equality, && and ||. Evaluate the actual YAML, not
+// a second implementation of its grouping policy.
+function concurrencyFor(file, github) {
+  const concurrency = loadWorkflow(file).concurrency;
+  const evaluate = (expression) => runInNewContext(expression, { github }, { timeout: 100 });
+  return {
+    group: concurrency.group.replace(/\$\{\{(.*?)\}\}/g, (_match, expression) => evaluate(expression)),
+    cancel: evaluate(concurrency['cancel-in-progress'].slice(3, -2)),
+  };
+}
+
+function event(eventName, branch = 'ci/3451-concurrency', number = 3455) {
+  return {
+    event_name: eventName,
+    head_ref: eventName === 'pull_request' ? branch : '',
+    ref_name: eventName === 'pull_request' ? `${number}/merge` : branch,
+    ref: eventName === 'pull_request' ? `refs/pull/${number}/merge` : `refs/heads/${branch}`,
+    ref_type: 'branch',
+    event: { pull_request: { number: eventName === 'pull_request' ? number : undefined } },
+  };
+}
+
+describe('ci.yml concurrency (#2601, #3451)', () => {
   const ci = loadWorkflow('ci.yml');
 
   it('still triggers on merge_group', () => {
     expect(Object.keys(ci.on)).toContain('merge_group');
   });
 
-  it('groups by PR number, falling back to the ref', () => {
-    expect(ci.concurrency).toBeDefined();
-    expect(ci.concurrency.group).toBe('ci-${{ github.event.pull_request.number || github.ref }}');
+  it('shares a cancellable branch group for PR and dispatch events in either order', () => {
+    const pr = concurrencyFor('ci.yml', event('pull_request'));
+    const dispatch = concurrencyFor('ci.yml', event('workflow_dispatch'));
+    expect(pr).toEqual({ group: 'ci-branch-ci/3451-concurrency', cancel: true });
+    expect(dispatch).toEqual(pr);
+    expect(concurrencyFor('ci.yml', event('pull_request', 'another-branch')).group).not.toBe(pr.group);
+    expect(concurrencyFor('ci.yml', event('workflow_dispatch', 'another-branch')).group).not.toBe(pr.group);
   });
 
-  it('cancels superseded runs only for pull_request events', () => {
-    expect(ci.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
+  it.each(['synchronize', 'reopened'])('cancels the older PR run on %s', (action) => {
+    const previous = event('pull_request');
+    const next = { ...event('pull_request'), event: { ...previous.event, action } };
+    expect(concurrencyFor('ci.yml', next)).toEqual(concurrencyFor('ci.yml', previous));
+    expect(concurrencyFor('ci.yml', next).cancel).toBe(true);
+  });
+
+  it.each(['push', 'merge_group'])('isolates and never cancels %s, even for a matching branch name', (name) => {
+    const branch = name === 'push' ? 'main' : 'gh-readonly-queue/main/pr-3455-abc';
+    const protectedRun = concurrencyFor('ci.yml', event(name, branch));
+    expect(protectedRun.cancel).toBe(false);
+    for (const other of ['pull_request', 'workflow_dispatch']) {
+      expect(concurrencyFor('ci.yml', event(other, branch)).group).not.toBe(protectedRun.group);
+    }
+    expect(concurrencyFor('ci.yml', event(name, `${branch}-other`)).group).not.toBe(protectedRun.group);
+  });
+
+  it('keeps queue and push groups distinct even when their refs match', () => {
+    expect(concurrencyFor('ci.yml', event('push', 'main')).group)
+      .not.toBe(concurrencyFor('ci.yml', event('merge_group', 'main')).group);
+  });
+
+  it('does not cancel dispatches on main or tags', () => {
+    expect(concurrencyFor('ci.yml', event('workflow_dispatch', 'main')).cancel).toBe(false);
+    const tag = { ...event('workflow_dispatch', 'v1'), ref: 'refs/tags/v1', ref_type: 'tag' };
+    expect(concurrencyFor('ci.yml', tag).cancel).toBe(false);
+  });
+
+  it('still cancels PRs whose head branch is named main', () => {
+    expect(concurrencyFor('ci.yml', event('pull_request', 'main')).cancel).toBe(true);
+  });
+
+  it('documents branch sharing and the protected merge-group contract above concurrency', () => {
+    const comment = readFileSync(join(WORKFLOWS_DIR, 'ci.yml'), 'utf8').split('\nconcurrency:')[0];
+    for (const term of ['workflow_dispatch', 'github.head_ref', 'github.ref_name', 'never cancelled (#2928)']) {
+      expect(comment).toContain(term);
+    }
+  });
+});
+
+describe('auxiliary PR concurrency (#3451)', () => {
+  const files = ['vault-ssh-dry-run.yml', 'check-migrations.yml'];
+
+  it.each(files)('%s cancels an older event on the same PR, not a different PR', (file) => {
+    const older = event('pull_request');
+    const newer = { ...older, event: { ...older.event, action: 'reopened' } };
+    const current = concurrencyFor(file, older);
+    expect(current.cancel).toBe(true);
+    expect(concurrencyFor(file, newer)).toEqual(current);
+    expect(concurrencyFor(file, event('pull_request', 'another', 3456)).group).not.toBe(current.group);
+  });
+
+  it.each(files)('%s does not cancel non-PR runs or group them with PRs', (file) => {
+    const pr = concurrencyFor(file, event('pull_request'));
+    for (const name of ['push', 'workflow_dispatch']) {
+      const other = concurrencyFor(file, event(name, 'main'));
+      expect(other.cancel).toBe(false);
+      expect(other.group).not.toBe(pr.group);
+    }
+  });
+
+  it('preserves the auxiliary workflows existing triggers', () => {
+    expect(Object.keys(loadWorkflow(files[0]).on)).toEqual(['pull_request', 'workflow_dispatch']);
+    expect(Object.keys(loadWorkflow(files[1]).on)).toEqual(['pull_request', 'push']);
+  });
+
+  it('keeps the three workflows in independent concurrency groups', () => {
+    const groups = ['ci.yml', ...files].map((file) => concurrencyFor(file, event('pull_request')).group);
+    expect(new Set(groups).size).toBe(3);
   });
 });

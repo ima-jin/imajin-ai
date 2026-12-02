@@ -19,15 +19,14 @@ on:
 # Lint & Typecheck (including migration ownership), Test, Build and CI Guards.
 # Provisioning's full-workspace build/dry-run is also PR/push-only.
 #
-# Superseded PR runs are cancelled when a newer push lands (a single
-# self-hosted runner otherwise backs up past the 60-min check timeout, and
-# merge-queue entries get kicked with checks_timed_out). merge_group, push and
-# workflow_dispatch runs are never cancelled: `cancel-in-progress` is only true
-# for pull_request events, and merge_group runs sit in their own group
-# (github.ref is the unique gh-readonly-queue ref).
+# PR and workflow_dispatch runs share a branch group (#3451): github.head_ref
+# on PR events is the same branch name as github.ref_name on dispatch events.
+# A newer PR event or branch dispatch cancels the older run. Dispatches on main
+# or tags do not cancel runs. merge_group and push use separate event-prefixed
+# groups and are never cancelled (#2928); queue refs remain unique.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && 'branch' || github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main') }}
 
 jobs:
   check-migrations:
