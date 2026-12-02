@@ -285,6 +285,7 @@ describe('VaultImportPanel', () => {
   it.each([null, {}, { ...metadata, owners: [] }, { ...metadata, ownerDid: 'unknown' },
     { ...metadata, cards: [null] }, { ...metadata, cards: [{ ...metadata.cards[0], timeline: [null] }] },
     { ...metadata, owners: [null] }, { ...metadata, cards: [{ ...metadata.cards[0], grantId: {} }] },
+    { ...metadata, cards: [{ ...metadata.cards[0], expiresAt: {} }] },
   ])('fails closed on malformed metadata', async (body) => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json(body));
     vi.stubGlobal('fetch', fetchMock);

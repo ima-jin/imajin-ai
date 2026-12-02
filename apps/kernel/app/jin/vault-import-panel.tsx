@@ -45,6 +45,7 @@ function isImportCard(value: unknown): value is ImportCard {
     && value.provenance === 'imported'
     && (value.cloudflare === undefined || isCloudflareImport(value.cloudflare))
     && (value.label === undefined || value.label === null || typeof value.label === 'string')
+    && (value.expiresAt === undefined || value.expiresAt === null || typeof value.expiresAt === 'string')
     && (value.grantId === null || typeof value.grantId === 'string')
     && Array.isArray(value.timeline)
     && value.timeline.every((event) => isRecord(event) && typeof event.type === 'string' && typeof event.at === 'string');

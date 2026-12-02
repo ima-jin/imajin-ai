@@ -63,7 +63,7 @@ import { GET, POST, DELETE } from '@/app/api/vault/import/route';
 import { GET as listRoute } from '@/app/api/vault/delegation/grants/route';
 import { POST as fetchRoute } from '@/app/api/vault/delegation/grants/[grantId]/fetch/route';
 import { POST as ackRoute } from '@/app/api/vault/delegation/grants/[grantId]/ack/route';
-import { canonicalize, crypto, generateKeypair, loadFromVault } from '@imajin/auth';
+import { canonicalize, crypto, generateKeypair, loadFromVault, requireAuth } from '@imajin/auth';
 import { decideOperatorApproval, recordApprovalRequested } from '@/src/lib/notify/operator-approvals-service';
 import { executeVaultApproval } from '../approvals-execution';
 import { executeImportApproval, importedKeyField, listImportedKeyCards, validateImportBody } from '../import';
@@ -215,6 +215,28 @@ describe('vault import acceptance — real SQL, signatures, encryption and grant
     expect(JSON.stringify([h.vault, h.log.mock.calls, audit])).not.toContain('FAKE_LIFECYCLE_INPUT_ONLY');
   });
 
+  it('requires authentication before processing revocation', async () => {
+    vi.mocked(requireAuth).mockResolvedValueOnce({ error: 'Authentication required', status: 401 });
+    expect((await revoke(ORG, importedKeyField('missing'))).status).toBe(401);
+    expect(await db.select().from(attestations)).toEqual([]);
+  });
+
+  it('refuses unsupported external custody before changing any lifecycle state', async () => {
+    const { grant } = await imported('FAKE_CUSTODY_INPUT_ONLY');
+    vi.stubEnv('VAULT_OWNER_X_PUB', 'a'.repeat(64));
+    vi.stubEnv('VAULT_OWNER_ED_PUB', 'b'.repeat(64));
+    _resetSealingCache();
+    try {
+      expect((await revoke(ORG, grant.field)).status).toBe(503);
+      expect((await db.select().from(vaultDelegationGrants))[0].status).toBe('active');
+      expect(await db.select().from(attestations)).toEqual([]);
+    } finally {
+      vi.stubEnv('VAULT_OWNER_X_PUB', '');
+      vi.stubEnv('VAULT_OWNER_ED_PUB', '');
+      _resetSealingCache();
+    }
+  });
+
   it('destroys an already-withdrawn import rather than confusing grant revoke with destruction', async () => {
     const { grant } = await imported('FAKE_WITHDRAWN_INPUT_ONLY');
     await db.update(vaultDelegationGrants).set({ status: 'revoked', revokedAt: new Date() });
@@ -263,7 +285,7 @@ describe('vault import acceptance — real SQL, signatures, encryption and grant
 
   it.each([null, [], {}, { ownerDid: ORG }, { field: 'vault-import:missing' },
     { ownerDid: ORG, field: 'internal-secret:other' }, { ownerDid: ORG, field: 2 },
-    { ownerDid: 2, field: 'vault-import:missing' }, { ownerDid: ORG, field: 'vault-import:missing', actorDid: HUMAN },
+    { ownerDid: 2, field: importedKeyField('missing') }, { ownerDid: ORG, field: importedKeyField('missing'), actorDid: HUMAN },
   ])('rejects invalid revoke input without any transition: %j', async raw => {
     expect((await DELETE(request(raw))).status).toBe(400);
     expect(await db.select().from(attestations)).toEqual([]);
