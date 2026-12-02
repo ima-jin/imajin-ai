@@ -1278,6 +1278,7 @@ export function ApprovalCardRow({
         </time>
       </div>
       {renderer.renderDetail(approval)}
+      {/* Bridge status belongs to the signed proposal detail, never a client-side health inference. */}
       {approval.sessionOutcome?.reason && <p className="text-xs text-red-300">{approval.sessionOutcome.reason}</p>}
       <CardActions approval={approval} onDecide={onDecide} busy={busy}
         decisionsLocked={decisionsLocked && !(reachActAsAllowed && isReachApproval(approval))} />
