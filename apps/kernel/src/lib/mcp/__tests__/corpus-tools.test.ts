@@ -4,9 +4,8 @@
  * These tools are thin proxies to the out-of-process corpus service
  * (apps/corpus): no indexing/search logic lives in the kernel, so what is
  * worth testing here is the auth-gate + proxy contract itself —
- *   - the acting DID (`ctx.did`) is used as the `:did` path parameter, never
- *     anything from tool arguments, so one DID can never reach another's
- *     corpus;
+ *   - own-DID behavior is preserved; explicit target corpora require live
+ *     owner-issued grants and receive target-bound claims and audit records;
  *   - `corpus:read` / `corpus:write` are enforced per-tool through the same
  *     gate every other MCP tool uses (server.ts `requiredScope`);
  *   - the HTTP call shape (method, URL, body) matches apps/corpus/src/routes.ts.
@@ -15,6 +14,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { McpContent, McpToolContext } from '../types';
+vi.mock('../../auth/emit-mechanical-attestation', () => ({
+  emitMechanicalAttestation: vi.fn(async () => 'att_corpus'),
+}));
 vi.mock('../../kernel/corpus-owner', () => ({
   resolveCorpusDid: vi.fn(async (_source: string, did: string) => did),
   authorizeCorpusOwner: vi.fn(async () => true),
@@ -28,6 +30,118 @@ vi.mock('../tools', async () => {
   const { corpusTools } = await import('../tools/corpus');
   const byName = new Map(corpusTools.map((t) => [t.name, t]));
   return { ALL_TOOLS: corpusTools, toolByName: (n: string) => byName.get(n) };
+});
+
+describe('target-DID delegation (#3086)', () => {
+  const caller = 'did:imajin:jin';
+  const target = 'did:imajin:org';
+  const operations = [
+    ['corpus_search', 'corpus:read', { query: 'ruling' }, 'POST', '/search'],
+    ['corpus_status', 'corpus:read', {}, 'GET', '/status'],
+    ['corpus_sources_list', 'corpus:read', {}, 'GET', '/status'],
+    ['corpus_load', 'corpus:write', { source: 'github:ima-jin/imajin-ai', documents: [] }, 'POST', '/ingest'],
+    ['corpus_sync', 'corpus:write', {}, 'POST', '/sync'],
+    ['corpus_source_add', 'corpus:write', { source: 'github:ima-jin/imajin-ai' }, 'POST', '/sources'],
+    ['corpus_source_remove', 'corpus:write', { source: 'github:ima-jin/imajin-ai' }, 'DELETE', '/source'],
+  ] as const;
+
+  beforeEach(() => {
+    vi.mocked(resolveCorpusDid).mockResolvedValue(target);
+    fetchMock.mockResolvedValue(jsonResponse(200, { results: [], sources: [], totalHits: 0, tokensUsed: 0 }));
+  });
+
+  it.each(operations)('%s checks the target grant, mints its claim and records caller/target/tool', async (name, scope, args, method, path) => {
+    await call(name, { ...args, onBehalfOf: target }, ctxFor(caller, [scope]));
+    expect(authorizeCorpusOwner).toHaveBeenCalledWith(caller, target, scope);
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    expect(url).toBe(`http://localhost:8003/corpus/${encodeURIComponent(target)}${path}`);
+    expect(init.method).toBe(method);
+    expect(decodeClaimHeader(init.headers.Authorization)).toMatchObject({ did: target, onBehalfOf: caller, scope });
+    expect(init.headers).not.toHaveProperty('Cookie');
+    expect(init.headers).not.toHaveProperty('X-App-Authorization');
+    expect(JSON.stringify(init.body ?? '')).not.toContain('onBehalfOf');
+    expect(emitMechanicalAttestation).toHaveBeenCalledWith({
+      subjectDid: target, type: 'corpus.access', contextId: target, contextType: 'corpus',
+      payload: { callerDid: caller, targetDid: target, tool: name, scope, outcome: 'authorized' },
+    });
+  });
+
+  it.each(operations)('%s refuses missing/revoked/expired/wrong-audience authority before fetching', async (name, scope, args) => {
+    vi.mocked(authorizeCorpusOwner).mockResolvedValue(false);
+    await expect(call(name, { ...args, onBehalfOf: target }, ctxFor(caller, [scope])))
+      .rejects.toMatchObject({ status: 403, message: expect.stringContaining(scope) });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(emitMechanicalAttestation).not.toHaveBeenCalled();
+  });
+
+  it.each(['corpus_source_add', 'corpus_source_remove'])('%s never accepts read authority as write authority', async name => {
+    vi.mocked(authorizeCorpusOwner).mockImplementation(async (_caller, _target, scope) => scope === 'corpus:read');
+    await expect(call(name, { source: 'github:ima-jin/imajin-ai', onBehalfOf: target }, ctxFor(caller, ['corpus:read', 'corpus:write'])))
+      .rejects.toMatchObject({ status: 403, message: expect.stringContaining('corpus:write') });
+    const response = await callViaGate(name, ['corpus:read']);
+    expect(corpusAuthorizationStatus(response)).toBe(403);
+    expect(response.result.structuredContent.requiredScope).toBe('corpus:write');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves a known ruling and its evidence link', async () => {
+    const hit = { id: '1726', title: 'Corpus decision', evidence: ['DECISION ruled c'], url: 'https://github.com/ima-jin/imajin-ai/issues/1726' };
+    fetchMock.mockResolvedValue(jsonResponse(200, { results: [hit], totalHits: 1, tokensUsed: 4 }));
+    expect(parseResult(await call('corpus_search', { query: 'DECISION ruled c', onBehalfOf: target }, ctxFor(caller, ['corpus:read']))).results).toEqual([hit]);
+  });
+
+  it('retains explicit denial metadata through the MCP dispatch', async () => {
+    vi.mocked(authorizeCorpusOwner).mockResolvedValue(false);
+    const response = await handleMcpRpc({
+      jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'corpus_search', arguments: { query: 'ruling', onBehalfOf: target } },
+    }, ctxFor(caller, ['corpus:read']));
+    expect(corpusAuthorizationStatus(response!)).toBe(403);
+    expect(JSON.stringify(response)).toContain('corpus:read');
+  });
+
+  it.each([null, '', 1, {}, 'org', 'did:imajin:has space'])('rejects invalid onBehalfOf %j without any claim', async onBehalfOf => {
+    await expect(call('corpus_status', { onBehalfOf }, ctxFor(caller, ['corpus:read']))).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses target/source mismatch before accessing another owner', async () => {
+    vi.mocked(resolveCorpusDid).mockResolvedValue('did:imajin:different');
+    await expect(call('corpus_source_add', { source: 'github:ima-jin/imajin-ai', onBehalfOf: target }, ctxFor(caller, ['corpus:write'])))
+      .rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on grant storage failure and does not mint a claim', async () => {
+    vi.mocked(authorizeCorpusOwner).mockRejectedValueOnce(new Error('offline'));
+    await expect(call('corpus_status', { onBehalfOf: target }, ctxFor(caller, ['corpus:read']))).rejects.toThrow('offline');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses access if signed provenance cannot be persisted', async () => {
+    vi.mocked(emitMechanicalAttestation).mockResolvedValueOnce(null);
+    await expect(call('corpus_status', { onBehalfOf: target }, ctxFor(caller, ['corpus:read']))).rejects.toThrow('audit unavailable');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['corpus_source_add', 'corpus_source_remove'])('%s requires source', async name => {
+    await expect(call(name, { onBehalfOf: target }, ctxFor(caller, ['corpus:write']))).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([1, '', 'github:', 'raw-value'])('rejects invalid connector reference %j', async credentialRef => {
+    await expect(call('corpus_source_add', { source: 'github:ima-jin/imajin-ai', credentialRef }, ctxFor(caller, ['corpus:write'])))
+      .rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('advertises onBehalfOf on every corpus tool', () => {
+    for (const entry of corpusTools) {
+      expect(entry.inputSchema.properties).toHaveProperty('onBehalfOf');
+    }
+    expect(corpusAuthorizationStatus({})).toBeUndefined();
+    expect(corpusAuthorizationStatus({ result: { structuredContent: { status: 403, requiredScope: 'media:read' } } })).toBeUndefined();
+  });
 });
 
 const mockResolveGrant = vi.hoisted(() => vi.fn<(did: string, scope: string) => Promise<boolean>>());
@@ -44,7 +158,9 @@ vi.mock('../../kernel/node-identity', () => ({
 import { handleMcpRpc } from '../server';
 import { corpusTools } from '../tools/corpus';
 import { crypto as authCrypto } from '@imajin/auth';
-import { grantedCorpusOwners } from '../../kernel/corpus-owner';
+import { grantedCorpusOwners, authorizeCorpusOwner, resolveCorpusDid } from '../../kernel/corpus-owner';
+import { emitMechanicalAttestation } from '../../auth/emit-mechanical-attestation';
+import { corpusAuthorizationStatus } from '../corpus-denial';
 
 const ORIGINAL_ENV = process.env.CORPUS_SERVICE_URL;
 const ORIGINAL_AUTH_PRIVATE_KEY = process.env.AUTH_PRIVATE_KEY;
@@ -99,6 +215,9 @@ function jsonResponse(status: number, body: unknown) {
 }
 
 beforeEach(() => {
+  vi.mocked(authorizeCorpusOwner).mockResolvedValue(true);
+  vi.mocked(emitMechanicalAttestation).mockReset().mockResolvedValue('att_corpus');
+  vi.mocked(resolveCorpusDid).mockImplementation(async (_source, did) => did);
   vi.mocked(grantedCorpusOwners).mockResolvedValue([]);
   mockResolveGrant.mockReset();
   mockResolveGrant.mockResolvedValue(false);
@@ -125,6 +244,9 @@ describe('corpus tool registration', () => {
       'corpus_load',
       'corpus_sync',
       'corpus_status',
+      'corpus_sources_list',
+      'corpus_source_add',
+      'corpus_source_remove',
     ]);
   });
 

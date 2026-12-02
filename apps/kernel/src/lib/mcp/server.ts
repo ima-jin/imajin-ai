@@ -31,6 +31,7 @@ import {
 import { resolveActiveMcpGrant } from './mcp-grant';
 import { ALL_TOOLS, toolByName } from './tools';
 import type { McpTool, McpToolContext } from './types';
+import { corpusDenial, corpusErrorDenial } from './corpus-denial';
 
 /** Explicit registries cannot fall back to the owner's tools. */
 export interface McpSurface {
@@ -74,7 +75,10 @@ async function denyForMissingScope(
     ? `Error: scope_token_stale — '${toolName}' requires '${requiredScope}'; the grant is active in your scope-manifest but your access token is stale — refresh your token to pick it up`
     : `Error: insufficient_scope — '${toolName}' requires the '${requiredScope}' grant — enable it in your MCP scope-manifest`;
 
-  return ok(id, { content: [{ type: 'text', text }], isError: true });
+  return ok(id, {
+    content: [{ type: 'text', text }], isError: true,
+    ...corpusDenial(requiredScope),
+  });
 }
 
 function resolveTool(name: unknown, surface?: McpSurface) {
@@ -109,7 +113,10 @@ async function callTool(msg: JsonRpcMessage, ctx: McpToolContext, surface?: McpS
     // protocol-level JSON-RPC errors, so the model can see what went wrong.
     const message = e instanceof Error && e.name === 'AgentOAuthError' && 'code' in e
       ? `${e.code}: ${e.message}` : String(e);
-    return ok(msg.id, { content: [{ type: 'text', text: `Error: ${message}` }], isError: true });
+    return ok(msg.id, {
+      content: [{ type: 'text', text: `Error: ${message}` }], isError: true,
+      ...corpusErrorDenial(e, tool.requiredScope ?? ''),
+    });
   }
 }
 

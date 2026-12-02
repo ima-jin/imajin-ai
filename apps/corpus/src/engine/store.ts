@@ -20,12 +20,9 @@ import type {
   ThreadType,
 } from './types';
 import {
-  deleteChunksForThreads,
   loadVectorExtension,
-  listPendingChunks,
   markChunkPendingWithError,
   migrateVectorSchema,
-  pendingChunkCount,
   searchSemantic,
   storeEmbedding,
   upsertPendingChunksForThread,
@@ -163,6 +160,7 @@ export class CorpusStore {
       error: error ?? null, synced, issuer: identity.did, ingesterDid, timestamp: new Date().toISOString(),
     });
     const db = this.databaseForDid(did);
+    this.assertSourceActive(db, source, did);
     db.prepare(`
       INSERT INTO corpus_source_events(source, credential_ref, error, payload, signature, public_key)
       VALUES (?, ?, ?, ?, ?, ?)
@@ -182,6 +180,7 @@ export class CorpusStore {
   transferSource(fromDid: string, toDid: string, source: string, identity: CorpusIdentity): { moved: number } {
     if (fromDid === toDid) return { moved: 0 };
     const legacy = this.databaseForDid(fromDid);
+    if (this.isSourceRemoved(legacy, source)) throw new Error('Removed corpus sources cannot be transferred');
     const target = this.databaseForDid(toDid);
     const hash = createHash('sha256').update(fromDid).digest('hex');
     // Offline transfer: rollback journals give ATTACH transactions cross-file
@@ -376,7 +375,8 @@ export class CorpusStore {
       return [];
     }
 
-    const where: string[] = ['thread_fts MATCH @matchQuery', 't.source NOT IN (SELECT source FROM corpus_owner_transfers WHERE from_did = @ownerDid)'];
+    const where: string[] = ['thread_fts MATCH @matchQuery', 't.source NOT IN (SELECT source FROM corpus_owner_transfers WHERE from_did = @ownerDid)',
+      't.source NOT IN (SELECT source FROM corpus_source_removals)'];
     const params: Record<string, unknown> = { matchQuery, limit: request.limit, ownerDid: did };
 
     if (request.sourceType) {
@@ -513,7 +513,8 @@ export class CorpusStore {
     return {
       sources: this.freshness(did),
       threadCount,
-      pendingEmbeddings: pendingChunkCount(db),
+      pendingEmbeddings: (db.prepare(`SELECT COUNT(*) AS count FROM embedding_chunks
+        WHERE status = 'pending' AND source NOT IN (SELECT source FROM corpus_source_removals)`).get() as { count: number }).count,
       attestations: this.attestationStats(db),
     };
   }
@@ -583,7 +584,8 @@ export class CorpusStore {
   freshness(did: string): CorpusSourceFreshness[] {
     const db = this.databaseForDid(did);
     const rows = db.prepare(`SELECT source, last_sync, thread_count FROM corpus_sources
-      WHERE source NOT IN (SELECT source FROM corpus_owner_transfers WHERE from_did = ?) ORDER BY source`).all(did) as SourceRow[];
+      WHERE source NOT IN (SELECT source FROM corpus_owner_transfers WHERE from_did = ?)
+        AND source NOT IN (SELECT source FROM corpus_source_removals) ORDER BY source`).all(did) as SourceRow[];
     const sources: CorpusSourceFreshness[] = rows.map(row => ({
       source: row.source,
       ownerDid: did,
@@ -595,6 +597,7 @@ export class CorpusStore {
       WHERE id IN (SELECT MAX(id) FROM corpus_source_events GROUP BY source)
         AND source IN (SELECT source FROM corpus_sources)
         AND source NOT IN (SELECT source FROM corpus_owner_transfers WHERE from_did = ?)
+        AND source NOT IN (SELECT source FROM corpus_source_removals)
     `).all(did) as { source: string; credential_ref: string | null; error: string | null }[];
     for (const state of states) {
       let source = sources.find(item => item.source === state.source);
@@ -608,33 +611,40 @@ export class CorpusStore {
     return sources.sort((left, right) => left.source.localeCompare(right.source));
   }
 
-  deleteSource(did: string, source: string): number {
+  /** Retain every retrieval/history row; the signed tombstone is the state change. */
+  deleteSource(did: string, source: string, identity: CorpusIdentity, callerDid: string): number {
     const db = this.databaseForDid(did);
-    this.assertSourceActive(db, source, did);
-    const selectRows = db.prepare('SELECT pk FROM threads WHERE source = ?');
-    const deleteFts = db.prepare('DELETE FROM thread_fts WHERE rowid = ?');
-    const deleteThreads = db.prepare('DELETE FROM threads WHERE source = ?');
-    const deleteSource = db.prepare('DELETE FROM corpus_sources WHERE source = ?');
+    return db.transaction(() => {
+      if (this.isSourceRemoved(db, source)) return 0;
+      this.assertSourceActive(db, source, did);
+      const row = db.prepare('SELECT thread_count FROM corpus_sources WHERE source = ?').get(source) as { thread_count: number } | undefined;
+      if (!row) return 0;
+      const payload = canonicalize({
+        type: 'corpus.source.removed', source, targetDid: did, callerDid,
+        issuerDid: identity.did, timestamp: new Date().toISOString(),
+      });
+      db.prepare(`INSERT INTO corpus_source_removals(source, payload, signature, public_key)
+        VALUES (?, ?, ?, ?)`).run(source, payload, authCrypto.signSync(payload, identity.privateKey), authCrypto.getPublicKey(identity.privateKey));
+      return row.thread_count;
+    })();
+  }
 
-    const transaction = db.transaction(() => {
-      const rows = selectRows.all(source) as { pk: number }[];
-      deleteChunksForThreads(db, rows.map(row => row.pk));
-      for (const row of rows) {
-        deleteFts.run(row.pk);
-      }
-      const result = deleteThreads.run(source);
-      deleteSource.run(source);
-      return result.changes;
-    });
+  assertSourceAvailable(did: string, source: string): void {
+    this.assertSourceActive(this.databaseForDid(did), source, did);
+  }
 
-    return transaction() as number;
+  private isSourceRemoved(db: Database.Database, source: string): boolean {
+    return Boolean(db.prepare('SELECT source FROM corpus_source_removals WHERE source = ?').get(source));
   }
 
   // ─── Semantic layer (#1599, #1601) ────────────────────────────────────────
 
   /** Chunks awaiting an embed pass, oldest first. */
   pendingChunks(did: string, limit: number): PendingEmbeddingChunk[] {
-    return listPendingChunks(this.databaseForDid(did), limit);
+    const db = this.databaseForDid(did);
+    return db.prepare(`SELECT id, thread_pk AS threadPk, chunk_no AS chunkNo, chunk_text AS chunkText, owner_did AS ownerDid, source
+      FROM embedding_chunks WHERE status = 'pending' AND source NOT IN (SELECT source FROM corpus_source_removals)
+      ORDER BY id ASC LIMIT ?`).all(limit) as PendingEmbeddingChunk[];
   }
 
   /** Persists `vector` for `chunkId` and marks it embedded. */
@@ -649,7 +659,9 @@ export class CorpusStore {
 
   /** KNN search over `did`'s embeddings, filtered by owner_did first (see vector-store.ts). */
   semanticSearch(did: string, queryVector: number[], k: number): SemanticHit[] {
-    return searchSemantic(this.databaseForDid(did), did, queryVector, k);
+    const hits = searchSemantic(this.databaseForDid(did), did, queryVector, k);
+    const visible = new Set(this.getThreadsByPk(did, hits.map(hit => hit.threadPk)).map(row => row.threadPk));
+    return hits.filter(hit => visible.has(hit.threadPk));
   }
 
   /** Full thread rows for a set of internal `thread_pk`s, in the same shape `search()` returns. */
@@ -662,6 +674,7 @@ export class CorpusStore {
         SELECT pk, source, doc_id, source_type, thread_type, state, labels_json, author, title, body, comments_json, resolution_json, url, updated
         FROM threads
         WHERE pk IN (${placeholders}) AND source NOT IN (SELECT source FROM corpus_owner_transfers WHERE from_did = ?)
+          AND source NOT IN (SELECT source FROM corpus_source_removals)
       `)
       .all(...threadPks, did) as ThreadByPkRow[];
 
@@ -689,6 +702,7 @@ export class CorpusStore {
   }
 
   private assertSourceActive(db: Database.Database, source: string, did: string): void {
+    if (this.isSourceRemoved(db, source)) throw new Error('Corpus source removed; retained history is unavailable for active use');
     if (db.prepare('SELECT id FROM corpus_owner_transfers WHERE source = ? AND from_did = ?').get(source, did)) {
       throw new Error('Source ownership transferred; use the resolved corpus owner');
     }
@@ -739,6 +753,13 @@ export class CorpusStore {
         source TEXT NOT NULL,
         credential_ref TEXT,
         error TEXT,
+        payload TEXT NOT NULL,
+        signature TEXT NOT NULL,
+        public_key TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS corpus_source_removals (
+        source TEXT PRIMARY KEY,
         payload TEXT NOT NULL,
         signature TEXT NOT NULL,
         public_key TEXT NOT NULL
