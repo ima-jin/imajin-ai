@@ -29,7 +29,7 @@ export function SummaryCard({
             <h2 className="inline font-semibold text-gray-100">{title}</h2>
             {count !== undefined && <span className="ml-2 text-gray-400">({count})</span>}
             <span className={`ml-3 text-xs ${needsAction ? 'text-amber-300' : 'text-gray-400'}`}>
-              {status ?? (needsAction ? 'Needs action' : 'Details')}
+              {status ?? (needsAction ? 'Needs action' : 'No action needed')}
             </span>
           </summary>
           <div className="min-w-0 border-t border-gray-700 p-3">{children}</div>
@@ -42,14 +42,16 @@ export function SummaryCard({
 
 /** Render actionable rows first; retain the rest behind a single counted disclosure. */
 export function SummaryList<T>({
-  items, needsAction, renderItem,
+  items, needsAction, renderItem, collapseHealthy = true,
 }: Readonly<{
   items: readonly T[];
   needsAction: (item: T) => boolean;
   renderItem: (item: T) => ReactNode;
+  collapseHealthy?: boolean;
 }>) {
   const actionable = items.filter(needsAction);
   const healthy = items.filter(item => !needsAction(item));
+  if (!collapseHealthy) return <>{actionable.map(renderItem)}{healthy.map(renderItem)}</>;
   return (
     <>
       {actionable.map(renderItem)}

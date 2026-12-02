@@ -89,9 +89,11 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
 
   if (!isOperator) return null;
   const threads = visibleRuns(loops);
+  const needsAction = loops.some(runNeedsAction) || approvals.approvals.some(approvalNeedsAction)
+    || !!error || !!approvals.error || conflicts.length > 0;
 
   return (
-    <SummaryCard title="Runs" count={loops.length} needsAction={loops.some(runNeedsAction) || approvals.approvals.some(approvalNeedsAction) || !!error || !!approvals.error || conflicts.length > 0} className="min-w-0" data-testid="runs-lane">
+    <SummaryCard title="Runs" count={loops.length} needsAction={needsAction} className="min-w-0" data-testid="runs-lane">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-xs text-gray-500">Signed loop registry · loop-addressed commands</p>
@@ -117,7 +119,7 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
       <h3 className="mb-2 text-sm font-semibold">Threads</h3>
       {threads.length === 0 && <p className="text-sm text-gray-500">No loops recorded.</p>}
       <div className="space-y-2" role="list" aria-label="Run threads">
-        <SummaryList items={runTree(threads)} needsAction={({ loop }) => runNeedsAction(loop)} renderItem={({ loop, depth, orphan }) => (
+        <SummaryList items={runTree(threads)} collapseHealthy={needsAction} needsAction={({ loop }) => runNeedsAction(loop)} renderItem={({ loop, depth, orphan }) => (
           <div role="listitem" key={loop.loopId} id={`run-${encodeURIComponent(loop.loopId)}`} className="min-w-0 rounded-lg border border-gray-800" style={{ marginLeft: `${Math.min(depth, 3) * 8}px` }} data-testid="run-card">
             <button
               type="button"

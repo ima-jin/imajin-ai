@@ -12,6 +12,7 @@ describe('SummaryCard', () => {
     const details = container.querySelector('details')!;
     expect(details.open).toBe(false);
     expect(screen.getByText('(14)')).toBeDefined();
+    expect(screen.getByText('No action needed')).toBeDefined();
     expect(details.textContent).toContain('All grant details');
     fireEvent.click(container.querySelector('summary')!);
     expect(details.open).toBe(true);
@@ -39,6 +40,15 @@ describe('SummaryCard', () => {
     expect(screen.getByRole('link', { name: 'Configure' }).closest('summary')).toBeNull();
     expect(container.querySelector('details')!.open).toBe(false);
   });
+});
+
+it('avoids nested disclosure when an owning card already collapses a fully healthy list', () => {
+  const { container } = render(h(SummaryList<string>, {
+    items: ['Healthy'], collapseHealthy: false, needsAction: () => false,
+    renderItem: item => h('p', { key: item }, item),
+  }));
+  expect(container.querySelector('details')).toBeNull();
+  expect(screen.getByText('Healthy')).toBeDefined();
 });
 
 it('puts actionable rows first and counts every healthy row without removing any', () => {

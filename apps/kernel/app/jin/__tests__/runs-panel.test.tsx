@@ -68,6 +68,7 @@ describe('RunsPanel', () => {
     fireEvent.click(lane.querySelector('summary')!);
     expect(lane.querySelector('details')?.open).toBe(true);
     expect(screen.getByTestId('run-card')).toBeDefined();
+    expect(screen.queryByText('+1 healthy')).toBeNull();
   });
 
   it.each([
