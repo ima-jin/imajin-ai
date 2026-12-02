@@ -7,12 +7,12 @@ The kernel alone verifies authority and resolves connector policy.
 See the canonical [headers, JWT and error contract](../../deploy/infer-passthrough/README.md#calling-agent-contract).
 
 That opening selector contract describes inference; git uses the distinct
-owner-selection and refusal contract under GitHub checkouts below.
+owner-selection and refusal contract under GitHub access below.
 
 ## Purpose and protocol
 
 This local proxy forwards OpenAI-compatible completions/model discovery,
-Anthropic Messages/count-tokens, MCP JSON-RPC and read-only GitHub smart HTTP to the kernel. The
+Anthropic Messages/count-tokens, MCP JSON-RPC and PAT-bound GitHub smart HTTP, REST and GraphQL to the kernel. The
 [inference spec](https://jin.imajin.ai/infer/api/spec),
 [MCP runbook](../../docs/ops/openclaw-mcp.md) and
 [deployment contract](../../deploy/infer-passthrough/README.md) own the full
@@ -48,22 +48,27 @@ or static OpenClaw bearer is not a valid agent credential. A harness that can
 only configure static headers needs a compatible per-agent credential adapter;
 pointing its base URL at this proxy alone is insufficient.
 
-### GitHub checkouts
+### GitHub access
 
 In agent mode, the loopback `/github/git/` transport forwards a fresh calling-agent
-Bearer credential to the kernel for clone/fetch. Use the
-[git-read runbook](../../docs/agents/github-git-read-proxy.md) for the non-secret
-URL rewrite and process-only header injection. Git has no `x-api-key` fallback.
+Bearer credential to the kernel for clone/fetch/push; `/api/v3` and `/api/graphql`
+serve API calls. Use the [GitHub runbook](../../docs/agents/github-git-read-proxy.md)
+for the non-secret URL rewrite and process-only header injection. Git has no `x-api-key` fallback.
 Do not copy the inference `x-acting-as` selector into git requests: agent git
-authority uses the owner's live `github:read` grant and, when needed,
-`X-Acting-For`. A selector cannot override a consent-bound owner.
+authority uses a live `github:read` or `github:write` grant bound to exactly one
+labelled PAT in the owner's vault. Use `X-Imajin-Grant-Id` to select among bindings
+and `X-Acting-For` to narrow the owner; neither overrides a consent-bound owner.
 
-Push is refused, host-static does not serve this transport, and there is no
+GitHub enforces the selected PAT's permissions and its 403 is preserved.
+There is no primary-PAT or OAuth fallback for an unbound agent grant.
+Host-static does not serve this transport, and there is no
 proxy mint, credential helper, GitHub login or direct GitHub fallback. Only
-the kernel accesses the owner's GitHub credential. Its signed fetch record
-describes a requested operation, not a completed transfer. Per-grant repository
-allowlists are not implemented; the selected credential's readable repositories
-bound access. Source support does not prove a private-repository checkout on a host.
+the kernel accesses the owner's GitHub credential. Signed records describe
+attempted operations, not completed transfers or writes. Revocation refuses the
+next call, not an already in-flight transfer. For stock `gh`, use absolute-URL
+`gh api` calls with the agent's Imajin JWT (`token` authorization is accepted);
+high-level `gh pr` does not support this loopback HTTP setup. Source support
+does not prove a private-repository checkout or write on a host.
 
 ## Personal and organization authority
 
