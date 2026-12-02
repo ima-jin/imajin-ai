@@ -98,7 +98,7 @@ describe('GraphQL write provenance', () => {
   it('bounds audit parsing but leaves an oversized GraphQL request available for forwarding', async () => {
     const req = request('graphql', 'POST', 'x'.repeat(1024 * 1024 + 1));
     expect(await apiAuditTarget(req, target(req), randomBytes(32).toString('hex'))).toMatchObject({ repo: null });
-    expect((await req.text()).length).toBe(1024 * 1024 + 1);
+    expect(await req.text()).toHaveLength(1024 * 1024 + 1);
   });
   it.each([
     new Response(null, { status: 403 }),
