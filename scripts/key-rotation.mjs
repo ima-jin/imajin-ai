@@ -29,6 +29,14 @@
  *              node-issued `key.rotated` attestation.
  *              Legacy compatibility only; operators upload in /admin/keys.
  *
+ *   announce   Read DATABASE_URL and the installed/rollback keys in-process,
+ *              pin the node DID to relay_config, refuse any local DFOS chain,
+ *              update exactly one identity row and read it back transactionally.
+ *              --check-only checks the node and DFOS absence without a backup
+ *              or any writes, before generating a replacement key.
+ *                node -- scripts/key-rotation.mjs announce --env-file apps/kernel/.env.local \
+ *                  --node-did <PUBLIC_NODE_DID> --check-only
+ *
  *   verify     After submit, and any time later. Asks the kernel to verify the
  *              whole recorded key history against the key it is signing with.
  *              Exit 1 on any failure.
@@ -67,6 +75,15 @@ try {
     env: process.env,
     fetchImpl: fetch,
     readFile,
+    connectDatabase: async (databaseUrl) => {
+      const { default: postgres } = await import('postgres');
+      return postgres(databaseUrl, {
+        max: 1,
+        connect_timeout: 10,
+        connection: { statement_timeout: 10000, lock_timeout: 5000 },
+        onnotice: () => {},
+      });
+    },
     out: { log: (line) => console.log(line), error: (line) => console.error(line) },
   });
   process.exit(code);
