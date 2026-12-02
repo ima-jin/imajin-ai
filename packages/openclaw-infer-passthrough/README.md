@@ -98,7 +98,18 @@ Common non-secret controls:
 - `INFER_PROXY_ROUTES_CONFIG`: optional non-secret route configuration. It never
   grants agent authority. Do not carry grant/attestation ids as routing config.
 
-Run through `node --import tsx packages/openclaw-infer-passthrough/src/server.ts`
+For a Local-placement OpenClaw provision bundle, use the
+[first-boot installer and timer updater](../../docs/agents/openclaw-first-boot.md).
+It installs a standalone bundled artifact selected from successful production
+deployment evidence; the agent host needs Node 22+ and systemd, not git, pnpm or
+a monorepo build. The updater uses the agent's existing keypair in place and keeps
+JWTs in memory; the passthrough runtime holds no credential. Candidate and live
+agent-mode health checks gate promotion, with rollback on failure. This is
+separate from the operator-box runner updater below; never install both timers
+on one host. Kernel MCP registration remains pending, not a reason to use shared
+JWT headers or host-static mode.
+
+For the source-checkout operator runner, run through `node --import tsx packages/openclaw-infer-passthrough/src/server.ts`
 under the existing process supervisor. Do not run the tsx CLI as a signal-relaying
 wrapper. Use the deployment-owned systemd unit/updater rather than copying a
 second unit definition from a README. Never print a secret-bearing EnvironmentFile.

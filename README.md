@@ -42,7 +42,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 ## What you can do
 
 - Run a kernel and compose identity, profile, connection, messaging and media services.
-- Connect an agent through the [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) or build a registered app with the published SDK.
+- Connect an agent through the [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [local bundle setup](docs/agents/openclaw-first-boot.md), or build a registered app with the published SDK.
 - Create an agent using the acting owner's base handle and optional suffix, with explicit collision handling; personal creation and organization provisioning have separate authority checks.
 - Act as an organization under live role and allowed-service checks, keeping the human controller and acting DID separate.
 - Connect providers, discover usable models and authorize scoped operations without giving apps raw provider keys. Billing and inference use distinct credentials.
@@ -51,7 +51,8 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Clone/fetch GitHub repositories through the agent-mode loopback proxy and the owner's live `github:read` grant, without a GitHub login or token on the agent host. Push is refused; [repository access limits](docs/agents/github-git-read-proxy.md) still apply.
 - Send mail as an org's verified custom domain through the node's Postal server, configured under Organization settings on `/jin` ([guide](docs/guide/domain-ownership.md#mail-domains)).
 - Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history.
-- Inspect an agent's own delegation grants through the [kernel's credential-free projection](apps/kernel/README.md#identity-and-app-integration).
+- Inspect an agent's own delegation grants through the [kernel's metadata-only projection](apps/kernel/README.md#identity-and-app-integration).
+- Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation; source removal hides content while retaining signed history.
 - Attribute content and settle supported payment flows through the owning service's contract.
 
 The [kernel guide](apps/kernel/README.md) explains limits and integration details. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md).
