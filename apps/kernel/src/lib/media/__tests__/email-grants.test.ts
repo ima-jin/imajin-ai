@@ -86,7 +86,8 @@ import { applyGrants } from '../apply-grants';
 import { patchGrants } from '../routes/grants';
 import { acceptMediaShare, mediaShareAvailable } from '../share-invite';
 import { canReadAsset } from '../read-access';
-import { mintOrAccrueClaimableStub, verifyClaimantEmail } from '../../auth/claimable-stub';
+import { authorizeAssetRead } from '../authorize-read';
+import { isClaimPending, mintOrAccrueClaimableStub, verifyClaimantEmail } from '../../auth/claimable-stub';
 import { prepareMechanicalAttestation } from '../../auth/emit-mechanical-attestation';
 import { getSessionFromCookies } from '../../kernel/session';
 import { canonicalize, crypto as authCrypto, requireAuth } from '@imajin/auth';
@@ -208,7 +209,18 @@ describe('email media grant lifecycle', () => {
     expect((await share()).ok).toBe(true);
     expect(memory.rows.claimStubIndex).toHaveLength(0);
     expect(getInvite().toDid).toBe('did:imajin:registered');
+    expect((await authorizeAssetRead(access(), getInvite().toDid)).allowed).toBe(true);
     expect((await acceptMediaShare(request(), getInvite())).status).toBe(401);
+  });
+  it('refuses expired or missing-identity stubs even if email verification was recorded', async () => {
+    await share();
+    const did = getInvite().toDid!;
+    memory.rows.claimStubIndex[0].claimantVerifiedAt = new Date();
+    expect(await isClaimPending(did)).toBe(true);
+    memory.rows.identities = memory.rows.identities.filter(row => row.id !== did);
+    expect(await isClaimPending(did)).toBe(true);
+    memory.rows.claimStubIndex[0].stubStatus = 'expired';
+    expect((await authorizeAssetRead(access(), did)).allowed).toBe(false);
   });
   it.each(['email', 'did'])('revokes by %s before claim, voiding the invite and denying content', async by => {
     await share();
@@ -227,6 +239,7 @@ describe('email media grant lifecycle', () => {
     expect(canReadAsset(access(), null).allowed).toBe(false);
     expect(canReadAsset(access(), 'did:imajin:wrong').allowed).toBe(false);
     expect(await verifyClaimantEmail(email)).toBe(false);
+    expect((await authorizeAssetRead(access(), did)).allowed).toBe(false);
     const claimed = await acceptMediaShare(request(), invite);
     expect(claimed.status).toBe(200);
     expect((await claimed.json()).redirectUrl).toContain('/onboard?invite=');
@@ -236,6 +249,7 @@ describe('email media grant lifecycle', () => {
     expect((await (await acceptMediaShare(request(), getInvite())).json()).redirectUrl)
       .toBe('https://node.example/media/api/assets/asset_letter');
     expect(canReadAsset(access(), did).allowed).toBe(true);
+    expect((await authorizeAssetRead(access(), did)).allowed).toBe(true);
     expect((await share([], [{ email }])).ok).toBe(true);
     expect(canReadAsset(access(), did).allowed).toBe(false);
     expect((await acceptMediaShare(request(), getInvite())).status).toBe(410);

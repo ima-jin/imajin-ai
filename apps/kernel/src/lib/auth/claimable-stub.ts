@@ -296,6 +296,18 @@ export async function isUnclaimedStub(did: string): Promise<boolean> {
   return identity?.tier === 'soft';
 }
 
+/** Media grants cannot turn an email-verified-but-unaccepted stub session into access. */
+export async function isClaimPending(did: string): Promise<boolean> {
+  const [stub] = await db.select({
+    stubStatus: claimStubIndex.stubStatus, claimantVerifiedAt: claimStubIndex.claimantVerifiedAt,
+  }).from(claimStubIndex).where(eq(claimStubIndex.did, did)).limit(1);
+  if (!stub) return false; // An ordinary DID grant keeps its existing semantics.
+  if (stub.stubStatus !== 'active' || !stub.claimantVerifiedAt) return true;
+  const [identity] = await db.select({ tier: identities.tier }).from(identities)
+    .where(eq(identities.id, did)).limit(1);
+  return !identity || identity.tier === 'soft';
+}
+
 /**
  * Claimant-side half of the ratchet: mark the stub matching `email` as
  * email-verified, then attempt to close the ratchet.

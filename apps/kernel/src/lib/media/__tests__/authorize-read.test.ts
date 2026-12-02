@@ -18,6 +18,20 @@ describe('legal-entity raw source protection', () => {
   });
 });
 
+describe('claimable-stub grant activation', () => {
+  it.each([true, false])('requires bilateral activation even with a valid session (pending=%s)', async pending => {
+    const result = await authorizeAssetRead({
+      ownerDid: OWNER, access: { type: 'trust-graph', allowedDids: [MEMBER] },
+    }, MEMBER, { isClaimPending: vi.fn().mockResolvedValue(pending) });
+    expect(result.allowed).toBe(!pending);
+  });
+  it('fails closed if claim state cannot be checked', async () => {
+    await expect(authorizeAssetRead({
+      ownerDid: OWNER, access: { type: 'trust-graph', allowedDids: [MEMBER] },
+    }, MEMBER, { isClaimPending: vi.fn().mockRejectedValue(new Error('database unavailable')) })).rejects.toThrow();
+  });
+});
+
 const OWNER = 'did:imajin:owner';
 const MEMBER = 'did:imajin:member';
 const STRANGER = 'did:imajin:stranger';
@@ -135,7 +149,7 @@ describe('authorizeAssetRead (private-asset group/business membership #1851)', (
     const d = await authorizeAssetRead(
       { ownerDid: OWNER, access: { type: 'trust-graph', allowedDids: [MEMBER] } },
       MEMBER,
-      { isGroupMember },
+      { isGroupMember, isClaimPending: vi.fn().mockResolvedValue(false) },
     );
     expect(d.allowed).toBe(true);
     expect(isGroupMember).not.toHaveBeenCalled();
