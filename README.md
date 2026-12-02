@@ -51,6 +51,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Clone/fetch GitHub repositories through the agent-mode loopback proxy and the owner's live `github:read` grant, without a GitHub login or token on the agent host. Push is refused; [repository access limits](docs/agents/github-git-read-proxy.md) still apply.
 - Send mail as an org's verified custom domain through the node's Postal server, configured under Organization settings on `/jin` ([guide](docs/guide/domain-ownership.md#mail-domains)).
 - Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history.
+- Inspect an agent's own delegation grants through the [kernel's credential-free projection](apps/kernel/README.md#identity-and-app-integration).
 - Attribute content and settle supported payment flows through the owning service's contract.
 
 The [kernel guide](apps/kernel/README.md) explains limits and integration details. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md).
