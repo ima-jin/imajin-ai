@@ -1,0 +1,58 @@
+name: SonarCloud Main
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  packages: read
+
+jobs:
+  sonarcloud:
+    name: SonarCloud Main
+    runs-on: imajin-self-hosted
+    container:
+      image: ghcr.io/ima-jin/ci-runner@sha256:fcc0fb4320e709976a93ac9f940bb2f532a82d3e7f953798c48dc4b0d8435681
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      # Coverage is data from the merged PR's successful full CI, not another
+      # test run on main. Never select an arbitrary "latest successful" report.
+      - name: Locate merged PR coverage
+        id: coverage
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const { mainCoverage } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/sonar/main-coverage.mjs`);
+            await mainCoverage({ github, context, core });
+
+      - name: Download merged PR coverage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: coverage-lcov
+          path: coverage
+          run-id: ${{ steps.coverage.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Require coverage and Sonar credentials
+        run: |
+          test -s coverage/lcov.info
+          test -n "$SONAR_TOKEN"
+
+      - name: SonarCloud main analysis and quality gate
+        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0, same as PR CI
+        with:
+          args: >-
+            -Dsonar.branch.name=main
+            -Dsonar.scm.revision=${{ github.sha }}

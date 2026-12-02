@@ -4,7 +4,44 @@ This document describes the repository's deployment contracts. Workflow source p
 
 ## Development and production
 
-Development deployment follows successful CI on main through [deploy-dev.yml](../../.github/workflows/deploy-dev.yml). Production deployment accepts the release tag or an explicitly selected ref through [deploy-prod.yml](../../.github/workflows/deploy-prod.yml), with the required `production` environment reviewer. Concurrency serializes each environment's deploys without cancelling an active restart.
+Development deployment starts on the protected main push through [deploy-dev.yml](../../.github/workflows/deploy-dev.yml), without waiting for another CI run. It fetches main but deploys the immutable event SHA, not a newer branch tip. Production deployment accepts the release tag or an explicitly selected ref through [deploy-prod.yml](../../.github/workflows/deploy-prod.yml), with the required `production` environment reviewer. Concurrency serializes each environment's deploys without cancelling an active restart.
+
+### Main push trust and analysis
+
+Main's active **Branch Protection** ruleset requires pull-request review, the
+merge queue and the six required CI contexts (`Lint & Typecheck`, `Test`,
+`Build`, `Check Migrations`, `CI Guards`, `SonarCloud`); it forbids force
+pushes and deletion. This was checked through
+`GET /repos/ima-jin/imajin-ai/rules/branches/main` and
+`GET /repos/ima-jin/imajin-ai/rulesets/13424889`. Classic branch protection
+can return 404 while this ruleset is active. This credential reports
+`current_user_can_bypass: never` but cannot enumerate bypass actors; absence
+of that field is not proof there are none. Do not weaken main's protections.
+Before touching the dev checkout, a read-only Actions API check requires a
+completed, successful canonical CI `merge_group` run for the exact push SHA
+in this repository. Missing/failed evidence or an API error stops deployment,
+including an exceptional push that bypassed the queue. This lookup does not
+start or wait for a new CI run. Neither PR events nor dispatches can start
+the dev job.
+
+Full CI remains on PRs and the merge queue. The queue rechecks affected
+packages plus cross-PR guards; Sonar is a job-level compatibility skip there,
+with actual PR analysis required before queue entry. Main pushes run
+[SonarCloud Main](../../.github/workflows/sonarcloud-main.yml) independently
+of dev. It scans the pushed revision on branch `main` with the unchanged
+quality gate and settings, using the merged PR head's successful full-CI
+`coverage-lcov` artifact (retained 14 days). This is a PR coverage snapshot,
+not freshly measured coverage of the queue's combined tree; the queue still
+tests affected code against its base. Missing/expired coverage, no matching
+successful PR CI, or missing credentials fails analysis rather than silently
+scanning without coverage. No test suite, lint, typecheck or build is repeated.
+
+CI completion consumers were audited: dev now uses push; Trusted Fork
+SonarCloud still consumes only PR CI; Smoke Test SDK Install consumes Publish
+Packages, not CI. Release is dispatch-driven; Tag Release consumes main pushes
+and dispatches tag-based production deployment and npm publication; Publish
+Packages retains its tag/dispatch/reusable triggers. None depends on CI-on-main.
+The production environment's reviewer gate is unchanged.
 
 The release path is **dispatch Release → review and merge its PR → automatic tag and deployment dispatch → production approval**. The Release workflow chooses the bump from the latest release tag and changes workspace manifests in lockstep. Feature changes do not edit manifest versions. Do not create tags by hand or deploy with a manual production `git pull`.
 

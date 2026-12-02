@@ -1,12 +1,17 @@
 name: Deploy to Dev
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
+  push:
     branches: [main]
 
-# One dev deploy at a time. Two merges in quick succession produce two CI runs
+# Main's active ruleset requires the merge queue and CI checks. Verify queue
+# evidence too, so an exceptional bypass push cannot authorize dev deployment.
+# See docs/ops/DEPLOY-POSTURE.md for the protection contract and verification.
+permissions:
+  contents: read
+  actions: read
+
+# One dev deploy at a time. Two merges in quick succession produce two pushes
 # and therefore two Deploy to Dev runs; without this they run concurrently in
 # the same /home/jin/dev/imajin-ai checkout (two pnpm installs + builds racing).
 # cancel-in-progress stays false so a running deploy is never killed mid-pm2
@@ -19,22 +24,42 @@ concurrency:
 jobs:
   deploy:
     runs-on: [self-hosted, imajin]
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.deleted == false
     defaults:
       run:
         working-directory: /home/jin/dev/imajin-ai
     env:
       PATH: /home/jin/.nvm/versions/node/v22.22.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       ECOSYSTEM_FILE: /home/jin/dev/ecosystem.config.js
+      DEPLOY_SHA: ${{ github.sha }}
 
     steps:
+      - name: Require successful merge queue for this exact push
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+              ...context.repo, workflow_id: 'ci.yml', head_sha: context.sha,
+              event: 'merge_group', per_page: 100,
+            });
+            const passed = runs.some((run) =>
+              run.head_sha === context.sha && run.event === 'merge_group' &&
+              run.path === '.github/workflows/ci.yml' &&
+              run.repository.full_name === `${context.repo.owner}/${context.repo.repo}` &&
+              run.status === 'completed' && run.conclusion === 'success');
+            if (!passed) throw new Error('No successful merge-queue CI for this push; refusing dev deployment');
+            core.info(`Verified successful merge-queue CI for ${context.sha}`);
+
       - name: Pull latest
         run: |
           # --prune: stale remote-tracking refs (e.g. a deleted `docs` branch)
           # block fetching a new nested branch like `docs/foo` with a D/F ref
           # conflict (see #2239).
           git fetch --prune --prune-tags origin main --tags
-          git reset --hard origin/main
+          # Never deploy a newer origin/main tip than the push that authorized us.
+          git cat-file -e "${DEPLOY_SHA}^{commit}"
+          git merge-base --is-ancestor "$DEPLOY_SHA" origin/main
+          git reset --hard "$DEPLOY_SHA"
 
       - name: Sync pm2 ecosystem config
         # Mirrors deploy-prod. Without this ~/dev/ecosystem.config.js is a
