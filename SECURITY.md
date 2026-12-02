@@ -13,6 +13,8 @@ lets the people who depend on us tell us where to focus our energy and spend as 
 This policy explains how to report issues responsibly and what guarantees do — and do not — exist
 today.
 
+Agent GitHub access follows the PAT-bound authority described below.
+
 ## Reporting a Vulnerability
 
 **Email:** ryan@imajin.ai
