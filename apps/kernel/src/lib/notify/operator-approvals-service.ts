@@ -36,6 +36,7 @@ import { forEachSequential } from '../async/sequential';
 import { approvalExpiryDays, approvalExpiryReason, isApprovalActionable } from './approval-attention';
 import type { SessionBinding, SessionCommandFrame } from '../jin/session-command-contract';
 import type { ApprovalSessionOutcome } from './operator-approval-session-outcome';
+import { verifyApprovalBridge } from './operator-approval-bridge';
 import {
   EXEC_COMMAND_KIND,
   EXEC_COMMAND_SOURCE,
@@ -54,7 +55,7 @@ function commandService() {
 function publicApprovalDetail(row: Pick<OperatorApprovalRow, 'source' | 'kind' | 'detail'>): Record<string, unknown> | null {
   const detail = (row.detail as Record<string, unknown> | null) ?? null;
   if (row.source !== EXEC_COMMAND_SOURCE || row.kind !== EXEC_COMMAND_KIND || !detail) return detail;
-  const fields = ['command', 'host', 'cwd', 'agentId', 'requestedBy', 'approvalId', 'expiresAt'];
+  const fields = ['command', 'host', 'cwd', 'agentId', 'requestedBy', 'approvalId', 'expiresAt', 'bridge', 'sourceRevision'];
   return Object.fromEntries(fields.filter((field) => Object.hasOwn(detail, field)).map((field) => [field, detail[field]]));
 }
 async function cleanupAppSecretStaging(row: OperatorApprovalRow): Promise<void> {
@@ -89,6 +90,7 @@ async function bindingFor(row: OperatorApprovalRow): Promise<SessionBinding | nu
 
 async function boundCard(row: OperatorApprovalRow, archivedAt: string | null = null): Promise<OperatorApprovalCard> {
   const card = toCard(row, archivedAt);
+  if (card.detail?.bridge !== undefined) card.bridgeVerified = await verifyApprovalBridge(row);
   const sessionBinding = await bindingFor(row);
   const approvalId = nativeApprovalId(row);
   if (!approvalId) return card;
@@ -119,6 +121,8 @@ export interface OperatorApprovalCard {
   keysTouched: string[];
   /** Optional, bounded per-source structured detail (#2152). */
   detail: Record<string, unknown> | null;
+  /** True only after verifying the original notification against the registered signer key. */
+  bridgeVerified?: boolean;
   /** sha256 hex digest covering the payload including detail, when supplied (#2152). */
   contentHash: string | null;
   status: OperatorApprovalRow['status'];

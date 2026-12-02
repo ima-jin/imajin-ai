@@ -35,6 +35,13 @@ describe('EXEC_COMMAND_SOURCE / EXEC_COMMAND_KIND', () => {
 });
 
 describe('validateExecCommandDetail', () => {
+  it('preserves signed bridge metadata and revision without exposing legacy harness addressing', () => {
+    const detail = validDetail({
+      bridge: { degraded: true, reason: 'grant expired', fix: '/auth/agents' },
+      sourceRevision: 'revision-1',
+    });
+    expect(validateExecCommandDetail({ ...detail, sessionKey: 'harness-only' })).toEqual({ ok: true, detail });
+  });
   it('ignores legacy harness addressing and returns only public approval fields', () => {
     const detail = validDetail();
     const result = validateExecCommandDetail({ ...detail, sessionKey: 'harness-only' });

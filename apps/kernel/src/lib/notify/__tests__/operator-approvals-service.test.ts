@@ -94,6 +94,8 @@ vi.mock('@imajin/auth', async (importOriginal) => {
     FUTURE_TOLERANCE: 30 * 1000,
   };
 });
+const bridgeVerifier = vi.hoisted(() => vi.fn());
+vi.mock('../operator-approval-bridge', () => ({ verifyApprovalBridge: bridgeVerifier }));
 
 describe('verified native approvals: one command execution rail', () => {
   const binding = { loopId: 'loop_native', principalDid: OPERATOR_DID, agentDid: AGENT_DID, approvalId: 'oc_approval_1' };
@@ -110,6 +112,20 @@ describe('verified native approvals: one command execution rail', () => {
     native.binding.mockResolvedValue(binding);
     native.verify.mockResolvedValue(frame);
     mockSelectLimit.mockResolvedValue([execCommandRow()]);
+  });
+  it.each([true, false])('projects bridge verification %j without leaking native addressing', async verified => {
+    const { db } = await import('@/src/db');
+    const bridge = { degraded: true, reason: 'grant expired', fix: '/auth/agents' };
+    const nativeRow = execCommandRow({ detail: execCommandDetail({ bridge, sourceRevision: 'revision-1' }) });
+    bridgeVerifier.mockResolvedValueOnce(verified);
+    vi.mocked(db.select).mockReturnValueOnce({
+      from: () => ({ where: () => ({ orderBy: vi.fn().mockResolvedValue([nativeRow]) }) }),
+    } as unknown as ReturnType<typeof db.select>);
+    const [card] = await listApprovalsForOperator(OPERATOR_DID);
+    expect(card.bridgeVerified).toBe(verified);
+    expect(card.detail).toMatchObject({ bridge, sourceRevision: 'revision-1' });
+    expect(card.detail).not.toHaveProperty('sessionKey');
+    expect(bridgeVerifier).toHaveBeenCalledWith(nativeRow);
   });
   it('retains signed expiry references on expired native history cards', async () => {
     const { db } = await import('@/src/db');

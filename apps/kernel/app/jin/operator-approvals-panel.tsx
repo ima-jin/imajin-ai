@@ -76,6 +76,7 @@ import { DecisionCardDetail, DecisionCardOptions } from './decision-card-detail'
 import { ReachApprovalActions, ReachApprovalDetail, isReachApproval, type InboxDecisionHandler } from './reach-approval-card';
 import { DECISION_APPROVAL_SOURCE, parseDecisionCardView } from '@/src/lib/decisions/view';
 import { useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { revokeTierLabel } from '@/src/lib/vault/revoke-tier';
 import { APPS_SERVICE_SCOPES_KIND } from '@/src/lib/apps/service-scopes-kind';
 import { APPS_FEATURED_KIND } from '@/src/lib/apps/featured-kind';
@@ -266,6 +267,8 @@ export interface OperatorApprovalCard {
   keysTouched: string[];
   /** Optional per-source structured detail (#2152) — e.g. skill-workshop's diff summary. */
   detail: Record<string, unknown> | null;
+  /** Server verified the requesting agent's signature over the original detail. */
+  bridgeVerified?: boolean;
   /** sha256 hex digest the operator's countersignature covers (#2082) — always present. */
   contentHash: string;
   status: ApprovalStatus;
@@ -314,6 +317,18 @@ function KeysTouched({ keys }: Readonly<{ keys: string[] }>) {
     <span className="font-mono text-xs text-gray-400">
       {keys.join(', ')}
     </span>
+  );
+}
+
+function BridgeNotice({ approval }: Readonly<{ approval: OperatorApprovalCard }>) {
+  const bridge = approval.detail?.bridge;
+  if (!approval.bridgeVerified || !bridge || typeof bridge !== 'object' || Array.isArray(bridge)) return null;
+  const marker = bridge as Record<string, unknown>;
+  if (marker.degraded !== true || typeof marker.reason !== 'string' || marker.fix !== '/auth/agents') return null;
+  return (
+    <p className="rounded border border-amber-800/60 bg-amber-950/40 px-3 py-2 text-xs text-amber-300">
+      bridge can’t apply: renew at <Link href="/auth/agents" className="underline">/auth/agents</Link>
+    </p>
   );
 }
 
@@ -1281,6 +1296,8 @@ export function ApprovalCardRow({
         </time>
       </div>
       {renderer.renderDetail(approval)}
+      {/* Bridge status belongs to the signed proposal detail, never a client-side health inference. */}
+      <BridgeNotice approval={approval} />
       {approval.sessionOutcome?.reason && <p className="text-xs text-red-300">{approval.sessionOutcome.reason}</p>}
       <CardActions approval={approval} onDecide={onDecide} busy={busy}
         decisionsLocked={decisionsLocked && !(reachActAsAllowed && isReachApproval(approval))} />

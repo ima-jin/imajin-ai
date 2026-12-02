@@ -32,6 +32,7 @@ interface ApprovalFixture {
   summary: string;
   keysTouched: string[];
   detail: Record<string, unknown> | null;
+  bridgeVerified?: boolean;
   status: 'pending' | 'approved' | 'denied' | 'withdrawn' | 'applied' | 'expired';
   decision: null;
   /** Post-exec outcome follow-up (#2221 exec.command; #2293 github approvedUntil/ownerAuthorization). */
@@ -41,6 +42,47 @@ interface ApprovalFixture {
   sessionBinding?: { loopId: string; principalDid: string; agentDid: string; approvalId: string } | null;
   sessionOutcome?: { commandId: string; outcome: 'completed' | 'failed'; at: string; reason?: string } | null;
 }
+
+describe('signed degraded bridge marker (#3020)', () => {
+  const bridge = { degraded: true, reason: 'operator:approvals grant expired', fix: '/auth/agents' };
+  const factories = [approval, skillWorkshopApproval, gatewayExecApproval,
+    (overrides: Partial<ApprovalFixture>) => approval({ source: 'future-source', kind: 'future-source:change', ...overrides })];
+
+  it.each(factories)('renders the renewal notice once inside each source card in personal and organization contexts', async factory => {
+    for (const actAs of [null, { sessionDid: 'did:imajin:human', actingDid: 'did:imajin:org' }]) {
+      const base = factory({});
+      installFetch([{ isOperator: true, actAs, approvals: [{
+        ...base, detail: { ...base.detail, bridge }, bridgeVerified: true,
+      }] }]);
+      render(<OperatorApprovalsPanel />);
+      const link = await screen.findByRole('link', { name: '/auth/agents' });
+      expect(link.getAttribute('href')).toBe('/auth/agents');
+      expect(link.parentElement?.textContent).toBe('bridge can’t apply: renew at /auth/agents');
+      expect(link.closest('[id]')).not.toBeNull();
+      expect(screen.getAllByRole('link', { name: '/auth/agents' })).toHaveLength(1);
+      if (actAs) expect(screen.getByTestId('act-as-locked')).toBeDefined();
+      cleanup();
+    }
+  });
+
+  it.each([
+    undefined, null, 'degraded', [], {}, { ...bridge, degraded: false },
+    { ...bridge, degraded: 'true' }, { ...bridge, reason: undefined },
+    { ...bridge, fix: 'https://example.invalid' }, { ...bridge, fix: 'javascript:alert(1)' },
+  ])('does not infer degradation from an absent, normal or malformed marker: %j', async marker => {
+    installFetch([{ isOperator: true, approvals: [approval({ bridgeVerified: true, detail: { bridge: marker } })] }]);
+    render(<OperatorApprovalsPanel />);
+    await screen.findByText('Restart the gateway to load the updated plugin.');
+    expect(screen.queryByRole('link', { name: '/auth/agents' })).toBeNull();
+  });
+
+  it.each([undefined, false])('does not trust a marker without server signature verification: %j', async bridgeVerified => {
+    installFetch([{ isOperator: true, approvals: [approval({ bridgeVerified, detail: { bridge } })] }]);
+    render(<OperatorApprovalsPanel />);
+    await screen.findByText('Restart the gateway to load the updated plugin.');
+    expect(screen.queryByRole('link', { name: '/auth/agents' })).toBeNull();
+  });
+});
 
 describe('vault import approval renderer (#2260)', () => {
   it('shows renewal as an owner-countersigned action on the existing Inbox rail', async () => {

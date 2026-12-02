@@ -75,6 +75,9 @@ export interface ExecCommandDetail {
   requestedBy: string;
   approvalId: string;
   expiresAt: string;
+  /** Signed, public bridge metadata; never harness addressing. */
+  bridge?: unknown;
+  sourceRevision?: unknown;
 }
 
 export type ExecCommandDetailValidationResult =
@@ -127,6 +130,8 @@ export function validateExecCommandDetail(detail: Record<string, unknown> | null
       requestedBy,
       approvalId: detail.approvalId as string,
       expiresAt,
+      ...(Object.hasOwn(detail, 'bridge') ? { bridge: detail.bridge } : {}),
+      ...(Object.hasOwn(detail, 'sourceRevision') ? { sourceRevision: detail.sourceRevision } : {}),
     },
   };
 }
