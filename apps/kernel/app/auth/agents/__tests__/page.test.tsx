@@ -453,26 +453,26 @@ describe('create-agent form (S9379 focus-on-mount)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '+ Create Agent' }));
 
-    const input = screen.getByLabelText('Suffix (optional)');
+    const input = screen.getByLabelText('Handle');
     expect(input).toBeDefined();
     expect(document.activeElement).toBe(input);
   });
 });
 
 describe('create-agent acting identity (#3192)', () => {
-  const personal = { did: 'did:imajin:ryan', name: 'Ryan', handle: 'ryan', isOrganization: false, actorDid: 'did:imajin:ryan' };
+  const personal = { did: 'did:imajin:ryan', name: 'Ryan', handle: 'veteze', isOrganization: false, actorDid: 'did:imajin:ryan' };
   const org = { did: 'did:imajin:artifact', name: 'Artifact', handle: 'artifact', isOrganization: true, actorDid: personal.did };
 
   async function openCreate() {
     render(<AgentsPage />);
     await waitFor(() => expect(screen.queryByText('Loading agents…')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: '+ Create Agent' }));
-    return screen.getByLabelText(/^(Suffix \(optional\)|Handle)$/);
+    return screen.getByLabelText('Handle');
   }
 
-  it.each([personal, org])('shows and submits the same prefix for $handle, confirms the owner and refreshes its list', async owner => {
+  it.each([personal, org])('prefills the acting owner and submits an edited complete handle for $handle, confirms the owner and refreshes its list', async owner => {
     const agents: AgentFixture[] = [];
-    const fullHandle = `${owner.handle}-jin-travel`;
+    const fullHandle = 'ryan-artifact-jin';
     const spy = installFetch(agents, {
       '/auth/api/agents': async (_url, init) => {
         if (init?.method !== 'POST') return Response.json({});
@@ -482,12 +482,12 @@ describe('create-agent acting identity (#3192)', () => {
       },
     }, owner);
     const input = await openCreate();
-    expect(screen.getByText(`@${owner.handle}-jin`)).toBeDefined();
+    expect(input).toHaveProperty('value', `${owner.handle}-jin`);
     if (owner.isOrganization) expect(screen.queryByText('@ryan-jin')).toBeNull();
     const ownerLabel = screen.getByText(`Owned by @${owner.handle} — ${owner.name}`);
     expect(within(ownerLabel).getByText(owner.did)).toBeDefined();
-    fireEvent.change(input, { target: { value: 'Travel!' } });
-    expect((input as HTMLInputElement).value).toBe('travel');
+    fireEvent.change(input, { target: { value: fullHandle } });
+    expect(screen.getByText(`Handle: @${fullHandle}`)).toBeDefined();
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Travel Agent' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent', exact: true }));
     await screen.findByText('Agent created!');
@@ -510,11 +510,11 @@ describe('create-agent acting identity (#3192)', () => {
     const input = await openCreate();
     expect(screen.queryByText('ryan-jin')).toBeNull();
     expect(screen.getByText(`Owned by ${owner.handle ? `@${owner.handle}` : owner.name || owner.did}`)).toBeDefined();
-    fireEvent.change(input, { target: { value: 'travel' } });
+    fireEvent.change(input, { target: { value: 'travel-jin' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent', exact: true }));
     await screen.findByText('Not available');
     expect(spy).toHaveBeenCalledWith('/auth/api/agents', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ handle: owner.handle ? 'artifact-jin-travel' : 'travel', displayName: '', bio: '' }),
+      method: 'POST', body: JSON.stringify({ handle: 'travel-jin', displayName: '', bio: '' }),
     }));
     expect(screen.queryByText('Agent created!')).toBeNull();
   });
@@ -522,7 +522,7 @@ describe('create-agent acting identity (#3192)', () => {
   it('blocks create without a validated owner, even if the personal session is available', async () => {
     const spy = installFetch([], {}, null);
     const input = await openCreate();
-    fireEvent.change(input, { target: { value: 'travel' } });
+    fireEvent.change(input, { target: { value: 'travel-jin' } });
     expect((screen.getByRole('button', { name: 'Create Agent', exact: true }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.submit(input.closest('form')!);
     expect(screen.queryByText('ryan-jin-')).toBeNull();
@@ -532,7 +532,7 @@ describe('create-agent acting identity (#3192)', () => {
   it('rejects a full handle longer than 64 characters', async () => {
     const spy = installFetch([], {}, org);
     const input = await openCreate();
-    fireEvent.change(input, { target: { value: 'x'.repeat(52) } });
+    fireEvent.change(input, { target: { value: `${'x'.repeat(61)}-jin` } });
     expect((screen.getByRole('button', { name: 'Create Agent', exact: true }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.submit(input.closest('form')!);
     expect(screen.getAllByText('Handle must be 3-64 characters').length).toBeGreaterThan(0);
@@ -542,49 +542,53 @@ describe('create-agent acting identity (#3192)', () => {
   it('accepts a full handle of exactly 64 characters including the prefix', async () => {
     installFetch([], {}, org);
     const input = await openCreate();
-    fireEvent.change(input, { target: { value: 'x'.repeat(51) } });
+    fireEvent.change(input, { target: { value: `${'x'.repeat(60)}-jin` } });
     expect((screen.getByRole('button', { name: 'Create Agent', exact: true }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it.each([personal, org])('submits the base and short suffixes for $handle', async owner => {
+  it.each([personal, org])('submits defaults and explicitly typed doubled handles unchanged for $handle', async owner => {
     const spy = installFetch([], {
       '/auth/api/agents': async () => Response.json({ error: 'Test response' }, { status: 409 }),
     }, owner);
     const input = await openCreate();
-    expect(screen.getByLabelText('Suffix (optional)')).toBe(input);
-    expect((input as HTMLInputElement).required).toBe(false);
-    for (const suffix of ['', 'x', 'ab']) {
-      fireEvent.change(input, { target: { value: suffix } });
+    const base = `${owner.handle}-jin`;
+    expect(input).toHaveProperty('value', base);
+    for (const value of [base, 'ryan-artifact-jin', `${base}-${base}`]) {
+      fireEvent.change(input, { target: { value } });
+      expect(screen.getByText(`Handle: @${value}`)).toBeDefined();
       fireEvent.click(screen.getByRole('button', { name: 'Create Agent', exact: true }));
-      await screen.findByText('Test response');
       await waitFor(() => expect(spy).toHaveBeenCalledWith('/auth/api/agents', expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ handle: `${owner.handle}-jin${suffix ? `-${suffix}` : ''}`, displayName: '', bio: '' }),
+        method: 'POST', body: JSON.stringify({ handle: value, displayName: '', bio: '' }),
       })));
-      await waitFor(() => expect((screen.getByRole('button', { name: 'Create Agent', exact: true }) as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Create Agent', exact: true })).toHaveProperty('disabled', false));
     }
   });
 
-  it.each([personal, org])('rejects pasted prefixes with a clear suffix-only message for $handle', async owner => {
-    const spy = installFetch([], {}, owner);
+  it.each(['', 'ryan-artifact', 'Ryan-jin', 'bad!-jin', 'jin'])('blocks invalid complete handles without submitting: %s', async value => {
+    const spy = installFetch([], {}, personal);
     const input = await openCreate();
-    for (const pasted of [`${owner.handle}-jin`, `${owner.handle}-jin-x`, `${owner.handle}-jinx`]) {
-      fireEvent.change(input, { target: { value: pasted } });
-      expect(screen.getByRole('alert').textContent).toContain(`Enter only the optional suffix, not @${owner.handle}-jin`);
-      expect((screen.getByRole('button', { name: 'Create Agent', exact: true }) as HTMLButtonElement).disabled).toBe(true);
-      fireEvent.submit(input.closest('form')!);
-    }
+    fireEvent.change(input, { target: { value } });
+    expect(input).toHaveProperty('value', value);
+    expect(screen.getByRole('alert')).toBeDefined();
+    if (value === 'ryan-artifact') expect(screen.getByRole('alert').textContent).toBe('Agent handle must end with -jin');
+    expect(screen.getByRole('button', { name: 'Create Agent', exact: true })).toHaveProperty('disabled', true);
+    fireEvent.submit(input.closest('form')!);
     expect(spy).not.toHaveBeenCalledWith('/auth/api/agents', expect.objectContaining({ method: 'POST' }));
   });
 
-  it('keeps no-handle owner validation unchanged', async () => {
+  it('keeps historical handles unchanged in the list', async () => {
+    await renderAgentsPage([agent({ handle: 'mehdi-jin-mehdi-jin' })]);
+    expect(screen.getByText('@mehdi-jin-mehdi-jin')).toBeDefined();
+  });
+
+  it('requires a complete handle even without an owner handle', async () => {
     installFetch([], {}, { ...personal, handle: null });
     const input = await openCreate();
     for (const suffix of ['', 'ab', 'x'.repeat(65)]) {
       fireEvent.change(input, { target: { value: suffix } });
       expect((screen.getByRole('button', { name: 'Create Agent', exact: true }) as HTMLButtonElement).disabled).toBe(true);
     }
-    fireEvent.change(input, { target: { value: 'travel-agent' } });
+    fireEvent.change(input, { target: { value: 'travel-agent-jin' } });
     expect((screen.getByRole('button', { name: 'Create Agent', exact: true }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -603,7 +607,7 @@ describe('create-agent acting identity (#3192)', () => {
       '/auth/api/agents': async () => Response.json({ error: 'Organizations must use Provision agent to select delegation capabilities' }, { status: 403 }),
     }, org);
     const input = await openCreate();
-    fireEvent.change(input, { target: { value: 'travel' } });
+    fireEvent.change(input, { target: { value: 'travel-jin' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent', exact: true }));
     await screen.findByText('Organizations must use Provision agent to select delegation capabilities');
     expect(screen.queryByText('Agent created!')).toBeNull();

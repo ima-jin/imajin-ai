@@ -1,31 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { agentHandleError, agentHandlePrefix, agentSuffixError, composeAgentHandle } from '../agent-handle';
+import { agentHandleError, defaultAgentHandle } from '../agent-handle';
 
 describe('agent handle rules', () => {
-  it.each([null, undefined, ''])('preserves unprefixed behavior for owner handle %s', owner => {
-    expect(agentHandlePrefix(owner)).toBe('');
-    expect(composeAgentHandle(owner, 'travel')).toBe('travel');
-    expect(agentSuffixError(owner, 'travel')).toBeNull();
-    expect(agentSuffixError(owner, '')).toBe('handle is required');
-    expect(agentSuffixError(owner, 'ab')).toBe('Handle must be 3-64 characters');
+  it.each([null, undefined, ''])('has no default for missing owner handle %s', owner => {
+    expect(defaultAgentHandle(owner)).toBe('');
   });
 
-  it.each(['ryan', 'artifact'])('shares base/suffix rules for owner %s', owner => {
-    const prefix = `${owner}-jin`;
-    expect(agentHandlePrefix(owner)).toBe(prefix);
-    for (const suffix of ['', 'x', 'travel', 'a_b-2']) {
-      const full = suffix ? `${prefix}-${suffix}` : prefix;
-      expect(composeAgentHandle(owner, suffix)).toBe(full);
-      expect(agentSuffixError(owner, suffix)).toBeNull();
-      expect(agentHandleError(full, owner)).toBeNull();
-    }
-    for (const suffix of [prefix, `${prefix}-x`, `${prefix}x`]) {
-      expect(agentSuffixError(owner, suffix)).toContain('Enter only the optional suffix');
-      expect(agentHandleError(`${prefix}-${suffix}`, owner)).toContain('Enter only the optional suffix');
-    }
-    for (const full of ['travel', `${prefix}-`, `${prefix}x`, 'another-jin']) {
-      expect(agentHandleError(full, owner)).toContain(`Handle must be @${prefix} or`);
-    }
+  it.each(['veteze', 'artifact'])('defaults to the acting owner %s', owner => {
+    expect(defaultAgentHandle(owner)).toBe(`${owner}-jin`);
+  });
+
+  it.each(['veteze-jin', 'ryan-artifact-jin', 'veteze-jin-veteze-jin', 'a_b-2-jin', '-jin'])('accepts the exact complete handle %s', handle => {
+    expect(agentHandleError(handle)).toBeNull();
+  });
+
+  it.each(['ryan-artifact', 'jin', 'ryan-jin-travel', 'ryan-jin-', 'ryan-jinx'])('requires the trailing -jin: %s', handle => {
+    expect(agentHandleError(handle)).toBe('Agent handle must end with -jin');
   });
 
   it.each([undefined, null, 123, '', false])('rejects missing/non-string handle %s', handle => {
@@ -33,14 +23,12 @@ describe('agent handle rules', () => {
   });
 
   it.each(['Ryan-jin', 'ryan-jin-!', 'ryan-jin-a b', 'ryan-jin-💛'])('rejects invalid characters: %s', handle => {
-    expect(agentHandleError(handle, 'ryan')).toContain('lowercase letters');
+    expect(agentHandleError(handle)).toContain('lowercase letters');
   });
 
-  it('applies length to the full handle including long owner prefixes', () => {
-    expect(agentSuffixError('ryan', 'x'.repeat(55))).toBeNull();
-    expect(agentSuffixError('ryan', 'x'.repeat(56))).toBe('Handle must be 3-64 characters');
-    expect(agentSuffixError('a'.repeat(60), '')).toBeNull();
-    expect(agentSuffixError('a'.repeat(61), '')).toBe('Handle must be 3-64 characters');
+  it('applies length to the complete handle including the ending', () => {
+    expect(agentHandleError(`${'x'.repeat(60)}-jin`)).toBeNull();
+    expect(agentHandleError(`${'x'.repeat(61)}-jin`)).toBe('Handle must be 3-64 characters');
     expect(agentHandleError('ab')).toBe('Handle must be 3-64 characters');
   });
 });

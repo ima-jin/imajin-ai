@@ -6,6 +6,7 @@ import { listGrantDetailsForDelegator, type DelegationGrantDetail } from '@/src/
 import { mintAgentIdentity, MintAgentIdentityError } from '@/src/lib/auth/agent-identity';
 import { createLogger } from '@imajin/logger';
 import { requireGrantPrincipal } from '@/src/lib/auth/grant-principal';
+import { agentHandleError } from '@/src/lib/auth/agent-handle';
 
 const log = createLogger('kernel');
 
@@ -248,6 +249,11 @@ export async function POST(request: NextRequest) {
     displayName?: string;
     bio?: string;
   };
+
+  const handleError = agentHandleError(handle);
+  if (handleError) {
+    return NextResponse.json({ error: handleError }, { status: 400 });
+  }
 
   try {
     const agent = await mintAgentIdentity({ handle: handle ?? '', displayName, bio, actingDid });

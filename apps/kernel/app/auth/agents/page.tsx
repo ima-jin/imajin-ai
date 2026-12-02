@@ -7,7 +7,7 @@ import RetracePane from './retrace-panel';
 import AdoptAgent from './adopt-agent';
 import { fireAndForget } from '@/src/lib/async/fire-and-forget';
 import { previousGrantLeaseMs, operatorGrantExpiryWarning } from '@/src/lib/auth/grant-lease';
-import { agentSuffixError, composeAgentHandle } from '@/src/lib/auth/agent-handle';
+import { agentHandleError, defaultAgentHandle } from '@/src/lib/auth/agent-handle';
 import AgentHandleField from './agent-handle-field';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
@@ -573,9 +573,8 @@ function ProvisionWizard({
   owner: Delegator | null;
 }>) {
   const [name, setName] = useState('');
-  const [suffix, setSuffix] = useState('');
-  const provisionHandle = composeAgentHandle(owner?.handle, suffix);
-  const handleValid = !agentSuffixError(owner?.handle, suffix);
+  const [provisionHandle, setProvisionHandle] = useState(() => defaultAgentHandle(owner?.handle));
+  const handleValid = !agentHandleError(provisionHandle);
   const [harness, setHarness] = useState<ProvisionHarness>('nanoclaw');
   const [placement, setPlacement] = useState<ProvisionPlacement>('hosted');
   const [scopes, setScopes] = useState<string[]>([]);
@@ -613,7 +612,7 @@ function ProvisionWizard({
         />
       </div>
 
-      <AgentHandleField id="provision-handle" ownerHandle={owner?.handle} suffix={suffix} onChange={setSuffix} />
+      <AgentHandleField id="provision-handle" value={provisionHandle} onChange={setProvisionHandle} />
 
       <div>
         <p className="block text-sm text-gray-400 mb-1">Harness</p>
@@ -736,8 +735,7 @@ export default function AgentsPage() {
   const [displayName, setDisplayName] = useState('');
   const [bio, setBio] = useState('');
 
-  const submittedHandle = composeAgentHandle(delegator?.handle, handle);
-  const handleError = agentSuffixError(delegator?.handle, handle);
+  const handleError = agentHandleError(handle);
   const handleValid = !handleError;
 
   function showStatus(type: 'success' | 'error', text: string) {
@@ -794,7 +792,7 @@ export default function AgentsPage() {
   }, [loadData]);
 
   function resetForm() {
-    setHandle('');
+    setHandle(defaultAgentHandle(delegator?.handle));
     setDisplayName('');
     setBio('');
     setCreatedAgent(null);
@@ -817,7 +815,7 @@ export default function AgentsPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ handle: submittedHandle, displayName, bio }),
+        body: JSON.stringify({ handle, displayName, bio }),
       });
 
       if (res.ok) {
@@ -1246,7 +1244,7 @@ export default function AgentsPage() {
               <p role="alert" className="text-sm text-red-400">Agent owner unavailable. Reload before creating an agent.</p>
             )}
             <form onSubmit={handleCreate} className="space-y-4">
-              <AgentHandleField id="create-agent-handle" ownerHandle={delegator?.handle} suffix={handle} onChange={setHandle} focusOnMount />
+              <AgentHandleField id="create-agent-handle" value={handle} onChange={setHandle} focusOnMount />
               <div>
                 <label htmlFor="create-agent-display-name" className="block text-sm text-gray-400 mb-1">Display name</label>
                 <input

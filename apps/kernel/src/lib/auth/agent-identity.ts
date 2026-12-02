@@ -44,8 +44,8 @@ export class MintAgentIdentityError extends Error {
   }
 }
 
-export function validateHandle(handle: unknown, ownerHandle?: string | null): asserts handle is string {
-  const error = agentHandleError(handle, ownerHandle);
+export function validateHandle(handle: unknown): asserts handle is string {
+  const error = agentHandleError(handle);
   if (error) throw new MintAgentIdentityError(error, 400);
 }
 
@@ -79,15 +79,13 @@ export async function mintAgentIdentity(input: MintAgentIdentityInput): Promise<
   // is shared by provisioning and direct creation, so neither path can mint
   // an organization-wide controller through legacy membership authority.
   const [servingIdentity] = await db
-    .select({ scope: identities.scope, handle: identities.handle })
+    .select({ scope: identities.scope })
     .from(identities)
     .where(eq(identities.id, input.actingDid))
     .limit(1);
   if (!servingIdentity) {
     throw new MintAgentIdentityError('Serving identity not found', 404);
   }
-  // Every mint uses the stored acting/serving principal, including provisions.
-  validateHandle(handle, servingIdentity.handle);
   const isOrganization = ['business', 'community', 'family'].includes(servingIdentity.scope);
   // #3193: plain create has no operator-selected scopes/provision lifecycle.
   // Refuse instead of inventing authority or minting another orphan.
