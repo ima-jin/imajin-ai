@@ -76,7 +76,8 @@ describe('static kernel routes (S7503)', () => {
     ]);
   }, ROUTE_IMPORT_TIMEOUT_MS);
 
-  it('GET /api/spec synchronously serves the inline YAML', async () => {
+  it('GET /api/spec synchronously serves the inline YAML with connector paths', async () => {
+    state.readFileSync.mockReturnValue('paths: {}\ncomponents: {}\n');
     const response = specRoute.GET();
     expect(response).not.toBeInstanceOf(Promise);
     expect(response.headers.get('Content-Type')).toBe('text/yaml');
