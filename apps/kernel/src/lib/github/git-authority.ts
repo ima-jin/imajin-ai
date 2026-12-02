@@ -11,32 +11,33 @@ import { GITHUB_CONNECTOR_DID } from './constants';
 
 export interface GitAuthority { actorDid: string; ownerDid: string; grantId?: string }
 type Caller = { actorDid: string; ownerDid?: string; boundOwner?: string };
+export type GitCapability = 'github:read' | 'github:write';
 
-async function callingIdentity(request: Request): Promise<Caller | null> {
+async function callingIdentity(request: Request, capability: GitCapability): Promise<Caller | null> {
   const bearer = request.headers.get('authorization');
-  if (bearer) return bearerIdentity(request, bearer);
+  if (bearer) return bearerIdentity(request, bearer, capability);
   const auth = await requireAuth(request, { service: 'github', allowMemberActAs: true });
   if ('error' in auth || auth.identity.subtype !== 'human' || auth.identity.actingFor) return null;
   return { actorDid: auth.identity.id, ownerDid: auth.identity.actingAs ?? resolveActingDid(auth.identity) };
 }
 
-async function liveAuthorization(payload: AppTokenPayload): Promise<boolean> {
+async function liveAuthorization(payload: AppTokenPayload, capability: GitCapability): Promise<boolean> {
   const [authorization] = await db.select().from(attestations)
     .where(eq(attestations.id, payload.attestationId)).limit(1);
   const scopes = (authorization?.payload as { scopes?: unknown } | undefined)?.scopes;
   return !!authorization && isLiveAppAuthorization(authorization)
     && authorization.type === 'app.authorized'
     && authorization.issuerDid === payload.sub && authorization.subjectDid === payload.azp
-    && Array.isArray(scopes) && scopes.includes('github:read');
+    && Array.isArray(scopes) && scopes.includes(capability);
 }
 
-async function bearerIdentity(request: Request, bearer: string): Promise<Caller | null> {
+async function bearerIdentity(request: Request, bearer: string, capability: GitCapability): Promise<Caller | null> {
   if (!bearer.startsWith('Bearer ')) return null;
   const payload = await verifyAppToken(bearer.slice(7));
   if (!payload || payload.isServiceToken || !payload.sub || !payload.azp
     || ![APP_TOKEN_DEFAULT_AUDIENCE, getMcpResource()].includes(payload.aud ?? '')
-    || !new Set(payload.scope.split(/\s+/)).has('github:read')) return null;
-  if (!await liveAuthorization(payload) || request.headers.has('x-acting-as')) return null;
+    || !new Set(payload.scope.split(/\s+/)).has(capability)) return null;
+  if (!await liveAuthorization(payload, capability) || request.headers.has('x-acting-as')) return null;
   // OAuth binds an agent subject to a client; legacy PoP tokens authenticate azp.
   // In neither case is a human resource-owner sub the caller of this operation.
   const actorDid = payload.actingFor ? payload.sub : payload.azp;
@@ -49,8 +50,11 @@ async function bearerIdentity(request: Request, bearer: string): Promise<Caller 
 }
 
 /** A selector narrows authority; it never creates authority or picks an arbitrary owner. */
-export async function gitAuthority(request: Request): Promise<GitAuthority | number> {
-  const caller = await callingIdentity(request);
+export async function gitAuthority(
+  request: Request, capability: GitCapability = 'github:read', repo?: string,
+): Promise<GitAuthority | number> {
+  if (capability === 'github:write' && !repo) return 403;
+  const caller = await callingIdentity(request, capability);
   if (!caller) return 401;
   const selected = request.headers.get('x-acting-for');
   if (caller.ownerDid) {
@@ -63,8 +67,10 @@ export async function gitAuthority(request: Request): Promise<GitAuthority | num
       eq(delegationGrants.status, 'active'), gt(delegationGrants.expiresAt, new Date())));
   const grants = await mapWithConcurrency([...new Set(rows.map(row => row.ownerDid))], 4, async (ownerDid): Promise<GitAuthority | null> => {
     const grant = await introspectGrant({
-      agentDid: caller.actorDid, delegatorDid: ownerDid, capability: 'github:read',
-      targetDid: GITHUB_CONNECTOR_DID,
+      agentDid: caller.actorDid, delegatorDid: ownerDid, capability,
+      targetDid: capability === 'github:write'
+        ? `did:imajin:github-repo:${repo!.toLowerCase().replace('/', ':')}` : GITHUB_CONNECTOR_DID,
+      ...(capability === 'github:write' ? { requireTargetAudience: true } : {}),
     });
     return grant.authorized ? { actorDid: caller.actorDid, ownerDid, grantId: grant.grantId } : null;
   });

@@ -647,6 +647,23 @@ describe('renewGrant — leases, not perpetual authority', () => {
 });
 
 describe('introspectGrant — fail-closed resolution', () => {
+  it('requires an exact repository audience for proxy writes and observes capability revoke immediately', async () => {
+    const targetDid = 'did:imajin:github-repo:ima-jin:imajin-ai';
+    const check = (target = targetDid) => introspectGrant({
+      agentDid: AGENT, capability: 'github:write', targetDid: target, requireTargetAudience: true,
+    });
+    await issueGrant({ delegatorDid: DELEGATOR, agentDid: AGENT, capabilities: ['github:write'], audience: { type: 'all' } });
+    expect(await check()).toMatchObject({ authorized: false });
+    const issued = await issueGrant({
+      delegatorDid: DELEGATOR, agentDid: AGENT, capabilities: ['github:write'],
+      audience: { type: 'dids', values: [targetDid] },
+    });
+    if (!('grant' in issued)) throw new Error('expected grant');
+    expect(await check()).toMatchObject({ authorized: true, grantId: issued.grant.grantId });
+    expect(await check('did:imajin:github-repo:ima-jin:other')).toMatchObject({ authorized: false });
+    await revokeGrantCapability({ grantId: issued.grant.grantId, capability: 'github:write', requestedBy: DELEGATOR });
+    expect(await check()).toMatchObject({ authorized: false });
+  });
   it('denies an agent with no grant at all', async () => {
     await expect(introspectGrant({ agentDid: OTHER_AGENT, capability: 'messages:write' })).resolves.toMatchObject({ authorized: false });
   });

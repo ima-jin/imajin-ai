@@ -48,6 +48,44 @@ beforeEach(() => {
 });
 
 describe('git owner authority', () => {
+  function writeRows(owners = [owner]) {
+    verify.mockResolvedValue({ ...payload(), scope: 'github:write' });
+    rows(owners, { subtype: 'agent' }, { ...authorization(), payload: { scopes: ['github:write'] } });
+  }
+  it('binds write authority to an exact normalized repository DID, never all or connector audiences', async () => {
+    writeRows();
+    expect(await gitAuthority(req(), 'github:write', 'IMA-JIN/Private')).toMatchObject({ grantId: 'grant' });
+    expect(introspect).toHaveBeenCalledWith({
+      agentDid: agent, delegatorDid: owner, capability: 'github:write',
+      targetDid: 'did:imajin:github-repo:ima-jin:private', requireTargetAudience: true,
+    });
+  });
+  it('denies write to a repo outside the live grant and after revocation', async () => {
+    writeRows();
+    introspect.mockImplementation(async ({ targetDid }) => ({
+      authorized: targetDid === 'did:imajin:github-repo:ima-jin:private', grantId: 'grant',
+    }));
+    expect(await gitAuthority(req(), 'github:write', 'ima-jin/other')).toBe(403);
+    writeRows();
+    expect(await gitAuthority(req(), 'github:write', 'ima-jin/private')).toMatchObject({ grantId: 'grant' });
+    writeRows();
+    introspect.mockResolvedValue({ authorized: false });
+    expect(await gitAuthority(req(), 'github:write', 'ima-jin/private')).toBe(403);
+  });
+  it('refuses a write without a repo or with only read JWT/consent scope', async () => {
+    expect(await gitAuthority(req(), 'github:write')).toBe(403);
+    expect(await gitAuthority(req(), 'github:write', 'ima-jin/private')).toBe(401);
+    verify.mockResolvedValue({ ...payload(), scope: 'github:write' });
+    rows();
+    expect(await gitAuthority(req(), 'github:write', 'ima-jin/private')).toBe(401);
+    expect(introspect).not.toHaveBeenCalled();
+  });
+  it.each([undefined, 'did:imajin:org'])('retains verified direct-human write ownership in context %s', async actingAs => {
+    session.mockResolvedValue({ identity: { id: owner, subtype: 'human', actingAs } });
+    expect(await gitAuthority(req({}, false), 'github:write', 'ima-jin/private')).toEqual({
+      actorDid: owner, ownerDid: actingAs ?? owner,
+    });
+  });
   it('resolves the unique live scoped grant, never the JWT app registrant', async () => {
     expect(await gitAuthority(req())).toEqual({ actorDid: agent, ownerDid: owner, grantId: 'grant' });
     expect(introspect).toHaveBeenCalledWith(expect.objectContaining({

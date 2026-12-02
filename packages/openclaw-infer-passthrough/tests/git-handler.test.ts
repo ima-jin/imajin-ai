@@ -67,9 +67,22 @@ describe('local git passthrough', () => {
     expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
     for (const header of ['www-authenticate', 'set-cookie', 'location']) expect(response.headers.has(header)).toBe(false);
   });
-  it.each(['git-receive-pack', 'info/refs?service=git-receive-pack'])('rejects push at %s without contacting kernel', async suffix => {
-    expect((await get(suffix)).status).toBe(403);
-    expect(upstream).not.toHaveBeenCalled();
+  it('forwards push discovery and binary packs for kernel-side authority enforcement', async () => {
+    upstream.mockResolvedValueOnce(new Response('0000', {
+      headers: { 'Content-Type': 'application/x-git-receive-pack-advertisement' },
+    }));
+    expect((await get('info/refs?service=git-receive-pack')).status).toBe(200);
+    const bytes = randomBytes(64 * 1024);
+    upstream.mockImplementationOnce(async (_url, init) => {
+      expect(Buffer.from(await new Response(init.body).arrayBuffer())).toEqual(bytes);
+      return new Response('0000', { headers: { 'Content-Type': 'application/x-git-receive-pack-result' } });
+    });
+    const response = await fetch(`${base}${prefix}git-receive-pack`, {
+      method: 'POST', body: bytes,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/x-git-receive-pack-request' },
+    });
+    expect(response.status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(2);
   });
   it.each([{}, { Authorization: 'Bearer invalid' }, { 'x-api-key': 'invalid' }])('refuses absent or invalid agent credentials %#', async headers => {
     expect((await get(undefined, headers)).status).toBe(401);

@@ -29,11 +29,6 @@ export async function forwardGitRequest(
   res.once('close', disconnected);
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    if (url.pathname.includes('git-receive-pack') || url.searchParams.getAll('service').includes('git-receive-pack')) {
-      req.resume();
-      reject(res, 403);
-      return;
-    }
     if (req.method !== 'GET' && req.method !== 'POST') {
       req.resume();
       reject(res, 400);
@@ -60,6 +55,7 @@ export async function forwardGitRequest(
     const contentType = upstream.headers.get('content-type');
     if (!upstream.body || ![
       'application/x-git-upload-pack-advertisement', 'application/x-git-upload-pack-result',
+      'application/x-git-receive-pack-advertisement', 'application/x-git-receive-pack-result',
     ].includes(contentType ?? '')) {
       await upstream.body?.cancel();
       reject(res, 502);

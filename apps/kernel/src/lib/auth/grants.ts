@@ -500,6 +500,8 @@ export async function introspectGrant(params: {
   capability: string;
   targetDid?: string;
   delegatorDid?: string;
+  /** Sensitive proxies require an explicit resource audience, never an all grant. */
+  requireTargetAudience?: boolean;
 }): Promise<IntrospectionResult> {
   const { agentDid, capability, targetDid, delegatorDid } = params;
   if (!agentDid || !capability) {
@@ -549,6 +551,7 @@ export async function introspectGrant(params: {
   for (const grant of activeGrants) {
     if (!grantsWithCapability.has(grant.grantId)) continue;
     const audience = grant.audience as DelegationAudience;
+    if (params.requireTargetAudience && audience.type !== 'dids') continue;
     if (audience.type === 'dids' && (!targetDid || !audience.values.includes(targetDid))) continue;
 
     // Grants-view read surface (#1887): lastUsedAt is the honest "did this

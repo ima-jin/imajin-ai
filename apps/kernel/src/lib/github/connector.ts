@@ -340,6 +340,14 @@ export async function readGitRepository(
   return fetchGitRead(request, target, token);
 }
 
+/** Explicit repository delegation is checked by the route before this credential gate. */
+export async function writeGitRepository(
+  ownerDid: string, request: Request, target: GitReadTarget,
+): Promise<Response> {
+  const token = await requireGrantAndToken(ownerDid, 'github:write');
+  return fetchGitRead(request, target, token);
+}
+
 // ── Confirm rail + append/mutate tiering (#1366, #1370) ──────────────────────────
 
 /**

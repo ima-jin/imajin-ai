@@ -19,16 +19,23 @@ describe('git read protocol validation', () => {
       method: 'POST', headers: { 'Content-Type': 'application/x-git-upload-pack-request' }, body: '0000',
     }))).toMatchObject({ repo: 'ima-jin/private', suffix: 'git-upload-pack' });
   });
-  it.each([
-    'git-receive-pack', 'info/refs?service=git-receive-pack',
-    'info/refs?service=git-upload-pack&service=git-receive-pack',
-  ])('rejects push %s', suffix => {
-    expect(gitReadTarget(new Request(`${root}${suffix}`))).toMatchObject({ status: 403 });
+  it('accepts push discovery and receive-pack for a separate write authority check', () => {
+    expect(gitReadTarget(new Request(`${root}info/refs?service=git-receive-pack`))).toMatchObject({
+      repo: 'ima-jin/private', suffix: 'info/refs?service=git-receive-pack',
+      contentType: 'application/x-git-receive-pack-advertisement',
+    });
+    expect(gitReadTarget(new Request(`${root}git-receive-pack`, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-git-receive-pack-request' }, body: '0000',
+    }))).toMatchObject({ suffix: 'git-receive-pack', contentType: 'application/x-git-receive-pack-result' });
   });
   it.each([
     `${root}info/refs`, `${root}info/refs?service=other`,
     `${root}info/refs?service=git-upload-pack&extra=1`,
     `${root}info/refs?service=git-upload-pack&service=git-upload-pack`,
+    `${root}info/refs?service=git-upload-pack&service=git-receive-pack`,
+    `${root}info/refs?service=git-receive-pack&extra=1`,
+    `${root}info/refs?service=git-receive-pack&service=git-receive-pack`,
+    `${root}git-receive-pack`,
     `${root}HEAD`, `${root}objects/pack/a.pack`, `${root}git-upload-pack`,
     `${root}info/refs/?service=git-upload-pack`,
     'https://kernel.test/github/git/-owner/repo.git/info/refs?service=git-upload-pack',
@@ -45,13 +52,30 @@ describe('git read protocol validation', () => {
   });
   it('rejects wrong methods, POST content type and POST query parameters', () => {
     expect(gitReadTarget(new Request(request(), { method: 'POST' }))).toMatchObject({ status: 400 });
-    for (const suffix of ['git-upload-pack', 'git-upload-pack?service=git-upload-pack']) {
+    for (const suffix of [
+      'git-upload-pack', 'git-upload-pack?service=git-upload-pack',
+      'git-receive-pack', 'git-receive-pack?service=git-receive-pack',
+    ]) {
       expect(gitReadTarget(new Request(`${root}${suffix}`, { method: 'POST' }))).toMatchObject({ status: 400 });
     }
   });
 });
 
 describe('sealed credential upstream transport', () => {
+  it('sends receive-pack bytes to the pinned repo with write protocol content types', async () => {
+    const token = randomBytes(32).toString('hex');
+    const req = new Request(`${root}git-receive-pack`, {
+      method: 'POST', body: '0000', headers: { 'Content-Type': 'application/x-git-receive-pack-request' },
+    });
+    const parsed = gitReadTarget(req);
+    if (parsed instanceof Response) throw new Error('bad test target');
+    const fetcher = vi.fn().mockResolvedValue(new Response('0000', { headers: { 'Content-Type': parsed.contentType } }));
+    vi.stubGlobal('fetch', fetcher);
+    const response = await fetchGitRead(req, parsed, token);
+    expect(await response.text()).toBe('0000');
+    expect(fetcher.mock.calls[0][0]).toBe('https://github.com/ima-jin/private.git/git-receive-pack');
+    expect(new Headers(fetcher.mock.calls[0][1].headers).get('content-type')).toBe('application/x-git-receive-pack-request');
+  });
   it('pins GitHub, injects only Authorization, strips every upstream header, and streams binary intact', async () => {
     const token = randomBytes(32).toString('hex');
     const bytes = randomBytes(1024 * 256);
