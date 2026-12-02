@@ -28,6 +28,10 @@ export function GET(request: NextRequest) {
       name: "cloudflare", label: "Cloudflare", description: "Verified-zone operations through kernel-held credentials",
       icon: "cloud", visibility: "public", category: "kernel",
       url: "/cloudflare", spec: "/cloudflare/api/spec",
+    }, {
+      name: "warp", label: "Warp", description: "Read-only environment discovery through the principal's sealed Warp key",
+      icon: "cloud", visibility: "public", category: "kernel",
+      url: "/warp", spec: "/warp/api/spec",
     }],
   }, { headers: cors });
 }

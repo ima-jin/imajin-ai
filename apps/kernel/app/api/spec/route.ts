@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse, stringify } from "yaml";
 export const dynamic = "force-dynamic";
 
 const spec = `openapi: "3.1.0"
@@ -62,7 +65,13 @@ paths:
 `;
 
 export function GET() {
-  return new NextResponse(spec, {
+  const root = parse(spec);
+  const warp = parse(readFileSync(join(process.cwd(), "api-spec/warp.yaml"), "utf8"));
+  return new NextResponse(stringify({
+    ...root,
+    paths: { ...root.paths, ...warp.paths },
+    components: warp.components,
+  }), {
     headers: { "Content-Type": "text/yaml" },
   });
 }

@@ -115,7 +115,9 @@ describe('/alpha public page', () => {
     expect(await sitemap()).toContainEqual(expect.objectContaining({ url: 'https://imajin.ai/alpha' }));
     const nav = readFileSync(resolve('apps/kernel/app/components/NavBarWithUnread.tsx'), 'utf8');
     expect(nav).not.toContain('/alpha');
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(resolve('apps/kernel'));
     const publicSpec = parse(await spec().text());
+    cwd.mockRestore();
     expect(publicSpec.paths['/api/alpha'].post.responses['429']).toBeDefined();
     const jin = parse(readFileSync(resolve('apps/kernel/api-spec/jin.yaml'), 'utf8'));
     expect(jin.paths['/jin/api/alpha-submissions'].get.responses['403']).toBeDefined();

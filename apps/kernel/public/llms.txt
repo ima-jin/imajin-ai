@@ -68,6 +68,7 @@ These links derive from checked-in service definitions and their spec handlers, 
 - [Registry API](https://jin.imajin.ai/registry/api/spec): Service-owned schemas, authentication and errors.
 - [Usage API](https://jin.imajin.ai/usage/api/spec): Service-owned schemas, authentication and errors.
 - [Vault API](https://jin.imajin.ai/vault/api/spec): Service-owned schemas, authentication and errors.
+- [Warp API](https://jin.imajin.ai/warp/api/spec): Read-only environment discovery; requires the acting principal's `warp:dispatch` grant and sealed key. Secret values are not disclosed.
 
 Corpus has a [service-owned runbook and private spec source](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md); do not assume a public kernel path.
 
