@@ -8,7 +8,7 @@ Development deployment follows successful CI on main through [deploy-dev.yml](..
 
 The release path is **dispatch Release → review and merge its PR → automatic tag and deployment dispatch → production approval**. The Release workflow chooses the bump from the latest release tag and changes workspace manifests in lockstep. Feature changes do not edit manifest versions. Do not create tags by hand or deploy with a manual production `git pull`.
 
-Release branch pushes and PR creation use a GitHub App installation token, scoped to `imajin-ai` with **Contents: Read & write** and **Pull requests: Read & write** only. Ryan provisions the App and the Actions variable `RELEASE_APP_ID` and Actions secret `RELEASE_APP_PRIVATE_KEY` in the GitHub UI. Missing configuration fails before branching. Keep **Allow GitHub Actions to create and approve pull requests OFF**. The app bot opens the PR automatically and CI starts on `pull_request`; no manual PR or CI dispatch, PAT or bypass actor is needed. Ryan's review and the production approval remain unchanged. See [release setup and verification](../npm-publishing.md#cutting-a-release-tag-is-truth--2285).
+Release branch pushes and PR creation use a GitHub App installation token, scoped to `imajin-ai` with **Contents: Read & write** and **Pull requests: Read & write** only. Ryan provisions the App and the Actions variable `RELEASE_APP_ID` and Actions secret `RELEASE_APP_PRIVATE_KEY` in the GitHub UI. Missing configuration fails before branching. Keep **Allow GitHub Actions to create and approve pull requests OFF**. The app bot opens the PR automatically and CI starts on `pull_request`; no manual PR or CI dispatch, PAT or bypass actor is needed. Ryan's review and the production approval remain unchanged. See [release setup and verification](../npm-publishing.md#cutting-a-release).
 
 `scripts/lib/git-version.mjs` supplies the shared Git tag lookup for the release bump base, falling back to the manifest only when no release tag exists.
 
@@ -41,7 +41,7 @@ Each service reports migration state from its own database connection. The kerne
 
 Migration failure, build failure, listener reaping failure and restart failure are deployment failures. The build report distinguishes restart failure from compilation/port-reaping failures. Use the [deployment runbook](../../deploy/README.md) for exit-code interpretation.
 
-PM2 `online` proves a process exists, not that HTTP responds. Kernel process-liveness checks avoid DB, vault and sibling fan-out. Aggregate readiness answers a different question and must not trigger kernel restart merely because a sibling is unhealthy. The [liveness watchdog](../../deploy/README.md#http-liveness-watchdog) documents bounded checks, persistent cooldown/outbox, node-operator attribution and explicit installation. Its source and stub tests do not establish installation on a host.
+PM2 `online` proves a process exists, not that HTTP responds. Kernel process-liveness checks use a bounded query through the shared DB pool, with no vault or sibling HTTP fan-out. Aggregate readiness answers a different question and must not trigger kernel restart merely because a sibling is unhealthy. The [liveness watchdog](../../deploy/README.md#http-liveness-watchdog) documents bounded checks, persistent cooldown/outbox, node-operator attribution and explicit installation. Its source and stub tests do not establish installation on a host.
 
 `scripts/ci-guard-required-contexts.mjs` verifies that declared required CI jobs exist. Live branch-protection checks require suitable ruleset-read authority; an advisory check without that authority is not proof of the live setting. Rebase a migration-bearing branch against current main before readiness and resolve numbering collisions without rewriting applied history.
 
@@ -93,6 +93,20 @@ Deploy the owner resolver before the daemon. A separately authorized owner migra
 The [inference updater](../../deploy/infer-passthrough/README.md) is separate systemd automation. Before staging a release it checks main ancestry and successful production deployment evidence for the exact SHA. Candidate, live and rollback health use the explicitly declared host auth mode. Source presence is not host installation, and liveness alone does not prove an agent completion.
 
 The [vault SSH action](../deploy/vault-ssh-deploy.md) requires a repository/environment-bound grant, verified GitHub OIDC, host CA/principal configuration, pinned public host keys and non-swappable ephemeral key storage. Credential-free dry runs validate the contract, not a live target or runner's trust configuration.
+
+## Health checks and liveness
+
+`scripts/pm2-health-check.sh` does more than read pm2 state. It also runs `deploy/liveness-probe.mjs --env <scope> --once --execute --watchdog` against the ecosystem file, so a process that pm2 reports as `online` but that has stopped answering HTTP fails the health check. The probe result counts toward the health check's exit code.
+
+The kernel's ecosystem working directory anchors ownership, as in the deploy scripts. The kernel and HTTP listeners in that directory always use `/api/health?liveness=1`; a path declaration cannot override their protection. Other listeners opt in with `env.LIVENESS_PATH` in their ecosystem entry, for example `"/health"`; the existing separate kernel services explicitly declare their kernel health path. A declaration must be a loopback-relative absolute path, not a URL. Portless workers and undeclared apps are not HTTP-probed, restarted or given failure counters or receipts by the liveness probe. A declared path returning anything outside the successful HTTP range remains a failure.
+
+On state load, counters and pending receipts for apps no longer selected are pruned; delivered receipt history and pending receipts for current targets remain. The wrapper reads the installer's webhook file through `PM2_ALERT_WEBHOOK_FILE` (or its default per-scope path) and exports `RESTART_ALERT_WEBHOOK` to the probe, without printing the URL. Both post-deploy checks use the same per-scope file as cron. Real pending receipts keep the watchdog non-zero until delivered.
+
+The probe exclusively locks its state file. A lock whose recorded owner is provably absent is reclaimed without discarding counters, cooldowns or receipts. An empty or unparseable owner expires after three probe intervals (45 seconds), covering a crash between exclusive creation and writing the PID. A fresh ownerless lock, live PID of any age, denied owner lookup, changing lock metadata or concurrent recovery fails closed. Configuration errors name the ecosystem path, state errors name the operation and state path, and PM2 lookup errors name the affected app. Diagnostics use bounded error codes, not raw configuration or subprocess text. An unavailable PM2 lookup fails the watchdog while other targets are still checked.
+
+`PM2_HEALTH_LIVENESS=0` skips the HTTP probe. It exists only for test fixtures whose ecosystem declares no port. It is on by default; do not set it in dev or production.
+
+Database waits on the auth and session paths are bounded (they answer `503` with `Retry-After` instead of hanging). The reaper terminates only stale `ClientRead` backends matching its database/role predicate, so a stuck pool has a recovery path rather than an unbounded wait.
 
 ## Rollback and recovery
 

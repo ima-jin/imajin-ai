@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { NextRequest } from 'next/server';
 import type { Identity } from '@imajin/auth';
 import type { VaultFile } from '@imajin/vault-core';
@@ -62,7 +62,8 @@ vi.mock('../egress-fetch', () => ({ egressSafeFetch: h.upstream }));
 vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: async () => h.nodeDid }));
 vi.mock('@/src/lib/kernel/connector-registry-store', async original => ({
   ...await original<typeof import('@/src/lib/kernel/connector-registry-store')>(),
-  connectorRegistryId: (memberDid: string, provider: string) => `conn_${memberDid}_${provider}`,
+  connectorRegistryId: (memberDid: string, provider: string, slot = 'primary', purpose = 'inference') =>
+    `conn_${memberDid}_${provider}${purpose === 'inference' ? '' : `_${purpose}`}${slot === 'primary' ? '' : `_${slot}`}`,
 }));
 vi.mock('@/src/lib/vault/vault-repository', () => ({
   getVaultRepository: () => ({
@@ -106,6 +107,10 @@ import { readOrgHeldStatus } from '../org-held-status';
 import { SESSION_COOKIE_NAME } from '@imajin/config';
 import { POST as sealAnthropicToken } from '@/app/anthropic/api/token/route';
 import { resolveOrgHeldBrain } from '@/src/lib/inference/org-held-brain';
+import { GET as PROVIDER_GET, POST as PROVIDER_POST, PUT as PROVIDER_PUT, DELETE as PROVIDER_DELETE } from '@/app/connections/api/org-held/[provider]/[section]/route';
+import { GET as PERSONAL_MODELS } from '@/app/anthropic/api/models/route';
+import { POST as PERSONAL_BILLING } from '@/app/anthropic/api/billing-key/route';
+import { loadOrgPickerCredentials } from '../org-provider-management';
 
 const tables = [identities, identityMembers, delegationGrants, attestations, channelLinks, registryApps, connectors, orgConnectionSuspensions, orgConnectionEvents,
   vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests, orgConnectionMemberGrants];
@@ -143,6 +148,7 @@ describe('member-readable org-held status without custody or grant authority', (
     await orgRequest('POST', 'anthropic', orgKey());
     await asOrg('member');
   }
+
   it.each(['member', 'maintainer', 'admin', 'owner'])('lets an active %s read only provider/status/loadedAt without unseal or writes', async role => {
     await loadForMember();
     await asOrg(role);
@@ -261,6 +267,7 @@ describe('agent-capable subtypes cannot enter human member/admin paths', () => {
     expect(await permanentState()).toBe(before);
     expect(h.fetch).not.toHaveBeenCalled();
   });
+
 });
 async function permanentState() {
   return JSON.stringify([await Promise.all(tables.map(table => database.select().from(table))), h.vault]);
@@ -316,7 +323,7 @@ beforeAll(async () => {
   await client.exec('CREATE SCHEMA auth; CREATE SCHEMA kernel; CREATE SCHEMA registry;');
   for (const table of tables.filter(table => table !== orgConnectionMemberGrants)) await client.exec(tableSql(table));
   await client.exec(`
-    CREATE UNIQUE INDEX conn_tuple ON kernel.connectors (owner_did,provider,slot);
+    CREATE UNIQUE INDEX conn_tuple ON kernel.connectors (owner_did,provider,purpose,slot);
     CREATE UNIQUE INDEX owner_envelope ON kernel.vault_owner_envelopes (field,key_id);
     CREATE UNIQUE INDEX uniq_vault_delegation_active ON kernel.vault_delegation_grants (subject,granted_to,field,key_id) WHERE status='active';
   `);
@@ -383,6 +390,195 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 afterAll(async () => { await client.close(); vi.unstubAllEnvs(); _resetSealingCache(); });
+
+describe('org provider management: real auth policy, SQL and vault crypto', () => {
+  async function section(provider: string, name: string, method = 'GET', input?: unknown, headers: Record<string, string> = {}, raw?: string) {
+    const handlers = { GET: PROVIDER_GET, POST: PROVIDER_POST, PUT: PROVIDER_PUT, DELETE: PROVIDER_DELETE };
+    const response = await handlers[method as keyof typeof handlers](new NextRequest(`https://kernel.test/connections/api/org-held/${provider}/${name}`, {
+      method, headers: { 'x-acting-as': org, ...headers },
+      ...(input === undefined && raw === undefined ? {} : { body: raw ?? JSON.stringify(input) }),
+    }), { params: Promise.resolve({ provider, section: name }) });
+    const body = await response.json();
+    h.outputs.push(body);
+    return { status: response.status, body, headers: response.headers };
+  }
+  async function prepare() {
+    await asOrg();
+    await database.update(identities).set({ subtype: 'human' }).where(eq(identities.id, member));
+    expect((await orgRequest('POST', 'anthropic', orgKey())).status).toBe(201);
+    h.fetch.mockImplementation(async () => {
+      expect(h.openTransactions).toBe(0);
+      return Response.json({ data: [{ id: 'test-model', display_name: 'Test model' }] });
+    });
+  }
+  it('lists and saves the model using the loaded org credential without touching the human key or custody', async () => {
+    await prepare();
+    const before = await orgRows();
+    const vaultBefore = h.vault.entries.length;
+    const result = await section('anthropic', 'models');
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ models: [{ id: 'test-model', name: 'Test model' }], currentModelId: null });
+    expect(h.fetch.mock.calls.at(-1)?.[1].headers['x-api-key']).toBe(h.secrets.at(-1));
+    expect((await section('anthropic', 'models', 'PUT', { modelId: 'test-model', ownerDid: member })).status).toBe(200);
+    expect((await section('anthropic', 'models')).body.currentModelId).toBe('test-model');
+    expect((await loadOrgPickerCredentials({ actorDid: member, orgDid: org }))?.modelId).toBe('test-model');
+    expect(await loadAndUnseal(`anthropic-model-id:${member}`)).toBeUndefined();
+    expect(await orgRows()).toEqual(before);
+    expect(h.vault.entries.length).toBeGreaterThan(vaultBefore);
+    expect(result.headers.get('cache-control')).toBe('no-store');
+  });
+  it.each(['loadedByDid', 'loadedAt', 'revoked', 'expired', 'missing-field', 'foreign-field'])(
+    'refuses legacy or unusable org picker custody: %s', async boundary => {
+      await prepare();
+      const [row] = await orgRows();
+      const changes = boundary === 'revoked' ? { status: 'revoked' }
+        : boundary === 'expired' ? { expiresAt: new Date(0) }
+          : boundary === 'missing-field' ? { sealedKeyField: null }
+            : boundary === 'foreign-field' ? { sealedKeyField: `anthropic-api-key:${member}` }
+              : { [boundary]: null };
+      await database.update(connectors).set(changes).where(eq(connectors.id, row.id));
+      expect((await section('anthropic', 'models')).status).toBe(400);
+      expect(h.fetch).not.toHaveBeenCalled();
+    });
+  it.each(['revoked', 'expired', 'one-time', 'missing-entry', 'bad-signer'])('refuses invalid picker custody %s', async boundary => {
+    await prepare();
+    const vaultBefore = structuredClone(h.vault);
+    const [row] = await orgRows();
+    if (boundary === 'revoked') await database.update(vaultDelegationGrants).set({ status: 'revoked' }).where(eq(vaultDelegationGrants.subject, org));
+    if (boundary === 'expired') await database.update(vaultDelegationGrants).set({ expiresAt: new Date(0) }).where(eq(vaultDelegationGrants.subject, org));
+    if (boundary === 'one-time') await database.update(vaultDelegationGrants).set({ oneTime: true }).where(eq(vaultDelegationGrants.subject, org));
+    if (boundary === 'missing-entry') h.vault.entries = h.vault.entries.filter(entry => entry.field !== row.sealedKeyField);
+    if (boundary === 'bad-signer') {
+      const entry = h.vault.entries.find(entry => entry.field === row.sealedKeyField)!;
+      entry.senderPubkey = generateKeypair().publicKey;
+    }
+    expect((await section('anthropic', 'models')).status).toBe(boundary === 'bad-signer' ? 503 : 400);
+    expect(h.fetch).not.toHaveBeenCalled();
+    h.vault = vaultBefore;
+  });
+  it('validates model input/probe before saving and sanitizes upstream failures', async () => {
+    await prepare();
+    for (const input of [{}, { modelId: '' }, { modelId: 42 }]) {
+      expect((await section('anthropic', 'models', 'PUT', input)).status).toBe(400);
+    }
+    expect((await section('anthropic', 'models', 'PUT', undefined, {}, '{bad')).status).toBe(400);
+    expect(h.fetch).not.toHaveBeenCalled();
+    h.fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    expect((await section('anthropic', 'models', 'PUT', { modelId: 'retired-test-model' })).status).toBe(422);
+    expect(await loadAndUnseal(`anthropic-model-id:${org}`)).toBeUndefined();
+    h.fetch.mockRejectedValueOnce(new Error(h.secrets.at(-1)));
+    expect((await section('anthropic', 'models')).status).toBe(502);
+    h.fetch.mockRejectedValueOnce(new Error(h.secrets.at(-1)));
+    expect((await section('anthropic', 'models', 'PUT', { modelId: 'test-model' })).status).toBe(502);
+    h.fetch.mockResolvedValueOnce(Response.json({ data: [{ id: 'test-model' }] }));
+    h.saveError = true;
+    expect((await section('anthropic', 'models', 'PUT', { modelId: 'test-model' })).status).toBe(500);
+    h.saveError = false;
+  });
+  it('loads, rotates and revokes billing independently under the org DID with load provenance', async () => {
+    await prepare();
+    const inferenceBefore = (await orgRows()).find(row => row.provider === 'anthropic' && row.purpose === 'inference');
+    const value = orgKey().secret;
+    expect((await section('anthropic', 'billing-key', 'POST', { token: value })).status).toBe(201);
+    const read = await section('anthropic', 'billing-key');
+    expect(read.body).toMatchObject({ keySealed: true, loadedByDid: member, loadedAt: expect.any(String) });
+    const billing = (await orgRows()).find(row => row.provider === 'anthropic' && row.purpose === 'billing')!;
+    expect(billing).toMatchObject({ ownerDid: org, loadedByDid: member, loadedAt: expect.any(Date) });
+    const [grant] = await database.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.field, billing.sealedKeyField!));
+    expect(grant.subject).toBe(org);
+    expect((await section('anthropic', 'billing-key', 'POST', { token: orgKey().secret })).status).toBe(201);
+    expect((await section('anthropic', 'billing-key', 'DELETE')).status).toBe(200);
+    expect((await section('anthropic', 'billing-key')).body.keySealed).toBe(false);
+    expect((await orgRows()).find(row => row.provider === 'anthropic' && row.purpose === 'inference')).toEqual(inferenceBefore);
+    expect((await orgRows()).find(row => row.provider === 'anthropic' && row.purpose === 'billing')?.status).toBe('revoked');
+  });
+  it('does not report a legacy billing credential loaded without its load record', async () => {
+    await prepare();
+    expect((await section('anthropic', 'billing-key', 'POST', { token: orgKey().secret })).status).toBe(201);
+    await database.update(connectors).set({ loadedAt: null }).where(eq(connectors.purpose, 'billing'));
+    expect((await section('anthropic', 'billing-key')).body).toMatchObject({ keySealed: false });
+  });
+  it.each([{}, { token: '' }, { token: 42 }])('refuses invalid org billing input %# without custody writes', async input => {
+    await prepare();
+    const before = await permanentState();
+    expect((await section('anthropic', 'billing-key', 'POST', input)).status).toBe(400);
+    expect(await permanentState()).toBe(before);
+  });
+  it('reads, saves and clears Warp settings for the acting org, retaining signed vault history', async () => {
+    await prepare();
+    expect((await section('warp', 'settings')).body).toEqual({ environmentId: null });
+    expect((await section('warp', 'settings', 'PUT', { environmentId: 'org-environment', did: member })).status).toBe(200);
+    expect((await section('warp', 'settings')).body).toEqual({ environmentId: 'org-environment' });
+    expect(await loadAndUnseal(`warp-environment-id:${member}`)).toBeUndefined();
+    expect((await section('warp', 'settings', 'DELETE')).status).toBe(200);
+    expect((await section('warp', 'settings')).body).toEqual({ environmentId: null });
+    expect(await vaultService.getHistory(`warp-environment-id:${org}`)).toHaveLength(2);
+  });
+  it.each([{}, { environmentId: '' }, { environmentId: 'not valid' }, { environmentId: 'x'.repeat(65) }, { environmentId: 42 }])(
+    'refuses invalid org environment input %#', async input => {
+      await prepare();
+      const before = await permanentState();
+      expect((await section('warp', 'settings', 'PUT', input)).status).toBe(400);
+      expect(await permanentState()).toBe(before);
+    });
+  it.each(['member', 'maintainer', 'agent', 'removed', 'restricted', 'suspended-org', 'suspended-actor', 'foreign-org',
+    'missing-org', 'personal', 'delegated', 'agent-session', 'agent-in-db', 'no-act-as', 'session-member', 'unauthenticated'])(
+    'denies %s before any provider action, read, unseal or mutation', async boundary => {
+      await prepare();
+      await changeOrgBoundary(boundary);
+      const before = await permanentState();
+      const read = vi.spyOn(vaultService, 'get');
+      try {
+        for (const [provider, name] of [['anthropic', 'models'], ['anthropic', 'billing-key'], ['anthropic', 'scopes'], ['warp', 'settings']]) {
+          for (const method of ['GET', 'PUT', 'POST', 'DELETE']) {
+            expect((await section(provider, name, method, method === 'GET' ? undefined : {})).status)
+              .toBe(boundary === 'unauthenticated' ? 401 : 403);
+          }
+        }
+        expect(read).not.toHaveBeenCalled();
+        expect(h.fetch).not.toHaveBeenCalled();
+        expect(await permanentState()).toBe(before);
+      } finally { read.mockRestore(); }
+    });
+  it.each(['x-app-did', 'x-app-authorization', 'x-acting-for', 'authorization'])('refuses app/delegated context %s on management routes', async header => {
+    await prepare();
+    expect((await section('anthropic', 'models', 'GET', undefined, { [header]: org })).status).toBe(403);
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+  it('keeps personal routes personal and refuses the org-only route without acting-as', async () => {
+    const value = orgKey().secret;
+    expect((await call(sealAnthropicToken, 'POST', { token: value })).status).toBe(201);
+    h.fetch.mockResolvedValue(Response.json({ data: [{ id: 'personal-model', display_name: 'Personal model' }] }));
+    expect((await call(PERSONAL_MODELS)).status).toBe(200);
+    expect((await call(PERSONAL_BILLING, 'POST', { token: orgKey().secret })).status).toBe(201);
+    expect((await section('anthropic', 'models')).status).toBe(403);
+    expect(await orgRows()).toHaveLength(0);
+  });
+  it('refuses unsupported sections/providers/methods without inventing a personal fallback', async () => {
+    await prepare();
+    expect((await section('openai', 'models')).status).toBe(404);
+    expect((await section('anthropic', 'unknown')).status).toBe(404);
+    expect((await section('anthropic', 'models', 'DELETE')).status).toBe(405);
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+  it.each([null, [], true, 42, 'not-an-object'])('refuses invalid management body shape %# before any provider operation', async input => {
+    await prepare();
+    const before = await permanentState();
+    for (const [provider, name, method] of [
+      ['anthropic', 'models', 'PUT'], ['anthropic', 'billing-key', 'POST'],
+      ['anthropic', 'scopes', 'POST'], ['warp', 'settings', 'PUT'],
+    ]) expect((await section(provider, name, method, input)).status).toBe(400);
+    expect(h.fetch).not.toHaveBeenCalled();
+    expect(await permanentState()).toBe(before);
+  });
+  it('refuses oversized and absent management bodies without echoing or writing', async () => {
+    await prepare();
+    const before = await permanentState();
+    expect((await section('anthropic', 'billing-key', 'POST', { token: 'x'.repeat(17000) })).status).toBe(413);
+    expect((await section('warp', 'settings', 'PUT')).status).toBe(400);
+    expect(await permanentState()).toBe(before);
+  });
+});
 
 describe('personal external MCP: real SQL, signatures and vault crypto', () => {
   it('returns 429 over the member limit without upstream, transactions or permanent writes, then recovers', async () => {
@@ -500,7 +696,8 @@ describe('personal external MCP: real SQL, signatures and vault crypto', () => {
     }
     const [row] = await database.select().from(connectors).where(eq(connectors.ownerDid, member));
     const [grant] = await database.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.field, row.sealedKeyField!));
-    expect(grant).toMatchObject({ subject: member, grantedTo: h.nodeDid, status: 'active' });
+    expect(grant.subject).toBe(member);
+    expect(grant).toMatchObject({ grantedTo: h.nodeDid, status: 'active' });
     const logs = await database.select().from(attestations).where(eq(attestations.subjectDid, member));
     expect(logs).toHaveLength(2);
     expect(logs[1].payload).toMatchObject({ action: 'call', memberDid: member, orgContextDid: org, tool: 'getCollections' });
@@ -727,7 +924,7 @@ describe('org-admin suspension (#3167)', () => {
   it('refuses both proxy paths generically and service resume does not clear an individual suspension', async () => {
     await connect(); await installUpstream();
     const postman = await connectionRow('external-mcp-postman');
-    const upstream = await connectionRow(upstreamProvider(appDid, 'catalog'));
+    const upstream = await connectionRow(upstreamProvider(declaration()));
     await asAdmin();
     expect((await change({ connectionId: postman.id })).status).toBe(200);
     expect((await change({ connectionId: upstream.id })).status).toBe(200);
@@ -974,6 +1171,35 @@ describe('read-only connector discovery matches actual call authorization (#3256
     });
   });
 
+  it.each(['valid', 'foreign-grantee', 'revoked', 'oneTime', 'wrong-field'])(
+    'org HTTP discovery and invocation agree on real node self-custody: %s', async boundary => {
+      await asOrg();
+      const input = orgKey();
+      expect((await orgRequest('POST', 'warp', input)).status).toBe(201);
+      await assignAgent(org);
+      const [row] = await orgRows();
+      const sealed = await sealAndStoreV2(row.sealedKeyField!, input.secret);
+      // Retire the prior owner-subject grant, leaving only the real self-grant active.
+      const prior = await database.select().from(vaultDelegationGrants)
+        .where(eq(vaultDelegationGrants.field, row.sealedKeyField!));
+      for (const grant of prior.filter(grant => grant.id !== sealed.grantId)) {
+        await database.update(vaultDelegationGrants).set({ status: 'superseded' })
+          .where(eq(vaultDelegationGrants.id, grant.id));
+      }
+      const changes: Partial<typeof vaultDelegationGrants.$inferInsert> = {};
+      if (boundary === 'foreign-grantee') changes.grantedTo = 'did:imajin:foreignnode';
+      if (boundary === 'revoked') changes.status = 'revoked';
+      if (boundary === 'oneTime') changes.oneTime = true;
+      if (boundary === 'wrong-field') changes.field = 'external-mcp-key:other:did:imajin:otherorg';
+      if (boundary !== 'valid') await database.update(vaultDelegationGrants).set(changes)
+        .where(eq(vaultDelegationGrants.id, sealed.grantId!));
+      const caller = { actorDid: agentDid(), actingAs: org };
+      expect(await discover({ ownerDid: org, caller }, warp, 'http')).toMatchObject({ usable: boundary === 'valid' });
+      if (boundary === 'valid') expect(await requireAgentKey(org, caller)).toBe(input.secret);
+      else await expect(requireAgentKey(org, caller)).rejects.toMatchObject({ status: 403 });
+    },
+  );
+
   it.each(['agent', 'presence'])('uses the assigned org HTTP keys for a %s without a member grant', async subtype => {
     await asOrg();
     expect((await orgRequest('POST', 'warp', orgKey())).status).toBe(201);
@@ -1123,9 +1349,60 @@ describe('registered app service → declared external API', () => {
     expect((await Promise.all(pending)).every(result => result.status === 200)).toBe(true);
     expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(200);
   });
+  it('uses binding rather than vendor for upstream authority and refuses ambiguous binding rows', async () => {
+    await installUpstream();
+    const [original] = await database.select().from(connectors).where(eq(connectors.ownerDid, member));
+    await database.update(connectors).set({ provider: 'display-only.example.test' })
+      .where(eq(connectors.id, original.id));
+    expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(200);
+    await database.insert(connectors).values({
+      ...original, id: `ambiguous_binding_${sequence}`, provider: 'another-label.example.test',
+    });
+    const readKey = vi.spyOn(vaultService, 'get');
+    try {
+      await expectUpstreamRefused(403);
+      expect(readKey).not.toHaveBeenCalled();
+    } finally { readKey.mockRestore(); }
+    expect(h.upstream).toHaveBeenCalledTimes(1);
+  });
   it('does not let an operator-approved app create audit records for a member who never consented', async () => {
     await installUpstream(false, true, false);
     await expectUpstreamRefused(403);
+  });
+  it('isolates two apps on the same host by binding and permits only the owner to revoke after declarations disappear', async () => {
+    await installUpstream();
+    const otherApp = `${appDid}second`;
+    await database.insert(registryApps).values({
+      id: `second_app_${sequence}`, appDid: otherApp, name: 'Second same-host service',
+      ownerDid: org, publicKey: keys.publicKey, callbackUrl: 'https://artifact.test/callback',
+      approvedServiceScopes: [UPSTREAM_READ_SCOPE],
+    });
+    await database.insert(channelLinks).values({
+      id: `second_grant_${sequence}`, channel: 'app', channelUid: member, did: member,
+      appDid: otherApp, status: 'active', scopes: [UPSTREAM_READ_SCOPE],
+    });
+    h.app!.appDid = otherApp;
+    expect((await call(DECLARE, 'PUT', { upstreams: [declaration()] }, serviceHeaders)).status).toBe(200);
+    expect((await call(CONNECT_UPSTREAM, 'POST', {
+      ...selector(), appDid: otherApp, origin: upstreamOrigin, secret: fakeSecret(), orgContextDid: org,
+    })).status).toBe(201);
+    const held = await database.select().from(connectors).where(eq(connectors.ownerDid, member));
+    expect(held).toHaveLength(2);
+    expect(new Set(held.map(row => row.provider)).size).toBe(1);
+    expect(new Set(held.map(row => row.slot)).size).toBe(2);
+    expect(held.every(row => row.slot === row.upstreamBinding && row.purpose === 'inference')).toBe(true);
+    expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(200);
+    expect((await call(DECLARE, 'PUT', { upstreams: [] }, serviceHeaders)).status).toBe(200);
+    h.identity.id = `${member}outsider`;
+    expect((await call(DISCONNECT_UPSTREAM, 'DELETE', { ...selector(), appDid: otherApp })).status).toBe(200);
+    expect((await database.select().from(connectors).where(eq(connectors.ownerDid, member)))
+      .every(row => row.status === 'active')).toBe(true);
+    h.identity.id = member;
+    expect((await call(DISCONNECT_UPSTREAM, 'DELETE', { ...selector(), appDid: otherApp })).status).toBe(200);
+    const after = await database.select().from(connectors).where(eq(connectors.ownerDid, member));
+    expect(after.filter(row => row.status === 'revoked')).toHaveLength(1);
+    h.app!.appDid = appDid;
+    expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(200);
   });
   it('refuses a different active, operator-approved app without writing against the selected member', async () => {
     await installUpstream();
@@ -1159,7 +1436,8 @@ describe('registered app service → declared external API', () => {
     });
     const [row] = await database.select().from(connectors).where(eq(connectors.ownerDid, member));
     const [custody] = await database.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.field, row.sealedKeyField!));
-    expect(custody).toMatchObject({ subject: member, grantedTo: h.nodeDid, purpose: UPSTREAM_READ_SCOPE });
+    expect(custody.subject).toBe(member);
+    expect(custody).toMatchObject({ grantedTo: h.nodeDid, purpose: UPSTREAM_READ_SCOPE });
     expect(await fetchGrantSecret({ grantId: custody.id, granteeDid: appDid })).toEqual({ status: 'not_grantee' });
     await expect(loadAndUnseal(row.sealedKeyField!)).rejects.toThrow();
   });
@@ -1286,7 +1564,9 @@ describe('registered app service → declared external API', () => {
     await expectUpstreamRefused(403);
     const [app] = await database.select().from(registryApps).where(eq(registryApps.appDid, appDid));
     expect(app.upstreams).toEqual([]);
-    expect(await database.select().from(connectors).where(eq(connectors.provider, upstreamProvider(appDid, 'catalog')))).toHaveLength(1);
+    expect(await database.select().from(connectors).where(and(
+      eq(connectors.provider, upstreamProvider(declaration())), eq(connectors.ownerDid, member),
+    ))).toHaveLength(1);
   });
   it('exposes declarations and status only to a personal member, with no-store and CORS', async () => {
     await installUpstream();
@@ -1376,6 +1656,11 @@ function orgKey() {
   h.secrets.push(secret);
   return { secret };
 }
+async function migrateLegacyConnections() {
+  await client.transaction(async tx => {
+    await tx.exec(readFileSync('migrations/0240_connectors_purpose_normalise.sql', 'utf8'));
+  });
+}
 async function orgRows() {
   return database.select().from(connectors).where(eq(connectors.ownerDid, org));
 }
@@ -1426,6 +1711,43 @@ describe('org-held member grants: durable lifecycle and live metadata contract',
       status: 403, message: expect.stringMatching(/org-connection member grant|No active connection/),
     });
   }
+
+  it.each(['family', 'actor'])('uses a live grant held by a %s DID without classifying it from scope', async scope => {
+    await prepare();
+    await grantRequest();
+    await database.update(identities).set({ scope }).where(eq(identities.id, org));
+    expect(await requireOrgConnectionMemberGrant(context())).toMatchObject({ orgDid: org, memberDid: grantee() });
+    await database.update(orgConnectionMemberGrants).set({ revokedAt: new Date() })
+      .where(eq(orgConnectionMemberGrants.memberDid, grantee()));
+    await expectDenied();
+  });
+
+  it.each(['anthropic', 'warp'])('migrates %s legacy rows before column-only reads without a personal fallback', async provider => {
+    await prepare(provider);
+    const [connection] = await orgRows();
+    await database.update(connectors).set({ provider: `org-held-${provider}` })
+      .where(eq(connectors.id, connection.id));
+    await migrateLegacyConnections();
+    await database.insert(connectors).values({
+      id: `personal_${sequence}`, ownerDid: grantee(), provider, slot: 'primary',
+      channel: provider, connectorDid: h.nodeDid, sealedKeyField: 'personal-reference',
+    });
+    expect((await grantRequest('POST', provider)).status).toBe(200);
+    expect(await requireOrgConnectionMemberGrant(context(provider))).toMatchObject({ connectionId: connection.id });
+    const store = await vi.importActual<typeof import('../connector-registry-store')>('../connector-registry-store');
+    expect(await store.readConnectorRegistration(org, provider, 'primary')).toMatchObject({
+      id: connection.id, ownerDid: org,
+    });
+    for (const spelling of [provider]) {
+      await database.insert(orgConnectionSuspensions).values({
+        orgDid: org, memberDid: grantee(), provider: spelling, suspendedAt: new Date(),
+      });
+      await expect(requireOrgConnectionMemberGrant(context(provider)))
+        .rejects.toMatchObject({ code: 'connection_suspended' });
+      await database.update(orgConnectionSuspensions).set({ suspendedAt: null })
+        .where(eq(orgConnectionSuspensions.provider, spelling));
+    }
+  });
 
   it.each(['anthropic', 'warp'])('grants %s without custody access, retains signed provenance and idempotent revoke/regrant history', async provider => {
     await prepare(provider);
@@ -1686,11 +2008,12 @@ describe('org-held member grants: durable lifecycle and live metadata contract',
     await expectDenied({ orgDid: '' });
     await expectDenied({ orgDid: `${org}foreign`, actingDid: `${org}foreign` });
     await expectDenied({ provider: 'warp' });
-    for (const column of ['scope', 'suspendedAt'] as const) {
-      await database.update(identities).set(column === 'scope' ? { scope: 'actor' } : { suspendedAt: new Date() }).where(eq(identities.id, org));
-      await expectDenied();
-      await database.update(identities).set({ scope: 'business', suspendedAt: null }).where(eq(identities.id, org));
-    }
+    // Holding is scope-independent; active standing still gates every grant.
+    await database.update(identities).set({ scope: 'actor' }).where(eq(identities.id, org));
+    expect(await requireOrgConnectionMemberGrant(context())).toMatchObject({ memberDid: grantee() });
+    await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, org));
+    await expectDenied();
+    await database.update(identities).set({ scope: 'business', suspendedAt: null }).where(eq(identities.id, org));
     await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, grantee()));
     await expectDenied();
     await database.update(identityMembers).set({ removedAt: null }).where(eq(identityMembers.memberDid, grantee()));
@@ -1748,10 +2071,8 @@ describe('/jin Anthropic seal human provenance (#3313)', () => {
     expect((await seal()).status).toBe(201);
     expect(await orgRows()).toEqual([expect.objectContaining({ id: before.id, loadedByDid: member, loadedAt: expect.any(Date) })]);
     const custody = await database.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.field, field));
-    expect(custody).toEqual(expect.arrayContaining([
-      expect.objectContaining({ subject: h.nodeDid, status: 'superseded' }),
-      expect.objectContaining({ subject: org, grantedTo: h.nodeDid, status: 'active' }),
-    ]));
+    expect(custody.some(grant => grant.subject === h.nodeDid && grant.status === 'superseded')).toBe(true);
+    expect(custody.some(grant => grant.subject === org && grant.grantedTo === h.nodeDid && grant.status === 'active')).toBe(true);
   });
 
   it.each([true, false])('resolves the actual /jin org seal through real vault crypto with assignedAgent=%s', async assigned => {
@@ -1844,6 +2165,42 @@ describe('/jin Anthropic seal human provenance (#3313)', () => {
 });
 
 describe('org-held service keys: real SQL, signatures and private vault custody', () => {
+  it.each(['anthropic', 'warp'])('keeps migrated %s rows readable, replaceable and revocable under the original id', async provider => {
+    await asOrg();
+    await orgRequest('POST', provider, orgKey());
+    const [original] = await orgRows();
+    await database.update(connectors).set({ provider: `org-held-${provider}` })
+      .where(eq(connectors.id, original.id));
+    await migrateLegacyConnections();
+    expect(await orgRequest('GET', provider)).toMatchObject({ status: 200, body: { provider, status: 'loaded' } });
+    expect(await memberStatus()).toMatchObject({
+      status: 200, body: { connections: [expect.objectContaining({ provider, status: 'loaded' })] },
+    });
+    expect((await orgRequest('POST', provider, orgKey())).status).toBe(201);
+    expect(await orgRows()).toEqual([expect.objectContaining({ id: original.id, provider })]);
+    expect((await orgRequest('DELETE', provider)).status).toBe(200);
+    expect((await orgRequest('GET', provider)).status).toBe(404);
+    expect(await orgRows()).toHaveLength(1);
+  });
+
+  it('lists any vendor held by ownerDid, excluding billing and upstream rows without field-name provenance', async () => {
+    await asOrg();
+    for (const provider of ['anthropic', 'warp', 'gemini']) await orgRequest('POST', provider, orgKey());
+    const [source] = await orgRows();
+    for (const provider of ['anthropic', 'openai']) {
+      await database.insert(connectors).values({
+        ...source, id: `excluded_${provider}_${sequence}`, provider, purpose: 'billing',
+      });
+    }
+    await database.insert(connectors).values({
+      ...source, id: `excluded_upstream_${sequence}`, provider: 'api.example.test',
+      upstreamBinding: 'fixture-binding', slot: 'fixture-binding',
+    });
+    expect((await call(ORG_LIST)).body.connections.map((row: { provider: string }) => row.provider).sort())
+      .toEqual(['anthropic', 'gemini', 'warp']);
+    expect((await memberStatus()).body.connections.map((row: { provider: string }) => row.provider).sort())
+      .toEqual(['anthropic', 'gemini', 'warp']);
+  });
   it('shares one Anthropic provider row with the ordinary seal projection and revocation', async () => {
     await asOrg();
     await orgRequest('POST', 'anthropic', orgKey());
@@ -1859,16 +2216,19 @@ describe('org-held service keys: real SQL, signatures and private vault custody'
     expect((await orgRequest()).status).toBe(404);
   });
 
-  it('isolates org custody from the existing generic provider registration and revoke writers', async () => {
+  it('uses the same holder/vendor row for Warp registry projection and revocation', async () => {
     await asOrg();
     const loaded = await orgRequest('POST', 'warp', orgKey());
     const [orgHeld] = await orgRows();
     const store = await vi.importActual<typeof import('../connector-registry-store')>('../connector-registry-store');
     await store.recordConnectorRegistration({ ownerDid: org, provider: 'warp', sealedKeyField: 'ordinary:fixture' });
     await store.revokeConnectorRegistration(org, 'warp');
-    expect(await database.select().from(connectors).where(eq(connectors.id, orgHeld.id))).toEqual([orgHeld]);
-    expect((await orgRequest('GET', 'warp')).body).toEqual(loaded.body);
-    await expect(store.createConnectorConnection(org, 'org-held-anthropic')).rejects.toThrow('Unknown connector');
+    expect(loaded.status).toBe(201);
+    expect(await database.select().from(connectors).where(eq(connectors.id, orgHeld.id))).toEqual([
+      expect.objectContaining({ id: orgHeld.id, ownerDid: org, provider: 'warp', status: 'revoked' }),
+    ]);
+    expect((await orgRequest('GET', 'warp')).status).toBe(404);
+    expect(await orgRows()).toHaveLength(1);
   });
   it('hides unconfigured slots and refuses removed slots without changing their history', async () => {
     await asOrg();
@@ -1892,11 +2252,12 @@ describe('org-held service keys: real SQL, signatures and private vault custody'
     expect(loaded.body).toEqual({ provider, loadedByDid: member, loadedAt: expect.any(String), status: 'loaded' });
     const [row] = await orgRows();
     expect(row).toMatchObject({
-      ownerDid: org, provider: provider === 'anthropic' ? provider : `org-held-${provider}`,
+      ownerDid: org, provider,
       slot: 'primary', loadedByDid: member,
     });
     const [grant] = await database.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.field, row.sealedKeyField!));
-    expect(grant).toMatchObject({ subject: org, grantedTo: h.nodeDid, status: 'active' });
+    expect(grant.subject).toBe(org);
+    expect(grant).toMatchObject({ grantedTo: h.nodeDid, status: 'active' });
     const entry = await vaultService.get(row.sealedKeyField!);
     expect(entry?.custodyScheme).toBe('delegation-grant');
     const read = vi.spyOn(vaultService, 'get');

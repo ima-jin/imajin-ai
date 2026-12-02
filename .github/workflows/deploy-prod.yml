@@ -89,6 +89,11 @@ jobs:
       - name: Build workspace packages (provisioning prerequisite)
         run: pnpm -r --filter './packages/**' build
 
+      # Built off-box for agent VMs. This is metadata, not release authority:
+      # the kernel only serves the SHA with a successful production deployment.
+      - name: Prebuild SHA-addressed agent passthrough artifact
+        run: node scripts/build-agent-passthrough.mjs
+
       # #2960: migrate before provisioning imports the current identity schema.
       # Both must precede build-changed.sh: build.sh can restart services.
       - name: Run migrations
@@ -221,6 +226,8 @@ jobs:
       # Only apps already stopped before restart are exempt; restart failures
       # and errored apps still fail loudly.
       - name: Post-deploy pm2 health check
+        env:
+          PM2_ALERT_WEBHOOK_FILE: /home/jin/.config/imajin/pm2-alert-webhook.prod
         run: ./scripts/pm2-health-check.sh prod "$ECOSYSTEM_FILE"
 
       - name: Remove deploy stopped-process list

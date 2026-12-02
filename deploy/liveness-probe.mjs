@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename, mkdir, open, unlink } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { readFile, writeFile, rename, mkdir, open, unlink, stat } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL, fileURLToPath, URL } from 'node:url';
 import { homedir } from 'node:os';
 import { setTimeout, clearTimeout } from 'node:timers';
 import process from 'node:process';
@@ -16,9 +16,76 @@ const POLICY = Object.freeze({
   intervalMs: 15_000, timeoutMs: 5_000, failures: 3,
   startupGraceMs: 90_000, cooldownMs: 300_000,
 });
+const LOCK_OWNER_GRACE_MS = 3 * POLICY.intervalMs;
+
+const ERROR_CODES = new Set([
+  'EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EISDIR', 'EEXIST', 'ENOSPC',
+  'EROFS', 'EMFILE', 'EIO', 'ESRCH', 'ERR_MODULE_NOT_FOUND',
+]);
+
+class ProbeFailure extends Error {
+  constructor(operation, path, error) {
+    const code = ERROR_CODES.has(error?.code) ? error.code : 'INVALID_OR_UNAVAILABLE';
+    super(`Liveness probe failed: ${operation} ${JSON.stringify(path)} (${code})`);
+  }
+}
+
+function diagnostic(operation, path, error) {
+  return new ProbeFailure(operation, path, error);
+}
+
+async function stateOperation(operation, path, action) {
+  try { return await action(); }
+  catch (error) {
+    throw error instanceof ProbeFailure ? error : diagnostic(`state ${operation}`, path, error);
+  }
+}
+
+async function canRecoverLock(path) {
+  const before = await stat(path);
+  const owner = Number(await readFile(path, 'utf8'));
+  if (Number.isSafeInteger(owner) && owner > 0) {
+    try { process.kill(owner, 0); return false; }
+    catch (error) { if (error.code !== 'ESRCH') throw error; }
+  } else if (Date.now() - before.mtimeMs < LOCK_OWNER_GRACE_MS) {
+    // Exclusive creation can be interrupted before the owner PID is written.
+    // Give an in-flight creator several intervals to finish that write.
+    throw new Error('Invalid lock owner');
+  }
+  const after = await stat(path);
+  return ['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs'].every(key => before[key] === after[key]);
+}
+
+/** Dead PIDs or aged ownerless locks are recoverable; live owners never expire. */
+async function acquireStateLock(path) {
+  const create = () => open(path, 'wx', 0o600);
+  try { return await create(); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  // Serialize reclaimers: none may unlink a replacement lock another created.
+  // A recovery interrupted here fails closed with this path in the diagnostic.
+  const recoveryPath = `${path}.recovery`;
+  const recovery = await stateOperation('lock recovery', recoveryPath, () => open(recoveryPath, 'wx', 0o600));
+  try {
+    if (await canRecoverLock(path)) {
+      await unlink(path);
+      return await create();
+    }
+    throw Object.assign(new Error('Lock is held or changed'), { code: 'EEXIST' });
+  } finally {
+    await recovery.close();
+    await unlink(recoveryPath);
+  }
+}
 
 function sequential(items, operation) {
   return items.reduce((pending, item) => pending.then(() => operation(item)), Promise.resolve());
+}
+
+/** Retired targets cannot keep counters or an undeliverable pending outbox. */
+function pruneState(state, targets) {
+  const names = new Set(targets.map(target => target.app));
+  state.apps = Object.fromEntries(Object.entries(state.apps ?? {}).filter(([name]) => names.has(name)));
+  state.events = (state.events ?? []).filter(receipt => receipt.delivered || names.has(receipt.event.app));
 }
 
 /** One sweep at a time, with no retained recursive promise chain. */
@@ -51,7 +118,15 @@ function runTicks(tick, { once, signal, intervalMs = POLICY.intervalMs }) {
 
 /** Configs are the inventory; never read `pm2 jlist` (it exposes secrets). */
 function targetsFromConfig(config) {
+  const kernel = config.apps.find(app => app.name?.endsWith('-jin'));
   return config.apps.flatMap((app) => {
+    const kernelOwned = app === kernel || (kernel?.cwd && app.cwd === kernel.cwd);
+    const path = kernelOwned ? '/api/health?liveness=1' : app.env?.LIVENESS_PATH;
+    if (path === undefined) return [];
+    if (typeof path !== 'string' || !/^\/(?!\/)[^\s\\#]*$/.test(path)
+      || new URL(path, 'http://localhost').origin !== 'http://localhost') {
+      throw new Error('Invalid liveness path');
+    }
     const args = Array.isArray(app.args) ? app.args.join(' ') : app.args ?? '';
     const match = /(?:^|\s)-p\s+(\d+)(?:\s|$)/.exec(args);
     const configuredPort = app.env?.PORT ?? match?.[1];
@@ -61,14 +136,14 @@ function targetsFromConfig(config) {
     if (!Number.isSafeInteger(port) || port < 1 || port > 65535 || !/^(dev|prod)-[a-z0-9-]{1,60}$/.test(app.name)) {
       throw new Error('Invalid liveness target');
     }
-    return [{ app: app.name, port }];
+    return [{ app: app.name, port, path }];
   });
 }
 
 async function checkHealth(target) {
   try {
     const response = await internalFetch(
-      `http://127.0.0.1:${target.port}/api/health?liveness=1`,
+      `http://127.0.0.1:${target.port}${target.path ?? '/api/health?liveness=1'}`,
       { redirect: 'manual' }, POLICY.timeoutMs,
     );
     return response.ok;
@@ -101,6 +176,21 @@ async function deliver(event, kernelPort) {
   } catch { return false; }
 }
 
+/** Cron inherits the existing watchdog webhook, not the kernel's secrets. */
+async function deliverWatchdog(event, kernelPort) {
+  if (process.env.AUTH_INTERNAL_API_KEY) return deliver(event, kernelPort);
+  const webhook = process.env.RESTART_ALERT_WEBHOOK || process.env.STATUS_ALERT_WEBHOOK;
+  if (!webhook) return false; // Durable outbox is retained for a later delivery.
+  try {
+    const response = await internalFetch(webhook, {
+      method: 'POST', redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: `HTTP liveness: ${event.app} ${event.outcome}`, ...event }),
+    }, POLICY.timeoutMs, '/ops-alert');
+    return response.ok;
+  } catch { return false; }
+}
+
 /** Sequential ticks; each app has independent counters and restart cooldown. */
 function createProbe(state, dependencies = {}, policy = POLICY) {
   const deps = {
@@ -109,12 +199,14 @@ function createProbe(state, dependencies = {}, policy = POLICY) {
   };
   state.apps ??= {};
   state.events ??= [];
+  let healthy = true;
 
   async function checkTarget(target, execute) {
     let currentPid;
     try { currentPid = await deps.pid(target.app); }
-    catch {
-      console.error(JSON.stringify({ service: 'liveness-probe', app: target.app, error: 'PM2_PID_UNAVAILABLE' }));
+    catch (error) {
+      console.error(diagnostic('PM2 pid', target.app, error).message);
+      healthy = false;
       return;
     }
     const previous = state.apps[target.app];
@@ -128,6 +220,7 @@ function createProbe(state, dependencies = {}, policy = POLICY) {
     // A deliberately stopped/missing app is not a wedged online listener.
     if (!currentPid) { entry.failures = 0; return; }
     if (await deps.check(target)) { entry.failures = 0; return; }
+    healthy = false;
     entry.failures = Math.min(entry.failures + 1, policy.failures);
     const now = deps.now();
     if (entry.failures < policy.failures || now - entry.firstSeen < policy.startupGraceMs
@@ -145,12 +238,14 @@ function createProbe(state, dependencies = {}, policy = POLICY) {
     await deps.persist(state);
     try { await deps.restart(target.app); event.outcome = 'restarted'; }
     catch { event.outcome = 'restart-failed'; }
+    console.info(JSON.stringify({ service: 'liveness-probe', ...event }));
     await deps.persist(state);
   }
 
   return {
     state,
     async tick(targets, { execute = false, kernelPort } = {}) {
+      healthy = true;
       // Serial state writes, parallelism isn't needed for this small inventory.
       await sequential(targets, (target) => checkTarget(target, execute));
       if (execute) {
@@ -164,15 +259,29 @@ function createProbe(state, dependencies = {}, policy = POLICY) {
         });
       }
       await deps.persist(state);
+      return healthy;
     },
   };
 }
 
+function watchdogOptions(args) {
+  const watchdog = args.includes('--watchdog');
+  const hasEcosystem = args.includes('--ecosystem');
+  const ecosystem = hasEcosystem ? args[args.indexOf('--ecosystem') + 1] : undefined;
+  if (watchdog && !args.includes('--once')) {
+    throw new Error('Watchdog requires --once');
+  }
+  if (hasEcosystem && (!watchdog || !ecosystem || ecosystem.startsWith('--'))) {
+    throw new Error('Watchdog requires a valid ecosystem path');
+  }
+  return { ...(watchdog ? { watchdog: true } : {}), ...(ecosystem ? { ecosystem } : {}) };
+}
+
 function parseOptions(args) {
-  const allowed = new Set(['--env', '--once', '--execute', '--dry-run']);
+  const allowed = new Set(['--env', '--once', '--execute', '--dry-run', '--watchdog', '--ecosystem']);
   const flags = args.filter((arg) => allowed.has(arg));
   if (new Set(flags).size !== flags.length) throw new Error('Duplicate probe argument');
-  if (args.some((arg, index) => !allowed.has(arg) && args[index - 1] !== '--env')) {
+  if (args.some((arg, index) => !allowed.has(arg) && !['--env', '--ecosystem'].includes(args[index - 1]))) {
     throw new Error('Unknown probe argument');
   }
   const environment = args[args.indexOf('--env') + 1];
@@ -180,57 +289,94 @@ function parseOptions(args) {
     || (args.includes('--execute') && args.includes('--dry-run'))) {
     throw new Error('Use --env dev|prod and either --execute or --dry-run');
   }
-  return { environment, once: args.includes('--once'), execute: args.includes('--execute') };
+  return {
+    environment, once: args.includes('--once'), execute: args.includes('--execute'),
+    ...watchdogOptions(args),
+  };
+}
+
+async function loadTargets(options) {
+  const configPath = options.ecosystem ? resolve(options.ecosystem)
+    : fileURLToPath(new URL(`./ecosystem.${options.environment}.config.js`, import.meta.url));
+  let targets;
+  try {
+    const config = await import(pathToFileURL(configPath).href);
+    targets = targetsFromConfig(config.default).filter(target => target.app.startsWith(`${options.environment}-`));
+  } catch (error) { throw diagnostic('configuration', configPath, error); }
+  return targets;
+}
+
+async function loadState(path, targets) {
+  let state;
+  try { state = JSON.parse(await readFile(path, 'utf8')); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw diagnostic('state read/parse', path, error);
+    state = {};
+  }
+  try { pruneState(state, targets); }
+  catch (error) { throw diagnostic('state shape', path, error); }
+  return state;
 }
 
 async function main(args = process.argv.slice(2)) {
   const options = parseOptions(args);
-  const config = await import(`./ecosystem.${options.environment}.config.js`);
-  const targets = targetsFromConfig(config.default);
+  const targets = await loadTargets(options);
   const kernelPort = targets.find((target) => target.app === `${options.environment}-jin`)?.port;
+  if (options.watchdog && !kernelPort) {
+    console.info(JSON.stringify({
+      service: 'liveness-probe', environment: options.environment,
+      event: 'watchdog.skipped', reason: 'Kernel HTTP port is not configured',
+    }));
+    return true;
+  }
   if (!kernelPort) throw new Error('Kernel target is required');
-  if (options.execute && !process.env.AUTH_INTERNAL_API_KEY) throw new Error('Ops-event credential is required');
-  const path = join(homedir(), '.imajin', 'liveness', `${options.environment}.json`);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const lock = await open(`${path}.lock`, 'wx', 0o600);
+  if (options.execute && !options.watchdog && !process.env.AUTH_INTERNAL_API_KEY) throw new Error('Ops-event credential is required');
+  const path = join(process.env.IMAJIN_LIVENESS_STATE_DIR || join(homedir(), '.imajin', 'liveness'), `${options.environment}.json`);
+  await stateOperation('directory', dirname(path), () => mkdir(dirname(path), { recursive: true, mode: 0o700 }));
+  const lockPath = `${path}.lock`;
+  const lock = await stateOperation('lock', lockPath, () => acquireStateLock(lockPath));
   const stop = new globalThis.AbortController();
   const shutdown = () => stop.abort();
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
   try {
-    await lock.writeFile(String(process.pid));
-    let state;
-    try { state = JSON.parse(await readFile(path, 'utf8')); }
-    catch (error) {
-      if (error.code !== 'ENOENT') throw error; // Never silently discard counters/outbox.
-      state = {};
-    }
+    await stateOperation('lock owner write', lockPath, () => lock.writeFile(String(process.pid)));
+    const state = await loadState(path, targets);
     const persist = async (value) => {
-      await writeFile(`${path}.tmp`, JSON.stringify(value), { mode: 0o600 });
-      await rename(`${path}.tmp`, path);
+      await stateOperation('write', `${path}.tmp`, () =>
+        writeFile(`${path}.tmp`, JSON.stringify(value), { mode: 0o600 }));
+      await stateOperation('rename', path, () => rename(`${path}.tmp`, path));
     };
-    const probe = createProbe(state, { persist });
+    const probe = createProbe(state, {
+      persist, ...(options.watchdog ? { deliver: deliverWatchdog } : {}),
+    });
+    let healthy = true;
     await runTicks(async () => {
-      await probe.tick(targets, { ...options, kernelPort });
+      healthy = await probe.tick(targets, { ...options, kernelPort });
       console.info(JSON.stringify({
         service: 'liveness-probe', environment: options.environment,
         execute: options.execute, apps: state.apps,
         pendingEvents: state.events.filter((receipt) => !receipt.delivered).length,
       }));
     }, { once: options.once, signal: stop.signal });
+    return !options.watchdog || (
+      healthy && !Object.values(state.apps).some(app => app.failures > 0)
+      && !state.events.some(receipt => !receipt.delivered)
+    );
   } finally {
     process.removeListener('SIGTERM', shutdown);
     process.removeListener('SIGINT', shutdown);
-    await lock.close();
-    await unlink(`${path}.lock`);
+    await stateOperation('lock close', lockPath, () => lock.close());
+    await stateOperation('lock release', lockPath, () => unlink(lockPath));
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { await main(); }
-  catch {
-    console.error('Liveness probe failed; inspect configuration, PM2 availability and state-file permissions');
+  try { if (await main() === false) process.exitCode = 1; }
+  catch (error) {
+    console.error(error instanceof ProbeFailure
+      ? error.message : 'Liveness probe failed: invalid arguments or probe state');
     process.exitCode = 1;
   }
 }
-export { POLICY, targetsFromConfig, createProbe, checkHealth, parseOptions, runTicks, main };
+export { POLICY, targetsFromConfig, createProbe, checkHealth, parseOptions, runTicks, main, deliverWatchdog, acquireStateLock };

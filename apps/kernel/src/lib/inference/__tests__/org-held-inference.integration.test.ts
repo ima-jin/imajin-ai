@@ -50,6 +50,7 @@ vi.mock('@imajin/config', async original => ({
 import { channelLinks, delegationGrants, identities, identityMembers } from '@/src/db/schemas/auth';
 import { connectors, orgConnectionMemberGrants, orgConnectionSuspensions } from '@/src/db/schemas/connectors';
 import { vaultDelegationGrants } from '@/src/db/schemas/vault';
+import { nodeCustodyGrantFixture } from '@/src/lib/vault/__tests__/node-custody-fixture';
 import { provideInternalApiKey, provideSessionResolver } from '@imajin/auth';
 import { SESSION_COOKIE_NAME } from '@imajin/config';
 import { requireAuth as requireSessionAuth } from '../../../../../../packages/auth/src/require-auth';
@@ -89,7 +90,7 @@ const httpFetch = globalThis.fetch;
 async function useWarpConnection() {
   const field = `${EXTERNAL_MCP_NAMESPACE}:org-fixture:${ORG}`;
   await database.update(connectors).set({
-    provider: 'org-held-warp', sealedKeyField: field, loadedByDid: MEMBER, loadedAt: new Date(),
+    provider: 'warp', sealedKeyField: field, loadedByDid: MEMBER, loadedAt: new Date(),
   });
   await database.update(vaultDelegationGrants).set({ field });
 }
@@ -272,7 +273,9 @@ beforeAll(async () => {
   // Exact schema column names/types; no external PostgreSQL server or credentials.
   for (const table of tables) {
     const { schema, name, columns } = getTableConfig(table);
-    const fields = columns.map(column => `"${column.name}" ${column.getSQLType()}`).join(',');
+    const fields = columns.map(column => `"${column.name}" ${column.getSQLType()}${
+      column.name === 'purpose' ? " DEFAULT 'inference'" : ''
+    }`).join(',');
     await client.exec(`CREATE TABLE "${schema}"."${name}" (${fields})`);
   }
   database = drizzle(client);
@@ -331,8 +334,17 @@ describe('self-discovery with real app auth, assignment and grant SQL (#3250)', 
       id: 'self-grant', orgDid: ORG, memberDid: MEMBER, connectionId: 'org-connection',
       provider: 'anthropic', grantedByDid: MEMBER, grantedAt: new Date(),
     });
+    await database.insert(connectors).values({
+      id: 'self-personal-connection', ownerDid: MEMBER, provider: 'anthropic', slot: 'primary',
+      status: 'active', sealedKeyField: `anthropic-api-key:${MEMBER}`,
+    });
     const before = await bodyAndParity(selfRequest(ORG, MEMBER));
-    expect(before.connectors.find((row: { kind?: string }) => row.kind === 'C')).toMatchObject({ usable: true });
+    expect(before.connectors.find((row: { kind?: string }) => row.kind === 'C')).toMatchObject({
+      provider: 'anthropic', authority: 'member-grant', usable: true,
+      billedPrincipal: { did: ORG }, grantStatus: 'granted',
+    });
+    expect(before.connectors.some((row: { provider: string; authority: string; billedPrincipal?: { did: string } }) =>
+      row.provider === 'anthropic' && row.billedPrincipal?.did === ORG && row.authority === 'own-key')).toBe(false);
     await database.update(orgConnectionMemberGrants).set({ revokedAt: new Date() });
     const response = await discoverSelf(selfRequest(ORG, MEMBER));
     expect(response.status).toBe(200);
@@ -470,10 +482,7 @@ describe.each(['agent', 'presence'])('route discovery ≡ chat/completions for %
       id: 'artifact-anthropic', ownerDid: orgDid, provider: 'anthropic', slot: 'primary',
       status: 'active', sealedKeyField: field, loadedByDid: MEMBER, loadedAt: new Date(),
     });
-    await database.insert(vaultDelegationGrants).values({
-      id: 'artifact-custody', field, subject: orgDid, grantedTo: 'did:imajin:node', status: 'active', oneTime: false,
-      ownerXPub: 'fixture', wrappedKey: 'fixture', wrappedNonce: 'fixture', keyId: 'fixture', ownerSignature: 'fixture',
-    });
+    await database.insert(vaultDelegationGrants).values(nodeCustodyGrantFixture(field));
     const result = await assertParity({ actorDid: agentDid, actingAs: orgDid }, orgDid, 'A', ORG_MODEL);
     expect(result.route).toMatchObject({
       kind: 'A', billedPrincipal: { did: orgDid, handle: 'artifact' }, selectedModels: [ORG_MODEL], usable: true,
@@ -759,6 +768,19 @@ describe('assigned agents use only the assigned DID keys, without member-grant r
     await database.update(identityMembers).set({ allowedServices: ['infer'] }).where(eq(identityMembers.memberDid, AGENT));
     await expect(authorizeExternalMcp(agent, target)).rejects.toMatchObject({ status: 403 });
   });
+  it.each(['warp'])('enforces %s suspension against a vendor-only held row for an assigned agent', async provider => {
+    await assign();
+    await useWarpConnection();
+    await database.update(connectors).set({ provider: 'warp' });
+    await database.insert(orgConnectionSuspensions).values({
+      orgDid: ORG, memberDid: AGENT, provider, slot: 'primary', suspendedAt: new Date(),
+    });
+    await expect(authorizeExternalMcp({
+      memberDid: AGENT, caller: { actorDid: AGENT, actingAs: ORG },
+    }, { provider: 'warp', scope: 'warp:dispatch' })).rejects.toMatchObject({ code: 'connection_suspended' });
+    expect(h.get).not.toHaveBeenCalled();
+    expect(h.unseal).not.toHaveBeenCalled();
+  });
   it.each(['agent', 'presence'])('sends the org Warp key for %s through the actual tool route and rechecks assignment', async subtype => {
     await database.update(identities).set({ subtype }).where(eq(identities.id, AGENT));
     await assign();
@@ -810,10 +832,7 @@ beforeEach(async () => {
     id: 'org-connection', ownerDid: ORG, provider: 'anthropic', slot: 'primary',
     status: 'active', sealedKeyField: FIELD, loadedByDid: MEMBER, loadedAt: new Date(),
   });
-  await database.insert(vaultDelegationGrants).values({
-    id: 'custody', field: FIELD, subject: ORG, grantedTo: 'did:imajin:node', status: 'active', oneTime: false,
-    ownerXPub: 'fixture', wrappedKey: 'fixture', wrappedNonce: 'fixture', keyId: 'fixture', ownerSignature: 'fixture',
-  });
+  await database.insert(vaultDelegationGrants).values({ ...nodeCustodyGrantFixture(FIELD), id: 'custody' });
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     if (input.endsWith('/api/apps/token/verify')) {
       return h.deniedScope ? Response.json({ error: 'Scope not granted' }, { status: 403 })
@@ -924,12 +943,19 @@ describe('prod-shaped sealed Anthropic org resolution (#3313)', () => {
     expect(h.fallback).not.toHaveBeenCalled();
   });
 
-  it.each(['secondary-slot', 'registry-provider', 'personal-field', 'unrelated-field'] as const)(
+  it.each([true, false])('does not parse an unmigrated Anthropic provider with assignedAgent=%s', async assigned => {
+    const selected = await context(assigned);
+    await database.update(connectors).set({ provider: 'org-held-anthropic' });
+    await expect(resolveOrgHeldBrain(selected, 'claude-test')).rejects.toMatchObject({ status: 403 });
+    expect(h.personal).not.toHaveBeenCalled();
+  });
+
+  it.each(['secondary-slot', 'billing-purpose', 'personal-field', 'unrelated-field'] as const)(
     'refuses %s without credential access', async boundary => {
       const selected = await context(true);
       const changes = {
         'secondary-slot': { slot: 'secondary' },
-        'registry-provider': { provider: 'org-held-anthropic' },
+        'billing-purpose': { provider: 'anthropic-billing' },
         'personal-field': { sealedKeyField: `anthropic-api-key:${MEMBER}` },
         'unrelated-field': { sealedKeyField: `anthropic-billing-api-key:${ORG}` },
       };

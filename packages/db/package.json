@@ -1,8 +1,8 @@
 {
   "name": "@imajin/db",
-  "version": "0.8.33",
+  "version": "0.8.38",
   "private": true,
-  "description": "Drizzle/postgres database handle shared across Imajin services",
+  "description": "identity and authority for AI agents. Shared Postgres and Drizzle database primitives for Imajin (alpha).",
   "license": "MIT",
   "repository": {
     "type": "git",

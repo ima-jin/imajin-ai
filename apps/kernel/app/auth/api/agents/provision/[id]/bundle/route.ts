@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getProvision, renderEnvelopeForRow, ProvisionError } from '@/src/lib/auth/agent-provisioner';
 import { resolveCallerIdentity, isCallerIdentityError } from '@/src/lib/auth/require-caller-did';
 import { createLogger } from '@imajin/logger';
+import { addPassthroughBundle } from '@/src/lib/auth/passthrough-bundle';
 
 const log = createLogger('kernel');
 
@@ -28,6 +29,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!provision) {
       return NextResponse.json({ error: 'Provision not found' }, { status: 404 });
     }
+    if (provision.status === 'revoked') {
+      return NextResponse.json({ error: 'Provision revoked' }, { status: 403 });
+    }
     if (provision.servingDid !== callerDid) {
       return NextResponse.json({ error: "Not authorized to download this provision's bundle" }, { status: 403 });
     }
@@ -35,7 +39,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ error: "Only placement: 'local' provisions have a downloadable bundle - 'hosted' provisions are materialized by the runner" }, { status: 400 });
     }
 
-    const rendered = renderEnvelopeForRow(provision);
+    const envelope = renderEnvelopeForRow(provision);
+    const rendered = provision.harness === 'openclaw' ? await addPassthroughBundle(envelope) : envelope;
     return NextResponse.json({ harness: rendered.harness, files: rendered.files, manualSteps: rendered.manualSteps });
   } catch (error) {
     if (error instanceof ProvisionError) {

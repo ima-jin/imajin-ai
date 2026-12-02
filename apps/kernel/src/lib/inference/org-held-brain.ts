@@ -1,6 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { db, connectors, vaultDelegationGrants } from '@/src/db';
+import { db, connectors } from '@/src/db';
 import { _applyDelegationGrant, vaultService } from '@/src/lib/vault';
+import { findNodeCustodyGrant } from '@/src/lib/vault/node-custody-grant';
 import { isExternalMcpField } from '@/src/lib/vault/field-grammar';
 import { getNodeSigningIdentity, getNodeXPrivateKey } from '@/src/lib/vault/sealing';
 import { requireOrgConnectionMemberGrant } from '@/src/lib/kernel/org-connection-member-grants';
@@ -10,10 +11,11 @@ import type { VerifiedInferenceOrgContext } from './auth';
 import type { ResolvedBrain } from './brain';
 import { missingConnection } from '@/src/lib/kernel/connection-principal';
 import { isOrgSealedAnthropicField } from '@/src/lib/kernel/org-held-connection-policy';
+import { isHeldBy } from '@/src/lib/kernel/connection-holding';
 
 const unavailable = () => new ExternalMcpError(503, 'Organization inference credential unavailable', 'credential_unavailable');
 
-/** One live grant + custody snapshot per call; never cache a key or authorization. */
+/** One live grant + node custody snapshot per call; never cache a key or authorization. */
 export function resolveOrgHeldBrain(context: VerifiedInferenceOrgContext, modelId = ''): Promise<ResolvedBrain> {
   return db.transaction(async tx => {
     const { memberDid, orgDid } = context;
@@ -29,15 +31,12 @@ export function resolveOrgHeldBrain(context: VerifiedInferenceOrgContext, modelI
     try {
       const row = assignedConnection ?? (await tx.select().from(connectors).where(and(
         ...(grant ? [eq(connectors.id, grant.connectionId)] : []), eq(connectors.ownerDid, orgDid),
-        eq(connectors.provider, 'anthropic'), eq(connectors.slot, 'primary'),
+        eq(connectors.provider, 'anthropic'), eq(connectors.purpose, 'inference'), eq(connectors.slot, 'primary'),
       )).limit(1))[0];
-      if (!row || !isLiveConnection(row) || !row.sealedKeyField
+      if (!row || !isHeldBy(row, orgDid) || !isLiveConnection(row) || !row.sealedKeyField
         || !(isExternalMcpField(row.sealedKeyField) || isOrgSealedAnthropicField(orgDid, row.sealedKeyField))) throw missingConnection(orgDid);
       const node = getNodeSigningIdentity();
-      const [custody] = await tx.select().from(vaultDelegationGrants).where(and(
-        eq(vaultDelegationGrants.field, row.sealedKeyField), eq(vaultDelegationGrants.subject, orgDid),
-        eq(vaultDelegationGrants.grantedTo, node.senderDid), eq(vaultDelegationGrants.status, 'active'),
-      )).limit(1).for('update');
+      const custody = await findNodeCustodyGrant({ field: row.sealedKeyField, ownerDid: orgDid, tx, lock: true });
       if (!custody || !isLiveConnection(custody) || custody.oneTime) throw unavailable();
       const entry = await vaultService.get(row.sealedKeyField);
       if (!entry || entry.deleted || entry.senderPubkey !== node.senderPubkey || entry.custodyScheme !== 'delegation-grant') {

@@ -1,6 +1,6 @@
 {
   "name": "imajin-ai",
-  "version": "0.8.33",
+  "version": "0.8.38",
   "private": true,
   "scripts": {
     "dev": "pnpm -r --parallel dev",
@@ -61,14 +61,16 @@
   "packageManager": "pnpm@9.15.0",
   "pnpm": {
     "overrides": {
+      "cross-spawn": "^7.1.0",
       "brace-expansion@1": "^1.1.20",
       "brace-expansion@2": "^2.1.6",
       "brace-expansion@5": "^5.0.11",
       "minimatch@10": "^10.2.3",
       "postcss": "^8.5.18",
       "sharp": "^0.35.4",
-      "ws@7": "^7.5.11",
-      "ws@8": "^8.21.0",
+      "ws@7": "^7.5.14",
+      "ws@8": "^8.23.0",
+      "cross-spawn@7": "^7.1.2",
       "js-yaml": ">=4.3.1",
       "@mdxeditor/editor>js-yaml": "3.15.2",
       "gray-matter>js-yaml": "3.15.2",

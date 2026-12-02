@@ -44,6 +44,9 @@ const nextConfig = {
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: false },
   reactStrictMode: true,
+  outputFileTracingIncludes: {
+    '/auth/api/agents/provision/*/bundle': ['../../deploy/agent-passthrough/*.mjs'],
+  },
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'jin.imajin.ai' },
