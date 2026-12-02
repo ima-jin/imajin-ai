@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { runInNewContext } from 'node:vm';
 import YAML from 'yaml';
 import { mainCoverage } from '../sonar/main-coverage.mjs';
 
@@ -43,8 +42,10 @@ describe('main push deployment contract', () => {
     ['workflow_run', 'refs/heads/main', false, false],
     ['workflow_dispatch', 'refs/heads/main', false, false],
   ])('deploy authorization: %s / %s / deleted=%s → %s', (event_name, ref, deleted, allowed) => {
-    const github = { event_name, ref, event: { deleted } };
-    expect(runInNewContext(dev.jobs.deploy.if, { github })).toBe(allowed);
+    const condition = /^github\.event_name == '([^']+)' && github\.ref == '([^']+)' && github\.event\.deleted == (true|false)$/.exec(dev.jobs.deploy.if);
+    expect(condition).not.toBeNull();
+    const [, requiredEvent, requiredRef, requiredDeleted] = condition;
+    expect(event_name === requiredEvent && ref === requiredRef && String(deleted) === requiredDeleted).toBe(allowed);
   });
 
   it.each(['success', 'missing', 'not-ancestor'])(
