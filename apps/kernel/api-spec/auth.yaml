@@ -102,6 +102,37 @@ components:
           type: string
           pattern: '^github:.+$'
           description: Owner OAuth connector reference only, never a token or node credential fallback
+    AgentGrant:
+      type: object
+      additionalProperties: false
+      required: [grantId, agentDid, delegatorDid, onBehalfOf, capabilities, audience, issuedAt, expiresAt, status, revokedAt, renewable]
+      properties:
+        grantId: { type: string }
+        agentDid: { type: string, description: Authenticated grantee DID }
+        delegatorDid: { type: string, description: Issuer/owner DID }
+        onBehalfOf: { type: array, items: { type: string }, description: Recorded delegation target chain }
+        capabilities:
+          type: array
+          items: { type: string }
+          description: Currently unrevoked scope names only; not usable authority when the grant is expired or revoked.
+        audience:
+          oneOf:
+            - type: object
+              required: [type]
+              properties:
+                type: { const: all }
+            - type: object
+              required: [type, values]
+              properties:
+                type: { const: dids }
+                values: { type: array, items: { type: string }, description: Target DIDs }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        status: { type: string, enum: [active, expired, revoked] }
+        revokedAt: { type: [string, "null"], format: date-time }
+        renewable:
+          type: boolean
+          description: Not revoked and eligible for the existing issuer-controlled renewal rail, including after expiry. Never permission for the calling agent to renew.
     BankDetailsVisibility:
       type: string
       enum: [silent, on-consent, owner-only, never]
@@ -1612,6 +1643,58 @@ paths:
               schema: { $ref: "#/components/schemas/ReachError" }
         "500":
           description: Failed to resolve principal agent card
+  /api/agents/me/grants:
+    get:
+      tags: [grants]
+      operationId: listMyAgentGrants
+      summary: Read the calling agent's own delegation grants
+      description: |
+        Read-only live grantee listing, independent of any granted capability.
+        Accepts the agent's own identity credential or self-issued app+jwt
+        (userDid = appDid = agent DID). Human sessions, borrowed user subjects,
+        app-service tokens and non-agent or suspended identities are refused.
+        Bearer authentication takes precedence over cookies and never falls
+        back to a cookie on refusal. App-token verification retains its existing
+        short-TTL credential revocation semantics.
+
+        x-acting-as, x-acting-for and caller-supplied DID query parameters do not
+        select a principal or another grantee. Only the authenticated agent DID
+        filters the result. No issuance, renewal or administration is performed.
+        No vault payloads, tokens, secret material or audit internals are read
+        or returned. Results are private, no-store and freshly queried.
+
+        Default: active, strictly unexpired grants only. include=expired adds
+        both expired and revoked grants with explicit status and revokedAt.
+        Capabilities always excludes independently revoked scopes. Expiry at
+        the exact current instant is expired; revocation takes status precedence.
+        Empty authority returns grants: [], not 403. Sorted by issuedAt descending,
+        then grantId ascending. Consumers should retain this documented shape;
+        this metadata does not replace operation-time grant enforcement.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: include
+          in: query
+          required: false
+          schema: { type: string, enum: [expired] }
+          description: Include flagged expired and revoked grants. Empty, unknown or repeated values return 400.
+      responses:
+        "200":
+          description: Only the calling agent's own grant metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [agentDid, grants]
+                properties:
+                  agentDid: { type: string }
+                  grants: { type: array, items: { $ref: "#/components/schemas/AgentGrant" } }
+        "400": { description: Invalid include query }
+        "401": { description: Missing, invalid or expired credential }
+        "403": { description: Authenticated caller is not an agent or uses a borrowed/service subject }
+        "503": { description: Auth or grant storage unavailable; no private error details returned }
   /api/agents/{did}/reach:
     post:
       tags: [reach]
