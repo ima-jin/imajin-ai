@@ -629,7 +629,10 @@ describe('workflow boundary and same-repo compatibility', () => {
     const ci = await load('ci.yml');
     const fork = await load('sonarcloud-fork.yml');
     expect(ci.on.pull_request.branches).toEqual(['main']);
-    expect(ci.on.push.branches).toEqual(['main']);
+    expect(ci.on.push).toBeUndefined();
+    const main = await load('sonarcloud-main.yml');
+    expect(main.on.push.branches).toEqual(['main']);
+    expect(main.jobs.sonarcloud.container.image).toBe(fork.jobs.scan.container.image);
     expect(ci.jobs.sonarcloud.name).toBe('SonarCloud');
     expect(ci.jobs.sonarcloud.if).toBe("github.event_name != 'merge_group'");
     expect(ci.jobs.sonarcloud.container.image).toBe(fork.jobs.scan.container.image);

@@ -1,12 +1,16 @@
 name: Deploy to Dev
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
+  push:
     branches: [main]
 
-# One dev deploy at a time. Two merges in quick succession produce two CI runs
+# Main's active ruleset requires the merge queue and CI checks, with no bypass
+# actors. The push is the deployment authorization; do not add PR/dispatch triggers.
+# See docs/ops/DEPLOY-POSTURE.md for the protection contract and verification.
+permissions:
+  contents: read
+
+# One dev deploy at a time. Two merges in quick succession produce two pushes
 # and therefore two Deploy to Dev runs; without this they run concurrently in
 # the same /home/jin/dev/imajin-ai checkout (two pnpm installs + builds racing).
 # cancel-in-progress stays false so a running deploy is never killed mid-pm2
@@ -19,13 +23,14 @@ concurrency:
 jobs:
   deploy:
     runs-on: [self-hosted, imajin]
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.deleted == false
     defaults:
       run:
         working-directory: /home/jin/dev/imajin-ai
     env:
       PATH: /home/jin/.nvm/versions/node/v22.22.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       ECOSYSTEM_FILE: /home/jin/dev/ecosystem.config.js
+      DEPLOY_SHA: ${{ github.sha }}
 
     steps:
       - name: Pull latest
@@ -34,7 +39,10 @@ jobs:
           # block fetching a new nested branch like `docs/foo` with a D/F ref
           # conflict (see #2239).
           git fetch --prune --prune-tags origin main --tags
-          git reset --hard origin/main
+          # Never deploy a newer origin/main tip than the push that authorized us.
+          git cat-file -e "${DEPLOY_SHA}^{commit}"
+          git merge-base --is-ancestor "$DEPLOY_SHA" origin/main
+          git reset --hard "$DEPLOY_SHA"
 
       - name: Sync pm2 ecosystem config
         # Mirrors deploy-prod. Without this ~/dev/ecosystem.config.js is a
