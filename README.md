@@ -55,7 +55,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation; source removal hides content while retaining signed history.
 - Attribute content and settle supported payment flows through the owning service's contract.
 
-The [kernel guide](apps/kernel/README.md) explains limits and integration details. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md).
+The [kernel guide](apps/kernel/README.md) explains current capabilities, limits and integration details. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md).
 
 ## Kernel vs. apps
 
