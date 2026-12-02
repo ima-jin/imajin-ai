@@ -1,12 +1,44 @@
 import { expect, it } from 'vitest';
 import {
   assertDeclaredCall, parseUpstream, upstreamBinding, upstreamCallInput, upstreamConnectionInput,
-  upstreamDeclarations, upstreamPermissions, upstreamProvider, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE,
+  storedUpstreamDeclarations, upstreamDeclarations, upstreamIntent, upstreamPermissions, upstreamProvider,
+  UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE,
 } from '../app-upstream-policy';
 import { isServiceEligibleScope, scopeEntry } from '@imajin/auth/scope-vocabulary';
 
 const input = () => ({ id: 'catalog', origin: 'https://api.example', paths: [{ path: '/items', methods: ['GET'] }] });
 const call = () => ({ memberDid: 'did:imajin:fixture', upstreamId: 'catalog', path: '/items', method: 'GET' });
+const intent = () => ({
+  domain: 'app-upstream-call-v1', signerDid: 'did:imajin:agent', memberDid: 'did:imajin:member',
+  appDid: 'did:imajin:app', upstreamId: 'catalog', method: 'GET', path: '/items',
+  bodyHash: 'a'.repeat(64), expiresAt: Date.now() + 60_000,
+  nonce: 'nonce_for_contract_test', signature: 'b'.repeat(128),
+});
+it.each([
+  { domain: 'another-purpose' }, { signerDid: 'invalid' }, { memberDid: 'invalid' }, { appDid: 'invalid' },
+  { upstreamId: '' }, { method: 'TRACE' }, { path: '/items?hidden=1' },
+  { bodyHash: 'A'.repeat(64) }, { bodyHash: '' }, { expiresAt: -1 }, { expiresAt: 0 },
+  { expiresAt: 1.5 }, { expiresAt: Number.POSITIVE_INFINITY }, { expiresAt: Number.MAX_SAFE_INTEGER + 1 },
+  { nonce: '' }, { nonce: 'too-short' }, { nonce: 'x'.repeat(129) }, { nonce: 'nonce with spaces' },
+  { signature: 'z'.repeat(128) }, { signature: 'a'.repeat(127) }, { publicKey: 'untrusted' },
+])('rejects malformed intent field %#', extra => {
+  expect(upstreamIntent.safeParse({ ...intent(), ...extra }).success).toBe(false);
+  expect(upstreamCallInput.safeParse({ ...call(), intent: { ...intent(), ...extra } }).success).toBe(false);
+});
+it.each(Object.keys(intent()))('requires intent field %s', field => {
+  const value: Record<string, unknown> = intent();
+  delete value[field];
+  expect(upstreamIntent.safeParse(value).success).toBe(false);
+});
+it('defaults new declarations to required, permits false, and does not bind the rollout flag', () => {
+  const target = parseUpstream(upstreamDeclarations, { upstreams: [input()] }).upstreams[0];
+  expect(target.requireIntent).toBe(true);
+  expect(upstreamDeclarations.safeParse({ upstreams: [{ ...input(), requireIntent: 'false' }] }).success).toBe(false);
+  expect(upstreamBinding('did:imajin:app', { ...target, requireIntent: false }))
+    .toBe(upstreamBinding('did:imajin:app', target));
+  expect(parseUpstream(storedUpstreamDeclarations, { upstreams: [input()] }).upstreams[0].requireIntent).toBe(false);
+  expect(storedUpstreamDeclarations.safeParse({ upstreams: [input(), input()] }).success).toBe(false);
+});
 it('derives a lowercase host without port or new declaration metadata, while bindings isolate apps on the same host', () => {
   expect(upstreamProvider({ origin: 'https://API.example:8443' })).toBe('api.example');
   const target = parseUpstream(upstreamDeclarations, { upstreams: [input()] }).upstreams[0];
