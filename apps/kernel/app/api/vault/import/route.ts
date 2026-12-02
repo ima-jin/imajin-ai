@@ -14,6 +14,7 @@ import { cloudflarePurpose } from '@/src/lib/cloudflare/contract';
 import { requireCloudflareImportBinding } from '@/src/lib/vault/cloudflare-import';
 import { listDomains } from '@/src/lib/domains/service';
 import { normalizeDeploymentReadImport, requireDeploymentReadBinding } from '@/src/lib/vault/deployment-read-binding';
+import { revokeImportedCredential, validImportRevoke } from '@/src/lib/vault/import-revoke';
 
 export const dynamic = 'force-dynamic';
 
@@ -109,6 +110,24 @@ export async function POST(request: NextRequest) {
   } catch {
     await discardFailedImport(stagingRef, proposalId, auth.approverDid, detail);
     return auth.fail('Import proposal unavailable', 503);
+  }
+}
+
+/** Lifecycle transition only: no database rows or audit history are deleted. */
+export async function DELETE(request: NextRequest) {
+  const auth = await authorize(request);
+  if (auth.response) return auth.response;
+  let raw: unknown;
+  try { raw = await request.json(); } catch { return auth.fail('Invalid JSON', 400); }
+  if (!validImportRevoke(raw)) return auth.fail('Invalid import revocation request', 400);
+  if (!auth.owners.some(owner => owner.did === raw.ownerDid)) return auth.fail('Owner not authorized', 403);
+  try {
+    if (!await revokeImportedCredential(raw.ownerDid, raw.field, auth.approverDid, auth.identity.id)) {
+      return auth.fail('Import credential unavailable', 404);
+    }
+    return NextResponse.json({ status: 'revoked' }, { headers: auth.headers });
+  } catch {
+    return auth.fail('Import revocation unavailable', 503);
   }
 }
 
