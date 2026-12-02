@@ -62,6 +62,8 @@ describe('JinPage', () => {
     const { container } = render(<JinPage />);
     await screen.findAllByText('Pending restart needs approval');
     await screen.findByText('Failed build needs review');
+    const failure = screen.getByText('Failed build needs review');
+    expect(failure.compareDocumentPosition(screen.getByTestId('blocked-on-you')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const main = container.querySelector('main')!;
     const sections = [...main.querySelectorAll(':scope > section')];
     expect(sections[0].getAttribute('aria-label')).toBe('Inbox');

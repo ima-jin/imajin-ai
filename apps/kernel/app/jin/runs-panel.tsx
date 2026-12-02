@@ -103,19 +103,7 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
           Refresh runs
         </button>
       </div>
-      {approvals.approvals.some((card) => card.sessionBinding && card.status !== 'pending') && <div className="mb-4 min-w-0">
-        <h3 className="text-sm font-semibold">Recent approval decisions</h3>
-        <RunApprovalRows cards={approvals.approvals.filter((card) => !!card.sessionBinding && card.status !== 'pending')} controller={approvals} />
-      </div>}
       {error && <p role="alert" className="mb-3 text-sm text-red-300">{error}</p>}
-      <div className="mb-4 min-w-0 space-y-2" data-testid="blocked-on-you">
-        <h3 className="text-sm font-semibold text-amber-200">Blocked on you</h3>
-        <ApprovalControllerNotices controller={approvals} />
-        {loops.filter(isBlockedLoop).map((loop) => <button key={loop.loopId} type="button" className="block min-h-11 w-full min-w-0 break-words rounded border border-amber-900 p-3 text-left text-sm" onClick={() => setSelected(loop.loopId)}>{loop.summary} · Needs attention</button>)}
-        {approvals.error && <p role="alert">{approvals.error}</p>}
-        <RunApprovalRows cards={approvals.approvals.filter((card) => card.status === 'pending')} controller={approvals} />
-        {!loops.some(isBlockedLoop) && !approvals.approvals.some((card) => card.status === 'pending') && <p className="text-xs text-gray-500">Nothing blocked in loaded runs or pending approvals.</p>}
-      </div>
       <h3 className="mb-2 text-sm font-semibold">Threads</h3>
       {threads.length === 0 && <p className="text-sm text-gray-500">No loops recorded.</p>}
       <div className="space-y-2" role="list" aria-label="Run threads">
@@ -149,6 +137,18 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
           </div>
         )} />
       </div>
+      <div className="mb-4 min-w-0 space-y-2" data-testid="blocked-on-you">
+        <h3 className="text-sm font-semibold text-amber-200">Blocked on you</h3>
+        <ApprovalControllerNotices controller={approvals} />
+        {loops.filter(isBlockedLoop).map((loop) => <button key={loop.loopId} type="button" className="block min-h-11 w-full min-w-0 break-words rounded border border-amber-900 p-3 text-left text-sm" onClick={() => setSelected(loop.loopId)}>{loop.summary} · Needs attention</button>)}
+        {approvals.error && <p role="alert">{approvals.error}</p>}
+        <RunApprovalRows cards={approvals.approvals.filter((card) => card.status === 'pending')} controller={approvals} />
+        {!loops.some(isBlockedLoop) && !approvals.approvals.some((card) => card.status === 'pending') && <p className="text-xs text-gray-500">Nothing blocked in loaded runs or pending approvals.</p>}
+      </div>
+      {approvals.approvals.some((card) => card.sessionBinding && card.status !== 'pending') && <div className="mb-4 min-w-0">
+        <h3 className="text-sm font-semibold">Recent approval decisions</h3>
+        <RunApprovalRows cards={approvals.approvals.filter((card) => !!card.sessionBinding && card.status !== 'pending')} controller={approvals} />
+      </div>}
       <RunsHorizon loopIds={loops.map(loop => loop.loopId).sort((a, b) => a.localeCompare(b))} onDenied={hide} onSelect={setSelected} client={client} hasMore={!!nextCursor} />
       {loops.some(loop => loop.state.toLowerCase() === 'archived') && <details className="mt-3">
         <summary className="min-h-11 cursor-pointer py-3 text-xs text-gray-400">Archived run history</summary>
