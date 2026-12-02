@@ -194,7 +194,10 @@ describe('member upstream connection page', () => {
     render(<Page />);
     await screen.findByRole('alert');
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
-    await screen.findByText(/Disconnected. New app calls/);
+    expect((await screen.findByText(/Disconnected. New app calls/)).textContent).toContain('refused');
+    expect(fetchMock).toHaveBeenCalledWith('/connections/api/upstreams/connection', expect.objectContaining({
+      method: 'DELETE', body: JSON.stringify(selector),
+    }));
   });
   it('reports a disconnect refusal without claiming disconnection or rendering response content', async () => {
     await review();

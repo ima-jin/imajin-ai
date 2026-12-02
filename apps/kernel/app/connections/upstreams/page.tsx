@@ -55,10 +55,10 @@ function UpstreamConnection({ selector }: Readonly<{ selector: Selector }>) {
         const declaration = await (await request(`${API}?${query}`, { signal: controller.signal })).json();
         const status = await (await request(`${API}/connection?${query}`, { signal: controller.signal })).json();
         if (!controller.signal.aborted) setReview({ declaration, status });
-      } catch (failure) {
+      } catch (error_) {
         if (!controller.signal.aborted) {
-          setError(errorMessage(failure));
-          setDenied(failure instanceof ConnectionRequestError && [401, 403].includes(failure.status));
+          setError(errorMessage(error_));
+          setDenied(error_ instanceof ConnectionRequestError && [401, 403].includes(error_.status));
         }
       } finally { if (!controller.signal.aborted) setBusy(false); }
     }
@@ -77,9 +77,9 @@ function UpstreamConnection({ selector }: Readonly<{ selector: Selector }>) {
       const status = await (await request(`${API}/connection?${query}`)).json();
       setReview({ declaration, status });
       setDenied(false);
-    } catch (failure) {
-      setError(errorMessage(failure));
-      setDenied(failure instanceof ConnectionRequestError && [401, 403].includes(failure.status));
+    } catch (error_) {
+      setError(errorMessage(error_));
+      setDenied(error_ instanceof ConnectionRequestError && [401, 403].includes(error_.status));
     } finally { setBusy(false); }
   }
 
@@ -102,10 +102,10 @@ function UpstreamConnection({ selector }: Readonly<{ selector: Selector }>) {
       await request(`${API}/connection`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
       await refresh();
       setNotice('Key sealed. The key cannot be displayed or retrieved by this page.');
-    } catch (failure) {
+    } catch (error_) {
       setReview(null);
-      setError(errorMessage(failure));
-      setDenied(failure instanceof ConnectionRequestError && [401, 403].includes(failure.status));
+      setError(errorMessage(error_));
+      setDenied(error_ instanceof ConnectionRequestError && [401, 403].includes(error_.status));
     } finally { setBusy(false); }
   }
 
@@ -120,9 +120,9 @@ function UpstreamConnection({ selector }: Readonly<{ selector: Selector }>) {
         method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(selector),
       });
       setNotice('Disconnected. New app calls using this connection are refused. Already-admitted calls may finish.');
-    } catch (failure) {
-      setError(errorMessage(failure));
-      setDenied(failure instanceof ConnectionRequestError && [401, 403].includes(failure.status));
+    } catch (error_) {
+      setError(errorMessage(error_));
+      setDenied(error_ instanceof ConnectionRequestError && [401, 403].includes(error_.status));
     } finally { setBusy(false); }
   }
 
@@ -136,22 +136,22 @@ function UpstreamConnection({ selector }: Readonly<{ selector: Selector }>) {
       <dt className="text-gray-400">App DID</dt><dd>{selector.appDid}</dd>
       <dt className="text-gray-400">Upstream</dt><dd>{selector.upstreamId}</dd>
     </dl>
-    {busy && <p role="status">Checking connection…</p>}
+    {busy && <output className="block">Checking connection…</output>}
     {error && <p role="alert" className="text-amber-300">{error}</p>}
-    {notice && <p role="status" className="text-gray-300">{notice}</p>}
+    {notice && <output className="block text-gray-300">{notice}</output>}
     {review && <>
       <p className="break-all"><span className="text-gray-400">Destination: </span>{review.declaration.origin}</p>
       <Permissions title="Declared permissions — review before connecting" values={review.declaration.permissions} />
-      <p role="status" className="font-medium">{label}</p>
+      <output className="block font-medium">{label}</output>
       <Permissions title="Consented permissions" values={review.status.consentedPermissions} />
       {review.status.orgContextDid && <p className="break-all text-sm">Organization context: {review.status.orgContextDid}</p>}
       <p className="text-sm text-gray-400">Sealing does not grant the app permission to act. Its separate member consent and organization standing are checked on each call.</p>
       <form onSubmit={seal} className="space-y-4">
-        <label className="block text-sm">Organization context DID (optional)
+        <label className="block text-sm"><span className="block">Organization context DID (optional)</span>
           <input name="orgContextDid" defaultValue={review.status.orgContextDid ?? ''} maxLength={256}
             pattern="did:[a-z0-9]+:[a-zA-Z0-9._:\-]+" className={fieldClass} disabled={busy} />
         </label>
-        <label className="block text-sm">Your upstream key
+        <label className="block text-sm"><span className="block">Your upstream key</span>
           <input ref={keyInput} name="upstream-key" type="password" autoComplete="new-password" required
             minLength={1} maxLength={4096} pattern="[!-~]+" spellCheck={false} autoCapitalize="none"
             className={fieldClass} disabled={busy} aria-describedby="key-custody" />
@@ -179,22 +179,25 @@ export default function UpstreamConnectionsPage() {
       setSelector({ appDid, upstreamId });
     }
   }, []);
-  if (loading) return <p role="status">Loading session…</p>;
+  if (loading) return <output className="block">Loading session…</output>;
   if (!isLoggedIn) return <p role="alert">Sign in with your personal member session to manage app upstream connections.</p>;
   function select(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    setSelector({ appDid: String(values.get('appDid')).trim(), upstreamId: String(values.get('upstreamId')).trim() });
+    const fields = event.currentTarget.elements;
+    setSelector({
+      appDid: (fields.namedItem('appDid') as HTMLInputElement).value.trim(),
+      upstreamId: (fields.namedItem('upstreamId') as HTMLInputElement).value.trim(),
+    });
   }
   return <div className="mx-auto max-w-2xl">
     <a href="/connections" className="text-amber-400">← Connections</a>
     <h1 className="my-4 text-3xl font-bold">App upstream connections</h1>
     <p className="mb-5 text-gray-400">Review the destination and exact calls an app declares before sealing your own key. Personal member sessions only.</p>
     <form onSubmit={select} className="space-y-4">
-      <label className="block text-sm">App DID
+      <label className="block text-sm"><span className="block">App DID</span>
         <input name="appDid" defaultValue={selector?.appDid ?? ''} required maxLength={256} pattern="did:[a-z0-9]+:[a-zA-Z0-9._:\-]+" className={fieldClass} />
       </label>
-      <label className="block text-sm">Upstream ID
+      <label className="block text-sm"><span className="block">Upstream ID</span>
         <input name="upstreamId" defaultValue={selector?.upstreamId ?? ''} required maxLength={64} pattern="[a-z][a-z0-9\-]{0,63}" className={fieldClass} />
       </label>
       <button type="submit" className={buttonClass}>Review upstream</button>
