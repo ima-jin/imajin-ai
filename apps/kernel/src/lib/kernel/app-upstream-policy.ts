@@ -9,6 +9,16 @@ const identifier = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 const path = z.string().min(1).max(1024).regex(/^\/[a-zA-Z0-9/_-]*$/)
   .refine(value => !value.includes('//'));
 const method = z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+// Never accept credential selectors, including in declarations.
+const queryName = z.string().regex(/^[a-zA-Z]\w{0,63}$/)
+  .refine(value => !/(?:authorization|cookie|credential|secret|token|key|password)/i.test(value));
+const queryValue = z.string().max(1024).regex(/^[a-zA-Z0-9._~+/=,@ -]*$/)
+  .refine(value => !value.startsWith('/'));
+const query = z.record(queryName, queryValue)
+  .refine(value => Object.keys(value).length <= 16);
+const requestHeaders = z.object({
+  'If-Match': z.string().min(1).max(1024).regex(/^[\x20-\x7e]+$/).optional(),
+}).strict();
 const origin = z.string().max(512).refine(value => {
   try {
     const url = new URL(value);
@@ -21,6 +31,8 @@ const declaration = z.object({
   credentialHeader: z.enum(['Authorization', 'X-API-Key']).default('Authorization'),
   credentialPrefix: z.enum(['Bearer ', '']).default('Bearer '),
   requireIntent: z.boolean().default(true),
+  queryParameters: z.array(queryName).max(16)
+    .refine(values => new Set(values).size === values.length).optional(),
   paths: z.array(z.object({ path, methods: z.array(method).min(1).max(7) }).strict()).min(1).max(64),
 }).strict();
 export const upstreamDeclarations = z.object({
@@ -43,6 +55,8 @@ export const upstreamIntent = z.object({
   domain: z.literal('app-upstream-call-v1'),
   signerDid: memberDidSchema, memberDid: memberDidSchema, appDid: memberDidSchema,
   upstreamId: identifier, method, path,
+  query: query.optional(),
+  headers: requestHeaders.optional(),
   bodyHash: z.string().regex(/^[a-f0-9]{64}$/),
   expiresAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   nonce: z.string().min(16).max(128).regex(/^[a-zA-Z0-9_-]+$/),
@@ -51,8 +65,12 @@ export const upstreamIntent = z.object({
 export type UpstreamIntent = z.infer<typeof upstreamIntent>;
 export const upstreamCallInput = z.object({
   memberDid: memberDidSchema, upstreamId: identifier, path, method,
-  body: z.string().max(12_000).optional(),
   intent: upstreamIntent.optional(),
+  query: query.optional(),
+  headers: requestHeaders.optional(),
+  body: z.string().max(12_000).refine(value => {
+    try { JSON.parse(value); return true; } catch { return false; }
+  }).optional(),
   // Bounded reason codes cannot carry provider output, arguments or a credential.
   reason: z.enum(['member-request', 'app-workflow', 'scheduled-task']).optional(),
 }).strict().refine(call => !['GET', 'HEAD'].includes(call.method) || call.body === undefined);
@@ -66,9 +84,19 @@ export function upstreamProvider(target: Pick<AppUpstream, 'origin'>) {
   return new URL(target.origin).hostname.toLowerCase();
 }
 /** Canonical set of exact permissions, also the member-facing plain-text list. */
-export function upstreamPermissions(target: Pick<AppUpstream, 'paths'>): string[] {
+export function upstreamPermissions(target: Pick<AppUpstream, 'paths' | 'queryParameters'>): string[] {
   const pairs = target.paths.flatMap(entry => entry.methods.map(verb => `${verb} ${entry.path}`));
-  return [...new Set(pairs)].sort((left, right) => left < right ? -1 : Number(left > right));
+  const queries = (target.queryParameters ?? []).map(name => `QUERY ${name}`);
+  return [...new Set([...pairs, ...queries])].sort((left, right) => left < right ? -1 : Number(left > right));
+}
+/** Serialize only validated scalar selectors, never concatenate caller query text. */
+export function upstreamCallUrl(target: AppUpstream, call: AppUpstreamCall): string {
+  assertDeclaredCall(target, call);
+  const url = new URL(call.path, target.origin);
+  for (const [name, value] of Object.entries(call.query ?? {}).sort(([left], [right]) => left.localeCompare(right, 'en'))) {
+    url.searchParams.set(name, value);
+  }
+  return url.toString();
 }
 export function upstreamBinding(appDid: string, target: AppUpstream) {
   return createHash('sha256').update(JSON.stringify([
@@ -77,6 +105,9 @@ export function upstreamBinding(appDid: string, target: AppUpstream) {
   ])).digest('hex');
 }
 export function assertDeclaredCall(target: AppUpstream, call: AppUpstreamCall) {
+  if (Object.keys(call.query ?? {}).some(name => !target.queryParameters?.includes(name))) {
+    throw new ExternalMcpError(403, 'Undeclared upstream query parameter');
+  }
   if (!target.paths.some(entry => entry.path === call.path && entry.methods.includes(call.method))) {
     throw new ExternalMcpError(403, 'Undeclared upstream path or method');
   }

@@ -2,7 +2,7 @@ import {
   allowedPostmanTool, ExternalMcpError, POSTMAN_MCP_URL, type ExternalMcpCall,
 } from './external-mcp-policy';
 import { egressSafeFetch } from './egress-fetch';
-import type { AppUpstream, AppUpstreamCall } from './app-upstream-policy';
+import { parseUpstream, upstreamCallInput, upstreamCallUrl, type AppUpstream, type AppUpstreamCall } from './app-upstream-policy';
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const upstreamFailure = () => new ExternalMcpError(502, 'External MCP upstream unavailable');
@@ -19,19 +19,33 @@ function credentialHeaders(credential: string, header = 'Authorization', prefix 
   return { [header]: `${prefix}${credential}`, 'Content-Type': 'application/json' };
 }
 
-/** No raw stream, upstream header, redirect or provider exception reaches the app. */
+/** Response metadata is returned in JSON, never forwarded as HTTP headers. */
+function upstreamResponseHeaders(response: Response): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const name of ['ETag', 'Retry-After']) {
+    const value = response.headers.get(name);
+    if (value === null) continue;
+    if (value.length > 1024 || !/^[\x20-\x7e]+$/.test(value)) throw upstreamFailure();
+    headers[name] = value;
+  }
+  return headers;
+}
+/** No raw stream, arbitrary header, redirect or provider exception reaches the app. */
 export async function forwardAppUpstream(target: AppUpstream, call: AppUpstreamCall, credential: string) {
   try {
-    const response = await egressSafeFetch(`${target.origin}${call.path}`, {
+    call = parseUpstream(upstreamCallInput, call);
+    const url = upstreamCallUrl(target, call);
+    if (containsCredential({ query: call.query, headers: call.headers }, credential)) throw upstreamFailure();
+    const response = await egressSafeFetch(url, {
       method: call.method, body: call.body,
-      headers: credentialHeaders(credential, target.credentialHeader, target.credentialPrefix),
+      headers: { ...call.headers, ...credentialHeaders(credential, target.credentialHeader, target.credentialPrefix) },
     }, { connector: 'app-upstream', timeoutMs: 30_000, allowPrivate: false });
     if (response.status >= 300 && response.status < 400) {
       await response.body?.cancel();
       throw upstreamFailure();
     }
     const body = call.method === 'HEAD' || response.status === 204 ? '' : await readBounded(response, -1, false);
-    const result = { status: response.status, body };
+    const result = { status: response.status, body, headers: upstreamResponseHeaders(response) };
     let decoded: unknown = null;
     try { decoded = JSON.parse(body); } catch { /* Non-JSON upstream bodies remain bounded text. */ }
     if (containsCredential(result, credential) || containsCredential(decoded, credential)) throw upstreamFailure();

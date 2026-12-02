@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { parse } from 'yaml';
 import {
   assertDeclaredCall, parseUpstream, upstreamBinding, upstreamCallInput, upstreamConnectionInput,
   storedUpstreamDeclarations, upstreamDeclarations, upstreamIntent, upstreamPermissions, upstreamProvider,
-  UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE,
+  upstreamCallUrl, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE,
 } from '../app-upstream-policy';
 import { isServiceEligibleScope, scopeEntry } from '@imajin/auth/scope-vocabulary';
 
@@ -127,4 +129,73 @@ it('canonicalizes path/method ordering, repeated pairs and grouping without muta
     expect(upstreamBinding('did:imajin:app', equivalent)).toBe(upstreamBinding('did:imajin:app', original));
   }
   expect(original).toEqual(before);
+});
+
+it.each([
+  ['cursor', 'page'], ['Authorization'], ['api_key'], ['access_token'], ['Cookie'],
+  ['password'], ['secret'], ['credential'], ['bad-name'], ['x'.repeat(65)],
+  Array.from({ length: 17 }, (_, i) => `param${i}`), ['page', 'page'],
+])('validates declared query names %#', (...names) => {
+  const queryParameters = names.flat();
+  expect(upstreamDeclarations.safeParse({ upstreams: [{ ...input(), queryParameters }] }).success)
+    .toBe(queryParameters.join(',') === 'cursor,page');
+});
+it.each([
+  null, [], 'page=1', { page: 1 }, { page: ['1'] }, { page: {} },
+  { page: 'x'.repeat(1025) }, { '': '1' }, { api_key: 'value' }, { Authorization: 'value' },
+  { page: 'https://evil.test' }, { page: '//evil.test' }, { page: '/other' },
+  { page: '%2f%2fevil.test' }, { page: '1&admin=true' }, { page: '1#fragment' },
+  { page: '1\r\nHost: evil.test' }, { page: 'a\\b' }, { page: 'é' },
+  Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`param${i}`, '1'])),
+])('refuses invalid scalar query %#', query => {
+  expect(upstreamCallInput.safeParse({ ...call(), query }).success).toBe(false);
+  expect(upstreamIntent.safeParse({ ...intent(), query }).success).toBe(false);
+});
+it.each([
+  null, [], { Authorization: 'value' }, { Cookie: 'value' }, { Host: 'evil.test' },
+  { 'Content-Type': 'multipart/form-data' }, { 'X-API-Key': 'value' }, { 'if-match': '"v1"' },
+  { 'If-Match': '' }, { 'If-Match': 'x'.repeat(1025) }, { 'If-Match': 'v1\r\nHost: evil.test' },
+  { 'If-Match': 1 }, { 'If-Match': 'é' },
+])('refuses arbitrary or invalid request headers %#', headers => {
+  expect(upstreamCallInput.safeParse({ ...call(), headers }).success).toBe(false);
+  expect(upstreamIntent.safeParse({ ...intent(), headers }).success).toBe(false);
+});
+it.each(['--boundary\r\nContent-Disposition: form-data', 'not-json', ''])('excludes multipart and non-JSON bodies %#', body => {
+  expect(upstreamCallInput.safeParse({ ...call(), method: 'POST', reason: 'member-request', body }).success).toBe(false);
+});
+it('canonicalizes query order and encoding, binds names to consent and refuses undeclared selectors', () => {
+  const target = parseUpstream(upstreamDeclarations, { upstreams: [{ ...input(), queryParameters: ['page', 'cursor'] }] }).upstreams[0];
+  const request = parseUpstream(upstreamCallInput, { ...call(), query: { page: '2', cursor: 'a+b/c= value' }, headers: { 'If-Match': '"v1"' } });
+  expect(upstreamCallUrl(target, request)).toBe('https://api.example/items?cursor=a%2Bb%2Fc%3D+value&page=2');
+  expect(upstreamPermissions(target)).toEqual(['GET /items', 'QUERY cursor', 'QUERY page']);
+  expect(upstreamBinding('did:imajin:app', target)).toBe(upstreamBinding('did:imajin:app', { ...target, queryParameters: ['cursor', 'page'] }));
+  for (const queryParameters of [undefined, [], ['page'], ['page', 'cursor', 'limit']]) {
+    expect(upstreamBinding('did:imajin:app', { ...target, queryParameters })).not.toBe(upstreamBinding('did:imajin:app', target));
+  }
+  expect(() => assertDeclaredCall(target, { ...request, query: { limit: '1' } })).toThrow('Undeclared upstream query');
+  expect(() => assertDeclaredCall({ ...target, queryParameters: undefined }, request)).toThrow('Undeclared upstream query');
+  expect(upstreamCallInput.safeParse({ ...call(), query: { cursor: 'x'.repeat(1024) }, headers: { 'If-Match': 'x'.repeat(1024) } }).success).toBe(true);
+});
+it('publishes the same bounded channels and multipart exclusion in the OpenAPI contract', () => {
+  const spec = parse(readFileSync('apps/kernel/api-spec/connections.yaml', 'utf8'));
+  const declaration = spec.components.schemas.AppUpstream.properties.queryParameters;
+  expect(declaration).toMatchObject({ maxItems: 16, uniqueItems: true });
+  const operation = spec.paths['/api/upstreams/call'].post;
+  const input = operation.requestBody.content['application/json'].schema;
+  expect(input.additionalProperties).toBe(false);
+  const schemas = spec.components.schemas;
+  expect(schemas.AppUpstream.properties.requireIntent.default).toBe(true);
+  expect(input.properties.intent).toEqual({ $ref: '#/components/schemas/AppUpstreamIntent' });
+  expect(input.properties.query).toEqual({ $ref: '#/components/schemas/AppUpstreamQuery' });
+  expect(input.properties.headers).toEqual({ $ref: '#/components/schemas/AppUpstreamRequestHeaders' });
+  expect(schemas.AppUpstreamIntent.properties.query).toEqual(input.properties.query);
+  expect(schemas.AppUpstreamIntent.properties.headers).toEqual(input.properties.headers);
+  expect(schemas.AppUpstreamQuery).toMatchObject({ maxProperties: 16, additionalProperties: { maxLength: 1024 } });
+  expect(schemas.AppUpstreamRequestHeaders.additionalProperties).toBe(false);
+  expect(Object.keys(schemas.AppUpstreamRequestHeaders.properties)).toEqual(['If-Match']);
+  const response = operation.responses['200'].content['application/json'].schema;
+  expect(response.required).toEqual(['status', 'body', 'headers']);
+  expect(response.properties.headers.additionalProperties).toBe(false);
+  expect(Object.keys(response.properties.headers.properties)).toEqual(['ETag', 'Retry-After']);
+  expect(operation.description).toContain('Multipart upload stays excluded');
 });

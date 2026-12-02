@@ -89,8 +89,9 @@ Admission limits run before any database read. Successful calls are recorded wit
 signed member/app/org metadata, as are authorized upstream failures; refusals
 make no upstream call and write nothing permanent. Never audit an app-selected
 member until the call has passed authorization and reached the upstream transport.
-Member bindings include the canonical set of declared path/method pairs: additions,
-changes and removals require reconnecting, while reordering does not. Earlier
+Member bindings include the canonical set of declared path/method pairs and query
+parameter names: additions, changes and removals require reconnecting, while
+reordering does not. Earlier
 destination-only bindings require one reconnect. Members review and seal on
 `/connections/upstreams?appDid=...&upstreamId=...`. The page submits the reviewed
 declaration's `binding` hash so a changed permission list is refused before sealing.
@@ -103,6 +104,16 @@ list when changed; a current matching binding proves the current list.
 Postman MCP shares the registry table and custody machinery, but uses the separate
 `external-mcp-postman` / `primary` connection, not an app-bound slot. The app
 upstream page does not change or disconnect that separate connection.
+Query grants appear as `QUERY name`. Query values are bounded scalar selectors,
+not URLs. The kernel serializes them, accepts only `If-Match` from the caller,
+and returns only `ETag` and `Retry-After` in the JSON envelope's `headers` object.
+Multipart upload is excluded; request bodies remain JSON text only.
+When relaying a signed upstream intent, include the call's bounded `query` and
+`headers` maps in its signed payload alongside method, path and body hash.
+Canonical comparison binds the actual query string and `If-Match` value before
+vault access; changing selectors or conditional headers invalidates the intent.
+No-query intents remain compatible with no-query calls. Signer, freshness,
+serving-agent, nonce admission and rollout checks remain on the shared intent rail.
 See `/connections/api/spec` for exact declarations, destination binding and separate
 read/write grants; neither app registration nor org membership is member consent.
 

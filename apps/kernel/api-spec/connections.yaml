@@ -88,6 +88,16 @@ components:
             Changing this flag alone does not invalidate the member connection.
             Once true, the app cannot disable it, including by withdrawing and
             re-declaring the same upstream ID. This prevents relay-side downgrades.
+        queryParameters:
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items: { type: string, maxLength: 64, pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,63}$' }
+          description: >-
+            Exact case-sensitive query name allowlist; omitted or empty denies all.
+            Names containing authorization, cookie, credential, secret, token, key
+            or password (case-insensitive) are refused. Changes require member
+            reconnection; reordering does not. Included as QUERY name in permissions.
         paths:
           type: array
           minItems: 1
@@ -103,6 +113,21 @@ components:
                 minItems: 1
                 maxItems: 7
                 items: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+    AppUpstreamQuery:
+      type: object
+      maxProperties: 16
+      propertyNames: { type: string, maxLength: 64, pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,63}$' }
+      additionalProperties: { type: string, maxLength: 1024, pattern: '^[a-zA-Z0-9._~+/=,@ -]*$' }
+      description: >-
+        Each name must be declared in queryParameters and must not contain a
+        credential selector. Values cannot start with slash. Empty strings are
+        allowed. Spaces, plus, slash and equals in opaque cursors are encoded,
+        never treated as URL syntax.
+    AppUpstreamRequestHeaders:
+      type: object
+      additionalProperties: false
+      properties:
+        If-Match: { type: string, minLength: 1, maxLength: 1024, pattern: '^[ -~]+$' }
     AppUpstreamIntent:
       type: object
       additionalProperties: false
@@ -113,7 +138,14 @@ components:
         No caller-provided public key is accepted. The signer must be active and
         either the member or an actor/agent whose live serviceOf includes the member.
         appDid must equal the authenticated service app DID; all call fields must
-        match exactly. bodyHash is lowercase SHA-256 of the UTF-8 body string,
+        match exactly. The signed query and headers maps must equal the call's
+        maps under canonical JSON comparison (omitted and empty maps are equivalent).
+        Sign query and headers whenever the call supplies them: changing, adding
+        or removing a selector or If-Match value is refused before vault access.
+        This binds the canonical query string alongside method, path and bodyHash;
+        reordering identical selectors does not change the outbound URL.
+        Existing intents without query/headers remain valid only for calls with
+        empty query/headers. bodyHash is lowercase SHA-256 of the UTF-8 body string,
         or the empty string when absent. expiresAt is epoch milliseconds, strictly
         in the future and at most five minutes ahead. Nonces are single-use per
         signer across apps, processes and restarts. A committed signed admission
@@ -127,6 +159,8 @@ components:
         upstreamId: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
         method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
         path: { type: string, maxLength: 1024 }
+        query: { $ref: "#/components/schemas/AppUpstreamQuery" }
+        headers: { $ref: "#/components/schemas/AppUpstreamRequestHeaders" }
         bodyHash: { type: string, pattern: '^[a-f0-9]{64}$' }
         expiresAt: { type: integer, minimum: 1, maximum: 9007199254740991 }
         nonce: { type: string, minLength: 16, maxLength: 128, pattern: '^[a-zA-Z0-9_-]+$' }
@@ -151,7 +185,7 @@ components:
           uniqueItems: true
           items: { type: string, example: "GET /me" }
           description: >-
-            Sorted plain-text METHOD /path list for the current declaration, shown
+            Sorted plain-text METHOD /path and QUERY name list for the current declaration, shown
             to the member before sealing. When connected=false this
             is a review list, not evidence that the member approved the changed list.
         consentedPermissions:
@@ -633,7 +667,7 @@ paths:
         Verified app DID only, no body override. Extends registry.apps.upstreams;
         grants neither member consent nor key access. [] withdraws declarations.
         Old/new declarations are atomically node-attested. Origin/header/prefix
-        and canonical path/method pairs are bound to the member connection.
+        and canonical path/method pairs plus query parameter names are bound to the member connection.
         Any addition, change or removal invalidates it until explicit reconnection;
         reordering or repeating equivalent pairs does not.
         Request body limit 16 KiB. No rows deleted.
@@ -692,8 +726,8 @@ paths:
         Explicit origin must match the declaration. Reuses private external-mcp-key
         sealing with member subject and kernel-only custody; generic vault fetch,
         export and renewal cannot disclose it. Stores destination/header/prefix
-        and canonical path/method binding, optional org_context_did and signed
-        lifecycle history. Any path/method addition or removal requires reconnecting;
+        and canonical path/method/query-name binding, optional org_context_did and signed
+        lifecycle history. Any permission addition or removal requires reconnecting;
         ordering alone does not. Earlier destination-only bindings require one reconnect.
         Members review and seal on /connections/upstreams?appDid=...&upstreamId=....
         Connect/status responses return a sorted, deduplicated permissions list
@@ -766,11 +800,24 @@ paths:
         including org member/service suspension before vault access. Admin controls
         are GET/POST /auth/api/org-connections (auth spec). GET/HEAD are reads; all other methods require
         connectors:upstream:write in token, operator ceiling AND live member grant,
-        plus a reason code. No automatic writes. Exact declared paths/methods only;
-        no URL, header, query or app DID override. HTTPS public egress with DNS connect
+        plus a reason code. No automatic writes. Exact declared paths/methods and
+        query names only; no URL or app DID override. Query values are bounded
+        scalar strings serialized once with URLSearchParams in sorted name order.
+        No arrays, nested objects, raw query strings, URL-shaped values, escapes,
+        fragments, control characters or credential selectors. If-Match is the only
+        caller-supplied header; exact canonical spelling required. Authorization,
+        Cookie, Host, Content-Type and arbitrary headers are never forwarded.
+        Multipart upload stays excluded: request bodies must be JSON text, not
+        multipart, binary, form-data or streams; the kernel sets application/json.
+        HTTPS public egress with DNS connect
         pinning; local-inference private allowlist never applies. Redirects refused.
         Kernel injects the key, buffers at most 2 MiB, refuses credential echoes and
-        strips all upstream headers. No raw provider exceptions or streams returned.
+        strips all upstream headers except ETag and Retry-After, returned only in
+        the JSON headers object (canonical spelling), never as HTTP response headers.
+        Each allowed header is at most 1024 printable ASCII characters; invalid
+        values or credential echoes fail the entire call with generic 502.
+        Query/If-Match credential values are refused before egress. No raw provider
+        exceptions or streams returned.
         Connect timeout and body deadline each 30 seconds. Existing shared member/app
         quotas and concurrency cap apply before any database read. Successful calls
         are recorded, as are authorized upstream failures, with node-signed memberDid,
@@ -799,20 +846,29 @@ paths:
                 upstreamId: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
                 path: { type: string, maxLength: 1024 }
                 method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+                query: { $ref: "#/components/schemas/AppUpstreamQuery" }
+                headers: { $ref: "#/components/schemas/AppUpstreamRequestHeaders" }
                 body: { type: string, maxLength: 12000, description: "JSON text; forbidden for GET/HEAD." }
                 reason: { type: string, enum: [member-request, app-workflow, scheduled-task], description: "Required for non-GET/HEAD; codes only, not free text." }
                 intent: { $ref: "#/components/schemas/AppUpstreamIntent" }
       responses:
         "200":
-          description: Upstream status and bounded text body only; no-store
+          description: Upstream status, bounded text body and allowed metadata only; no-store
           content:
             application/json:
               schema:
                 type: object
-                required: [status, body]
+                additionalProperties: false
+                required: [status, body, headers]
                 properties:
                   status: { type: integer }
                   body: { type: string }
+                  headers:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      ETag: { type: string, minLength: 1, maxLength: 1024, pattern: '^[ -~]+$' }
+                      Retry-After: { type: string, minLength: 1, maxLength: 1024, pattern: '^[ -~]+$' }
         "400": { description: Invalid input or missing mutation reason }
         "401": { description: Scoped app authentication required }
         "403": { description: "Grant, standing, custody, destination, declaration or missing/invalid/expired/replayed intent refused" }
