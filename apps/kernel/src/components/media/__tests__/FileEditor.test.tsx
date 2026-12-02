@@ -6,7 +6,7 @@
  * that raw header in the body editor or preview, and editing the body must never
  * destroy it (or any keys it carries that the structured metadata editor
  * doesn't know about) — the header is split off and reattached verbatim,
- * never re-parsed or re-serialized here.
+ * parsed only for validation, never re-serialized here.
  *
  * The real react-simple-code-editor / prismjs / react-markdown are used
  * (rather than mocked): prismjs's component files rely on a real `require`d
@@ -124,7 +124,7 @@ describe('hiding frontmatter', () => {
 
     const editor = await findEditorTextarea(container, jsonRaw);
     expect(editor.value).toBe(jsonRaw);
-    expect(screen.queryByText('frontmatter hidden')).toBeNull();
+    expect(screen.queryByText('Front matter detected')).toBeNull();
   });
 });
 
@@ -139,6 +139,35 @@ async function save() {
 }
 
 describe('front matter editing', () => {
+  it('preserves a header ending at EOF and separates a newly added body', async () => {
+    const raw = '---\n# only header\ncustom: kept\n---';
+    const spy = installContentFetch(raw);
+    const { container } = render(<FileEditor asset={makeAsset()} isOwner />);
+    const editor = await findEditorTextarea(container, '');
+    await save();
+    expect(savedContent(spy)).toBe(raw);
+    fireEvent.change(editor, { target: { value: 'New body' } });
+    await save();
+    const calls = spy.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(JSON.parse(String(calls[1][1]!.body)).content).toBe(raw + '\nNew body');
+  });
+
+  it('resets expanded header, validation, and feedback when switching assets', async () => {
+    installContentFetch(RAW_FILE);
+    const view = render(<FileEditor asset={makeAsset()} isOwner />);
+    await findEditorTextarea(view.container);
+    fireEvent.click(screen.getByText('Front matter detected'));
+    fireEvent.change(screen.getByLabelText('Front matter (YAML)'), { target: { value: '---\nbad: [\n---\n' } });
+    await save();
+    expect(screen.getByRole('alert')).toBeDefined();
+    installContentFetch('Other body');
+    view.rerender(<FileEditor asset={makeAsset({ id: 'other', filename: 'other.md' })} isOwner />);
+    await findEditorTextarea(view.container, 'Other body');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByLabelText('Front matter (YAML)')).toBeNull();
+    expect(screen.getByText('Add front matter')).toBeDefined();
+  });
+
   it.each(['did:imajin:person', 'did:imajin:org'])('edits a no-slug header for the effective owner %s and reloads verbatim', async (ownerDid) => {
     const header = '---\n# Keep this comment\nz_unknown: [one, two]\ntype: letter\ntitle: "Letter"\nrecipients: []\n---\n';
     const spy = installContentFetch(header + BODY);

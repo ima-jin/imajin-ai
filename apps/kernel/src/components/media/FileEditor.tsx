@@ -145,9 +145,10 @@ export function FileEditor({ asset, isOwner }: Readonly<FileEditorProps>) {
       });
       const data = await res.json().catch(() => ({}));
       const serverMessage = typeof data?.error === "string" ? data.error : data?.message;
+      const errorMessage = typeof serverMessage === "string" ? serverMessage : `Save failed (HTTP ${res.status})`;
       setSaveMessage(res.ok
         ? recipientSaveMessage(data?.recipients)
-        : typeof serverMessage === "string" ? serverMessage : `Save failed (HTTP ${res.status})`);
+        : errorMessage);
       setSaveStatus(res.ok ? "saved" : "error");
     } catch {
       setSaveMessage("Network error — check your connection and try again");
