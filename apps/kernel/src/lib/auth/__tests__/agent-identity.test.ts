@@ -98,7 +98,7 @@ describe('validateHandle', () => {
   });
 
   it('accepts a valid handle without throwing', () => {
-    expect(() => validateHandle('travel-agent_1')).not.toThrow();
+    expect(() => validateHandle('travel-agent_1-jin')).not.toThrow();
   });
 });
 
@@ -126,22 +126,22 @@ describe('mintAgentIdentity', () => {
     await expect(mintAgentIdentity({ handle: 'ryan-jin', actingDid: ACTING_DID })).rejects.toBe(error);
   });
 
-  it.each(['ryan-jin', 'ryan-jin-x', 'ryan-jin-travel'])('mints %s for the stored acting owner', async handle => {
+  it.each(['veteze-jin', 'ryan-artifact-jin', 'ryan-jin-ryan-jin'])('mints the exact handle %s for the stored acting owner', async handle => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'actor', handle: 'ryan' }]);
     expect(await mintAgentIdentity({ handle, actingDid: ACTING_DID })).toMatchObject({ handle });
   });
 
-  it.each(['travel', 'someone-jin', 'ryan-jinx', 'ryan-jin-'])('rejects non-conforming direct handle %s before minting', async handle => {
+  it.each(['travel', 'ryan-artifact', 'ryan-jinx', 'ryan-jin-'])('rejects non-conforming direct handle %s before minting', async handle => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'actor', handle: 'ryan' }]);
     await expect(mintAgentIdentity({ handle, actingDid: ACTING_DID })).rejects.toMatchObject({
-      status: 400, message: 'Handle must be @ryan-jin or @ryan-jin-<suffix> for the acting owner',
+      status: 400, message: 'Agent handle must end with -jin',
     });
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
-  it.each(['provision-agent', 'ryan-jin-ryan-jin'])('does not exempt internal provisions from handle validation: %s', async handle => {
+  it.each(['provision-agent', 'ryan-jin-travel'])('does not exempt internal provisions from handle validation: %s', async handle => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'actor', handle: 'ryan' }]);
     await expect(mintAgentIdentity({ handle, actingDid: ACTING_DID, provisionId: 'internal' }))
@@ -165,7 +165,7 @@ describe('mintAgentIdentity', () => {
       update: updateBuilder,
       insert: () => ({ values: mockTxInsertValues }),
     }));
-    const promise = mintAgentIdentity({ handle: 'org-agent', actingDid: ACTING_DID, provisionId: 'prov_1' });
+    const promise = mintAgentIdentity({ handle: 'org-agent-jin', actingDid: ACTING_DID, provisionId: 'prov_1' });
     if (exists) {
       const result = await promise;
       expect(update).toHaveBeenCalledOnce();
@@ -180,9 +180,9 @@ describe('mintAgentIdentity', () => {
   it('throws a 409 MintAgentIdentityError when the handle is already taken', async () => {
     pushSelectResult([{ id: 'existing' }]);
 
-    await expect(mintAgentIdentity({ handle: 'taken-handle', actingDid: ACTING_DID })).rejects.toMatchObject({
+    await expect(mintAgentIdentity({ handle: 'taken-handle-jin', actingDid: ACTING_DID })).rejects.toMatchObject({
       status: 409,
-      message: 'Handle @taken-handle is already taken',
+      message: 'Handle @taken-handle-jin is already taken',
     });
     expect(mockTransaction).not.toHaveBeenCalled();
   });
@@ -199,14 +199,14 @@ describe('mintAgentIdentity', () => {
     pushSelectResult([{ scope: 'actor' }]);
 
     const result = await mintAgentIdentity({
-      handle: 'travel-agent',
+      handle: 'travel-agent-jin',
       displayName: '  Travel Agent  ',
       bio: '  Helps plan trips  ',
       actingDid: ACTING_DID,
     });
 
     expect(result.did).toBe('did:imajin:pub-hex');
-    expect(result.handle).toBe('travel-agent');
+    expect(result.handle).toBe('travel-agent-jin');
     expect(result.displayName).toBe('Travel Agent');
     expect(authorizeAgentApp).toHaveBeenCalledWith({
       agentDid: result.did, publicKey: 'pub-hex', privateKey: 'priv-hex',
@@ -230,7 +230,7 @@ describe('mintAgentIdentity', () => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'actor' }]);
 
-    const result = await mintAgentIdentity({ handle: 'no-frills-agent', actingDid: ACTING_DID });
+    const result = await mintAgentIdentity({ handle: 'no-frills-agent-jin', actingDid: ACTING_DID });
 
     expect(result.displayName).toBeNull();
     const identityRow = mockTxInsertValues.mock.calls[0][0] as Record<string, unknown>;
@@ -241,17 +241,17 @@ describe('mintAgentIdentity', () => {
     pushSelectResult([]);
     pushSelectResult([{ scope }]);
 
-    await expect(mintAgentIdentity({ handle: 'org-agent', actingDid: ACTING_DID }))
+    await expect(mintAgentIdentity({ handle: 'org-agent-jin', actingDid: ACTING_DID }))
       .rejects.toMatchObject({ status: 403, message: expect.stringContaining('Provision agent') });
     expect(mockTxInsertValues).not.toHaveBeenCalled();
-    expect(mockDbSelect).toHaveBeenLastCalledWith({ scope: 'identities.scope', handle: 'identities.handle' });
+    expect(mockDbSelect).toHaveBeenLastCalledWith({ scope: 'identities.scope' });
   });
 
   it('retains both legacy personal-agent membership directions for a stored actor', async () => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'actor' }]);
 
-    const result = await mintAgentIdentity({ handle: 'personal-agent', actingDid: ACTING_DID });
+    const result = await mintAgentIdentity({ handle: 'personal-agent-jin', actingDid: ACTING_DID });
 
     expect(mockTxInsertValues).toHaveBeenCalledTimes(3);
     expect(mockTxInsertValues).toHaveBeenNthCalledWith(2, {
@@ -268,7 +268,7 @@ describe('mintAgentIdentity', () => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'actor' }]);
     authorizeAgentApp.mockRejectedValueOnce(new Error('grant unavailable'));
-    await expect(mintAgentIdentity({ handle: 'atomic-agent', actingDid: ACTING_DID }))
+    await expect(mintAgentIdentity({ handle: 'atomic-agent-jin', actingDid: ACTING_DID }))
       .rejects.toThrow('grant unavailable');
     expect(mockTxInsertValues).toHaveBeenCalledTimes(1);
   });
@@ -277,7 +277,7 @@ describe('mintAgentIdentity', () => {
     pushSelectResult([]);
     pushSelectResult([]);
 
-    await expect(mintAgentIdentity({ handle: 'unknown-serving', actingDid: ACTING_DID })).rejects.toMatchObject({
+    await expect(mintAgentIdentity({ handle: 'unknown-serving-jin', actingDid: ACTING_DID })).rejects.toMatchObject({
       status: 404, message: 'Serving identity not found',
     });
     expect(mockTransaction).not.toHaveBeenCalled();

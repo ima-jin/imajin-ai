@@ -21,7 +21,7 @@ import { desc, eq, and } from 'drizzle-orm';
 import { db, identities, agentProvisions, type AgentProvisionRow, type AgentProvisionStep, type AgentProvisionEnvelopeManifest } from '@/src/db';
 import { generateId } from '@/src/lib/kernel/id';
 import { mintAgentIdentity, validateHandle, MintAgentIdentityError } from './agent-identity';
-import { composeAgentHandle } from './agent-handle';
+import { defaultAgentHandle } from './agent-handle';
 import { issueGrant, revokeGrant } from './grants';
 import { generateEnvelope, renderNanoClaw, renderOpenClaw, validateIntentScopes, type ContextEnvelopeInput, type BrainVia, type RenderedTree } from '@imajin/claw-envelope';
 import { publish } from '@imajin/bus';
@@ -141,9 +141,9 @@ async function resolveProvisionHandle(input: Pick<CreateProvisionInput, 'serving
   const [owner] = await db.select({ handle: identities.handle }).from(identities)
     .where(eq(identities.id, input.servingDid)).limit(1);
   if (!owner) throw new ProvisionError('Serving identity not found', 404);
-  const handle = input.handle === undefined || input.handle === '' ? composeAgentHandle(owner.handle, '') : input.handle;
+  const { handle = defaultAgentHandle(owner.handle) } = input;
   try {
-    validateHandle(handle, owner.handle);
+    validateHandle(handle);
   } catch (error) {
     if (error instanceof MintAgentIdentityError) throw new ProvisionError(error.message, error.status);
     throw error;

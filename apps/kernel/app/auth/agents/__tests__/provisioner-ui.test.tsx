@@ -312,19 +312,19 @@ describe('downloading a local-placement bundle', () => {
 });
 
 describe('Provision agent wizard', () => {
-  it.each(['', 'travel', 'x'])('uses the shared owner-prefix field independently of the display name: suffix=%s', async suffix => {
+  it.each(['ryan-jin', 'ryan-artifact-jin', 'ryan-jin-ryan-jin'])('uses an editable complete handle independently of the display name: %s', async handle => {
     const spy = await renderAgentsPage([], [], {
       '/auth/api/agents/provision': async (_url, init) => Response.json(init?.method === 'POST'
         ? { error: 'handle taken, add a suffix' } : { provisions: [] }, { status: init?.method === 'POST' ? 409 : 200 }),
     });
     fireEvent.click(screen.getByRole('button', { name: '+ Provision Agent' }));
-    const input = screen.getByLabelText('Suffix (optional)');
-    expect(screen.getByText('@ryan-jin')).toBeDefined();
+    const input = screen.getByLabelText('Handle');
+    expect(input).toHaveProperty('value', 'ryan-jin');
     expect(screen.getByText('Owned by @ryan — Ryan')).toBeDefined();
     expect((input as HTMLInputElement).required).toBe(false);
-    fireEvent.change(input, { target: { value: suffix } });
+    fireEvent.change(input, { target: { value: handle } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Free text, not a slug!' } });
-    const expected = `ryan-jin${suffix ? `-${suffix}` : ''}`;
+    const expected = handle;
     expect(screen.getByText(`Handle: @${expected}`)).toBeDefined();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'A different display name' } });
     expect(screen.getByText(`Handle: @${expected}`)).toBeDefined();
@@ -348,15 +348,13 @@ describe('Provision agent wizard', () => {
     expect(spy).not.toHaveBeenCalledWith('/auth/api/agents/provision', expect.objectContaining({ method: 'POST' }));
   });
 
-  it.each(['ryan-jin', 'ryan-jin-x', 'x'.repeat(56)])('disables provisioning for invalid suffix %s', async handle => {
+  it.each(['', 'ryan-jin-x', 'x'.repeat(65)])('disables provisioning for invalid complete handle %s', async handle => {
     await renderAgentsPage([], []);
     fireEvent.click(screen.getByRole('button', { name: '+ Provision Agent' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Agent' } });
-    fireEvent.change(screen.getByLabelText('Suffix (optional)'), { target: { value: handle } });
+    fireEvent.change(screen.getByLabelText('Handle'), { target: { value: handle } });
     expect(screen.getByRole('button', { name: 'Provision' })).toHaveProperty('disabled', true);
-    expect(screen.getByRole('alert').textContent).toBe(handle.startsWith('ryan-jin')
-      ? 'Enter only the optional suffix, not @ryan-jin. Leave it blank for @ryan-jin.'
-      : 'Handle must be 3-64 characters');
+    expect(screen.getByRole('alert').textContent).toBe(handle ? (handle.length > 64 ? 'Handle must be 3-64 characters' : 'Agent handle must end with -jin') : 'handle is required');
   });
 
   it('submits an org-selected custom handle using the org DID rather than the session DID', async () => {
@@ -369,8 +367,8 @@ describe('Provision agent wizard', () => {
     expect(screen.getByRole('region', { name: 'Adopt orphaned agent' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: '+ Provision Agent' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Artifact Jin' } });
-    expect(screen.getByText('@artifact-jin')).toBeDefined();
-    expect((screen.getByLabelText('Suffix (optional)') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('Handle: @artifact-jin')).toBeDefined();
+    expect((screen.getByLabelText('Handle') as HTMLInputElement).value).toBe('artifact-jin');
     fireEvent.click(screen.getByRole('button', { name: 'Provision' }));
     await waitFor(() => expect(spy).toHaveBeenCalledWith('/auth/api/agents/provision', expect.objectContaining({
       method: 'POST', body: expect.stringContaining('"servingDid":"did:imajin:artifact"'),

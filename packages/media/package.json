@@ -1,6 +1,6 @@
 {
   "name": "@imajin/media",
-  "version": "0.8.38",
+  "version": "0.8.39",
   "private": true,
   "description": "identity and authority for AI agents. Media browser, asset display and reference resolution for Imajin apps (alpha).",
   "license": "MIT",

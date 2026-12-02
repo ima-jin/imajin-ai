@@ -142,7 +142,7 @@ beforeEach(() => {
 });
 
 describe('createProvision — happy path', () => {
-  it.each(['ryan-jin-ryan-jin', 'ryan-jin-ryan-jin-x', 'another-jin'])('rejects a nonconforming provision handle %s', async handle => {
+  it.each(['', 'ryan-jin-ryan-jin-x', 'another'])('rejects a nonconforming provision handle %s', async handle => {
     await expect(createProvision({
       servingDid: SERVING_DID, name: 'Anything', handle, harness: 'nanoclaw', placement: 'local', scopes: [],
     })).rejects.toMatchObject({ status: 400 });
@@ -183,19 +183,19 @@ describe('createProvision — happy path', () => {
     identityStore.set(SERVING_DID, { id: SERVING_DID, handle: null });
     const input = { servingDid: SERVING_DID, name: 'Free text!', harness: 'nanoclaw' as const, placement: 'local' as const, scopes: [] };
     await expect(createProvision(input)).rejects.toMatchObject({ status: 400, message: 'handle is required' });
-    expect(await createProvision({ ...input, handle: 'custom-agent' })).toMatchObject({ handle: 'custom-agent', displayName: 'Free text!' });
+    expect(await createProvision({ ...input, handle: 'custom-agent-jin' })).toMatchObject({ handle: 'custom-agent-jin', displayName: 'Free text!' });
   });
 
-  it.each([undefined, ''])('uses the owner base handle when the supplied handle is %j', async handle => {
+  it.each([undefined])('uses the owner default when the supplied handle is %j', async handle => {
     const result = await createProvision({ servingDid: SERVING_DID, name: 'Travel Agent', handle, harness: 'nanoclaw', placement: 'local', scopes: [] });
     expect(result.handle).toBe('ryan-jin');
   });
 
-  it('passes an exact custom handle to minting', async () => {
-    const result = await createProvision({ servingDid: SERVING_DID, name: 'Artifact Jin', handle: 'ryan-jin-travel', harness: 'nanoclaw', placement: 'local', scopes: [] });
-    expect(result.handle).toBe('ryan-jin-travel');
+  it.each(['ryan-artifact-jin', 'ryan-jin-ryan-jin'])('passes the exact custom handle %s to minting', async handle => {
+    const result = await createProvision({ servingDid: SERVING_DID, name: 'Artifact Jin', handle, harness: 'nanoclaw', placement: 'local', scopes: [] });
+    expect(result.handle).toBe(handle);
     expect(result.displayName).toBe('Artifact Jin');
-    expect(mintAgentIdentityMock).toHaveBeenCalledWith(expect.objectContaining({ handle: 'ryan-jin-travel', provisionId: result.id }));
+    expect(mintAgentIdentityMock).toHaveBeenCalledWith(expect.objectContaining({ handle, provisionId: result.id }));
   });
 
   it.each(['ab', 'a'.repeat(65), 'Bad Handle!', 123, null])('refuses invalid custom handle %j before mint', async handle => {
