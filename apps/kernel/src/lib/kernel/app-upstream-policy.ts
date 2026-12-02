@@ -31,6 +31,7 @@ const declaration = z.object({
   credentialHeader: z.enum(['Authorization', 'X-API-Key']).default('Authorization'),
   credentialPrefix: z.enum(['Bearer ', '']).default('Bearer '),
   requireIntent: z.boolean().default(true),
+  // Keep the declared query surface bounded independently of each call's query count.
   queryParameters: z.array(queryName).max(16)
     .refine(values => new Set(values).size === values.length).optional(),
   paths: z.array(z.object({ path, methods: z.array(method).min(1).max(7) }).strict()).min(1).max(64),
