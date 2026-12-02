@@ -19,7 +19,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ servi
   const params = await props.params;
   const cors = corsHeaders(request);
   const { service } = params;
-  if (service === "cloudflare") {
+  if (service === "cloudflare" || service === "warp") {
     const spec = readApiSpec(service);
     if (!spec) return NextResponse.json({ error: "Spec unavailable" }, { status: 404, headers: cors });
     return NextResponse.json(parseYaml(spec.content), {

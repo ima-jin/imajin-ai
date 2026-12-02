@@ -1421,6 +1421,8 @@ capabilities:
       ui: []
       api:
         - POST /warp/api/dispatch
+        - GET /warp/api/environments
+        - GET /warp/api/environments/{id}
         - GET /warp/api/runs/{runId}
         - POST /warp/api/runs/{runId}/followups
       sdk: []
@@ -1455,9 +1457,14 @@ capabilities:
         - apps/kernel/app/warp/api/dispatch/__tests__/route.test.ts
         - apps/kernel/src/lib/warp/__tests__/corpus-context.test.ts
         - apps/kernel/api-spec/jin.yaml
+        - apps/kernel/api-spec/warp.yaml
+        - apps/kernel/app/warp/api/environments/route.ts
+        - apps/kernel/app/warp/api/environments/[id]/route.ts
+        - apps/kernel/app/warp/api/environments/__tests__/route.test.ts
       tests:
         - apps/kernel/app/warp/api/dispatch/__tests__/route.test.ts
         - apps/kernel/src/lib/warp/__tests__/corpus-context.test.ts
+        - apps/kernel/app/warp/api/environments/__tests__/route.test.ts
       last_touched:
         date: 2026-11-04
         commit: 9a7908d6285efb9bcb6f97cf426cebdc644cf24a
@@ -5137,6 +5144,12 @@ coverage:
         - integrate-sdk
         - bank-disclosure
         - operate-key-custody
+    - path: apps/kernel/api-spec/warp.yaml
+      capabilities:
+        - dispatch-agent
+    - path: apps/kernel/app/warp/api/spec/route.ts
+      capabilities:
+        - dispatch-agent
     - path: apps/kernel/app/api/spec/route.ts
       capabilities:
         - evaluate-platform

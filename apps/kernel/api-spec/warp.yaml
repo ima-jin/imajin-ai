@@ -1,0 +1,127 @@
+openapi: 3.1.0
+info:
+  title: Imajin Warp connector
+  version: 1.0.0
+  description: Read-only environment discovery using the effective principal's sealed Warp Agent key.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+  - sessionCookie: []
+paths:
+  /warp/api/environments:
+    get:
+      operationId: listWarpEnvironments
+      security: [{ bearerAuth: [] }, { sessionCookie: [] }]
+      summary: List all environments visible to the principal's Warp key
+      description: >-
+        Requires warp:dispatch. Uses the same verified X-Acting-For and
+        x-acting-as context as other Warp routes. No node-key fallback.
+        Returns the upstream environment records with id, name, image, repos
+        and setupCommands aliases derived from uid and config. Config is
+        retained; env vars and secrets disclose names only, recursively.
+        The Warp list API is unpaginated. Upstream failure status and error
+        body pass through unchanged, except credential/secret redaction.
+      x-required-scope: warp:dispatch
+      x-edge-class: proxy-unsafe
+      x-edge-reason: Authenticated connector read; credential resolution has no proven end-to-end deadline. Never cache.
+      parameters:
+        - $ref: '#/components/parameters/ActingFor'
+        - $ref: '#/components/parameters/ActingAs'
+      responses:
+        '200':
+          description: Every environment the sealed key can see
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environments]
+                properties:
+                  environments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Environment'
+        '401':
+          description: Unauthenticated, or the upstream returned 401
+        '403':
+          description: Missing warp:dispatch grant, denied acting identity, or upstream refusal
+        '409':
+          description: No sealed key or its delegation grant was revoked
+        default:
+          description: Original upstream status and redacted error body; transport or invalid upstream payload failures return 502
+  /warp/api/environments/{id}:
+    get:
+      operationId: getWarpEnvironment
+      security: [{ bearerAuth: [] }, { sessionCookie: [] }]
+      summary: Read an environment's full config
+      description: >-
+        Requires warp:dispatch and the same acting identity checks as the list.
+        Read-only; returns the full upstream record and config with name-only
+        env vars/secrets. Calls GET /agent/environments/{id}; when the provider
+        does not support this resource, its error and status pass through.
+        Never substitutes a list lookup or an empty config for an upstream error.
+      x-required-scope: warp:dispatch
+      x-edge-class: proxy-unsafe
+      x-edge-reason: Authenticated connector read; credential resolution has no proven end-to-end deadline. Never cache.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        - $ref: '#/components/parameters/ActingFor'
+        - $ref: '#/components/parameters/ActingAs'
+      responses:
+        '200':
+          description: Environment record with full redacted config
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Environment'
+        '400':
+          description: Blank or dot-segment environment id
+        '401':
+          description: Unauthenticated, or the upstream returned 401
+        '403':
+          description: Missing warp:dispatch grant, denied acting identity, or upstream refusal
+        '409':
+          description: No sealed key or its delegation grant was revoked
+        default:
+          description: Original upstream status and redacted error body; transport or invalid upstream payload failures return 502
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+    sessionCookie: { type: apiKey, in: cookie, name: imajin_session }
+  parameters:
+    ActingFor:
+      name: X-Acting-For
+      in: header
+      description: Delegated principal selector; honored only after shared auth verifies authority.
+      schema: { type: string }
+    ActingAs:
+      name: x-acting-as
+      in: header
+      description: Organization selector; membership and connector authority are verified by shared auth.
+      schema: { type: string }
+  schemas:
+    Environment:
+      type: object
+      required: [id, name, image, repos, setupCommands, config]
+      additionalProperties: true
+      properties:
+        id: { type: string }
+        name: { type: [string, 'null'] }
+        image: { type: [string, 'null'] }
+        repos:
+          type: array
+          items:
+            type: object
+            properties:
+              owner: { type: string }
+              repo: { type: string }
+        setupCommands:
+          type: array
+          items: { type: string }
+        config:
+          type: object
+          additionalProperties: true
+          description: Full provider config. Env var and secret collections are arrays of names; values are never disclosed.
