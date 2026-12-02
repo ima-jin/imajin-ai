@@ -50,6 +50,32 @@ beforeEach(() => {
 });
 
 describe('git owner authority', () => {
+  it('narrows same-owner PAT choices by grant ID and never accepts a caller-selected label', async () => {
+    const candidates = ['writer', 'reader'].map(label => ({
+      ownerDid: owner, grantId: `grant-${label}`,
+      audience: { type: 'dids', values: [`did:imajin:github-pat:${label}`] },
+    }));
+    rows();
+    select.mockReturnValue(candidates);
+    expect(await gitAuthority(req())).toBe(409);
+    rows();
+    select.mockReturnValue(candidates);
+    expect(await gitAuthority(req({ 'X-Imajin-Grant-Id': 'grant-reader', 'X-Pat-Label': 'writer' })))
+      .toMatchObject({ patLabel: 'reader', grantId: 'grant-reader' });
+    rows();
+    select.mockReturnValue(candidates);
+    expect(await gitAuthority(req({ 'X-Imajin-Grant-Id': 'foreign-grant' }))).toBe(403);
+  });
+  it.each([
+    { type: 'all' },
+    { type: 'dids', values: ['did:imajin:github-connector'] },
+    { type: 'dids', values: ['did:imajin:github-pat:writer', 'did:imajin:github-pat:reader'] },
+  ])('refuses an unbound or multiply-bound grant %# before introspection', async audience => {
+    rows();
+    select.mockReturnValue([{ ownerDid: owner, grantId: 'grant', audience }]);
+    expect(await gitAuthority(req())).toBe(403);
+    expect(introspect).not.toHaveBeenCalled();
+  });
   function writeRows(owners = [owner]) {
     verify.mockResolvedValue({ ...payload(), scope: 'github:write' });
     rows(owners, { subtype: 'agent' }, { ...authorization(), payload: { scopes: ['github:write'] } });

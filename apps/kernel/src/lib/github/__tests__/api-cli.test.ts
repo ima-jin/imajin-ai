@@ -127,6 +127,16 @@ it.skipIf(!hasGh)('real gh opens a PR, comments and enqueues against protocol fi
   }));
   expect(created + enqueued).not.toContain(state.token);
 }, 30_000);
+it('refuses a write before GitHub if its signature or durable audit fails', async () => {
+  for (const stage of [state.sign, state.insert]) {
+    const before = state.upstream.mock.calls.length;
+    stage.mockRejectedValueOnce(new Error('audit unavailable'));
+    expect((await fetch(`${base}/api/v3/repos/ima-jin/imajin-ai/pulls`, {
+      method: 'POST', headers: { Authorization: `Bearer ${state.jwt}` }, body: '{}',
+    })).status).toBe(403);
+    expect(state.upstream).toHaveBeenCalledTimes(before);
+  }
+});
 it('refuses missing and revoked grants before any GitHub call', async () => {
   const before = state.upstream.mock.calls.length;
   expect((await fetch(`${base}/api/v3/repos/ima-jin/imajin-ai/pulls`, { method: 'POST', body: '{}' })).status).toBe(401);

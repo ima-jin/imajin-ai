@@ -40,6 +40,30 @@ function get(suffix = 'info/refs?service=git-upload-pack', headers: Record<strin
 }
 
 describe('local git passthrough', () => {
+  it.each([201, 204, 403, 500])('forwards API methods and GitHub status %s without upstream headers', async status => {
+    upstream.mockResolvedValue(new Response(status === 204 ? null : '{"message":"fixture"}', {
+      status, headers: { 'Content-Type': 'application/json', 'Set-Cookie': 'stripped' },
+    }));
+    const response = await fetch(`${base}/api/v3/repos/ima-jin/imajin-ai/environments/production`, {
+      method: 'PUT', headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' }, body: '{}',
+    });
+    expect(response.status).toBe(status);
+    expect(response.headers.has('set-cookie')).toBe(false);
+    expect(upstream.mock.calls[0][0]).toBe('https://kernel.test/github/proxy/repos/ima-jin/imajin-ai/environments/production');
+  });
+  it('serves GraphQL and direct proxy routes but refuses API redirects and raw transport errors', async () => {
+    upstream.mockResolvedValueOnce(Response.json({ data: {} }));
+    expect((await fetch(`${base}/api/graphql`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: '{}',
+    })).status).toBe(200);
+    upstream.mockResolvedValueOnce(new Response(token, { status: 302, headers: { Location: token } }));
+    expect((await fetch(`${base}/github/proxy/user`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(502);
+    upstream.mockRejectedValueOnce(new Error(token));
+    const failure = await fetch(`${base}/api/v3/user`, { headers: { Authorization: `Bearer ${token}` } });
+    expect(failure.status).toBe(502);
+    expect(await failure.text()).not.toContain(token);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
   it('forwards only to the kernel with the calling credential and explicit owner selector', async () => {
     expect((await get(undefined, { Authorization: `Bearer ${token}`, 'X-Acting-For': 'did:imajin:org', 'Git-Protocol': 'version=2' })).status).toBe(200);
     const [url, init] = upstream.mock.calls[0];

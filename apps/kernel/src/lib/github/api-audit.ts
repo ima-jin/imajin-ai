@@ -9,13 +9,32 @@ const REPOSITORY_QUERY = `query ProxyRepository($id: ID!) {
   }
 }`;
 
+async function auditBody(request: Request): Promise<string | null> {
+  const reader = request.clone().body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) return Buffer.concat(chunks).toString('utf8');
+    size += value.byteLength;
+    if (size > 1024 * 1024) {
+      // Do not await tee cancellation: the original request has not been forwarded yet.
+      void reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+}
+
 /** Provenance only: failure to resolve a non-repository operation is recorded as null. */
 export async function apiAuditTarget(
   request: Request, target: GithubApiTarget, token: string,
 ): Promise<GithubApiTarget> {
   if (target.path !== '/graphql') return target;
   try {
-    const text = await request.clone().text();
+    const text = await auditBody(request);
+    if (text === null) return target;
     const body = JSON.parse(text);
     const input = body?.variables?.input ?? body?.variables;
     const id = input?.pullRequestId ?? input?.repositoryId ?? input?.issueId ?? input?.subjectId;

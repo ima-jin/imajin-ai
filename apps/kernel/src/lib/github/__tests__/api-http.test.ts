@@ -95,6 +95,21 @@ describe('generic GitHub API transport', () => {
 });
 
 describe('GraphQL write provenance', () => {
+  it('bounds audit parsing but leaves an oversized GraphQL request available for forwarding', async () => {
+    const req = request('graphql', 'POST', 'x'.repeat(1024 * 1024 + 1));
+    expect(await apiAuditTarget(req, target(req), randomBytes(32).toString('hex'))).toMatchObject({ repo: null });
+    expect((await req.text()).length).toBe(1024 * 1024 + 1);
+  });
+  it.each([
+    new Response(null, { status: 403 }),
+    Response.json({ data: { node: { nameWithOwner: 'ima-jin/imajin-ai' } } }),
+    Response.json({ data: { node: {} } }),
+  ])('handles repository lookup outcomes without introducing a permission gate %#', async upstream => {
+    const req = request('graphql', 'POST', '{"variables":{"repositoryId":"test-id"}}');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(upstream));
+    expect((await apiAuditTarget(req, target(req), randomBytes(32).toString('hex'))).requestHash)
+      .toMatch(/^[0-9a-f]{64}$/);
+  });
   it('resolves a PR node to its repository and hashes the request without storing the body', async () => {
     const token = randomBytes(32).toString('hex');
     const req = request('graphql', 'POST', JSON.stringify({

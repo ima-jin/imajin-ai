@@ -50,7 +50,8 @@ async function listen(server: Server): Promise<string> {
 }
 function boxEnvironment(): NodeJS.ProcessEnv {
   return {
-    ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '3',
+    PATH: process.env.PATH, HOME: directory, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '3',
     GIT_CONFIG_KEY_0: `url.${localUrl}/github/git/.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/',
     GIT_CONFIG_KEY_1: `http.${localUrl}/github/git/.extraHeader`, GIT_CONFIG_VALUE_1: `Authorization: Bearer ${jwt}`,
     GIT_CONFIG_KEY_2: 'credential.helper', GIT_CONFIG_VALUE_2: '',
@@ -123,6 +124,7 @@ afterAll(async () => {
 
 it('real git clones/pulls/pushes through both HTTP boundaries, denies missing grant/revoke, and leaves no credential on disk', async () => {
   const env = boxEnvironment();
+  expect(JSON.stringify(env)).not.toContain(runtime.token);
   await git(['clone', 'https://github.com/ima-jin/private.git', checkout], env);
   expect((await readFile(join(checkout, 'content.txt'), 'utf8')).replaceAll('\r\n', '\n')).toBe('first\n');
   await writeFile(join(repository, 'content.txt'), 'second\n');
