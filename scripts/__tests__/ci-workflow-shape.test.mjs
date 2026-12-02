@@ -324,6 +324,10 @@ describe('ci.yml concurrency (#2601, #3451)', () => {
     expect(concurrencyFor('ci.yml', tag).cancel).toBe(false);
   });
 
+  it('still cancels PRs whose head branch is named main', () => {
+    expect(concurrencyFor('ci.yml', event('pull_request', 'main')).cancel).toBe(true);
+  });
+
   it('documents branch sharing and the protected merge-group contract above concurrency', () => {
     const comment = readFileSync(join(WORKFLOWS_DIR, 'ci.yml'), 'utf8').split('\nconcurrency:')[0];
     for (const term of ['workflow_dispatch', 'github.head_ref', 'github.ref_name', 'never cancelled (#2928)']) {
@@ -351,6 +355,11 @@ describe('auxiliary PR concurrency (#3451)', () => {
       expect(other.cancel).toBe(false);
       expect(other.group).not.toBe(pr.group);
     }
+  });
+
+  it('preserves the auxiliary workflows existing triggers', () => {
+    expect(Object.keys(loadWorkflow(files[0]).on)).toEqual(['pull_request', 'workflow_dispatch']);
+    expect(Object.keys(loadWorkflow(files[1]).on)).toEqual(['pull_request', 'push']);
   });
 
   it('keeps the three workflows in independent concurrency groups', () => {
