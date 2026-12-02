@@ -1,0 +1,312 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomBytes } from 'node:crypto';
+
+const memory = vi.hoisted(() => {
+  type Row = Record<string, any>;
+  const rows: Record<string, Row[]> = {};
+  const table = (name: string) => new Proxy({ name }, {
+    get: (target, key) => key === 'name' ? target.name : `${name}.${String(key)}`,
+  });
+  const tables = Object.fromEntries(['assets', 'invites', 'identities', 'attestations', 'credentials', 'claimStubIndex', 'settlements', 'accessLog']
+    .map(name => [name, table(name)]));
+  const matches = (condition: any, row: Row): boolean => !condition || condition(row);
+  const execute = {
+    select: vi.fn(() => ({
+      from: (target: any) => ({
+        where: (condition: any) => {
+          const found = () => structuredClone((rows[target.name] ?? []).filter(row => matches(condition, row)));
+          return { limit: async (n: number) => found().slice(0, n), for: async () => found(), then: (fn: any) => Promise.resolve(found()).then(fn) };
+        },
+      }),
+    })),
+    insert: vi.fn((target: any) => ({
+      values: (raw: Row | Row[]) => {
+        const values = (Array.isArray(raw) ? raw : [raw]).map(row => ({
+          ...(target.name === 'claimStubIndex' ? { stubStatus: 'active' } : {}),
+          ...(target.name === 'invites' ? { usedCount: 0 } : {}), ...row,
+        }));
+        (rows[target.name] ??= []).push(...values);
+        return {
+          returning: async () => structuredClone(values),
+          onConflictDoNothing: async () => undefined,
+          then: (fn: any) => Promise.resolve(undefined).then(fn),
+        };
+      },
+    })),
+    update: vi.fn((target: any) => ({
+      set: (values: Row) => ({
+        where: (condition: any) => {
+          const updated = (rows[target.name] ?? []).filter(row => matches(condition, row));
+          updated.forEach(row => Object.assign(row, structuredClone(values)));
+          return { returning: async () => structuredClone(updated), then: (fn: any) => Promise.resolve(undefined).then(fn) };
+        },
+      }),
+    })),
+  };
+  const transaction = vi.fn(async (fn: any) => {
+    const snapshot = structuredClone(rows);
+    try { return await fn(execute); } catch (error) {
+      for (const key of Object.keys(rows)) delete rows[key];
+      Object.assign(rows, snapshot);
+      throw error;
+    }
+  });
+  return { rows, tables, db: { ...execute, transaction } };
+});
+
+vi.mock('@/src/db', () => ({ ...memory.tables, invitesInConnections: memory.tables.invites, db: memory.db }));
+vi.mock('drizzle-orm', () => ({
+  eq: (key: string, value: unknown) => (row: Record<string, unknown>) => row[key.split('.')[1]] === value,
+  and: (...conditions: ((row: unknown) => boolean)[]) => (row: unknown) => conditions.every(condition => condition(row)),
+  inArray: (key: string, values: unknown[]) => (row: Record<string, unknown>) => values.includes(row[key.split('.')[1]]),
+  gte: (key: string, value: Date) => (row: Record<string, Date>) => row[key.split('.')[1]] >= value,
+  sql: () => () => true,
+}));
+vi.mock('@imajin/auth', async importOriginal => ({
+  ...await importOriginal<typeof import('@imajin/auth')>(),
+  resolveDidForEmail: vi.fn().mockResolvedValue(null),
+  requireAuth: vi.fn(),
+  emitAttestation: vi.fn().mockResolvedValue({}),
+}));
+vi.mock('@imajin/bus', () => ({ publish: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@/src/lib/mail/send', () => ({ sendKernelEmail: vi.fn().mockResolvedValue({ success: true }) }));
+vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: vi.fn().mockResolvedValue('did:imajin:node') }));
+vi.mock('@/src/lib/kernel/session', () => ({ getSessionFromCookies: vi.fn().mockResolvedValue(null) }));
+vi.mock('@/src/lib/media/manifest-helpers', () => ({
+  updateManifestFlow: vi.fn(async (asset, manifest, _base, executor = memory.db) => {
+    await executor.update(memory.tables.assets).set({ fairManifest: manifest }).where((row: any) => row.id === asset.id);
+    return { signedManifest: manifest, dfosEventId: null };
+  }),
+}));
+import { applyGrants } from '../apply-grants';
+import { patchGrants } from '../routes/grants';
+import { acceptMediaShare, mediaShareAvailable } from '../share-invite';
+import { canReadAsset } from '../read-access';
+import { mintOrAccrueClaimableStub, verifyClaimantEmail } from '../../auth/claimable-stub';
+import { prepareMechanicalAttestation } from '../../auth/emit-mechanical-attestation';
+import { getSessionFromCookies } from '../../kernel/session';
+import { canonicalize, crypto as authCrypto, requireAuth } from '@imajin/auth';
+import { sendKernelEmail } from '../../mail/send';
+import type { Asset, invites } from '@/src/db';
+import { NextRequest } from 'next/server';
+import { handleSettlement } from '../settle';
+import { signReceipt, loadSigningKey, type FairManifestV11 } from '@imajin/fair';
+import { POST as initiateSettlement } from '../../../../app/media/api/assets/[id]/settle/route';
+
+const owner = 'did:imajin:owner';
+const email = 'recipient@example.org';
+const request = () => new Request('https://node.example/connections/api/invites/code/accept');
+const share = (add: Parameters<typeof applyGrants>[2] = [{ email }], remove: Parameters<typeof applyGrants>[3] = [], did = owner) =>
+  applyGrants('asset_letter', did, add, remove, 'https://node.example');
+const getInvite = () => memory.rows.invites[0] as typeof invites.$inferSelect;
+const getAsset = () => memory.rows.assets[0] as Asset;
+const access = () => ({ ownerDid: owner, access: getAsset().fairManifest!.access as any });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubEnv('AUTH_PRIVATE_KEY', randomBytes(32).toString('hex'));
+  vi.stubEnv('CLAIMABLE_STUB_EMAIL_SECRET', randomBytes(32).toString('hex'));
+  vi.stubEnv('CLAIMABLE_STUB_MIN_RESOLVE_MS', '0');
+  vi.stubEnv('NEXT_PUBLIC_SERVICE_PREFIX', 'node.example/');
+  for (const key of Object.keys(memory.rows)) delete memory.rows[key];
+  for (const key of Object.keys(memory.tables)) memory.rows[key] = [];
+  memory.rows.assets.push({
+    id: 'asset_letter', ownerDid: owner, status: 'active', immutable: false,
+    mimeType: 'text/markdown', filename: 'letter.md', metadata: { article: { title: 'A personal letter' } },
+    fairManifest: { fair: '1.1', version: '1.1', access: { type: 'private' } },
+    fairPath: null, createdAt: new Date(),
+  });
+  memory.rows.identities.push({ id: owner, name: 'Sender organization', handle: 'sender-org' });
+  vi.mocked(getSessionFromCookies).mockResolvedValue(null);
+  vi.mocked(sendKernelEmail).mockResolvedValue({ success: true } as never);
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe('email media grant lifecycle', () => {
+  it.each([false, true])('uses effective sender and labels in HTTP (acting-as-org=%s)', async org => {
+    vi.mocked(requireAuth).mockResolvedValue({ identity: {
+      id: org ? 'did:imajin:personal' : owner, actingAs: org ? owner : undefined,
+    } } as never);
+    const response = await patchGrants(new NextRequest('https://node.example/media/api/assets/asset_letter/grants', {
+      method: 'PATCH', body: JSON.stringify({ add: [{ email }] }),
+    }), 'asset_letter');
+    expect(response.status).toBe(200);
+    expect(getInvite().fromDid).toBe(owner);
+    expect(vi.mocked(sendKernelEmail).mock.calls[0][0].subject).toContain('Sender organization');
+  });
+  it('refuses delegated disclosure before resolving an email', async () => {
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: 'did:imajin:agent', actingFor: owner } } as never);
+    const response = await patchGrants(new NextRequest('https://node.example/media/api/assets/asset_letter/grants', {
+      method: 'PATCH', body: JSON.stringify({ add: [{ email }] }),
+    }), 'asset_letter');
+    expect(response.status).toBe(403);
+    expect(memory.rows.claimStubIndex).toHaveLength(0);
+  });
+  it('keeps a priced mp3 and .fair split intact: claim, settle, redeem a buyer-bound receipt', async () => {
+    const manifest: FairManifestV11 = {
+      fair: '1.1', version: '1.1', id: 'asset_letter', type: 'audio/mpeg', owner, created: new Date().toISOString(),
+      access: { type: 'private' },
+      attribution: [{ did: owner, role: 'creator', share: 0.8 }, { did: 'did:imajin:producer', role: 'producer', share: 0.2 }],
+      distribution: { reproduction: { allowed: true, price: { amount: 250, currency: 'USD' } } },
+    };
+    Object.assign(memory.rows.assets[0], { mimeType: 'audio/mpeg', filename: 'song.mp3', fairManifest: manifest });
+    await share();
+    await acceptMediaShare(request(), getInvite());
+    await verifyClaimantEmail(email);
+    const buyer = getInvite().toDid!;
+    expect(getAsset().fairManifest).toMatchObject({ attribution: manifest.attribution, distribution: manifest.distribution });
+    const url = 'https://node.example/media/api/assets/asset_letter';
+    expect((await handleSettlement(new NextRequest(url), 'asset_letter', getAsset().fairManifest as FairManifestV11, 'reproduction'))?.status).toBe(402);
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: buyer } } as never);
+    const response = await initiateSettlement(new NextRequest(`${url}/settle`, {
+      method: 'POST', body: JSON.stringify({ scheme: 'mjnx-direct' }),
+    }), { params: Promise.resolve({ id: 'asset_letter' }) });
+    expect(response.status).toBe(200);
+    const settlement = memory.rows.settlements[0];
+    expect(settlement).toMatchObject({ buyerDid: buyer, amount: 250, currency: 'USD', status: 'pending' });
+    expect(settlement.fairManifestDigest).toMatch(/^sha256:/);
+    const receipt = await signReceipt({
+      iss: 'node', aud: 'asset:asset_letter', sub: settlement.id, buyer,
+      action: 'reproduction', amount: 250, currency: 'USD', manifestDigest: settlement.fairManifestDigest,
+    }, await loadSigningKey(process.env.AUTH_PRIVATE_KEY!));
+    Object.assign(settlement, { status: 'settled', receiptToken: receipt });
+    const paidRequest = new NextRequest(url, { headers: { 'X-Payment-Receipt': receipt } });
+    expect(await handleSettlement(paidRequest, 'asset_letter', getAsset().fairManifest as FairManifestV11, 'reproduction')).toBeNull();
+    expect(memory.rows.accessLog[0]).toMatchObject({ buyerDid: buyer, settlementId: settlement.id });
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: 'did:imajin:wrong' } } as never);
+    expect((await handleSettlement(paidRequest, 'asset_letter', manifest, 'reproduction'))?.status).toBe(403);
+    await share([], [{ email }]);
+    expect(canReadAsset(access(), buyer).allowed).toBe(false);
+  });
+  it('mints one stub, one grant and one invite with metadata-only reason; retries are idempotent', async () => {
+    expect((await share([{ email: ' Recipient@Example.org ' }, { email }])).ok).toBe(true);
+    expect((await share()).ok).toBe(true);
+    expect(memory.rows.claimStubIndex).toHaveLength(1);
+    expect(memory.rows.invites).toHaveLength(1);
+    const invite = getInvite();
+    expect(getAsset().fairManifest).toMatchObject({ access: { allowedDids: [invite.toDid] } });
+    expect(invite).toMatchObject({ fromDid: owner, reasonContextId: 'asset_letter', reasonContextType: 'media_asset' });
+    expect(invite.note).toBe('Shared “A personal letter” (text/markdown) with you.');
+    expect(sendKernelEmail).toHaveBeenCalledOnce();
+    expect(vi.mocked(sendKernelEmail).mock.calls[0][0]).toMatchObject({ ownerDid: owner, to: email });
+    expect(JSON.stringify(memory.rows.attestations)).not.toContain(email);
+  });
+  it('silently reuses a stub introduced by another vertical and supports a mixed DID/email add', async () => {
+    const prior = await mintOrAccrueClaimableStub(email);
+    const result = await share(['did:imajin:friend', { email }]);
+    expect(result.ok).toBe(true);
+    expect(memory.rows.claimStubIndex).toHaveLength(1);
+    expect(getInvite().toDid).toBe(prior.did);
+    expect(getAsset().fairManifest).toMatchObject({ access: { allowedDids: ['did:imajin:friend', prior.did] } });
+  });
+  it('resolves a registered email without shadowing it with a stub', async () => {
+    memory.rows.credentials.push({ did: 'did:imajin:registered', type: 'email', value: email });
+    expect((await share()).ok).toBe(true);
+    expect(memory.rows.claimStubIndex).toHaveLength(0);
+    expect(getInvite().toDid).toBe('did:imajin:registered');
+    expect((await acceptMediaShare(request(), getInvite())).status).toBe(401);
+  });
+  it.each(['email', 'did'])('revokes by %s before claim, voiding the invite and denying content', async by => {
+    await share();
+    const invite = getInvite();
+    const stale = { ...invite };
+    expect((await share([], by === 'email' ? [{ email }] : [invite.toDid!])).ok).toBe(true);
+    expect(getInvite().status).toBe('revoked');
+    expect(await mediaShareAvailable(stale)).toBe(false);
+    expect((await acceptMediaShare(request(), stale)).status).toBe(410);
+    expect(canReadAsset(access(), stale.toDid).allowed).toBe(false);
+  });
+  it('claims in place after email verification, opens as that DID, and loses access after revoke', async () => {
+    await share();
+    const invite = getInvite();
+    const did = invite.toDid!;
+    expect(canReadAsset(access(), null).allowed).toBe(false);
+    expect(canReadAsset(access(), 'did:imajin:wrong').allowed).toBe(false);
+    expect(await verifyClaimantEmail(email)).toBe(false);
+    const claimed = await acceptMediaShare(request(), invite);
+    expect(claimed.status).toBe(200);
+    expect((await claimed.json()).redirectUrl).toContain('/onboard?invite=');
+    expect(memory.rows.identities.find(row => row.id === did)?.tier).toBe('preliminary');
+    expect(memory.rows.claimStubIndex).toHaveLength(1);
+    vi.mocked(getSessionFromCookies).mockResolvedValue({ did } as never);
+    expect((await (await acceptMediaShare(request(), getInvite())).json()).redirectUrl)
+      .toBe('https://node.example/media/api/assets/asset_letter');
+    expect(canReadAsset(access(), did).allowed).toBe(true);
+    expect((await share([], [{ email }])).ok).toBe(true);
+    expect(canReadAsset(access(), did).allowed).toBe(false);
+    expect((await acceptMediaShare(request(), getInvite())).status).toBe(410);
+    expect(memory.rows.attestations.map(row => row.type)).toContain('media.access.revoked');
+  });
+  it('also activates the same DID when email verification follows acceptance', async () => {
+    await share();
+    await acceptMediaShare(request(), getInvite());
+    expect(await verifyClaimantEmail(email)).toBe(true);
+    expect(memory.rows.credentials[0].did).toBe(getInvite().toDid);
+  });
+  it('rejects the wrong authenticated DID without rebinding the invite', async () => {
+    await share();
+    const originalDid = getInvite().toDid;
+    vi.mocked(getSessionFromCookies).mockResolvedValue({ did: 'did:imajin:wrong' } as never);
+    expect((await acceptMediaShare(request(), getInvite())).status).toBe(403);
+    expect(getInvite().toDid).toBe(originalDid);
+    expect(getInvite().status).toBe('pending');
+  });
+  it.each([
+    { state: 'missing', expected: 404 }, { state: 'deleted', expected: 404 },
+    { state: 'immutable', expected: 403 }, { state: 'wrong-owner', expected: 403 },
+  ])('has no identity, email or invite side effects for $state', async ({ state, expected }) => {
+    if (state === 'missing') memory.rows.assets = [];
+    if (state === 'deleted') memory.rows.assets[0].status = 'deleted';
+    if (state === 'immutable') memory.rows.assets[0].immutable = true;
+    const result = await share(undefined, [], state === 'wrong-owner' ? 'did:imajin:wrong' : owner);
+    expect(result).toMatchObject({ ok: false, status: expected });
+    expect(memory.rows.claimStubIndex).toHaveLength(0);
+    expect(memory.rows.invites).toHaveLength(0);
+    expect(sendKernelEmail).not.toHaveBeenCalled();
+  });
+  it('returns 400 for malformed email without changing the asset', async () => {
+    expect(await share([{ email: 'invalid' }])).toMatchObject({ ok: false, status: 400 });
+    expect(memory.rows.claimStubIndex).toHaveLength(0);
+  });
+  it('rolls back grant and invite changes when signing is unavailable', async () => {
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    expect(await share()).toMatchObject({ ok: false, status: 503 });
+    expect(getAsset().fairManifest).toMatchObject({ access: { type: 'private' } });
+    expect(memory.rows.invites).toHaveLength(0);
+    expect(sendKernelEmail).not.toHaveBeenCalled();
+  });
+  it('revoking an unknown email never mints an identity', async () => {
+    expect((await share([], [{ email }])).ok).toBe(true);
+    expect(memory.rows.claimStubIndex).toHaveLength(0);
+  });
+  it('a re-share creates a new invite but never resurrects the revoked link', async () => {
+    await share();
+    const stale = { ...getInvite() };
+    await share([], [{ email }]);
+    await share();
+    expect(memory.rows.invites).toHaveLength(2);
+    expect(await mediaShareAvailable({ ...stale, status: 'revoked' })).toBe(false);
+    expect(await mediaShareAvailable(memory.rows.invites[1] as typeof invites.$inferSelect)).toBe(true);
+  });
+  it('retains grants and invite history if mail transport fails', async () => {
+    vi.mocked(sendKernelEmail).mockRejectedValueOnce(new Error('mail unavailable'));
+    expect((await share()).ok).toBe(true);
+    expect(memory.rows.invites).toHaveLength(1);
+  });
+  it('verifies sender-attributed node-witness signatures and detects a changed recipient', async () => {
+    await share();
+    const proof = memory.rows.attestations.find(row => row.type === 'media.access.granted')!;
+    const payload = {
+      subject_did: proof.subjectDid, type: proof.type, context_id: proof.contextId,
+      context_type: proof.contextType, payload: proof.payload, issued_at: proof.issuedAt.getTime(),
+    };
+    const key = authCrypto.getPublicKey(process.env.AUTH_PRIVATE_KEY!);
+    expect(proof.issuerDid).toBe(owner);
+    expect(proof.payload.senderDid).toBe(owner);
+    expect(await authCrypto.verify(proof.signature, canonicalize(payload), key)).toBe(true);
+    expect(await authCrypto.verify(proof.signature, canonicalize({ ...payload, subject_did: 'did:imajin:wrong' }), key)).toBe(false);
+    expect((await prepareMechanicalAttestation({
+      subjectDid: owner, type: 'media.access.granted', contextId: 'test', contextType: 'media_asset', payload: {},
+    })).signature).toBeTruthy();
+  });
+});

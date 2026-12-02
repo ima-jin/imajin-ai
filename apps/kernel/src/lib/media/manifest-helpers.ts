@@ -110,7 +110,8 @@ export async function updateManifestFlow(
     fairDfosEventId: string | null;
   },
   manifest: FairManifestV11,
-  baseUrl: string
+  baseUrl: string,
+  executor: Pick<typeof db, 'update'> = db,
 ): Promise<{ signedManifest: FairManifestV11; dfosEventId: string | null }> {
   // 1. Sign
   const signedManifest = await signManifestWithPlatformKey(manifest);
@@ -129,7 +130,7 @@ export async function updateManifestFlow(
   );
 
   // 4. Update DB
-  await db
+  await executor
     .update(assets)
     .set({
       fairManifest: signedManifest,

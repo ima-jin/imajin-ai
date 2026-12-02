@@ -1,4 +1,5 @@
 import { AcceptSection } from './AcceptSection';
+import { MediaShareSection } from './MediaShareSection';
 
 import { buildPublicUrl } from '@imajin/config';
 
@@ -38,6 +39,26 @@ export default async function InvitePage(
           >
             Go to Imajin
           </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (invite.mediaShare) {
+    const invitePageUrl = `${buildPublicUrl('connections')}/invite/${params.did}/${params.code}`;
+    const loginUrl = `${AUTH_URL}/login?next=${encodeURIComponent(invitePageUrl)}`;
+    return (
+      <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
+        <div className="text-center max-w-md mx-auto px-6">
+          <h1 className="text-2xl font-bold text-white mb-3">
+            {invite.mediaShare.available ? 'A media asset was shared with you' : 'This asset is no longer shared'}
+          </h1>
+          {invite.mediaShare.available && (
+            <>
+              <p className="text-gray-300 mb-4">{invite.note}</p>
+              <MediaShareSection code={params.code} loginUrl={loginUrl} />
+            </>
+          )}
         </div>
       </div>
     );

@@ -10,13 +10,15 @@ import { buildArticleBlock, type ArticleInput } from "../article-core";
 import { composeArticleFile, parseFrontmatter } from "../frontmatter";
 import { updateAssetContent } from "@/src/lib/media/update-asset";
 import { buildAssetViewUrl } from "@/src/lib/media/view-url";
+import { parseRecipients } from "../frontmatter-recipients";
+import { enforceRoutePolicy } from "@imajin/auth/delegation-policy";
 
 const log = createLogger("kernel");
 
 export async function patchArticle(
   request: NextRequest,
   id: string
-): Promise<NextResponse> {
+): Promise<Response> {
   const cors = corsHeaders(request);
 
   // 1. Auth
@@ -28,9 +30,11 @@ export async function patchArticle(
     );
   }
   const requesterDid = resolveActingDid(authResult.identity);
+  const delegationDenied = enforceRoutePolicy(authResult.identity, "media.asset.grants", { resourceId: id, headers: cors });
+  if (delegationDenied) return delegationDenied;
 
   // 2. Parse body
-  let body: ArticleInput;
+  let body: ArticleInput & { recipients?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -81,14 +85,17 @@ export async function patchArticle(
 
   // 5. Read the current file body — frontmatter is regenerated, body preserved.
   let currentBody = "";
+  let recipients: string[] | undefined;
   try {
     const raw = await readFile(asset.storagePath, "utf-8");
-    currentBody = parseFrontmatter(raw).body;
-  } catch (err) {
-    log.warn(
-      { err: String(err), assetId: id },
-      "Could not read current article file; writing frontmatter with empty body"
-    );
+    const parsed = parseFrontmatter(raw);
+    currentBody = parsed.body;
+    if (body.recipients !== undefined || parsed.data.recipients !== undefined) {
+      recipients = parseRecipients(body.recipients ?? parsed.data.recipients);
+    }
+  } catch {
+    log.warn({ assetId: id }, "Could not read or validate article addressing");
+    return NextResponse.json({ error: "Could not read or validate article recipients" }, { status: 400, headers: cors });
   }
 
   // 6. Write frontmatter into the file as a new version. The shared content-write
@@ -97,7 +104,7 @@ export async function patchArticle(
   const result = await updateAssetContent({
     assetId: id,
     requesterDid,
-    content: composeArticleFile(article, currentBody),
+    content: composeArticleFile(article, currentBody, recipients),
     requireTextMime: true,
   });
   if (!result.ok) {

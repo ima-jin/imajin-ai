@@ -18,6 +18,7 @@ import { publish } from "@imajin/bus";
 import { isLegalEntityAsset, signLegalEntityDocument, prepareLegalEntityChange } from "./control-document";
 import { LegalEntityValidationError } from "../profile/legal-entity-schema";
 import { parseLegalEntity } from "../profile/legal-entity-document";
+import { syncRecipientsBeforeSave } from "./frontmatter-recipients";
 
 const log = createLogger("kernel");
 
@@ -218,7 +219,7 @@ async function updateLockedAssetContent(input: UpdateAssetContentInput, lockedDi
   // The record may have changed or been revoked while waiting for the lock.
   const loaded = await loadWritableAsset(input);
   if (!loaded.ok) return loaded;
-  const { asset } = loaded;
+  let { asset } = loaded;
   if (asset.ownerDid !== lockedDid) {
     return { ok: false, code: "forbidden", message: "Asset owner changed" };
   }
@@ -228,6 +229,14 @@ async function updateLockedAssetContent(input: UpdateAssetContentInput, lockedDi
   }
   const legal = await prepareLegalRevision(asset, input);
   if (!legal.ok) return legal;
+
+  if (!isLegalEntityAsset(asset.metadata)) {
+    try {
+      asset = await syncRecipientsBeforeSave(asset, content);
+    } catch {
+      return { ok: false, code: "invalid_document", message: "Recipient grants could not be synchronized" };
+    }
+  }
 
   try {
     await writeFile(asset.storagePath, content, "utf-8");

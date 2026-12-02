@@ -53,6 +53,9 @@ export interface CreatePaymentRequestInviteInput {
   note?: string | null;
   reasonContextId: string;
   reasonContextType: string;
+  /** Internal adapters may resolve once and commit the invite alongside their grant. */
+  recipientDid?: string;
+  executor?: Pick<typeof db, 'insert'>;
 }
 
 export interface CreatedPaymentRequestInvite {
@@ -72,13 +75,13 @@ export interface CreatedPaymentRequestInvite {
 export async function createPaymentRequestInvite(
   input: CreatePaymentRequestInviteInput,
 ): Promise<CreatedPaymentRequestInvite> {
-  const recipientStubId = await resolveOrMintInviteTarget(input.email);
+  const recipientStubId = input.recipientDid ?? await resolveOrMintInviteTarget(input.email);
 
   const code = randomBytes(12).toString('hex');
   const id = generateId('inv');
   const expiresAt = new Date(Date.now() + PAYMENT_REQUEST_INVITE_EXPIRY_DAYS * 24 * 60 * 60 * 1000);
 
-  const [invite] = await db
+  const [invite] = await (input.executor ?? db)
     .insert(invites)
     .values({
       id,

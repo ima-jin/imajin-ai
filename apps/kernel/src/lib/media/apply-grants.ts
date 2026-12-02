@@ -5,6 +5,7 @@ import { isFairManifestV11 } from '@imajin/fair';
 import type { FairManifest, FairManifestV11 } from '@imajin/fair';
 import { createLogger } from '@imajin/logger';
 import { updateManifestFlow } from '@/src/lib/media/manifest-helpers';
+import type { GrantRecipient } from './grant-recipients';
 
 const log = createLogger('kernel');
 
@@ -25,9 +26,25 @@ export type ApplyGrantsResult = ApplyGrantsOk | ApplyGrantsErr;
 export async function applyGrants(
   assetId: string,
   requesterDid: string,
+  add: GrantRecipient[],
+  remove: GrantRecipient[],
+  baseUrl: string,
+): Promise<ApplyGrantsResult> {
+  if (remove.length || add.some(entry => typeof entry !== 'string')) {
+    const { applyEmailGrants } = await import('./email-grants');
+    return applyEmailGrants(assetId, requesterDid, add, remove, baseUrl);
+  }
+  return applyDidGrants(assetId, requesterDid, add as string[], [], baseUrl);
+}
+
+/** Legacy DID mutation; the email adapter calls this with its transaction. */
+export async function applyDidGrants(
+  assetId: string,
+  requesterDid: string,
   add: string[],
   remove: string[],
   baseUrl: string,
+  executor: Pick<typeof db, 'select' | 'update'> = db,
 ): Promise<ApplyGrantsResult> {
   if (add.length === 0 && remove.length === 0) {
     return { ok: false, status: 400, message: 'add or remove must contain at least one DID string' };
@@ -35,7 +52,7 @@ export async function applyGrants(
 
   let asset: Asset | undefined;
   try {
-    [asset] = await db.select().from(assets).where(eq(assets.id, assetId)).limit(1);
+    [asset] = await executor.select().from(assets).where(eq(assets.id, assetId)).limit(1);
   } catch (err) {
     log.error({ err: String(err) }, 'DB lookup failed');
     return { ok: false, status: 500, message: 'Database failure' };
@@ -96,12 +113,13 @@ export async function applyGrants(
       },
       manifest,
       baseUrl,
+      executor,
     );
   } catch (err) {
     log.error({ err: String(err), assetId }, 'updateManifestFlow failed');
     return { ok: false, status: 500, message: 'Failed to update manifest' };
   }
 
-  const [updated] = await db.select().from(assets).where(eq(assets.id, assetId)).limit(1);
+  const [updated] = await executor.select().from(assets).where(eq(assets.id, assetId)).limit(1);
   return { ok: true, asset: updated };
 }
