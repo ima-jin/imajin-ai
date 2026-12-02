@@ -141,7 +141,7 @@ async function resolveProvisionHandle(input: Pick<CreateProvisionInput, 'serving
   const [owner] = await db.select({ handle: identities.handle }).from(identities)
     .where(eq(identities.id, input.servingDid)).limit(1);
   if (!owner) throw new ProvisionError('Serving identity not found', 404);
-  const handle = input.handle === undefined ? defaultAgentHandle(owner.handle) : input.handle;
+  const { handle = defaultAgentHandle(owner.handle) } = input;
   try {
     validateHandle(handle);
   } catch (error) {
