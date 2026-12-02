@@ -134,7 +134,7 @@ export function mediaDelegationGate(
 /** A content-write token is not a disclosure grant. Recheck only when addressing changes. */
 export async function requireMediaSharePermission(request: NextRequest): Promise<void> {
   const result = await requireMediaAuth(request, 'media:share');
-  if ('error' in result || mediaDelegationGate(result.auth, 'media.asset.grants', 'recipients')) {
+  if ('error' in result || mediaDelegationGate(result.auth, 'media.asset.recipients', 'recipients')) {
     throw new RecipientPermissionError();
   }
 }

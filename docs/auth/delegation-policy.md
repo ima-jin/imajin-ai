@@ -90,6 +90,7 @@ the historical state before the policy was applied.
 | `PATCH /media/api/assets/[id]/article` (kernel) | no | no | none | **reversible** | `media.asset.article` — article projection metadata |
 | `POST /media/api/assets/[id]/classify` (kernel) | no | no | none | **reversible** | `media.asset.classify` — classification metadata |
 | `PUT /media/api/assets/[id]/content` (kernel) | no | no | none | **reversible** | `media.asset.content-write` — versioned content overwrite |
+| `PUT /media/api/assets/[id]/content` when addressing changes (also shared by upload/article saves) | yes | no | owner-only sharing | **irreversible** | `media.asset.recipients` — changing frontmatter recipients applies disclosure grants; body-only edits remain reversible |
 | `PUT /media/api/assets/[id]/folders` (kernel) | no | no | none | **reversible** | `media.asset.folders` — folder membership |
 | `PATCH /media/api/assets/[id]` (kernel) | no | no | `AGENT_APPROVAL_REQUIRED` | **reversible** (listed exception: gated until `composedBy` is recorded) | `media.asset.rename` — filename metadata, version-preserving |
 | `PATCH /media/api/folders/[id]` (kernel) | no | no | none | **reversible** | `media.folder.update` — folder rename/move |

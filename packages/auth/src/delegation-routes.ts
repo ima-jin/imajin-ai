@@ -128,6 +128,11 @@ export const DELEGATION_ROUTES = {
     path: "/media/api/assets/[id]/content",
     why: "versioned content overwrite",
   },
+  "media.asset.recipients": {
+    class: "irreversible", action: "recipients", app: "kernel", method: "PUT",
+    path: "/media/api/assets/[id]/content",
+    why: "frontmatter addressing changes disclose content; the shared save/upload gate requires owner countersign",
+  },
   "media.asset.classify": {
     class: "reversible", action: "classify", app: "kernel", method: "POST",
     path: "/media/api/assets/[id]/classify",
