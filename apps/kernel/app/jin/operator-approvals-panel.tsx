@@ -73,6 +73,7 @@ import { DecisionCardDetail, DecisionCardOptions } from './decision-card-detail'
 import { ReachApprovalActions, ReachApprovalDetail, isReachApproval, type InboxDecisionHandler } from './reach-approval-card';
 import { DECISION_APPROVAL_SOURCE, parseDecisionCardView } from '@/src/lib/decisions/view';
 import { useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { revokeTierLabel } from '@/src/lib/vault/revoke-tier';
 import { APPS_SERVICE_SCOPES_KIND } from '@/src/lib/apps/service-scopes-kind';
 import { APPS_FEATURED_KIND } from '@/src/lib/apps/featured-kind';
@@ -323,7 +324,7 @@ function BridgeNotice({ approval }: Readonly<{ approval: OperatorApprovalCard }>
   if (marker.degraded !== true || typeof marker.reason !== 'string' || marker.fix !== '/auth/agents') return null;
   return (
     <p className="rounded border border-amber-800/60 bg-amber-950/40 px-3 py-2 text-xs text-amber-300">
-      bridge can’t apply: renew at <a href="/auth/agents" className="underline">/auth/agents</a>
+      bridge can’t apply: renew at <Link href="/auth/agents" className="underline">/auth/agents</Link>
     </p>
   );
 }
