@@ -1579,6 +1579,21 @@ describe('upstream signed intents: route, real SQL and Ed25519', () => {
 });
 
 describe('registered app service → declared external API', () => {
+  it.each([false, true])('calls each of 18 declared query names with an acting-as-org header=%s', async actingAsOrg => {
+    const queryParameters = Array.from({ length: 18 }, (_, i) => `param${i}`);
+    await installUpstream(false, true, true, { ...declaration(), queryParameters });
+    const headers = actingAsOrg ? { ...serviceHeaders, 'x-acting-as': org } : serviceHeaders;
+    for (const name of queryParameters) {
+      const result = await call(UPSTREAM, 'POST', upstreamCall({ query: { [name]: '1' } }), headers);
+      expect(result).toMatchObject({ status: 200, body: { status: 200 } });
+      expect(h.upstream.mock.lastCall?.[0]).toBe(`${upstreamOrigin}/items?${name}=1`);
+    }
+    const before = await permanentState();
+    const denied = await call(UPSTREAM, 'POST', upstreamCall({ query: { undeclared: '1' } }), headers);
+    expect(denied).toMatchObject({ status: 403, body: { error: 'Undeclared upstream query parameter' } });
+    expect(h.upstream).toHaveBeenCalledTimes(18);
+    expect(await permanentState()).toBe(before);
+  });
   it('roundtrips mock Bedrock pagination, If-Match concurrency and 429 retry metadata without credential disclosure', async () => {
     const target = { ...declaration(), queryParameters: ['account', 'cursor'] };
     await installUpstream(true, true, true, target);

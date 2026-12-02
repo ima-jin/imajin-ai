@@ -16,6 +16,36 @@ const intent = () => ({
   bodyHash: 'a'.repeat(64), expiresAt: Date.now() + 60_000,
   nonce: 'nonce_for_contract_test', signature: 'b'.repeat(128),
 });
+it.each([18, 32])('accepts %i declared query names for new and stored upstreams', count => {
+  const queryParameters = Array.from({ length: count }, (_, i) => `param${i}`);
+  for (const schema of [upstreamDeclarations, storedUpstreamDeclarations]) {
+    const target = parseUpstream(schema, { upstreams: [{ ...input(), queryParameters }] }).upstreams[0];
+    expect(target.queryParameters).toEqual(queryParameters);
+  }
+});
+it('rejects 33 declared query names with the existing validation error', () => {
+  const queryParameters = Array.from({ length: 33 }, (_, i) => `param${i}`);
+  for (const schema of [upstreamDeclarations, storedUpstreamDeclarations]) {
+    expect(() => parseUpstream(schema, { upstreams: [{ ...input(), queryParameters }] }))
+      .toThrow(expect.objectContaining({ status: 400, message: 'Invalid upstream input' }));
+  }
+});
+it('allows each of 18 declared names but refuses undeclared names and keeps the per-call cap', () => {
+  const queryParameters = Array.from({ length: 18 }, (_, i) => `param${i}`);
+  const target = parseUpstream(upstreamDeclarations, { upstreams: [{ ...input(), queryParameters }] }).upstreams[0];
+  for (const name of queryParameters) {
+    const request = parseUpstream(upstreamCallInput, { ...call(), query: { [name]: '1' } });
+    expect(upstreamCallUrl(target, request)).toBe(`https://api.example/items?${name}=1`);
+  }
+  const undeclared = parseUpstream(upstreamCallInput, { ...call(), query: { undeclared: '1' } });
+  expect(() => upstreamCallUrl(target, undeclared))
+    .toThrow(expect.objectContaining({ status: 403, message: 'Undeclared upstream query parameter' }));
+  for (const count of [16, 17]) {
+    const query = Object.fromEntries(queryParameters.slice(0, count).map(name => [name, '1']));
+    expect(upstreamCallInput.safeParse({ ...call(), query }).success).toBe(count === 16);
+    expect(upstreamIntent.safeParse({ ...intent(), query }).success).toBe(count === 16);
+  }
+});
 it.each([
   { domain: 'another-purpose' }, { signerDid: 'invalid' }, { memberDid: 'invalid' }, { appDid: 'invalid' },
   { upstreamId: '' }, { method: 'TRACE' }, { path: '/items?hidden=1' },
@@ -134,7 +164,7 @@ it('canonicalizes path/method ordering, repeated pairs and grouping without muta
 it.each([
   ['cursor', 'page'], ['Authorization'], ['api_key'], ['access_token'], ['Cookie'],
   ['password'], ['secret'], ['credential'], ['bad-name'], ['x'.repeat(65)],
-  Array.from({ length: 17 }, (_, i) => `param${i}`), ['page', 'page'],
+  Array.from({ length: 33 }, (_, i) => `param${i}`), ['page', 'page'],
 ])('validates declared query names %#', (...names) => {
   const queryParameters = names.flat();
   expect(upstreamDeclarations.safeParse({ upstreams: [{ ...input(), queryParameters }] }).success)
@@ -179,7 +209,10 @@ it('canonicalizes query order and encoding, binds names to consent and refuses u
 it('publishes the same bounded channels and multipart exclusion in the OpenAPI contract', () => {
   const spec = parse(readFileSync('apps/kernel/api-spec/connections.yaml', 'utf8'));
   const declaration = spec.components.schemas.AppUpstream.properties.queryParameters;
-  expect(declaration).toMatchObject({ maxItems: 16, uniqueItems: true });
+  expect(declaration).toMatchObject({ maxItems: 32, uniqueItems: true });
+  const upstreams = spec.paths['/api/upstreams'].put.requestBody.content['application/json'].schema.properties.upstreams;
+  expect(upstreams.maxItems).toBe(16);
+  expect(upstreams.items).toEqual({ $ref: '#/components/schemas/AppUpstream' });
   const operation = spec.paths['/api/upstreams/call'].post;
   const input = operation.requestBody.content['application/json'].schema;
   expect(input.additionalProperties).toBe(false);
