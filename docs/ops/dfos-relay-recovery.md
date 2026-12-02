@@ -90,11 +90,15 @@ commands, transcripts or tickets.
 - For the same DID, inspect the next ten minutes of relay logs after the probe:
   no new `relay.op.rejected`; inspect associated operation CIDs rather than
   assuming that event contains a DID. Retain count and observation window.
-- Verify an authorized onboarding request using the exact onboarding contract
-  and a controlled deliverable recipient (see `/auth/api/spec`). This sends real
-  email and creates audited state; do not invent a production recipient.
-  Record HTTP 200 and the documented response fields. Onboarding's delivered-
-  but-audit-pending behavior is tracked separately in issue #3462.
+- `POST /auth/api/onboard`, `Content-Type: application/json`, body
+  `{ "email": "<operator-configured DFOS_PROBE_EMAIL>", "name": "DFOS recovery probe", "context": "dfos-relay-recovery" }`
+  returns HTTP 200 with `{ "sent": true }`. This is anonymous onboarding: no
+  session or `x-acting-as`, no `mode:login` (an unknown login address deliberately
+  returns 200 without sending). Configure `DFOS_PROBE_EMAIL` as a controlled,
+  deliverable operator mailbox before unattended execution; do not invent a
+  production recipient. It sends real email and creates audited state. Do not
+  automatically retry a delivered-but-audit-failed response. Onboarding's
+  delivered-but-audit-pending behavior is tracked separately in issue #3462.
 
 ## Failure alert
 
@@ -106,6 +110,8 @@ Treat this structured error as the operator alert signal. It contains no
 attestation payload, token, private key or human identity. First success emits
 `chain.emit.recovered` and resets the streak. Restart resets this process-local
 counter; it is not a durable delivery queue or cross-worker aggregate.
+Inside a database transaction, emission is queued until commit. Queuing does
+not reset the health streak: the eventual delivery result is counted instead.
 
 For an unattended log check, match `chain.emit.degraded` in the kernel structured
 error stream and page the node operator; follow this procedure rather than
