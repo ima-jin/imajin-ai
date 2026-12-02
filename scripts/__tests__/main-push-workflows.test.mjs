@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync, readdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -29,7 +29,7 @@ describe('main push deployment contract', () => {
     expect(dev.on).toEqual({ push: { branches: ['main'] } });
     expect(dev.jobs.deploy.needs).toBeUndefined();
     expect(dev.concurrency).toEqual({ group: 'deploy-dev', 'cancel-in-progress': false });
-    expect(dev.permissions).toEqual({ contents: 'read' });
+    expect(dev.permissions).toEqual({ contents: 'read', actions: 'read' });
   });
 
   it.each([
@@ -50,7 +50,7 @@ describe('main push deployment contract', () => {
 
   it.each(['success', 'missing', 'not-ancestor'])(
     'deploys only the authorized push SHA, not a racing main tip (%s)', (outcome) => {
-      const step = dev.jobs.deploy.steps[0];
+      const step = dev.jobs.deploy.steps.find((step) => step.name === 'Pull latest');
       expect(dev.jobs.deploy.env.DEPLOY_SHA).toBe('${{ github.sha }}');
       const directory = mkdtempSync(join(tmpdir(), 'main-push-'));
       const log = join(directory, 'git.log');
@@ -111,13 +111,73 @@ if [ "$1" = merge-base ] && [ "$OUTCOME" = not-ancestor ]; then exit 1; fi
 
   it('documents the live-protection dependency and removal of the second CI wait', () => {
     const doc = readFileSync(join(root, 'docs/ops/DEPLOY-POSTURE.md'), 'utf8');
-    expect(doc).toContain('no bypass actors');
+    expect(doc).toContain('cannot enumerate bypass actors');
+    expect(doc).toContain('run for the exact push SHA');
     expect(doc).toContain('merge queue and the six required CI contexts');
     expect(doc).toContain('without waiting for another CI run');
     expect(doc).toContain('immutable event SHA');
     // Actual ≈757s savings require a post-merge run, not an invented unit timing.
     expect(dev.on.workflow_run).toBeUndefined();
     expect(ci.on.push).toBeUndefined();
+  });
+});
+
+describe('dev exact-SHA merge-queue authorization', () => {
+  const step = dev.jobs.deploy.steps[0];
+  // Load the actual reviewed workflow step as a temporary module, with only a
+  // mocked read-only Actions client. No expression evaluator or network call.
+  const directory = mkdtempSync(join(tmpdir(), 'queue-guard-'));
+  const modulePath = join(directory, 'step.mjs');
+  writeFileSync(modulePath, `export default async function({ github, context, core }) {\n${step.with.script}\n}`);
+  const check = async (fixture) => (await import(pathToFileURL(modulePath).href)).default(fixture);
+
+  function queueFixture() {
+    const run = {
+      head_sha: mergedSha, event: 'merge_group', path: '.github/workflows/ci.yml',
+      repository: { full_name: repository }, status: 'completed', conclusion: 'success',
+    };
+    const runs = [run];
+    return {
+      run, runs, context: { repo: { owner: 'ima-jin', repo: 'imajin-ai' }, sha: mergedSha },
+      github: { rest: { actions: { listWorkflowRuns: vi.fn() } }, paginate: vi.fn(async () => runs) },
+      core: { info: vi.fn() },
+    };
+  }
+
+  it('checks completed queue evidence before any git/install/build/deploy step', async () => {
+    expect(step.name).toBe('Require successful merge queue for this exact push');
+    expect(step.uses).toMatch(/^actions\/github-script@[a-f0-9]{40}$/);
+    const f = queueFixture();
+    await check(f);
+    expect(f.github.paginate).toHaveBeenCalledWith(f.github.rest.actions.listWorkflowRuns, {
+      ...f.context.repo, workflow_id: 'ci.yml', head_sha: mergedSha, event: 'merge_group', per_page: 100,
+    });
+    expect(f.core.info).toHaveBeenCalledWith(`Verified successful merge-queue CI for ${mergedSha}`);
+  });
+
+  it.each([
+    ['no queue run / bypass push', (f) => { f.runs.length = 0; }],
+    ['other SHA', (f) => { f.run.head_sha = prSha; }],
+    ['PR CI only', (f) => { f.run.event = 'pull_request'; }],
+    ['main push CI only', (f) => { f.run.event = 'push'; }],
+    ['wrong workflow', (f) => { f.run.path = '.github/workflows/other.yml'; }],
+    ['wrong repository', (f) => { f.run.repository.full_name = 'ima-jin/other'; }],
+    ['incomplete queue', (f) => { f.run.status = 'in_progress'; }],
+    ['failed queue', (f) => { f.run.conclusion = 'failure'; }],
+    ['cancelled queue', (f) => { f.run.conclusion = 'cancelled'; }],
+    ['skipped queue', (f) => { f.run.conclusion = 'skipped'; }],
+  ])('refuses dev without successful exact-SHA queue evidence: %s', async (_label, mutate) => {
+    const f = queueFixture();
+    mutate(f);
+    await expect(check(f)).rejects.toThrow('refusing dev deployment');
+    expect(f.core.info).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on missing Actions permission or API failure', async () => {
+    const f = queueFixture();
+    f.github.paginate.mockRejectedValue(new Error('Forbidden'));
+    await expect(check(f)).rejects.toThrow('Forbidden');
+    expect(f.core.info).not.toHaveBeenCalled();
   });
 });
 

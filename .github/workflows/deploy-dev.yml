@@ -4,11 +4,12 @@ on:
   push:
     branches: [main]
 
-# Main's active ruleset requires the merge queue and CI checks, with no bypass
-# actors. The push is the deployment authorization; do not add PR/dispatch triggers.
+# Main's active ruleset requires the merge queue and CI checks. Verify queue
+# evidence too, so an exceptional bypass push cannot authorize dev deployment.
 # See docs/ops/DEPLOY-POSTURE.md for the protection contract and verification.
 permissions:
   contents: read
+  actions: read
 
 # One dev deploy at a time. Two merges in quick succession produce two pushes
 # and therefore two Deploy to Dev runs; without this they run concurrently in
@@ -33,6 +34,22 @@ jobs:
       DEPLOY_SHA: ${{ github.sha }}
 
     steps:
+      - name: Require successful merge queue for this exact push
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+              ...context.repo, workflow_id: 'ci.yml', head_sha: context.sha,
+              event: 'merge_group', per_page: 100,
+            });
+            const passed = runs.some((run) =>
+              run.head_sha === context.sha && run.event === 'merge_group' &&
+              run.path === '.github/workflows/ci.yml' &&
+              run.repository.full_name === `${context.repo.owner}/${context.repo.repo}` &&
+              run.status === 'completed' && run.conclusion === 'success');
+            if (!passed) throw new Error('No successful merge-queue CI for this push; refusing dev deployment');
+            core.info(`Verified successful merge-queue CI for ${context.sha}`);
+
       - name: Pull latest
         run: |
           # --prune: stale remote-tracking refs (e.g. a deleted `docs` branch)

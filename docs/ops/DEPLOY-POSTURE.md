@@ -11,12 +11,18 @@ Development deployment starts on the protected main push through [deploy-dev.yml
 Main's active **Branch Protection** ruleset requires pull-request review, the
 merge queue and the six required CI contexts (`Lint & Typecheck`, `Test`,
 `Build`, `Check Migrations`, `CI Guards`, `SonarCloud`); it forbids force
-pushes and deletion and has no bypass actors. This was checked through
+pushes and deletion. This was checked through
 `GET /repos/ima-jin/imajin-ai/rules/branches/main` and
 `GET /repos/ima-jin/imajin-ai/rulesets/13424889`. Classic branch protection
-can return 404 while this ruleset is active. Do not remove these rules or
-add bypass actors: the protected push, not a second CI-on-main run, authorizes
-dev deployment. Neither PR events nor dispatches can start the dev job.
+can return 404 while this ruleset is active. This credential reports
+`current_user_can_bypass: never` but cannot enumerate bypass actors; absence
+of that field is not proof there are none. Do not weaken main's protections.
+Before touching the dev checkout, a read-only Actions API check requires a
+completed, successful canonical CI `merge_group` run for the exact push SHA
+in this repository. Missing/failed evidence or an API error stops deployment,
+including an exceptional push that bypassed the queue. This lookup does not
+start or wait for a new CI run. Neither PR events nor dispatches can start
+the dev job.
 
 Full CI remains on PRs and the merge queue. The queue rechecks affected
 packages plus cross-PR guards; Sonar is a job-level compatibility skip there,
