@@ -1501,6 +1501,16 @@ describe('upstream signed intents: route, real SQL and Ed25519', () => {
     expect((await call(DECLARE, 'PUT', { upstreams: [declaration()] }, serviceHeaders)).status).toBe(409);
     expect(await permanentState()).toBe(withdrawn);
   });
+  it('checks every opted-out upstream without blocking a different required peer', async () => {
+    await setup();
+    const other = { ...declaration(), id: 'other' };
+    expect((await call(DECLARE, 'PUT', {
+      upstreams: [{ ...declaration(), requireIntent: true }, other],
+    }, serviceHeaders)).status).toBe(200);
+    const before = await permanentState();
+    expect((await call(DECLARE, 'PUT', { upstreams: [other, declaration()] }, serviceHeaders)).status).toBe(409);
+    expect(await permanentState()).toBe(before);
+  });
 });
 
 describe('registered app service → declared external API', () => {

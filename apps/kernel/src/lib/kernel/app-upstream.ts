@@ -21,20 +21,21 @@ export function declareAppUpstreams(appDid: string, raw: unknown) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
     const app = await requireConnectionApp(tx, appDid, UPSTREAM_READ_SCOPE, true);
     const previous = parseUpstream(storedUpstreamDeclarations, { upstreams: app.upstreams }).upstreams;
-    for (const target of upstreams.filter(item => !item.requireIntent)) {
+    const optional = upstreams.filter(item => !item.requireIntent);
+    if (optional.length) {
       // Once enabled, the untrusted relay cannot opt back out, even by withdrawing
       // and re-adding the same upstream. Declaration history is immutable.
-      const requirement = JSON.stringify([{ id: target.id, requireIntent: true }]);
+      const requirements = optional.map(target => JSON.stringify([{ id: target.id, requireIntent: true }]));
       const [enabled] = await tx.select({ id: attestations.id }).from(attestations).where(and(
         eq(attestations.subjectDid, appDid), eq(attestations.type, 'connector.external-mcp'),
         eq(attestations.contextType, 'app-upstreams'),
         sql`${attestations.payload}->>'action' = 'upstreams-declared'`,
-        or(
+        or(...requirements.flatMap(requirement => [
           sql`${attestations.payload}->'upstreams' @> ${requirement}::jsonb`,
           sql`${attestations.payload}->'previous' @> ${requirement}::jsonb`,
-        ),
+        ])),
       )).limit(1);
-      if (enabled || previous.some(item => item.id === target.id && item.requireIntent)) {
+      if (enabled || previous.some(item => item.requireIntent && optional.some(target => item.id === target.id))) {
         throw new ExternalMcpError(409, 'Upstream intent requirement cannot be disabled');
       }
     }
