@@ -7,7 +7,7 @@ import { eq, and, sql, ilike, like, type SQL } from "drizzle-orm";
 import { rateLimit, getClientIP } from "@imajin/config";
 import { createLogger } from "@imajin/logger";
 import { createAsset, inferMime, isAllowedMime, type AssetContext } from "@/src/lib/media/create-asset";
-import { RecipientPermissionError, RecipientValidationError } from "@/src/lib/media/grant-recipients";
+import { RecipientPermissionError, RecipientValidationError, type RecipientOutcome } from "@/src/lib/media/grant-recipients";
 import {
   articleWarningFields,
   checkArticleFrontmatter,
@@ -21,7 +21,7 @@ const log = createLogger("kernel");
 
 function uploadFailure(error: unknown, cors: Record<string, string>): NextResponse {
   if (error instanceof RecipientPermissionError || error instanceof RecipientValidationError) {
-    return NextResponse.json({ error: error.message }, {
+    return NextResponse.json({ error: error.message, ...(error instanceof RecipientPermissionError ? { code: error.code } : {}) }, {
       status: error instanceof RecipientPermissionError ? 403 : 400, headers: cors,
     });
   }
@@ -95,6 +95,7 @@ function guardArticleUpload(input: {
  * the handler.
  */
 function buildUploadResponse(input: {
+  recipients?: RecipientOutcome;
   asset: Asset;
   deduplicated: boolean;
   url: string;
@@ -103,10 +104,11 @@ function buildUploadResponse(input: {
   cors: Record<string, string>;
 }): NextResponse {
   const { asset, deduplicated, url, articleWarning, compact, cors } = input;
+  const outcome = input.recipients ? { recipients: input.recipients } : {};
   const status = deduplicated ? 200 : 201;
 
   if (compact) {
-    return NextResponse.json(buildCompactAssetResponse(asset, url, articleWarning), { status, headers: cors });
+    return NextResponse.json({ ...buildCompactAssetResponse(asset, url, articleWarning), ...outcome }, { status, headers: cors });
   }
 
   if (deduplicated) {
@@ -139,6 +141,7 @@ function buildUploadResponse(input: {
       storagePath: asset.storagePath,
       fairManifest: asset.fairManifest,
       createdAt: asset.createdAt,
+      ...outcome,
       ...articleWarningFields(articleWarning),
     },
     { status, headers: cors }
@@ -371,7 +374,7 @@ export async function POST(request: NextRequest) {
   const url = buildAssetViewUrl(baseUrl, asset.id);
   const compact = new URL(request.url).searchParams.get("compact") === "1";
 
-  return buildUploadResponse({ asset, deduplicated, url, articleWarning, compact, cors });
+  return buildUploadResponse({ asset, deduplicated, url, articleWarning, compact, cors, recipients: result.recipients });
 }
 
 // ---------------------------------------------------------------------------

@@ -54,6 +54,16 @@ function minResolveLatencyMs(): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_MIN_RESOLVE_LATENCY_MS;
 }
 
+async function reconcileMediaClaims(did: string): Promise<void> {
+  try {
+    const { reconcileClaimedRecipients } = await import('@/src/lib/media/claim-recipients');
+    await reconcileClaimedRecipients(did);
+  } catch {
+    // Acceptance and verification remain durable. An authenticated re-open retries.
+    log.error({ did }, 'Media claim recipient rewrite needs retry');
+  }
+}
+
 /**
  * Default TTL (#1841 design consideration 1) before the claim-stub-expiry
  * cron sweep (app/api/cron/claim-stub-expiry) tombstones an unclaimed stub.
@@ -382,7 +392,10 @@ export async function tryActivateClaim(did: string): Promise<boolean> {
     .where(and(eq(identities.id, did), eq(identities.tier, 'soft')))
     .returning({ id: identities.id });
 
-  if (!activated) return true; // Already activated by a prior/concurrent call.
+  if (!activated) {
+    await reconcileMediaClaims(did);
+    return true;
+  }
 
   const email = decryptEmail(stub.emailEncrypted);
   await db.insert(credentials).values({
@@ -402,6 +415,7 @@ export async function tryActivateClaim(did: string): Promise<boolean> {
     context_type: 'identity',
   }).catch((err) => log.error({ did, err: String(err) }, '[claimable-stub] claim-activation attestation error'));
 
+  await reconcileMediaClaims(did);
   return true;
 }
 

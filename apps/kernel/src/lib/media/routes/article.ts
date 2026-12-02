@@ -15,6 +15,16 @@ import { requireMediaSharePermission } from "../require-media-auth";
 
 const log = createLogger("kernel");
 
+async function readArticleContent(storagePath: string, requestedRecipients: unknown) {
+  const raw = await readFile(storagePath, "utf-8");
+  const parsed = parseFrontmatter(raw);
+  let recipients: string[] | undefined;
+  if (requestedRecipients !== undefined || parsed.data.recipients !== undefined) {
+    recipients = parseRecipients(requestedRecipients === undefined ? parsed.data.recipients : requestedRecipients);
+  }
+  return { body: parsed.body, recipients };
+}
+
 export async function patchArticle(
   request: NextRequest,
   id: string
@@ -85,12 +95,9 @@ export async function patchArticle(
   let currentBody = "";
   let recipients: string[] | undefined;
   try {
-    const raw = await readFile(asset.storagePath, "utf-8");
-    const parsed = parseFrontmatter(raw);
-    currentBody = parsed.body;
-    if (body.recipients !== undefined || parsed.data.recipients !== undefined) {
-      recipients = parseRecipients(body.recipients === undefined ? parsed.data.recipients : body.recipients);
-    }
+    const current = await readArticleContent(asset.storagePath, body.recipients);
+    currentBody = current.body;
+    recipients = current.recipients;
   } catch {
     log.warn({ assetId: id }, "Could not read or validate article addressing");
     return NextResponse.json({ error: "Could not read or validate article recipients" }, { status: 400, headers: cors });
@@ -110,6 +117,7 @@ export async function patchArticle(
     const statusByCode = {
       not_found: 404,
       forbidden: 403,
+      recipient_permission: 403,
       immutable: 403,
       unsupported_media: 400,
       storage_failed: 500,
@@ -118,7 +126,7 @@ export async function patchArticle(
       invalid_document: 400,
       signing_failed: 500,
     } as const;
-    return NextResponse.json({ error: result.message }, { status: statusByCode[result.code], headers: cors });
+    return NextResponse.json({ error: result.message, ...(result.code === 'recipient_permission' ? { code: result.code } : {}) }, { status: statusByCode[result.code], headers: cors });
   }
 
   // 7. Emit bus event (best-effort)

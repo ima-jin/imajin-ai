@@ -7,6 +7,10 @@ import { isUnclaimedStub, tryActivateClaim } from '@/src/lib/auth/claimable-stub
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import { getSessionFromCookies } from '@/src/lib/kernel/session';
 import { getAllowedDids } from './read-access';
+import { recordShareDisclosure } from './share-receipts';
+import { createLogger } from '@imajin/logger';
+
+const log = createLogger('kernel');
 
 type Invite = typeof invites.$inferSelect;
 type Executor = Pick<typeof db, 'select'>;
@@ -54,10 +58,19 @@ export async function acceptMediaShare(request: Request, original: Invite): Prom
         }).where(and(eq(invites.id, invite.id), eq(invites.status, 'pending')));
         await tx.insert(attestations).values(proof);
       }
+      if (request.headers.get('x-media-open-disclosure') === 'v1') {
+        await recordShareDisclosure(tx, invite);
+      }
       const urls = mediaShareUrls(invite);
       return NextResponse.json({ ok: true, redirectUrl: session?.did ? urls.assetUrl : urls.onboardUrl });
     });
-    if (response.ok && original.toDid) await tryActivateClaim(original.toDid);
+    if (response.ok && original.toDid) {
+      await tryActivateClaim(original.toDid);
+      const { reconcileClaimedRecipients } = await import('./claim-recipients');
+      await reconcileClaimedRecipients(original.toDid).catch(() => {
+        log.warn({ assetId: original.reasonContextId }, 'Claim recipient rewrite needs retry');
+      });
+    }
     return response;
   } catch {
     return NextResponse.json({ error: 'Share could not be claimed' }, { status: 503 });

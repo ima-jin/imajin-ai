@@ -1,7 +1,35 @@
 export type GrantRecipient = string | { email: string };
 
+export interface RecipientDeliveryOptions {
+  delivery?: 'link' | 'email';
+  note?: string;
+  onOutcome?: (outcome: RecipientOutcome) => void;
+}
+export interface RecipientInviteOutcome {
+  email: string;
+  url: string;
+  code: string;
+  emailSent: boolean;
+  delivery: 'link' | 'email';
+}
+export interface RecipientOutcome {
+  invited: RecipientInviteOutcome[];
+  granted: string[];
+  revoked: string[];
+}
+
+/** Strict input for the people-facing Access editor; legacy grant callers are unchanged. */
+export function parseAccessRecipient(value: unknown): GrantRecipient {
+  if (typeof value !== 'string') throw new RecipientValidationError('Enter a DID, connection, or email');
+  const normalized = value.trim();
+  if (/^did:[a-z0-9]+:\S+$/.test(normalized)) return normalized;
+  return { email: normalizeRecipientEmail(normalized) };
+}
+
 export class RecipientValidationError extends Error {}
 export class RecipientPermissionError extends Error {
+  readonly code = 'recipient_permission';
+  readonly status = 403;
   constructor() { super('Sharing permission is required to change recipients'); }
 }
 

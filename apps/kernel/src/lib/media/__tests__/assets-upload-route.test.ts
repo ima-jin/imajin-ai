@@ -55,6 +55,7 @@ vi.mock('@/src/lib/media/create-asset', async (importOriginal) => ({
 import type { NextRequest } from 'next/server';
 import { requireAuth } from '@imajin/auth';
 import { POST } from '@/app/media/api/assets/route';
+import { RecipientPermissionError } from '../grant-recipients';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -115,6 +116,12 @@ beforeEach(() => {
 // ─── Tests ─────────────────────────────────────────────────────────────────
 
 describe('POST /media/api/assets — agreement privacy (#2998)', () => {
+  it('returns recipient_permission and a human message for missing sharing authority', async () => {
+    mockCreateAsset.mockRejectedValueOnce(new RecipientPermissionError());
+    const response = await POST(uploadRequest());
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ code: 'recipient_permission', error: 'Sharing permission is required to change recipients' });
+  });
   it('does not reuse another owner asset and overrides public context for a signed document', async () => {
     const res = await POST(uploadRequest({
       filename: 'agreement.txt', type: 'text/plain',

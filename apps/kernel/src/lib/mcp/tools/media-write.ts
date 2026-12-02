@@ -10,6 +10,7 @@ import { updateAssetContent } from '@/src/lib/media/update-asset';
 import { articleWarningFields } from '../../media/article-guard';
 import { buildAssetViewUrl } from '../../media/view-url';
 import { buildCompactAssetResponse } from '../../media/compact-response';
+import { RecipientPermissionError } from '../../media/grant-recipients';
 
 /**
  * Media WRITE tools for the MCP connector (#1170). All require the 'media:write'
@@ -36,8 +37,12 @@ const MAX_UPLOAD_MB = 10;
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 
 async function authorizeRecipientScope(ctx: McpToolContext): Promise<void> {
-  if (!ctx.scopes.has('media:share')) throw new Error('Missing required scope: media:share');
-  await requireMcpGrant(ctx.did, 'media:share', ctx.appDid);
+  try {
+    if (!ctx.scopes.has('media:share')) throw new RecipientPermissionError();
+    await requireMcpGrant(ctx.did, 'media:share', ctx.appDid);
+  } catch {
+    throw new RecipientPermissionError();
+  }
 }
 
 const createNoteTool: McpTool = {
@@ -62,7 +67,7 @@ const createNoteTool: McpTool = {
     const requestedName = str(args, 'filename') ?? `note-${Date.now()}.md`;
     const filename = requestedName.endsWith('.md') ? requestedName : `${requestedName}.md`;
 
-    const { asset } = await createAsset({
+    const { asset, recipients } = await createAsset({
       ownerDid: ctx.did,
       authorizeRecipients: () => authorizeRecipientScope(ctx),
       uploadedBy: ctx.did,
@@ -82,6 +87,7 @@ const createNoteTool: McpTool = {
       ownerDid: asset.ownerDid,
       cid: asset.cid,
       createdAt: asset.createdAt,
+      ...(recipients ? { recipients } : {}),
     });
   },
 };
@@ -132,7 +138,7 @@ const createArticleTool: McpTool = {
     // re-derive the DB projection from those same bytes (#1193).
     const fileContent = composeArticleFile(article, content);
 
-    const { asset } = await createAsset({
+    const { asset, recipients } = await createAsset({
       ownerDid: ctx.did,
       uploadedBy: ctx.did,
       buffer: Buffer.from(fileContent, 'utf8'),
@@ -171,6 +177,7 @@ const createArticleTool: McpTool = {
       ownerDid: asset.ownerDid,
       cid: asset.cid,
       article,
+      ...(recipients ? { recipients } : {}),
       createdAt: asset.createdAt,
     });
   },
@@ -224,7 +231,7 @@ const uploadTool: McpTool = {
     const mimeType = inferMime(str(args, 'mimeType') ?? '', filename);
     if (!isAllowedMime(mimeType)) throw new Error(`MIME type ${mimeType} is not allowed`);
 
-    const { asset } = await createAsset({
+    const { asset, recipients } = await createAsset({
       ownerDid: ctx.did,
       uploadedBy: ctx.did,
       buffer,
@@ -239,7 +246,7 @@ const uploadTool: McpTool = {
     // #2282 item 5 — quiet: true trades the verbose response for the compact
     // { id, url, hash, size, mimeType, warning? } shape.
     if (args.quiet === true) {
-      return json(buildCompactAssetResponse(asset, url));
+      return json({ ...buildCompactAssetResponse(asset, url), ...(recipients ? { recipients } : {}) });
     }
 
     return json({
@@ -249,6 +256,7 @@ const uploadTool: McpTool = {
       mimeType: asset.mimeType,
       size: asset.size,
       hash: asset.hash,
+      ...(recipients ? { recipients } : {}),
       access: 'private',
       ownerDid: asset.ownerDid,
       cid: asset.cid,
@@ -292,7 +300,10 @@ const updateTool: McpTool = {
       strict: args.strict === true,
       authorizeRecipients: () => authorizeRecipientScope(ctx),
     });
-    if (!result.ok) throw new Error(result.message);
+    if (!result.ok) {
+      if (result.code === 'recipient_permission') throw new RecipientPermissionError();
+      throw new Error(result.message);
+    }
 
     const a = result.asset;
     return json({
@@ -303,6 +314,7 @@ const updateTool: McpTool = {
       versionCount: a.versionCount,
       cid: a.cid,
       updatedAt: a.updatedAt,
+      ...(result.recipients ? { recipients: result.recipients } : {}),
       ...articleWarningFields(result.articleWarning ?? null),
     });
   },

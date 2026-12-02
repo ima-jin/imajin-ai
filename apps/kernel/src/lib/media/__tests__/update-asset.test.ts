@@ -87,7 +87,8 @@ vi.mock('node:fs/promises', () => ({
 }));
 
 import { publish } from '@imajin/bus';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { replaceClaimedRecipient } from '../frontmatter-recipients';
 import { isFairManifestV11 } from '@imajin/fair';
 import { contentSigner } from '@/src/lib/media/content-signer';
 import { sql } from 'drizzle-orm';
@@ -122,6 +123,40 @@ beforeEach(() => {
 });
 
 describe('updateAssetContent — per-DID locking', () => {
+  it('does not mask a recipient permission failure and does not write', async () => {
+    setupAsset();
+    const authorizeRecipients = vi.fn().mockRejectedValue(new Error('scope denied'));
+    const result = await updateAssetContent({
+      assetId: 'asset_test', requesterDid: 'did:imajin:owner',
+      content: '---\nrecipients: [friend@example.org]\n---\nBody', authorizeRecipients,
+    });
+    expect(result).toMatchObject({ ok: false, code: 'recipient_permission', message: 'Sharing permission is required to change recipients' });
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+  it('versions an exact claim rewrite with owner attribution but no grant mutation', async () => {
+    setupAsset();
+    const previous = '---\ntitle: Letter\nrecipients: [friend@example.org]\n---\nBody';
+    vi.mocked(readFile).mockResolvedValueOnce(previous);
+    const content = replaceClaimedRecipient(previous, 'friend@example.org', 'did:imajin:friend');
+    expect((await updateAssetContent({
+      assetId: 'asset_test', requesterDid: 'did:imajin:owner', content,
+      claimedRecipient: { email: 'friend@example.org', did: 'did:imajin:friend' },
+    })).ok).toBe(true);
+    expect(writeFile).toHaveBeenCalledWith(expect.any(String), content, 'utf-8');
+    expect(mockSet).toHaveBeenCalledWith(expect.objectContaining({ cid: 'bafy-new-cid' }));
+    expect(vi.mocked(sql).mock.calls.some(([parts]) => String(parts).includes(' + 1'))).toBe(true);
+    expect(publish).toHaveBeenCalledWith('document.changed', expect.objectContaining({ issuer: 'did:imajin:owner' }));
+  });
+  it('rejects a claim rewrite that also changes the body', async () => {
+    setupAsset();
+    const previous = '---\nrecipients: [friend@example.org]\n---\nBody';
+    vi.mocked(readFile).mockResolvedValueOnce(previous);
+    expect(await updateAssetContent({
+      assetId: 'asset_test', requesterDid: 'did:imajin:owner', content: 'unrelated',
+      claimedRecipient: { email: 'friend@example.org', did: 'did:imajin:friend' },
+    })).toMatchObject({ ok: false, code: 'invalid_document' });
+    expect(writeFile).not.toHaveBeenCalled();
+  });
   it.each([{}, { kind: 'legal-entity' }])('waits for the settings lock before updating metadata %j', async metadata => {
     setupAsset({ ownerDid, metadata });
     vi.mocked(contentSigner.sign).mockImplementation(async manifest => manifest);

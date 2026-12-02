@@ -10,6 +10,7 @@ import type { FairManifest } from "@imajin/fair";
 import { getAccessType, type AssetAccessType } from "@/src/lib/media/read-access";
 import { authorizeAssetRead } from "@/src/lib/media/authorize-read";
 import { articleWarningFields } from "@/src/lib/media/article-guard";
+import { recordShareRead } from '@/src/lib/media/share-receipts';
 
 const log = createLogger("kernel");
 
@@ -113,7 +114,9 @@ export async function GET(
     return NextResponse.json({ error: "File not found on storage" }, { status: 404 });
   }
 
-  return NextResponse.json({ content, filename: asset.filename });
+  const response = NextResponse.json({ content, filename: asset.filename });
+  await recordShareRead(request, asset, response);
+  return response;
 }
 
 // ---------------------------------------------------------------------------
@@ -162,6 +165,8 @@ export async function PUT(
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       case "forbidden":
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      case "recipient_permission":
+        return NextResponse.json({ error: result.message, code: result.code }, { status: 403 });
       case "immutable":
         return NextResponse.json({ error: result.message }, { status: 403 });
       case "unsupported_media":
@@ -185,5 +190,5 @@ export async function PUT(
 
   // Warn (default) when the write left metadata.article null despite article
   // intent — including the dangerous case where it demoted a live article.
-  return NextResponse.json({ ok: true, ...articleWarningFields(result.articleWarning ?? null) });
+  return NextResponse.json({ ok: true, ...(result.recipients ? { recipients: result.recipients } : {}), ...articleWarningFields(result.articleWarning ?? null) });
 }

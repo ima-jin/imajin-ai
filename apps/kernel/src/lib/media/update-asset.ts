@@ -18,8 +18,8 @@ import { publish } from "@imajin/bus";
 import { isLegalEntityAsset, signLegalEntityDocument, prepareLegalEntityChange } from "./control-document";
 import { LegalEntityValidationError } from "../profile/legal-entity-schema";
 import { parseLegalEntity } from "../profile/legal-entity-document";
-import { syncRecipientsBeforeSave } from "./frontmatter-recipients";
-import { RecipientPermissionError } from "./grant-recipients";
+import { syncRecipientsBeforeSave, replaceClaimedRecipient } from "./frontmatter-recipients";
+import { RecipientPermissionError, type RecipientDeliveryOptions, type RecipientOutcome } from "./grant-recipients";
 
 const log = createLogger("kernel");
 
@@ -29,6 +29,9 @@ const AUTHORED_DOC_MIME_TYPES = new Set([
 ]);
 
 export interface UpdateAssetContentInput {
+  recipientDelivery?: RecipientDeliveryOptions;
+  /** Internal claim reconciliation only; never accepted from a transport body. */
+  claimedRecipient?: { email: string; did: string };
   /** Transport-specific media:share / owner-countersign gate, called only for addressing changes. */
   authorizeRecipients?: () => Promise<void>;
   /** Internal owner-settings rail only; generic media writes cannot change this record. */
@@ -46,26 +49,39 @@ export interface UpdateAssetContentInput {
   appDid?: string;
 }
 
-async function prepareRecipientRevision(asset: Asset, input: UpdateAssetContentInput): Promise<{ ok: true; asset: Asset } | UpdateFailure> {
+async function prepareRecipientRevision(asset: Asset, input: UpdateAssetContentInput): Promise<{ ok: true; asset: Asset; recipients?: RecipientOutcome } | UpdateFailure> {
   if (isLegalEntityAsset(asset.metadata)) return { ok: true, asset };
   try {
-    return { ok: true, asset: await syncRecipientsBeforeSave(asset, input.content, input.authorizeRecipients) };
+    if (input.claimedRecipient) {
+      const { readFile } = await import('node:fs/promises');
+      const previous = await readFile(asset.storagePath, 'utf8');
+      const { email, did } = input.claimedRecipient;
+      if (replaceClaimedRecipient(previous, email, did) !== input.content) {
+        return { ok: false, code: 'invalid_document', message: 'Invalid claim rewrite' };
+      }
+      return { ok: true, asset };
+    }
+    let recipients: RecipientOutcome | undefined;
+    const updated = await syncRecipientsBeforeSave(asset, input.content, input.authorizeRecipients, {
+      ...input.recipientDelivery, onOutcome: outcome => { recipients = outcome; },
+    });
+    return { ok: true, asset: updated, recipients };
   } catch (error) {
     return {
-      ok: false, code: error instanceof RecipientPermissionError ? "forbidden" : "invalid_document",
+      ok: false, code: error instanceof RecipientPermissionError ? "recipient_permission" : "invalid_document",
       message: error instanceof RecipientPermissionError ? error.message : "Recipient grants could not be synchronized",
     };
   }
 }
 
 export type UpdateAssetContentResult =
-  | { ok: true; asset: Asset; articleWarning: ArticleFrontmatterCheck | null }
+  | { ok: true; asset: Asset; articleWarning: ArticleFrontmatterCheck | null; recipients?: RecipientOutcome }
   | {
       ok: false;
       code:
         | "not_found" | "forbidden" | "immutable" | "unsupported_media"
         | "storage_failed" | "db_failed" | "article_frontmatter_required"
-        | "invalid_document" | "signing_failed";
+        | "invalid_document" | "signing_failed" | "recipient_permission";
       message: string;
     };
 type UpdateFailure = Extract<UpdateAssetContentResult, { ok: false }>;
@@ -280,5 +296,5 @@ async function updateLockedAssetContent(input: UpdateAssetContentInput, lockedDi
   await deriveUpdatedArticle(asset, content);
   await publishDocumentChange(asset, cid, appDid);
   const [updated] = await db.select().from(assets).where(eq(assets.id, assetId)).limit(1);
-  return { ok: true, asset: updated, articleWarning };
+  return { ok: true, asset: updated, articleWarning, ...(addressed.recipients ? { recipients: addressed.recipients } : {}) };
 }

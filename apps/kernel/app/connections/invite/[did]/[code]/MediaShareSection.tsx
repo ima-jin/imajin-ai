@@ -11,6 +11,7 @@ export function MediaShareSection({ code, loginUrl }: Readonly<{ code: string; l
     try {
       const response = await fetch(`/connections/api/invites/${encodeURIComponent(code)}/accept`, {
         method: 'POST', credentials: 'include',
+        headers: { 'x-media-open-disclosure': 'v1' },
       });
       const data = await response.json();
       if (!response.ok) {
@@ -33,6 +34,7 @@ export function MediaShareSection({ code, loginUrl }: Readonly<{ code: string; l
       </button>
       <a href={loginUrl} className="block text-gray-300 text-sm">Already have an account? Login</a>
       <p className="text-gray-400 text-sm">Verify your email to claim this delivery. Priced assets require settlement before playback.</p>
+      <p className="text-gray-400 text-sm">The sender will see when you open this.</p>
     </div>
   );
 }

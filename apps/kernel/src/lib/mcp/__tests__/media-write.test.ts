@@ -36,6 +36,7 @@ import { createAsset } from '@/src/lib/media/create-asset';
 import { updateAssetContent } from '@/src/lib/media/update-asset';
 import { publish } from '@imajin/bus';
 import { db } from '@/src/db';
+import { RecipientPermissionError } from '../../media/grant-recipients';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -80,6 +81,22 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockSet.mockReturnValue({ where: mockWhere });
   mockWhere.mockResolvedValue(undefined);
+});
+
+describe('recipient sharing authority', () => {
+  it('keeps recipient_permission distinct from a not-owner refusal', async () => {
+    vi.mocked(updateAssetContent).mockResolvedValueOnce({ ok: false, code: 'recipient_permission', message: 'Sharing permission is required to change recipients' });
+    await expect(tool('media_update').handler({ id: 'asset', content: 'body' }, ctx)).rejects.toMatchObject({ code: 'recipient_permission', status: 403 });
+    vi.mocked(updateAssetContent).mockResolvedValueOnce({ ok: false, code: 'forbidden', message: 'Forbidden' });
+    await expect(tool('media_update').handler({ id: 'asset', content: 'body' }, ctx)).rejects.not.toBeInstanceOf(RecipientPermissionError);
+  });
+  it('checks sharing authority only when the save pipeline requests it', async () => {
+    vi.mocked(updateAssetContent).mockImplementationOnce(async input => {
+      await input.authorizeRecipients?.();
+      throw new Error('unreachable');
+    });
+    await expect(tool('media_update').handler({ id: 'asset', content: 'body' }, ctx)).rejects.toMatchObject({ code: 'recipient_permission' });
+  });
 });
 
 // ─── media_create_note ──────────────────────────────────────────────────────

@@ -17,7 +17,7 @@ import { emitUploadAttestation } from "@/src/lib/media/emit-upload-attestation";
 import { resolveContextFolder } from '@/src/lib/media/context-folder';
 import { signLegalEntityDocument, prepareLegalEntityChange } from './control-document';
 import { recipientsFromContent, syncRecipients } from './frontmatter-recipients';
-import { authorizeRecipients } from './grant-recipients';
+import { authorizeRecipients, type RecipientOutcome } from './grant-recipients';
 
 const log = createLogger("kernel");
 
@@ -56,9 +56,9 @@ async function validateCreateRecipients(input: CreateAssetInput): Promise<string
   if (recipients.length) await authorizeRecipients(input.authorizeRecipients);
   return recipients;
 }
-async function applyCreateRecipients(record: Asset, input: CreateAssetInput, recipients: string[]): Promise<Asset> {
+async function applyCreateRecipients(record: Asset, input: CreateAssetInput, recipients: string[], onOutcome: (outcome: RecipientOutcome) => void): Promise<Asset> {
   if (!recipients.length) return record;
-  return syncRecipients(record, input.buffer.toString('utf8'), '', resolveBaseUrl(input.baseUrl));
+  return syncRecipients(record, input.buffer.toString('utf8'), '', resolveBaseUrl(input.baseUrl), false, { onOutcome });
 }
 
 /** Allowlist check for stored MIME types. */
@@ -122,6 +122,7 @@ export interface CreateAssetInput {
 }
 
 export interface CreateAssetResult {
+  recipients?: RecipientOutcome;
   asset: Asset;
   /** True when an existing asset was returned instead of creating a new one. */
   deduplicated: boolean;
@@ -229,6 +230,13 @@ function validateStagedAsset(input: CreateAssetInput): void {
     throw new Error('Staged assets require a transaction, immutable private access, and no upload side effects');
   }
 }
+function validateCreateAsset(input: CreateAssetInput): void {
+  if (input.status === 'processing') validateStagedAsset(input);
+  // Defense-in-depth for non-HTTP callers (the route also 415s before this).
+  if (!isAllowedMime(input.mimeType)) {
+    throw new Error(`MIME type ${input.mimeType} is not allowed`);
+  }
+}
 async function prepareAssetManifest(input: CreateAssetInput, assetId: string, addressed = false) {
   const { ownerDid, buffer, mimeType } = input;
   const uploadedBy = input.uploadedBy ?? ownerDid;
@@ -308,12 +316,7 @@ export async function createAsset(input: CreateAssetInput): Promise<CreateAssetR
   } = input;
   const uploadedBy = input.uploadedBy ?? ownerDid;
   const staged = input.status === 'processing';
-  if (staged) validateStagedAsset(input);
-
-  // Defense-in-depth for non-HTTP callers (the route also 415s before this).
-  if (!isAllowedMime(mimeType)) {
-    throw new Error(`MIME type ${mimeType} is not allowed`);
-  }
+  validateCreateAsset(input);
   const recipients = await validateCreateRecipients(input);
 
   const assetId = `asset_${nanoid(16)}`;
@@ -385,7 +388,8 @@ export async function createAsset(input: CreateAssetInput): Promise<CreateAssetR
   // The control-plane caller activates this row and records signed provenance
   // in its transaction. Never announce or classify a not-yet-committed record.
   if (staged) return { asset: record, deduplicated: false };
-  record = await applyCreateRecipients(record, input, recipients);
+  let recipientOutcome: RecipientOutcome | undefined;
+  record = await applyCreateRecipients(record, input, recipients, outcome => { recipientOutcome = outcome; });
   // Publish signed manifest to DFOS federation (best-effort, never blocks).
   const baseUrl = resolveBaseUrl(input.baseUrl);
   const manifestUrl = `${baseUrl}/media/api/assets/${assetId}/fair`;
@@ -449,5 +453,5 @@ export async function createAsset(input: CreateAssetInput): Promise<CreateAssetR
     contentHash: hash,
   });
 
-  return { asset: record, deduplicated: false };
+  return { asset: record, deduplicated: false, ...(recipientOutcome ? { recipients: recipientOutcome } : {}) };
 }

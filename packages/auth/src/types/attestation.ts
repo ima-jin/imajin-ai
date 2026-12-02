@@ -56,6 +56,8 @@ export const ATTESTATION_TYPES = [
   'media.access.granted',
   'media.access.revoked',
   'media.access.claimed',
+  'media.access.disclosed',
+  'media.access.opened',
   'pod.member.added',
   'pod.member.removed',
   'pod.role.changed',
@@ -386,6 +388,8 @@ export const MECHANICAL_ATTESTATION_TYPES = [
   'media.access.granted',
   'media.access.revoked',
   'media.access.claimed',
+  'media.access.disclosed',
+  'media.access.opened',
   'agent.external_identity',
   'agent.adopted',
   // #1147/#1148 attestationClass: 'system' facts — see ATTESTATION_TYPES above.

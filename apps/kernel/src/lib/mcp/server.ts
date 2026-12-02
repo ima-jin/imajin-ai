@@ -32,6 +32,7 @@ import { resolveActiveMcpGrant } from './mcp-grant';
 import { ALL_TOOLS, toolByName } from './tools';
 import type { McpTool, McpToolContext } from './types';
 import { corpusDenial, corpusErrorDenial } from './corpus-denial';
+import { RecipientPermissionError } from '../media/grant-recipients';
 
 /** Explicit registries cannot fall back to the owner's tools. */
 export interface McpSurface {
@@ -115,6 +116,7 @@ async function callTool(msg: JsonRpcMessage, ctx: McpToolContext, surface?: McpS
       ? `${e.code}: ${e.message}` : String(e);
     return ok(msg.id, {
       content: [{ type: 'text', text: `Error: ${message}` }], isError: true,
+      ...(e instanceof RecipientPermissionError ? { code: e.code, status: e.status, message: e.message } : {}),
       ...corpusErrorDenial(e, tool.requiredScope ?? ''),
     });
   }
