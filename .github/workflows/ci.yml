@@ -1,4 +1,5 @@
 name: CI
+# Main deploys must reuse merge-queue validation rather than repeat the full suite (#3453).
 
 on:
   push:
