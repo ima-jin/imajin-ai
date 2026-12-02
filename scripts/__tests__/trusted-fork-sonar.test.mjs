@@ -635,7 +635,9 @@ describe('workflow boundary and same-repo compatibility', () => {
     expect(ci.jobs.sonarcloud.container.image).toBe(fork.jobs.scan.container.image);
     const scan = ci.jobs.sonarcloud.steps.find((step) => step.name === 'SonarCloud Scan');
     expect(scan.if).toBe("${{ env.SONAR_TOKEN != '' }}");
-    expect(scan.with).toBeUndefined();
+    expect(Object.keys(scan.with)).toEqual(['args']);
+    expect(scan.with.args).toContain("github.event_name == 'workflow_dispatch' && inputs.pull_request != 0");
+    expect(scan.with.args).toMatch(/\|\| '' \}\}$/);
     expect(scan.uses).toBe(fork.jobs.scan.steps.find((step) => step.id === 'scan').uses);
     const note = ci.jobs.sonarcloud.steps.at(-1);
     expect(note.name).toContain('NOT SCANNED');
