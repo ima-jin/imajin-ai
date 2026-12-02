@@ -165,11 +165,38 @@ describe.each(routes)('$name environment read', route => {
     expect(await response.text()).toBe('Unsupported environment resource');
   });
 
+  it('preserves the exact unredacted JSON error text and a bodyless upstream response', async () => {
+    const problem = '{ "error": "Access denied", "extension": 1 }\n';
+    h.fetch.mockResolvedValueOnce(new Response(problem, { status: 403, headers: { 'content-type': 'application/problem+json' } }));
+    const response = await route.invoke();
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe(problem);
+    expect(response.headers.get('content-type')).toBe('application/problem+json');
+    h.fetch.mockResolvedValueOnce(new Response(null, { status: 304 }));
+    const empty = await route.invoke();
+    expect(empty.status).toBe(304);
+    expect(await empty.text()).toBe('');
+  });
+
   it('refuses credential echoes even in upstream errors', async () => {
     h.fetch.mockResolvedValue(Response.json({ error: credential, secrets: { TOKEN: privateValue } }, { status: 403 }));
     const response = await route.invoke();
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: '[REDACTED]', secrets: ['TOKEN'] });
+  });
+
+  it('redacts a credential echo encoded as JSON unicode escapes', async () => {
+    const encoded = [...credential].map(character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+    h.fetch.mockResolvedValue(new Response(`{"error":"${encoded}"}`, { status: 403 }));
+    const response = await route.invoke();
+    expect(await response.json()).toEqual({ error: '[REDACTED]' });
+  });
+
+  it('maps an interrupted upstream response body to a non-disclosing 502', async () => {
+    const response = Response.json(route.payload());
+    vi.spyOn(response, 'text').mockRejectedValue(new Error(privateValue));
+    h.fetch.mockResolvedValue(response);
+    expect((await route.invoke()).status).toBe(502);
   });
 
   it('redacts nested map, object-list and assignment-list variants to names', async () => {

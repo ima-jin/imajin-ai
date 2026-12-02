@@ -27,11 +27,12 @@ function names(value: unknown): string[] {
   });
 }
 
-function redact(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redact);
+function redact(value: unknown, credential: string): unknown {
+  if (typeof value === 'string') return value.replaceAll(credential, '[REDACTED]');
+  if (Array.isArray(value)) return value.map(item => redact(item, credential));
   if (!object(value)) return value;
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [
-    key, PRIVATE_FIELDS.has(key.replaceAll('_', '').toLowerCase()) ? names(item) : redact(item),
+    key, PRIVATE_FIELDS.has(key.replaceAll('_', '').toLowerCase()) ? names(item) : redact(item, credential),
   ]));
 }
 
@@ -75,10 +76,13 @@ async function read(
     body = JSON.parse(text);
   } catch {
     if (upstream.ok) return invalidResponse();
-    return new Response(text, { status: upstream.status, headers });
+    return new Response(text || null, { status: upstream.status, headers });
   }
-  const safe = redact(body);
-  if (!upstream.ok) return new Response(JSON.stringify(safe), { status: upstream.status, headers });
+  const safe = redact(body, key);
+  if (!upstream.ok) {
+    const serialized = JSON.stringify(safe);
+    return new Response(serialized === JSON.stringify(body) ? text : serialized, { status: upstream.status, headers });
+  }
   if (path === '/agent/environments') {
     if (!object(safe) || !Array.isArray(safe.environments)) return invalidResponse();
     body = { ...safe, environments: safe.environments.map(environment) };
