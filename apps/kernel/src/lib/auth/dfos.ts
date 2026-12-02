@@ -11,12 +11,13 @@ import { forEachSequential } from '@/src/lib/async/sequential';
 import { registryServiceUrl, hasRegistryServiceUrl } from '@imajin/config';
 import { deferAfterCommit } from '@imajin/db';
 import { internalFetch } from '../../../../../packages/auth/src/internal-fetch.cjs';
+import { recordChainEmitResult } from './chain-emit-health';
 
 const log = createLogger('kernel');
 
 /**
  * Ingest a DFOS chain log into the relay.
- * Submits all JWS tokens to the registry's /relay/operations endpoint
+ * Submits all JWS tokens to the registry's /relay/proof/v1/operations endpoint
  * (#2061 — URL resolved via the shared registryServiceUrl() helper).
  * Inside a DB transaction, true means queued for post-commit delivery.
  * Outside one, returns the bounded delivery result; false on transport error.
@@ -28,7 +29,7 @@ export async function ingestToRelay(chainLog: string[]): Promise<boolean> {
     return false;
   }
   try {
-    const res = await internalFetch(`${registryServiceUrl()}/relay/operations`, {
+    const res = await internalFetch(`${registryServiceUrl()}/relay/proof/v1/operations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ operations: chainLog }),
@@ -37,7 +38,11 @@ export async function ingestToRelay(chainLog: string[]): Promise<boolean> {
       log.error({ status: res.status }, 'relay ingest failed');
       return false;
     }
-    return true;
+    const body = await res.json() as { results?: { status?: string }[] };
+    const accepted = Array.isArray(body.results) && body.results.length === chainLog.length
+      && body.results.every(result => result.status === 'new' || result.status === 'duplicate');
+    if (!accepted) log.error({}, 'relay ingest did not accept all operations');
+    return accepted;
   } catch (err) {
     log.error({ err: String(err) }, 'relay ingest error');
     return false;
@@ -52,7 +57,7 @@ export async function checkRelayChain(dfosDid: string): Promise<boolean> {
   if (!hasRegistryServiceUrl()) return false;
   try {
     const res = await internalFetch(
-      `${registryServiceUrl()}/relay/identities/${encodeURIComponent(dfosDid)}`
+      `${registryServiceUrl()}/relay/proof/v1/identities/${encodeURIComponent(dfosDid)}`
     );
     return res.ok;
   } catch {
@@ -296,6 +301,22 @@ export async function createAttestationEntry(params: {
   payload: Record<string, unknown> | null | undefined;
   issued_at: Date;
 }): Promise<boolean> {
+  if (deferAfterCommit(() => createAttestationEntry(params))) return true;
+  let ok = false;
+  try {
+    ok = await appendAttestationEntry(params);
+    return ok;
+  } catch {
+    log.error({}, 'createAttestationEntry: preflight failed');
+    return false;
+  } finally {
+    recordChainEmitResult(ok);
+  }
+}
+
+async function appendAttestationEntry(
+  params: Parameters<typeof createAttestationEntry>[0],
+): Promise<boolean> {
   const privateKey = process.env.AUTH_PRIVATE_KEY;
   if (!privateKey) {
     log.warn({}, 'createAttestationEntry: AUTH_PRIVATE_KEY not set — skipping chain entry');

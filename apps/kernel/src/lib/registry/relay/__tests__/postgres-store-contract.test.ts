@@ -7,8 +7,8 @@ import type { OperationCommit, StoredRevocation } from '@metalabel/dfos-web-rela
 import { PostgresRelayStore } from '../postgres-store';
 import { createIdentityChain, createSigner, verifyChain } from '@imajin/dfos';
 import { bytesToHex } from '@imajin/auth';
-import { createNewEd25519Keypair, dagCborCanonicalEncode } from '@metalabel/dfos-protocol/crypto';
-import { signContentOperation, verifyContentChain, verifyContentDag } from '@metalabel/dfos-protocol/chain';
+import { createNewEd25519Keypair, dagCborCanonicalEncode, decodeJwsUnsafe } from '@metalabel/dfos-protocol/crypto';
+import { signContentOperation, signIdentityOperation, verifyContentChain, verifyContentDag, verifyIdentityExtensionFromTrustedState } from '@metalabel/dfos-protocol/chain';
 import { createDFOSCredential, decodeDFOSCredentialUnsafe } from '@metalabel/dfos-protocol/credentials';
 import { createAsOfKeyResolver, createIdentityResolver, createHttpPeerClient, createRelay } from '@metalabel/dfos-web-relay';
 import { createCustomRelay } from '../create-relay';
@@ -50,6 +50,131 @@ beforeEach(async () => {
 });
 
 describe('relay 0.55 SQL store contract', () => {
+  async function legacyIdentity() {
+    const pair = createNewEd25519Keypair();
+    const signer = createSigner(bytesToHex(pair.privateKey));
+    const chain = await createIdentityChain({
+      privateKeyHex: bytesToHex(pair.privateKey), publicKeyHex: bytesToHex(pair.publicKey),
+    });
+    const state = await verifyChain(chain.log);
+    const legacy = { ...state };
+    delete legacy.seenKeys;
+    const createdAt = decodeJwsUnsafe(chain.log[0])!.payload.createdAt as string;
+    const identityChain = {
+      did: chain.did, log: chain.log, state: legacy, headCID: chain.operationCID, lastCreatedAt: createdAt,
+    };
+    await store.commit({
+      kind: 'operation',
+      operation: { cid: chain.operationCID, jwsToken: chain.log[0], chainType: 'identity', chainId: chain.did },
+      identityChain,
+      logEntry: { cid: chain.operationCID, jwsToken: chain.log[0], kind: 'identity', chainId: chain.did, ingestedAt: createdAt },
+    });
+    return { chain, state, legacy, createdAt, signer };
+  }
+
+  it('reproduces the upgrade guard, replays once and accepts an extension plus content without duplicating history', async () => {
+    const { chain, state, legacy, createdAt, signer } = await legacyIdentity();
+    const update = await signIdentityOperation({
+      operation: { version: 1, type: 'update', previousOperationCID: chain.operationCID,
+        authKeys: state.authKeys, assertKeys: state.assertKeys, controllerKeys: state.controllerKeys,
+        createdAt: new Date(Date.parse(createdAt) + 1000).toISOString() },
+      signer, keyId: state.controllerKeys[0].id, identityDID: chain.did,
+    });
+    await expect(verifyIdentityExtensionFromTrustedState({
+      currentState: legacy, headCID: chain.operationCID, lastCreatedAt: createdAt, newOp: update.jwsToken,
+    })).rejects.toThrow('identity state has no seenKeys; replay the chain');
+    const before = await database.query('SELECT * FROM relay.relay_identity_chains');
+    const repaired = await store.getIdentityChain(chain.did);
+    expect(repaired!.state).toEqual(state);
+    expect(await store.getIdentityChain(chain.did)).toEqual(repaired);
+    const after = await database.query('SELECT * FROM relay.relay_identity_chains');
+    expect(after.rows).toEqual(before.rows.map(row => ({ ...row, state })));
+    const relay = await createCustomRelay({ store, content: true });
+    const submit = async (operations: string[]) => {
+      const response = await relay.app.request('/proof/v1/operations', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operations }),
+      });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await submit([update.jwsToken])).toMatchObject({ results: [{ status: 'new' }] });
+    const content = await signContentOperation({
+      operation: { version: 1, type: 'create', did: chain.did,
+        documentCID: (await dagCborCanonicalEncode({ type: 'attestation' })).cid.toString(),
+        baseDocumentCID: null, createdAt: new Date(Date.parse(createdAt) + 2000).toISOString() },
+      signer, kid: `${chain.did}#${state.authKeys[0].id}`,
+    });
+    expect(await submit([content.jwsToken])).toMatchObject({ results: [{ status: 'new' }] });
+    const stats = await store.getStats();
+    expect(await submit([...chain.log, update.jwsToken, content.jwsToken])).toMatchObject({
+      results: [{ status: 'duplicate' }, { status: 'duplicate' }, { status: 'duplicate' }],
+    });
+    expect(await store.getStats()).toEqual(stats);
+    const once = await store.getStats();
+    expect(await submit([...chain.log, update.jwsToken, content.jwsToken])).toMatchObject({
+      results: [{ status: 'duplicate' }, { status: 'duplicate' }, { status: 'duplicate' }],
+    });
+    expect(await store.getStats()).toEqual(once);
+    expect((await store.getIdentityChain(chain.did))!.log).toEqual([...chain.log, update.jwsToken]);
+  });
+
+  it.each(['did', 'head_cid', 'last_created_at', 'log'])('refuses inconsistent %s without changing the legacy projection', async field => {
+    const { chain } = await legacyIdentity();
+    const values: Record<string, unknown> = {
+      did: 'did:dfos:other', head_cid: 'different-head', last_created_at: timestamp, log: JSON.stringify(['invalid']),
+    };
+    await database.query(`UPDATE relay.relay_identity_chains SET ${field} = $1`, [values[field]]);
+    const before = await database.query('SELECT * FROM relay.relay_identity_chains');
+    await expect(store.getIdentityChain(field === 'did' ? 'did:dfos:other' : chain.did)).rejects.toThrow();
+    expect((await database.query('SELECT * FROM relay.relay_identity_chains')).rows).toEqual(before.rows);
+  });
+
+  it('remembers removed unproved key IDs and refuses rebinding them to different material', async () => {
+    const { chain, state, createdAt, signer } = await legacyIdentity();
+    const other = await createIdentityChain((() => {
+      const pair = createNewEd25519Keypair();
+      return { privateKeyHex: bytesToHex(pair.privateKey), publicKeyHex: bytesToHex(pair.publicKey) };
+    })());
+    const removedKey = (await verifyChain(other.log)).authKeys[0];
+    const signUpdate = (head: string, offset: number, authKeys = state.authKeys) => signIdentityOperation({
+      operation: { version: 1, type: 'update', previousOperationCID: head, authKeys,
+        assertKeys: state.assertKeys, controllerKeys: state.controllerKeys,
+        createdAt: new Date(Date.parse(createdAt) + offset).toISOString() },
+      signer, keyId: state.controllerKeys[0].id, identityDID: chain.did,
+    });
+    const added = await signUpdate(chain.operationCID, 1000, [...state.authKeys, removedKey]);
+    const removed = await signUpdate(added.operationCID, 2000);
+    const log = [...chain.log, added.jwsToken, removed.jwsToken];
+    const legacy = { ...await verifyChain(log) };
+    delete legacy.seenKeys;
+    await store.putIdentityChain({
+      did: chain.did, log, state: legacy, headCID: removed.operationCID,
+      lastCreatedAt: new Date(Date.parse(createdAt) + 2000).toISOString(),
+    });
+    const repaired = await store.getIdentityChain(chain.did);
+    expect(repaired!.state.seenKeys).toContainEqual(removedKey);
+    const rebound = { ...state.authKeys[0], id: removedKey.id };
+    const invalid = await signUpdate(removed.operationCID, 3000, [...state.authKeys, rebound]);
+    await expect(verifyIdentityExtensionFromTrustedState({
+      currentState: repaired!.state, headCID: repaired!.headCID,
+      lastCreatedAt: repaired!.lastCreatedAt, newOp: invalid.jwsToken,
+    })).rejects.toThrow();
+    expect((await store.getIdentityChain(chain.did))!.log).toEqual(log);
+  });
+
+  it('refuses a lost compare-and-swap rather than returning a stale identity', async () => {
+    const { chain } = await legacyIdentity();
+    await database.exec(`CREATE FUNCTION relay.skip_replay() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RETURN NULL; END $$;
+      CREATE TRIGGER skip_replay BEFORE UPDATE ON relay.relay_identity_chains
+      FOR EACH ROW EXECUTE FUNCTION relay.skip_replay()`);
+    try {
+      await expect(store.getIdentityChain(chain.did)).rejects.toThrow('Identity changed during replay');
+    } finally {
+      await database.exec('DROP TRIGGER skip_replay ON relay.relay_identity_chains; DROP FUNCTION relay.skip_replay()');
+    }
+  });
+
   it('boots the kernel factory with durable writes and serves proof-plane reads', async () => {
     const relay = await createCustomRelay({ store, content: true });
     expect(await store.getIdentityChain(relay.did)).toBeDefined();

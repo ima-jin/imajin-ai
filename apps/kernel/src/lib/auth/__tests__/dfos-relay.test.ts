@@ -58,12 +58,12 @@ describe('ingestToRelay', () => {
   it('POSTs the chain log to the resolved registry URL and returns true on success', async () => {
     process.env.REGISTRY_SERVICE_URL = 'http://localhost:7000/registry';
     const { ingestToRelay } = await import('../dfos');
-    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    const fetchMock = vi.fn(async () => Response.json({ results: [{ status: 'new' }] }));
     vi.stubGlobal('fetch', fetchMock);
 
     expect(await ingestToRelay(['jws-token'])).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:7000/registry/relay/operations',
+      'http://localhost:7000/registry/relay/proof/v1/operations',
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ operations: ['jws-token'] }),
@@ -93,6 +93,36 @@ describe('ingestToRelay', () => {
   });
 });
 
+describe('relay ingestion outcomes', () => {
+  it('accepts an idempotent replay reported as duplicate', async () => {
+    process.env.REGISTRY_SERVICE_URL = 'http://localhost:7000/registry';
+    const { ingestToRelay } = await import('../dfos');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ results: [{ status: 'duplicate' }] })));
+    expect(await ingestToRelay(['original-signed-operation'])).toBe(true);
+  });
+
+  it.each([
+    { results: [{ status: 'rejected' }] },
+    { results: [{ status: 'pending' }] },
+    { results: [] },
+    { results: [{ status: 'new' }, { status: 'new' }] },
+    { results: [{ status: 'unknown' }] },
+    {},
+  ])('does not mistake HTTP 200 for verified ingestion: %j', async body => {
+    process.env.REGISTRY_SERVICE_URL = 'http://localhost:7000/registry';
+    const { ingestToRelay } = await import('../dfos');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(body)));
+    expect(await ingestToRelay(['operation'])).toBe(false);
+  });
+
+  it('refuses an invalid JSON success response', async () => {
+    process.env.REGISTRY_SERVICE_URL = 'http://localhost:7000/registry';
+    const { ingestToRelay } = await import('../dfos');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('invalid')));
+    expect(await ingestToRelay(['operation'])).toBe(false);
+  });
+});
+
 describe('checkRelayChain', () => {
   it('returns false without calling fetch when the registry URL is not configured', async () => {
     const { checkRelayChain } = await import('../dfos');
@@ -110,7 +140,7 @@ describe('checkRelayChain', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     expect(await checkRelayChain('did:dfos:jin')).toBe(true);
-    expect(fetchMock).toHaveBeenCalledWith('http://localhost:7000/registry/relay/identities/did%3Adfos%3Ajin',
+    expect(fetchMock).toHaveBeenCalledWith('http://localhost:7000/registry/relay/proof/v1/identities/did%3Adfos%3Ajin',
       expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
