@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { and, eq } from 'drizzle-orm';
 import { db, assets, assetFolders, attestations, folders, type Asset } from '@/src/db';
+import { forEachSequential } from '@/src/lib/async/sequential';
 import { briefFilename, briefNamingContext, briefProject, getBriefFolder, type BriefNamingContext } from './brief-filing';
 
 export interface BriefBackfillResult {
@@ -49,7 +50,7 @@ async function previewFiling(asset: Asset, context: BriefNamingContext) {
   return { moved: !folderId || asset.folderId !== folderId || !link, renamed: !asset.immutable };
 }
 
-async function applyFiling(asset: Asset, context: BriefNamingContext, filename: string) {
+function applyFiling(asset: Asset, context: BriefNamingContext, filename: string) {
   return db.transaction(async tx => {
     const [current] = await tx.select().from(assets).where(eq(assets.id, asset.id)).for('update');
     if (current?.filename !== 'warp-brief.txt' || current.status !== 'active'
@@ -79,14 +80,14 @@ export async function backfillWarpBriefs(options: { dryRun?: boolean } = {}): Pr
     scanned: 0, moved: 0, renamed: 0, immutableRenameSkipped: 0, alreadyFiled: 0, unsorted: 0, invalid: 0,
   };
   const seen = new Set<string>();
-  for (const { asset, payload, recordedAt } of candidates) {
-    if (seen.has(asset.id)) continue;
+  await forEachSequential(candidates, async ({ asset, payload, recordedAt }) => {
+    if (seen.has(asset.id)) return;
     seen.add(asset.id);
     result.scanned++;
     const context = await namingForAsset(asset, payload);
     if (!context) {
       result.invalid++;
-      continue;
+      return;
     }
     result.unsorted += Number(!briefProject(context).repo);
     result.immutableRenameSkipped += Number(Boolean(asset.immutable));
@@ -95,6 +96,6 @@ export async function backfillWarpBriefs(options: { dryRun?: boolean } = {}): Pr
     result.moved += Number(change.moved);
     result.renamed += Number(change.renamed);
     result.alreadyFiled += Number(!change.moved && !change.renamed);
-  }
+  });
   return result;
 }

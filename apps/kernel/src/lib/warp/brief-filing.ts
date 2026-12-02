@@ -8,13 +8,13 @@ export interface BriefNamingContext {
 /** Only explicit repo/issue references become labels; missing parts stay absent. */
 export function briefProject(context: BriefNamingContext): { repo?: string; issue?: string } {
   const title = context.title?.trim().replace(/^#+ /, '') ?? '';
-  const reference = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\/)?([A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}) #([1-9][0-9]*)\b/.exec(title);
+  const reference = /^(?:\w[\w.-]{0,99}\/)?([\w-][\w.-]{0,99}) #([1-9]\d*)\b/.exec(title);
   if (reference) return { repo: reference[1].toLowerCase(), issue: reference[2] };
-  const url = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/([A-Za-z0-9_-][A-Za-z0-9_.-]{0,99})\/issues\/([1-9][0-9]*)\b/.exec(title);
+  const url = /^https:\/\/github\.com\/[\w.-]+\/([\w-][\w.-]{0,99})\/issues\/([1-9]\d*)\b/.exec(title);
   if (url) return { repo: url[1].toLowerCase(), issue: url[2] };
-  const repo = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\/([A-Za-z0-9_-][A-Za-z0-9_.-]{0,99})$/.exec(title);
+  const repo = /^\w[\w.-]{0,99}\/([\w-][\w.-]{0,99})$/.exec(title);
   if (repo) return { repo: repo[1].toLowerCase() };
-  return { issue: /^#([1-9][0-9]*)\b/.exec(title)?.[1] };
+  return { issue: /^#([1-9]\d*)\b/.exec(title)?.[1] };
 }
 
 /** Prefer explicit repo references, then issue-only references; never infer a repo from generic prose. */
@@ -31,7 +31,7 @@ export function briefNamingContext(text: string, context: BriefNamingContext = {
 
 export function briefFilename(hash: string, date: Date, context: BriefNamingContext = {}): string {
   const { repo, issue } = briefProject(context);
-  const run = context.runId && /^[A-Za-z0-9_-]+$/.test(context.runId) ? context.runId.slice(0, 8) : hash.slice(0, 8);
+  const run = context.runId && /^[\w-]+$/.test(context.runId) ? context.runId.slice(0, 8) : hash.slice(0, 8);
   return ['warp-brief', repo, issue, date.toISOString().slice(0, 10), run].filter(Boolean).join('-') + '.txt';
 }
 
