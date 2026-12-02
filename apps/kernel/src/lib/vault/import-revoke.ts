@@ -17,7 +17,7 @@ export function validImportRevoke(raw: unknown): raw is { ownerDid: string; fiel
 }
 
 /** Keep history, but destroy every recoverable field-key copy, not only the first consumer's grant. */
-export async function revokeImportedCredential(ownerDid: string, field: string, actorDid: string, signingDid: string) {
+export function revokeImportedCredential(ownerDid: string, field: string, actorDid: string, signingDid: string) {
   if (isVaultTier1()) throw new Error('Import revocation requires node custody');
   const parsed = parseVaultFieldName(field);
   if (!parsed.ok || parsed.value.namespace !== IMPORTED_KEY_NAMESPACE) return false;

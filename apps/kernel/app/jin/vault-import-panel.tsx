@@ -128,7 +128,7 @@ function ImportedCredentialCard({ card, onRotate, onRefresh, busy }: Readonly<{
           className="min-h-11 text-sm text-amber-300 disabled:opacity-40">Re-import to rotate</button>
       )}
       {card.status !== 'revoked' && (confirming ? <div className="text-xs text-red-300">
-        Revoke every grant and permanently destroy this sealed value? This cannot be undone.
+        Revoke every grant and permanently destroy this sealed value? This cannot be undone.{' '}
         <button type="button" disabled={busy || pending} onClick={() => void revoke()}
           className="ml-2 min-h-11 underline">{pending ? 'Revoking…' : 'Confirm revoke and destroy'}</button>
         <button type="button" disabled={pending} onClick={() => setConfirming(false)}
