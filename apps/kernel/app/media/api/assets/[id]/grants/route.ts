@@ -1,5 +1,9 @@
 import { NextRequest } from "next/server";
-import { patchGrants } from "@/src/lib/media/routes/grants";
+import { patchGrants, getRecipients } from "@/src/lib/media/routes/grants";
+
+export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return getRecipients(request, (await params).id);
+}
 
 export const dynamic = "force-dynamic";
 

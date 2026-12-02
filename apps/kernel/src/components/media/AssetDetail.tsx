@@ -541,6 +541,7 @@ export function AssetDetail({ asset, folders, currentDid, onClose, onDeleted, on
             );
             if (isV1_1) return (
               <FairManifestEditor
+                assetId={isOwner ? asset.id : undefined}
                 manifest={fairManifest as FairManifestV11}
                 mimeType={asset.mimeType}
                 onChange={(m) => setFairManifest(m)}

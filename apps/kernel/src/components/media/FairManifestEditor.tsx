@@ -10,6 +10,7 @@ import type {
 import { validateManifest } from '@imajin/fair';
 import { DidShareListEditor, MoneyInput } from '@imajin/ui';
 import { buildPublicUrl } from '@imajin/config';
+import { AccessRecipients } from './AccessRecipients';
 
 const CONNECTIONS_URL_BASE = buildPublicUrl('connections');
 const CONNECTIONS_API_URL = `${CONNECTIONS_URL_BASE}/api/connections`;
@@ -245,6 +246,7 @@ function useDebouncedCallback<T extends (...args: any[]) => void>(
 // ─── FairManifestEditor ────────────────────────────────────────────────────
 
 export interface FairManifestEditorProps {
+  assetId?: string;
   manifest: FairManifestV11;
   mimeType?: string;
   onChange: (manifest: FairManifestV11) => void;
@@ -256,6 +258,7 @@ export interface FairManifestEditorProps {
 }
 
 export function FairManifestEditor({
+  assetId,
   manifest,
   mimeType = 'application/octet-stream',
   onChange,
@@ -526,49 +529,9 @@ export function FairManifestEditor({
             className="w-full bg-[#1a1a1a] border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:outline-none focus:border-orange-500 read-only:opacity-60"
           />
         )}
-        {(access.type === 'private' || access.type === 'trust-graph') && (
-          <div className="space-y-2">
-            <p className="text-xs text-gray-500">Allowed DIDs</p>
-            {(access.allowedDids ?? []).map((did, i) => (
-              <div key={did} className="flex items-center gap-2">
-                <span className="flex-1 text-xs text-gray-400 truncate">{did}</span>
-                {!readOnly && (
-                  <button
-                    onClick={() => {
-                      const next = [...(access.allowedDids ?? [])];
-                      next.splice(i, 1);
-                      update({ access: { ...access, allowedDids: next } });
-                    }}
-                    className="text-gray-600 hover:text-red-400 transition text-xs"
-                    type="button"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-            ))}
-            {!readOnly && (
-              <input
-                type="text"
-                placeholder="did:key:... (press Enter)"
-                className="w-full bg-[#1a1a1a] border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:outline-none focus:border-orange-500"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    const val = (e.target as HTMLInputElement).value.trim();
-                    if (val) {
-                      update({
-                        access: {
-                          ...access,
-                          allowedDids: [...(access.allowedDids ?? []), val],
-                        },
-                      });
-                      (e.target as HTMLInputElement).value = '';
-                    }
-                  }
-                }}
-              />
-            )}
-          </div>
+        {assetId && !readOnly && (
+          <AccessRecipients key={`${assetId}:${currentUserDid}`} assetId={assetId} currentDid={currentUserDid}
+            connectionsUrl={connectionsUrl} onManifest={next => { setLocal(next); onChange(next); }} />
         )}
       </Section>
 

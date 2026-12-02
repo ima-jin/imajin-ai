@@ -10,6 +10,7 @@ import { resolveManifest, buildFairHeaders } from "@/src/lib/media/resolve-manif
 import { determineAction, handleSettlement } from "@/src/lib/media/settle";
 import { checkAssetReadAccess, serveAssetResponse } from "@/src/lib/media/serve-asset";
 import { validateFilename } from "@/src/lib/media/safe-path";
+import { recordShareRead } from '@/src/lib/media/share-receipts';
 
 const log = createLogger("kernel");
 
@@ -60,7 +61,9 @@ export async function GET(
   }
 
   // 6. Serve with content negotiation
-  return serveAssetResponse(request, asset, fileBuffer, accessType, fairHeaders);
+  const response = await serveAssetResponse(request, asset, fileBuffer, accessType, fairHeaders);
+  await recordShareRead(request, asset, response);
+  return response;
 }
 
 // ---------------------------------------------------------------------------

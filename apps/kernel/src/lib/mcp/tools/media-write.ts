@@ -10,6 +10,7 @@ import { updateAssetContent } from '@/src/lib/media/update-asset';
 import { articleWarningFields } from '../../media/article-guard';
 import { buildAssetViewUrl } from '../../media/view-url';
 import { buildCompactAssetResponse } from '../../media/compact-response';
+import { RecipientPermissionError } from '../../media/grant-recipients';
 
 /**
  * Media WRITE tools for the MCP connector (#1170). All require the 'media:write'
@@ -36,8 +37,12 @@ const MAX_UPLOAD_MB = 10;
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 
 async function authorizeRecipientScope(ctx: McpToolContext): Promise<void> {
-  if (!ctx.scopes.has('media:share')) throw new Error('Missing required scope: media:share');
-  await requireMcpGrant(ctx.did, 'media:share', ctx.appDid);
+  try {
+    if (!ctx.scopes.has('media:share')) throw new RecipientPermissionError();
+    await requireMcpGrant(ctx.did, 'media:share', ctx.appDid);
+  } catch {
+    throw new RecipientPermissionError();
+  }
 }
 
 const createNoteTool: McpTool = {
@@ -292,7 +297,10 @@ const updateTool: McpTool = {
       strict: args.strict === true,
       authorizeRecipients: () => authorizeRecipientScope(ctx),
     });
-    if (!result.ok) throw new Error(result.message);
+    if (!result.ok) {
+      if (result.code === 'recipient_permission') return json({ error: result.message, code: result.code, status: 403 });
+      throw new Error(result.message);
+    }
 
     const a = result.asset;
     return json({
@@ -303,6 +311,7 @@ const updateTool: McpTool = {
       versionCount: a.versionCount,
       cid: a.cid,
       updatedAt: a.updatedAt,
+      ...(result.recipients ? { recipients: result.recipients } : {}),
       ...articleWarningFields(result.articleWarning ?? null),
     });
   },

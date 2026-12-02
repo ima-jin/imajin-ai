@@ -11,13 +11,13 @@ import { sendKernelEmail } from '@/src/lib/mail/send';
 import { applyDidGrants, type ApplyGrantsResult } from './apply-grants';
 import { getAllowedDids } from './read-access';
 import type { FairManifest } from '@imajin/fair';
-import { validateGrantRecipients, RecipientValidationError, type GrantRecipient } from './grant-recipients';
+import { validateGrantRecipients, RecipientValidationError, type GrantRecipient, type RecipientDeliveryOptions, type RecipientInviteOutcome } from './grant-recipients';
 import { writeManifestToDisk } from './manifest-helpers';
 import { forEachSequential } from '@/src/lib/async/sequential';
 
 const log = createLogger('kernel');
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-type Delivery = { email: string; url: string; note: string; sender: string; ownerDid: string };
+type Delivery = { email: string; url: string; code: string; delivery: 'link' | 'email'; note: string; sender: string; ownerDid: string };
 class GrantFailure extends Error {
   constructor(readonly result: ApplyGrantsResult) { super('Grant change failed'); }
 }
@@ -26,6 +26,7 @@ type ResolvedRecipient = { did: string; email?: string };
 async function recordGrantChanges(
   tx: Transaction, asset: Asset, before: Set<string>,
   additions: ResolvedRecipient[], removals: ResolvedRecipient[],
+  options?: RecipientDeliveryOptions,
 ) {
   const removed = new Set(removals.map(r => r.did));
   const deliveries: Delivery[] = [];
@@ -33,14 +34,14 @@ async function recordGrantChanges(
     if (removed.has(recipient.did)) return;
     if (!before.has(recipient.did)) await recordChange(tx, asset, recipient.did, 'granted');
     if (recipient.email) {
-      const delivery = await inviteRecipient(tx, asset, { did: recipient.did, email: recipient.email });
+      const delivery = await inviteRecipient(tx, asset, { did: recipient.did, email: recipient.email }, options);
       if (delivery) deliveries.push(delivery);
     }
   });
   await forEachSequential(removals, async recipient => {
     const shared = await revokeInvites(tx, asset, recipient.did);
     // Ordinary DID-only revocations keep their existing signing/config behavior.
-    if (before.has(recipient.did) && (shared || recipient.email)) await recordChange(tx, asset, recipient.did, 'revoked');
+    if (before.has(recipient.did) && (shared || recipient.email || options)) await recordChange(tx, asset, recipient.did, 'revoked');
   });
   return deliveries;
 }
@@ -70,7 +71,7 @@ async function recordChange(tx: Transaction, asset: Asset, did: string, operatio
   await tx.insert(attestations).values(row);
 }
 
-async function inviteRecipient(tx: Transaction, asset: Asset, recipient: { did: string; email: string }): Promise<Delivery | null> {
+async function inviteRecipient(tx: Transaction, asset: Asset, recipient: { did: string; email: string }, options?: RecipientDeliveryOptions): Promise<Delivery | null> {
   const [existing] = await tx.select().from(invites).where(and(
     eq(invites.fromDid, asset.ownerDid), eq(invites.toDid, recipient.did),
     eq(invites.reasonContextId, asset.id), eq(invites.reasonContextType, 'media_asset'),
@@ -81,14 +82,16 @@ async function inviteRecipient(tx: Transaction, asset: Asset, recipient: { did: 
     .from(identities).where(eq(identities.id, asset.ownerDid)).limit(1);
   const article = (asset.metadata as { article?: { title?: string } } | null)?.article;
   const title = article?.title || asset.filename;
-  const note = `Shared “${title}” (${asset.mimeType}) with you.`;
+  const note = options?.note?.trim() || `Shared “${title}” (${asset.mimeType}) with you.`;
+  const delivery = options?.delivery ?? 'email';
   const invite = await createPaymentRequestInvite({
-    issuerDid: asset.ownerDid, email: recipient.email, delivery: 'email', note,
+    issuerDid: asset.ownerDid, email: recipient.email, delivery, note,
     reasonContextId: asset.id, reasonContextType: 'media_asset',
     recipientDid: recipient.did, executor: tx,
   });
   return {
     email: recipient.email,
+    code: invite.inviteCode, delivery,
     url: `${buildPublicUrlAbsolute('connections')}/invite/${encodeURIComponent(asset.ownerDid)}/${invite.inviteCode}`,
     note, sender: sender?.name || sender?.handle || asset.ownerDid, ownerDid: asset.ownerDid,
   };
@@ -110,6 +113,7 @@ async function revokeInvites(tx: Transaction, asset: Asset, did: string) {
 async function changeGrants(
   tx: Transaction, assetId: string, requesterDid: string,
   add: GrantRecipient[], remove: GrantRecipient[], baseUrl: string,
+  options?: RecipientDeliveryOptions,
 ) {
   const [asset] = await tx.select().from(assets).where(eq(assets.id, assetId)).for('update');
   if (asset?.status !== 'active') throw new GrantFailure({ ok: false, status: 404, message: 'Not found' });
@@ -122,16 +126,23 @@ async function changeGrants(
     return { result: { ok: true as const, asset }, deliveries: [] };
   }
   const before = new Set(getAllowedDids((asset.fairManifest as FairManifest)?.access));
-  const deliveries = await recordGrantChanges(tx, asset, before, additions, removals);
+  const deliveries = await recordGrantChanges(tx, asset, before, additions, removals, options);
   const result = await applyDidGrants(assetId, requesterDid, additions.map(r => r.did), removals.map(r => r.did), baseUrl, tx, false);
   if (!result.ok) throw new GrantFailure(result);
-  return { result, deliveries };
+  return {
+    result: { ...result, recipients: {
+      invited: [] as RecipientInviteOutcome[],
+      granted: additions.filter(r => !before.has(r.did) && !r.email).map(r => r.did),
+      revoked: removals.filter(r => before.has(r.did)).map(r => r.did),
+    } }, deliveries,
+  };
 }
 
 /** Stable DID grants + one reason-bearing invite per active email share; no social quota. */
 export async function applyEmailGrants(
   assetId: string, requesterDid: string, add: GrantRecipient[], remove: GrantRecipient[], baseUrl: string,
   contentLockHeld = false,
+  options?: RecipientDeliveryOptions,
 ): Promise<ApplyGrantsResult> {
   try {
     const additions = validateGrantRecipients(add);
@@ -141,13 +152,25 @@ export async function applyEmailGrants(
         const lockKey = `legal-entity:${requesterDid}`;
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
       }
-      return changeGrants(tx, assetId, requesterDid, additions, removals, baseUrl);
+      return changeGrants(tx, assetId, requesterDid, additions, removals, baseUrl, options);
     });
     if (result.ok && result.asset.fairPath && result.asset.fairManifest) {
       await writeManifestToDisk(result.asset.fairManifest as FairManifest, result.asset.fairPath)
         .catch(() => log.warn({ assetId }, 'Committed share sidecar could not be mirrored'));
     }
-    await forEachSequential(deliveries, deliverShare);
+    const invited: RecipientInviteOutcome[] = [];
+    await forEachSequential(deliveries, async delivery => {
+      invited.push({
+        email: delivery.email, url: delivery.url, code: delivery.code, delivery: delivery.delivery,
+        emailSent: delivery.delivery === 'email' ? await deliverShare(delivery) : false,
+      });
+    });
+    if (result.ok) {
+      const recipients = { invited, granted: [], revoked: [], ...result.recipients };
+      recipients.invited = invited;
+      options?.onOutcome?.(recipients);
+      return { ...result, recipients };
+    }
     return result;
   } catch (error) {
     if (error instanceof GrantFailure) return error.result;
@@ -158,7 +181,7 @@ export async function applyEmailGrants(
   }
 }
 
-async function deliverShare(delivery: Delivery): Promise<void> {
+async function deliverShare(delivery: Delivery): Promise<boolean> {
   try {
     const result = await sendKernelEmail({
       purpose: 'contact', ownerDid: delivery.ownerDid, to: delivery.email,
@@ -166,7 +189,9 @@ async function deliverShare(delivery: Delivery): Promise<void> {
       html: trustGraphInviteEmail({ inviterName: delivery.sender, inviteUrl: delivery.url, note: delivery.note }),
     });
     if (!result.success) log.error({}, 'Media share email delivery failed');
+    return result.success;
   } catch {
     log.error({}, 'Media share email delivery failed');
+    return false;
   }
 }

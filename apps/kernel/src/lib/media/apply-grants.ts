@@ -5,11 +5,11 @@ import { isFairManifestV11 } from '@imajin/fair';
 import type { FairManifest, FairManifestV11 } from '@imajin/fair';
 import { createLogger } from '@imajin/logger';
 import { updateManifestFlow } from '@/src/lib/media/manifest-helpers';
-import type { GrantRecipient } from './grant-recipients';
+import type { GrantRecipient, RecipientDeliveryOptions, RecipientOutcome } from './grant-recipients';
 
 const log = createLogger('kernel');
 
-type ApplyGrantsOk = { ok: true; asset: Asset };
+type ApplyGrantsOk = { ok: true; asset: Asset; recipients?: RecipientOutcome };
 type ApplyGrantsErr = { ok: false; status: number; message: string };
 export type ApplyGrantsResult = ApplyGrantsOk | ApplyGrantsErr;
 
@@ -37,10 +37,11 @@ export async function applyGrants(
   remove: GrantRecipient[],
   baseUrl: string,
   contentLockHeld = false,
+  options?: RecipientDeliveryOptions,
 ): Promise<ApplyGrantsResult> {
-  if (remove.length || add.some(entry => typeof entry !== 'string')) {
+  if (options || remove.length || add.some(entry => typeof entry !== 'string')) {
     const { applyEmailGrants } = await import('./email-grants');
-    return applyEmailGrants(assetId, requesterDid, add, remove, baseUrl, contentLockHeld);
+    return applyEmailGrants(assetId, requesterDid, add, remove, baseUrl, contentLockHeld, options);
   }
   return db.transaction(async tx => {
     if (!contentLockHeld) {

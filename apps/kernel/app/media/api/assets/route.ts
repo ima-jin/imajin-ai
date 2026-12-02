@@ -21,7 +21,7 @@ const log = createLogger("kernel");
 
 function uploadFailure(error: unknown, cors: Record<string, string>): NextResponse {
   if (error instanceof RecipientPermissionError || error instanceof RecipientValidationError) {
-    return NextResponse.json({ error: error.message }, {
+    return NextResponse.json({ error: error.message, ...(error instanceof RecipientPermissionError ? { code: error.code } : {}) }, {
       status: error instanceof RecipientPermissionError ? 403 : 400, headers: cors,
     });
   }
