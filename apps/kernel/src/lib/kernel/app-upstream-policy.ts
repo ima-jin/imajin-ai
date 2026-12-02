@@ -10,7 +10,7 @@ const path = z.string().min(1).max(1024).regex(/^\/[a-zA-Z0-9/_-]*$/)
   .refine(value => !value.includes('//'));
 const method = z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 // Never accept credential selectors, including in declarations.
-const queryName = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/)
+const queryName = z.string().regex(/^[a-zA-Z]\w{0,63}$/)
   .refine(value => !/(?:authorization|cookie|credential|secret|token|key|password)/i.test(value));
 const queryValue = z.string().max(1024).regex(/^[a-zA-Z0-9._~+/=,@ -]*$/)
   .refine(value => !value.startsWith('/'));
