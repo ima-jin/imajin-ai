@@ -17,7 +17,7 @@ import { corsHeaders, rateLimit, getClientIP } from '@imajin/config';
 import { withLogger } from '@imajin/logger';
 import { publicOrigin } from '@/src/lib/http/public-origin';
 
-export const POST = withLogger('kernel', async (request: NextRequest, { log }) => {
+export const POST = withLogger('kernel', async (request: NextRequest, { log, correlationId }) => {
   const cors = corsHeaders(request);
 
   // IP-level guard: 20 req/min. Two paths funnel through here (#912):
@@ -27,7 +27,7 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
   const ipRl = rateLimit(ip, 20, 60_000);
   if (ipRl.limited) {
     return NextResponse.json(
-      { error: 'Too many requests', retryAfter: ipRl.retryAfter },
+      { error: 'Too many requests', code: 'ONBOARD_RATE_LIMITED', correlationId, retryAfter: ipRl.retryAfter },
       { status: 429, headers: { ...cors, 'Retry-After': String(ipRl.retryAfter) } }
     );
   }
@@ -38,7 +38,7 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
 
     if (!email || typeof email !== 'string' || !email.includes('@')) {
       return NextResponse.json(
-        { error: 'Valid email required' },
+        { error: 'Valid email required', code: 'ONBOARD_INVALID_EMAIL', correlationId },
         { status: 400, headers: cors }
       );
     }
@@ -51,7 +51,7 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
     const emailRl = rateLimit(`onboard-email:${normalizedEmail}`, 3, 3_600_000);
     if (emailRl.limited) {
       return NextResponse.json(
-        { error: 'Too many requests', retryAfter: emailRl.retryAfter },
+        { error: 'Too many requests', code: 'ONBOARD_RATE_LIMITED', correlationId, retryAfter: emailRl.retryAfter },
         { status: 429, headers: { ...cors, 'Retry-After': String(emailRl.retryAfter) } }
       );
     }
@@ -65,7 +65,7 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
       }
       if (loginCheck.hardDid) {
         return NextResponse.json(
-          { error: 'This account requires private key authentication. Use your backup key file to log in.' },
+          { error: 'This account requires private key authentication. Use your backup key file to log in.', code: 'ONBOARD_KEY_REQUIRED', correlationId },
           { status: 403, headers: cors },
         );
       }
@@ -92,20 +92,22 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
     if (!result.success) {
       log.error({ status: 502, code: 'ONBOARD_EMAIL_DELIVERY_FAILED' }, 'Failed to send onboard email');
       return NextResponse.json(
-        mailDeliveryFailure(result.error, 'Failed to send verification email'),
+        { ...mailDeliveryFailure(result.error, 'Failed to send verification email'), code: 'ONBOARD_EMAIL_DELIVERY_FAILED', correlationId },
         { status: 502, headers: cors }
       );
     }
 
     return NextResponse.json(
-      { sent: true, ...(result.pollHandle ? { pollHandle: result.pollHandle } : {}) },
+      { sent: true, ...(result.audit ? { audit: result.audit } : {}),
+        ...(result.expiresInSeconds ? { expiresInSeconds: result.expiresInSeconds } : {}),
+        ...(result.pollHandle ? { pollHandle: result.pollHandle } : {}) },
       { headers: cors }
     );
 
   } catch {
     log.error({ status: 500, code: 'ONBOARD_START_FAILED' }, 'Onboard start error');
     return NextResponse.json(
-      { error: 'Failed to initiate onboarding' },
+      { error: 'Failed to initiate onboarding', code: 'ONBOARD_START_FAILED', correlationId },
       { status: 500, headers: cors }
     );
   }

@@ -28,6 +28,34 @@ afterEach(() => {
 });
 
 describe('OnboardPage', () => {
+  it('renders a human sentence, code and response correlation id after an invite onboard fails', async () => {
+    search.value = 'emailOnly=true&invite=test-invite';
+    const spy = installFetch();
+    spy.mockImplementation(async (...args: unknown[]) => args[0] === '/auth/api/onboard'
+      ? new Response(JSON.stringify({ code: 'ONBOARD_EMAIL_DELIVERY_FAILED' }), {
+        status: 502, headers: { 'x-correlation-id': 'cor_ui_failure' },
+      })
+      : new Response('{}', { status: 401 }));
+    render(<OnboardPage />);
+    fireEvent.change(screen.getByPlaceholderText('Email address'), { target: { value: 'invite@example.test' } });
+    fireEvent.click(screen.getByText('Send verification email'));
+    const error = await screen.findByRole('alert');
+    expect(error.textContent).toContain('We could not send your verification email.');
+    expect(error.textContent).toContain('ONBOARD_EMAIL_DELIVERY_FAILED');
+    expect(error.textContent).toContain('cor_ui_failure');
+    expect(error.textContent).not.toContain('Something went wrong');
+  });
+  it.each([900, 86400])('shows check your email for pending audit and server lifetime %s', async seconds => {
+    search.value = 'emailOnly=true&invite=test-invite';
+    const spy = installFetch();
+    spy.mockImplementation(async (...args: unknown[]) => new Response(JSON.stringify(args[0] === '/auth/api/onboard'
+      ? { sent: true, audit: 'pending', expiresInSeconds: seconds } : {})));
+    render(<OnboardPage />);
+    fireEvent.change(screen.getByPlaceholderText('Email address'), { target: { value: 'invite@example.test' } });
+    fireEvent.click(screen.getByText('Send verification email'));
+    expect(await screen.findByText('Check your email')).toBeDefined();
+    expect(screen.getByText(`Link expires in ${seconds === 86400 ? '24 hours' : '15 minutes'}.`)).toBeDefined();
+  });
   it('email delivery opens verification rather than minting a new keypair DID', async () => {
     search.value = 'emailOnly=true&invite=media-share';
     installFetch();

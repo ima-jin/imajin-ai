@@ -18,6 +18,12 @@
     }
   },
   "tables": {
+    "kernel.mail_audit_outbox": {
+      "owner": "kernel",
+      "schema": "kernel",
+      "firstMigration": "0241_mail_audit_outbox.sql",
+      "notes": "Retained signed mail audit intents; background retries chain confirmed delivery only, never resend."
+    },
     "www.alpha_submissions": {
       "owner": "kernel",
       "schema": "www",

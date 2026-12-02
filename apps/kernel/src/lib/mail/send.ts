@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { sendEmail, type SendEmailOptions } from '@imajin/email';
-import { db, attestations } from '@/src/db';
+import { eq } from 'drizzle-orm';
+import { createLogger } from '@imajin/logger';
+import { db, mailAuditOutbox } from '@/src/db';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
-import { createAttestationEntry } from '@/src/lib/auth/dfos';
+import { chainMailAudit } from './audit';
 import { getNodeDid } from '@/src/lib/kernel/node-identity';
 import { resolveMailSenderContext, type SenderResolution } from './resolver';
 import { validateReplyTo } from './validation';
@@ -16,8 +18,11 @@ export interface KernelEmailOptions extends SendEmailOptions {
   messageRef?: string;
 }
 
+const log = createLogger('kernel');
+type KernelEmailResult = Awaited<ReturnType<typeof sendEmail>> & { audit?: 'pending' | 'chained' };
+
 /** Provider delivery and DB/relay writes cannot share an atomic transaction. */
-export async function sendKernelEmail(options: KernelEmailOptions): ReturnType<typeof sendEmail> {
+export async function sendKernelEmail(options: KernelEmailOptions): Promise<KernelEmailResult> {
   const { purpose, ownerDid, appDid, messageRef } = options;
   const ref = messageRef ?? `mail_${randomUUID()}`;
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(ref)) return { success: false, error: 'invalid_mail_message_ref' };
@@ -37,6 +42,8 @@ export async function sendKernelEmail(options: KernelEmailOptions): ReturnType<t
       contextType: 'mail',
       payload: { purpose, onBehalfOfDid: appDid || owner || nodeDid, messageRef: ref, sentByNodeDid: nodeDid, from: sender.from },
     });
+    // Fail closed before transport unless a redaction-safe signed intent is durable.
+    await db.insert(mailAuditOutbox).values({ id: row.id, attestation: row });
   } catch {
     return { success: false, error: 'mail_signing_or_sender_unavailable' };
   }
@@ -50,15 +57,11 @@ export async function sendKernelEmail(options: KernelEmailOptions): ReturnType<t
   });
   if (!result.success) return result;
   try {
-    await db.insert(attestations).values(row);
-    const chained = await createAttestationEntry({
-      issuer_did: row.issuerDid, subject_did: row.subjectDid, type: row.type,
-      context_id: row.contextId, context_type: row.contextType, payload: row.payload, issued_at: row.issuedAt,
-    });
-    if (!chained) throw new Error('DFOS record unavailable');
-    return result;
+    await db.update(mailAuditOutbox).set({ deliveredAt: new Date() }).where(eq(mailAuditOutbox.id, row.id));
+    const chained = await chainMailAudit(row.id);
+    return { ...result, audit: chained ? 'chained' : 'pending' };
   } catch {
-    // Delivery may already have occurred. Do not retry automatically or claim an audited success.
-    return { success: false, messageId: result.messageId, error: 'mail_audit_failed_after_delivery_do_not_retry' };
+    log.warn({ event: 'mail.audit.pending', auditId: row.id }, 'Delivered mail remains unaudited; never retry delivery');
+    return { ...result, audit: 'pending' };
   }
 }

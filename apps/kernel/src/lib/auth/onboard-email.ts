@@ -3,8 +3,8 @@ function escapeHtml(value: string): string {
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-export function onboardEmail({ verifyUrl, context, name, onBehalfOf }: {
-  verifyUrl: string; context?: string; name?: string; onBehalfOf?: string;
+export function onboardEmail({ verifyUrl, context, name, onBehalfOf, invite }: {
+  verifyUrl: string; context?: string; name?: string; onBehalfOf?: string; invite?: boolean;
 }): string {
   const greeting = name ? `Hi ${escapeHtml(name)},` : 'Hi,';
   const contextLine = context ? `<p style="margin:0 0 24px;font-size:15px;color:#a1a1aa;line-height:1.6;">You're about to <strong style="color:#ffffff;">${escapeHtml(context)}</strong>. Verify your email to continue.</p>` : '<p style="margin:0 0 24px;font-size:15px;color:#a1a1aa;line-height:1.6;">Verify your email to continue.</p>';
@@ -29,7 +29,7 @@ export function onboardEmail({ verifyUrl, context, name, onBehalfOf }: {
               <div style="text-align:center;margin:32px 0;">
                 <a href="${verifyUrl}" style="display:inline-block;background-color:#f59e0b;color:#000000;padding:14px 32px;border-radius:6px;text-decoration:none;font-weight:600;font-size:15px;">Verify Email & Continue →</a>
               </div>
-              <p style="margin:0;font-size:13px;color:#52525b;text-align:center;">This link expires in 15 minutes.</p>
+              <p style="margin:0;font-size:13px;color:#52525b;text-align:center;">This link expires in ${invite ? '24 hours' : '15 minutes'}.</p>
             </td>
           </tr>
           <tr>
