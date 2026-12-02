@@ -20,6 +20,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { SummaryCard } from '@imajin/ui';
 import { InferenceRoutes } from './components/InferenceRoutes';
 import { getActingAs, getActingAsHeaders } from '@imajin/ui/server';
 import OrgServiceKeys from './components/OrgServiceKeys';
@@ -100,6 +101,14 @@ function ConnectorGridCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {
 
     return () => { cancelled = true; };
   }, [entry]);
+
+  if (entry.id === 'anthropic') {
+    return <SummaryCard title={entry.name} status={<StatusPill state={state} />}
+      needsAction={state === 'error'}
+      action={<Link href={`/auth/connectors/${entry.id}`} className="inline-flex min-h-11 items-center text-xs text-amber-300 underline">Configure</Link>}>
+      <p className="text-sm text-gray-400">{entry.description}</p>
+    </SummaryCard>;
+  }
 
   return (
     <Link

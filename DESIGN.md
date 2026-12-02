@@ -134,6 +134,18 @@ No drop shadows on cards. No drop shadows on buttons. Depth comes from visible 1
 - Padding: `--space-3` to `--space-4`
 - No drop shadow. Ever. Hover: border shifts to `rgba(255,255,255,0.2)`.
 
+### Summary cards
+
+Use `SummaryCard` from `@imajin/ui` for any card with more than a summary.
+Its header shows name, count, status and at most one primary `action`. Details
+are closed by default; `needsAction` opens them when attention is required,
+including when new actionable data arrives. People can still close them.
+Keep polling and authorization in the owning panel; disclosure does not unmount
+its children or change permissions. Use `SummaryList` to put actionable rows
+first and retain the rest behind a counted “+N healthy” disclosure.
+Both use visible borders, zero radius and no shadows. Native summary controls
+support keyboard activation and expose their expanded state.
+
 ### Inputs
 
 - Background: `--bg-input`

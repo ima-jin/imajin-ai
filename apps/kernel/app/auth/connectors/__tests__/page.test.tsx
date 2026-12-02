@@ -61,6 +61,23 @@ afterEach(() => {
 });
 
 describe('connector status pills', () => {
+  it('uses a collapsed Anthropic summary with a directly reachable configure action', async () => {
+    installFetch({ '/anthropic/api/scope-manifest': { keySealed: true } });
+    render(<ConnectionsPage />);
+    const card = await screen.findByRole('region', { name: 'Anthropic Claude' });
+    await within(card).findByText('● Connected');
+    expect(card.querySelector('details')?.open).toBe(false);
+    expect(within(card).getByRole('link', { name: 'Configure' }).getAttribute('href')).toBe('/auth/connectors/anthropic');
+  });
+
+  it('opens the Anthropic summary when its status cannot be read', async () => {
+    installFetch({});
+    render(<ConnectionsPage />);
+    const card = await screen.findByRole('region', { name: 'Anthropic Claude' });
+    await within(card).findByText('Unavailable');
+    expect(card.querySelector('details')?.open).toBe(true);
+  });
+
   it('reports Gemini connected from `keySealed`', async () => {
     let resolveStatus!: (body: StatusBody) => void;
     const status = new Promise<StatusBody>((resolve) => { resolveStatus = resolve; });
