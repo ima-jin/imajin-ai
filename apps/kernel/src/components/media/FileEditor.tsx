@@ -277,7 +277,7 @@ export function FileEditor({ asset, isOwner }: Readonly<FileEditorProps>) {
 
         {/* Save status */}
         {saveStatus === "saved" && (
-          <span role="status" className="text-xs text-green-400">{saveMessage}</span>
+          <output className="text-xs text-green-400">{saveMessage}</output>
         )}
         {saveStatus === "error" && (
           <span role="alert" className="text-xs text-red-400">{saveMessage}</span>
@@ -305,7 +305,7 @@ export function FileEditor({ asset, isOwner }: Readonly<FileEditorProps>) {
       {frontmatterExpanded && (
         <div id={frontmatterId} className="shrink-0 border-b border-zinc-700 p-4">
           <label className="block text-xs text-gray-300">
-            Front matter (YAML)
+            <span>Front matter (YAML)</span>
             <textarea
               value={frontmatterHeader}
               onChange={(event) => {
