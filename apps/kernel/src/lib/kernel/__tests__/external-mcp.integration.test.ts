@@ -1514,6 +1514,92 @@ describe('upstream signed intents: route, real SQL and Ed25519', () => {
 });
 
 describe('registered app service → declared external API', () => {
+  it('roundtrips mock Bedrock pagination, If-Match concurrency and 429 retry metadata without credential disclosure', async () => {
+    const target = { ...declaration(), queryParameters: ['account', 'cursor'] };
+    await installUpstream(true, true, true, target);
+    h.upstream.mockImplementation(async (destination, options) => {
+      expect(h.openTransactions).toBe(0);
+      const url = new URL(destination);
+      expect(url.origin).toBe(upstreamOrigin);
+      expect(url.pathname).toBe('/items');
+      expect(options.headers['X-API-Key']).toBe(h.secrets[0]);
+      if (options.method === 'PATCH') {
+        return new Response('', { status: options.headers['If-Match'] === '"v1"' ? 200 : 412,
+          headers: { ETag: '"v2"', 'set-cookie': 'private=provider' } });
+      }
+      if (url.searchParams.get('cursor') === 'throttled') {
+        return Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'retry-after': '3' } });
+      }
+      return Response.json({ items: [url.searchParams.get('cursor') ? 2 : 1], nextCursor: 'page+2/=' },
+        { headers: { ETag: '"v1"', 'x-debug': h.secrets[0] } });
+    });
+    const first = await call(UPSTREAM, 'POST', upstreamCall({ query: { account: 'fixture' } }), serviceHeaders);
+    expect(first.body.headers).toEqual({ ETag: '"v1"' });
+    const cursor = JSON.parse(first.body.body).nextCursor;
+    const second = await call(UPSTREAM, 'POST', upstreamCall({ query: { cursor, account: 'fixture' } }), serviceHeaders);
+    expect(JSON.parse(second.body.body).items).toEqual([2]);
+    expect(h.upstream.mock.calls[1][0]).toBe(`${upstreamOrigin}/items?account=fixture&cursor=page%2B2%2F%3D`);
+    for (const [etag, status] of [['"stale"', 412], ['"v1"', 200]] as const) {
+      const changed = await call(UPSTREAM, 'POST', upstreamCall({
+        method: 'PATCH', reason: 'member-request', body: '{"name":"fixture"}', headers: { 'If-Match': etag },
+      }), serviceHeaders);
+      expect(changed.body).toMatchObject({ status, headers: { ETag: '"v2"' } });
+      expect(changed.headers.get('etag')).toBeNull();
+      expect(changed.headers.get('set-cookie')).toBeNull();
+    }
+    const limited = await call(UPSTREAM, 'POST', upstreamCall({ query: { cursor: 'throttled' } }), serviceHeaders);
+    expect(limited).toMatchObject({ status: 200, body: { status: 429, headers: { 'Retry-After': '3' } } });
+    expect(limited.headers.get('retry-after')).toBeNull();
+    const logs = await database.select().from(attestations).where(eq(attestations.subjectDid, member));
+    const audits = logs.filter(row => (row.payload as { action: string }).action === 'call');
+    expect(audits).toHaveLength(5);
+    for (const audit of audits) {
+      expect(audit.payload).not.toHaveProperty('query');
+      expect(audit.payload).not.toHaveProperty('headers');
+    }
+  });
+  it('requires reconnecting for query allowlist changes but not reordering', async () => {
+    const target = { ...declaration(), queryParameters: ['account', 'cursor'] };
+    const connected = await installUpstream(false, true, true, target);
+    expect(connected.body.permissions).toContain('QUERY cursor');
+    for (const queryParameters of [['cursor', 'account'], ['account'], ['account', 'cursor', 'page'], []]) {
+      expect((await call(DECLARE, 'PUT', { upstreams: [{ ...target, queryParameters }] }, serviceHeaders)).status).toBe(200);
+      if (queryParameters.length === 2) {
+        expect((await readUpstreamStatus()).connected).toBe(true);
+      } else {
+        expect((await readUpstreamStatus()).connected).toBe(false);
+        const readKey = vi.spyOn(vaultService, 'get');
+        try {
+          await expectUpstreamRefused(403);
+          expect(readKey).not.toHaveBeenCalled();
+        } finally { readKey.mockRestore(); }
+      }
+    }
+  });
+  it.each([
+    [403, { query: { undeclared: '1' } }],
+    [400, { query: { api_key: 'value' } }],
+    [400, { query: { cursor: 'https://evil.test' } }],
+    [400, { query: { cursor: '1&url=evil' } }],
+    [400, { headers: { Authorization: 'not-forwarded' } }],
+    [400, { headers: { 'If-Match': 'v1\r\nHost: evil.test' } }],
+    [400, { method: 'POST', reason: 'member-request', body: '--multipart-boundary' }],
+  ])('rejects invalid query/header/multipart input before egress and permanent writes %#', async (status, extra) => {
+    const target = { ...declaration(), queryParameters: ['cursor'] };
+    await installUpstream(true, true, true, target);
+    await expectUpstreamRefused(status as number, upstreamCall(extra as Record<string, unknown>));
+  });
+  it.each(['query', 'request-header', 'response-header'])('refuses %s credential injection/echo and records only generic upstream failure', async channel => {
+    const target = { ...declaration(), queryParameters: ['cursor'] };
+    await installUpstream(false, true, true, target);
+    const extra = channel === 'query' ? { query: { cursor: h.secrets[0] } }
+      : channel === 'request-header' ? { headers: { 'If-Match': h.secrets[0] } } : {};
+    h.upstream.mockResolvedValue(new Response('safe', { headers: { ETag: h.secrets[0] } }));
+    expect((await call(UPSTREAM, 'POST', upstreamCall(extra), serviceHeaders)).status).toBe(502);
+    expect(h.upstream).toHaveBeenCalledTimes(channel === 'response-header' ? 1 : 0);
+    const logs = await database.select().from(attestations).where(eq(attestations.subjectDid, member));
+    expect(logs.at(-1)?.payload).toMatchObject({ outcome: 'upstream-failed' });
+  });
   it('rate-limits before any database read or transaction and writes no refusal audit', async () => {
     await installUpstream();
     for (let i = 0; i < EXTERNAL_MCP_MEMBER_LIMIT; i++) {

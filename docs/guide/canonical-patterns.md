@@ -89,12 +89,17 @@ Admission limits run before any database read. Successful calls are recorded wit
 signed member/app/org metadata, as are authorized upstream failures; refusals
 make no upstream call and write nothing permanent. Never audit an app-selected
 member until the call has passed authorization and reached the upstream transport.
-Member bindings include the canonical set of declared path/method pairs: additions,
+Member bindings include the canonical set of declared path/method pairs and query
+parameter names: additions,
 changes and removals require reconnecting, while reordering does not. Earlier
 destination-only bindings require one reconnect. Members review and seal on
 `/connections/upstreams?appDid=...&upstreamId=...`. The page submits the reviewed
 declaration's `binding` hash so a changed permission list is refused before sealing.
 Connect/status responses include a sorted plain-text `permissions` list (for example `GET /me`);
+query grants appear as `QUERY name`. Query values are bounded scalar selectors,
+not URLs. The kernel serializes them, accepts only `If-Match` from the caller,
+and returns only `ETag` and `Retry-After` in the JSON envelope's `headers` object.
+Multipart upload is excluded; request bodies remain JSON text only.
 with `connected: false` it is the current review list, not previously granted consent.
 `consentedPermissions` separately returns the last recorded approval list, and
 `reconnectNeeded` identifies a live old binding rather than a disconnected row.
