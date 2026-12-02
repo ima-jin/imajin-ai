@@ -19,6 +19,18 @@ import { buildCompactAssetResponse } from "@/src/lib/media/compact-response";
 
 const log = createLogger("kernel");
 
+function uploadFailure(error: unknown, cors: Record<string, string>): NextResponse {
+  if (error instanceof RecipientPermissionError || error instanceof RecipientValidationError) {
+    return NextResponse.json({ error: error.message }, {
+      status: error instanceof RecipientPermissionError ? 403 : 400, headers: cors,
+    });
+  }
+  log.error({ err: String(error) }, "Asset creation failed");
+  return NextResponse.json(
+    { error: "Storage failure", detail: String(error) },
+    { status: 500, headers: cors }
+  );
+}
 export const dynamic = "force-dynamic";
 
 /** Resolve (and optionally rename) the upload filename. */
@@ -352,16 +364,7 @@ export async function POST(request: NextRequest) {
         : {}),
     });
   } catch (err) {
-    if (err instanceof RecipientPermissionError || err instanceof RecipientValidationError) {
-      return NextResponse.json({ error: err.message }, {
-        status: err instanceof RecipientPermissionError ? 403 : 400, headers: cors,
-      });
-    }
-    log.error({ err: String(err) }, "Asset creation failed");
-    return NextResponse.json(
-      { error: "Storage failure", detail: String(err) },
-      { status: 500, headers: cors }
-    );
+    return uploadFailure(err, cors);
   }
 
   const { asset, deduplicated } = result;

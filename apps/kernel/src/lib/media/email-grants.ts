@@ -13,6 +13,7 @@ import { getAllowedDids } from './read-access';
 import type { FairManifest } from '@imajin/fair';
 import { validateGrantRecipients, RecipientValidationError, type GrantRecipient } from './grant-recipients';
 import { writeManifestToDisk } from './manifest-helpers';
+import { forEachSequential } from '@/src/lib/async/sequential';
 
 const log = createLogger('kernel');
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -28,32 +29,32 @@ async function recordGrantChanges(
 ) {
   const removed = new Set(removals.map(r => r.did));
   const deliveries: Delivery[] = [];
-  for (const recipient of additions) {
-    if (removed.has(recipient.did)) continue;
+  await forEachSequential(additions, async recipient => {
+    if (removed.has(recipient.did)) return;
     if (!before.has(recipient.did)) await recordChange(tx, asset, recipient.did, 'granted');
     if (recipient.email) {
       const delivery = await inviteRecipient(tx, asset, { did: recipient.did, email: recipient.email });
       if (delivery) deliveries.push(delivery);
     }
-  }
-  for (const recipient of removals) {
+  });
+  await forEachSequential(removals, async recipient => {
     const shared = await revokeInvites(tx, asset, recipient.did);
     // Ordinary DID-only revocations keep their existing signing/config behavior.
     if (before.has(recipient.did) && (shared || recipient.email)) await recordChange(tx, asset, recipient.did, 'revoked');
-  }
+  });
   return deliveries;
 }
 
 async function resolveRecipients(entries: GrantRecipient[], mint: boolean) {
   const resolved: { did: string; email?: string }[] = [];
-  for (const entry of entries) {
+  await forEachSequential(entries, async entry => {
     if (typeof entry === 'string') resolved.push({ did: entry });
     else {
       const did = mint ? await resolveOrMintInviteTarget(entry.email)
         : await findClaimableStubDid(entry.email) ?? await resolveDidForEmail(entry.email);
       if (did) resolved.push({ did, email: entry.email });
     }
-  }
+  });
   return [...new Map(resolved.map(entry => [entry.did, entry])).values()];
 }
 
@@ -146,7 +147,7 @@ export async function applyEmailGrants(
       await writeManifestToDisk(result.asset.fairManifest as FairManifest, result.asset.fairPath)
         .catch(() => log.warn({ assetId }, 'Committed share sidecar could not be mirrored'));
     }
-    for (const delivery of deliveries) await deliverShare(delivery);
+    await forEachSequential(deliveries, deliverShare);
     return result;
   } catch (error) {
     if (error instanceof GrantFailure) return error.result;

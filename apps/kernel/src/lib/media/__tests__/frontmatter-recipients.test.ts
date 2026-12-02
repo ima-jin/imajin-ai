@@ -77,7 +77,7 @@ describe('email grant input', () => {
     expect(grantRecipientEntries(null)).toEqual([]);
     expect(validateGrantRecipients([' legacy ', { email: ' P@Example.org ' }])).toEqual([' legacy ', { email: 'p@example.org' }]);
   });
-  it.each([undefined, '', 'a@b', 'a b@example.org', `${'a'.repeat(250)}@example.org`])('rejects invalid email %j', value => {
+  it.each([undefined, '', 'a@b', '@example.org', 'a@@example.org', 'a@.org', 'a@example.', 'a b@example.org', `${'a'.repeat(250)}@example.org`])('rejects invalid email %j', value => {
     expect(() => normalizeRecipientEmail(value)).toThrow();
   });
   it('bounds new email batches', () => {

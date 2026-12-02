@@ -12,7 +12,10 @@ export async function authorizeRecipients(authorize?: () => Promise<void>): Prom
 export function normalizeRecipientEmail(value: unknown): string {
   if (typeof value !== 'string') throw new RecipientValidationError('Recipient email must be a string');
   const email = value.trim().toLowerCase();
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  const [local, domain, extra] = email.split('@');
+  const dot = domain?.lastIndexOf('.') ?? -1;
+  if (email.length > 254 || !local || !domain || extra !== undefined
+    || dot <= 0 || dot === domain.length - 1 || /\s/.test(email)) {
     throw new RecipientValidationError('Invalid recipient email');
   }
   return email;
