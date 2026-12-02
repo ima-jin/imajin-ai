@@ -1,6 +1,6 @@
 {
   "name": "@imajin/logger",
-  "version": "0.8.40",
+  "version": "0.8.41",
   "private": true,
   "description": "identity and authority for AI agents. Structured logging and request middleware for Imajin (alpha).",
   "type": "module",
