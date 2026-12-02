@@ -18,6 +18,8 @@ import { publish } from "@imajin/bus";
 import { isLegalEntityAsset, signLegalEntityDocument, prepareLegalEntityChange } from "./control-document";
 import { LegalEntityValidationError } from "../profile/legal-entity-schema";
 import { parseLegalEntity } from "../profile/legal-entity-document";
+import { syncRecipientsBeforeSave } from "./frontmatter-recipients";
+import { RecipientPermissionError } from "./grant-recipients";
 
 const log = createLogger("kernel");
 
@@ -27,6 +29,8 @@ const AUTHORED_DOC_MIME_TYPES = new Set([
 ]);
 
 export interface UpdateAssetContentInput {
+  /** Transport-specific media:share / owner-countersign gate, called only for addressing changes. */
+  authorizeRecipients?: () => Promise<void>;
   /** Internal owner-settings rail only; generic media writes cannot change this record. */
   controlDocument?: 'legal-entity';
   composedBy?: string;
@@ -40,6 +44,18 @@ export interface UpdateAssetContentInput {
   strict?: boolean;
   /** Acting delegate's app DID (token azp), attribution only (#2366). */
   appDid?: string;
+}
+
+async function prepareRecipientRevision(asset: Asset, input: UpdateAssetContentInput): Promise<{ ok: true; asset: Asset } | UpdateFailure> {
+  if (isLegalEntityAsset(asset.metadata)) return { ok: true, asset };
+  try {
+    return { ok: true, asset: await syncRecipientsBeforeSave(asset, input.content, input.authorizeRecipients) };
+  } catch (error) {
+    return {
+      ok: false, code: error instanceof RecipientPermissionError ? "forbidden" : "invalid_document",
+      message: error instanceof RecipientPermissionError ? error.message : "Recipient grants could not be synchronized",
+    };
+  }
 }
 
 export type UpdateAssetContentResult =
@@ -218,7 +234,7 @@ async function updateLockedAssetContent(input: UpdateAssetContentInput, lockedDi
   // The record may have changed or been revoked while waiting for the lock.
   const loaded = await loadWritableAsset(input);
   if (!loaded.ok) return loaded;
-  const { asset } = loaded;
+  let { asset } = loaded;
   if (asset.ownerDid !== lockedDid) {
     return { ok: false, code: "forbidden", message: "Asset owner changed" };
   }
@@ -228,6 +244,10 @@ async function updateLockedAssetContent(input: UpdateAssetContentInput, lockedDi
   }
   const legal = await prepareLegalRevision(asset, input);
   if (!legal.ok) return legal;
+
+  const addressed = await prepareRecipientRevision(asset, input);
+  if (!addressed.ok) return addressed;
+  asset = addressed.asset;
 
   try {
     await writeFile(asset.storagePath, content, "utf-8");

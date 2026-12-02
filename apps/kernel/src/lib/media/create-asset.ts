@@ -16,6 +16,8 @@ import { deriveArticleProjection, mergeArticleMetadata } from "@/src/lib/media/a
 import { emitUploadAttestation } from "@/src/lib/media/emit-upload-attestation";
 import { resolveContextFolder } from '@/src/lib/media/context-folder';
 import { signLegalEntityDocument, prepareLegalEntityChange } from './control-document';
+import { recipientsFromContent, syncRecipients } from './frontmatter-recipients';
+import { authorizeRecipients } from './grant-recipients';
 
 const log = createLogger("kernel");
 
@@ -47,6 +49,17 @@ export function inferMime(browserMime: string, filename: string): string {
   const ext = /\.[a-z0-9]+$/.exec(filename.toLowerCase())?.[0] ?? "";
   return EXT_TO_MIME[ext] || browserMime || "application/octet-stream";
 }
+async function validateCreateRecipients(input: CreateAssetInput): Promise<string[]> {
+  const content = input.mimeType === 'text/markdown' ? input.buffer.toString('utf8') : '';
+  const recipients = recipientsFromContent(content, input.mimeType);
+  if (recipients.length && isImmutableAsset(input)) throw new Error('Immutable assets cannot carry recipients');
+  if (recipients.length) await authorizeRecipients(input.authorizeRecipients);
+  return recipients;
+}
+async function applyCreateRecipients(record: Asset, input: CreateAssetInput, recipients: string[]): Promise<Asset> {
+  if (!recipients.length) return record;
+  return syncRecipients(record, input.buffer.toString('utf8'), '', resolveBaseUrl(input.baseUrl));
+}
 
 /** Allowlist check for stored MIME types. */
 export function isAllowedMime(mime: string): boolean {
@@ -68,6 +81,8 @@ export interface AssetContext {
 }
 
 export interface CreateAssetInput {
+  /** Called before storage when the uploaded header would disclose content. */
+  authorizeRecipients?: () => Promise<void>;
   /** Reserved authored control record: private, signed, immutable to generic media tools. */
   controlDocument?: 'legal-entity';
   /** Owner DID the asset is pinned to. */
@@ -214,13 +229,13 @@ function validateStagedAsset(input: CreateAssetInput): void {
     throw new Error('Staged assets require a transaction, immutable private access, and no upload side effects');
   }
 }
-async function prepareAssetManifest(input: CreateAssetInput, assetId: string) {
+async function prepareAssetManifest(input: CreateAssetInput, assetId: string, addressed = false) {
   const { ownerDid, buffer, mimeType } = input;
   const uploadedBy = input.uploadedBy ?? ownerDid;
   const fairManifest = getDefaultManifest(mimeType, ownerDid);
   fairManifest.id = assetId;
   fairManifest.created = new Date().toISOString();
-  fairManifest.access = { type: deriveAccessLevel(input.context, input.access) };
+  fairManifest.access = { type: addressed ? 'private' : deriveAccessLevel(input.context, input.access) };
 
   if (input.controlDocument) {
     const signedManifest = await signLegalEntityDocument(fairManifest, buffer.toString('utf8'), ownerDid, uploadedBy);
@@ -299,6 +314,7 @@ export async function createAsset(input: CreateAssetInput): Promise<CreateAssetR
   if (!isAllowedMime(mimeType)) {
     throw new Error(`MIME type ${mimeType} is not allowed`);
   }
+  const recipients = await validateCreateRecipients(input);
 
   const assetId = `asset_${nanoid(16)}`;
   const size = buffer.byteLength;
@@ -319,7 +335,9 @@ export async function createAsset(input: CreateAssetInput): Promise<CreateAssetR
   const { dirPath, storagePath, fairPath } = assetStoragePaths(input, assetId);
 
   // Legal control records require both signatures before any bytes are changed.
-  const { signedManifest, change } = await prepareAssetManifest(input, assetId);
+  const { signedManifest, change } = await prepareAssetManifest(
+    input, assetId, recipients.length > 0,
+  );
 
   try {
     await mkdir(dirPath, { recursive: true });
@@ -367,10 +385,11 @@ export async function createAsset(input: CreateAssetInput): Promise<CreateAssetR
   // The control-plane caller activates this row and records signed provenance
   // in its transaction. Never announce or classify a not-yet-committed record.
   if (staged) return { asset: record, deduplicated: false };
+  record = await applyCreateRecipients(record, input, recipients);
   // Publish signed manifest to DFOS federation (best-effort, never blocks).
   const baseUrl = resolveBaseUrl(input.baseUrl);
   const manifestUrl = `${baseUrl}/media/api/assets/${assetId}/fair`;
-  const manifestDigest = createHash("sha256").update(canonicalize(signedManifest)).digest("hex");
+  const manifestDigest = createHash("sha256").update(canonicalize(record.fairManifest ?? signedManifest)).digest("hex");
   try {
     const dfosResult = await publishContentEvent({
       topic: "fair.manifest.published",

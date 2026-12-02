@@ -2,6 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { patchGrants } from '../routes/grants';
 import { mockIdentity, mockRequest } from './test-helpers';
 
+// Email lifecycle has its own transactional tests; retain these legacy DID contracts.
+vi.mock('../email-grants', () => ({
+  applyEmailGrants: async (...args: unknown[]) => {
+    const { applyDidGrants } = await import('../apply-grants');
+    return applyDidGrants(...args.slice(0, 5) as [string, string, string[], string[], string]);
+  },
+}));
+
 // ─── Mocks ─────────────────────────────────────────────────────────────────
 
 const mockFrom = vi.fn();
@@ -12,6 +20,11 @@ const mockDbWhere = vi.fn();
 
 vi.mock('@/src/db', () => ({
   db: {
+    transaction: vi.fn(async fn => fn({
+      execute: vi.fn(),
+      select: vi.fn(() => ({ from: mockFrom })),
+      update: vi.fn(() => ({ set: mockSet })),
+    })),
     select: vi.fn(() => ({ from: mockFrom })),
     update: vi.fn(() => ({ set: mockSet })),
   },

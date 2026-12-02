@@ -92,6 +92,10 @@ async function acceptInvite(request: NextRequest, props: { params: Promise<{ cod
   if (!invite) {
     return NextResponse.json({ error: 'Invite not found' }, { status: 404 });
   }
+  if (invite.reasonContextType === 'media_asset') {
+    const { acceptMediaShare } = await import('@/src/lib/media/share-invite');
+    return acceptMediaShare(request, invite);
+  }
   if (invite.delivery === 'direct') {
     return directInviteResponse(() => transitionDirectInvite(request, invite, 'accept'));
   }

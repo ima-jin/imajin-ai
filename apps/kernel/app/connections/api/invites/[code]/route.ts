@@ -34,6 +34,11 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ code
     }
   }
 
+  let mediaShare: { available: boolean } | undefined;
+  if (invite.reasonContextType === 'media_asset') {
+    const { mediaShareAvailable } = await import('@/src/lib/media/share-invite');
+    mediaShare = { available: await mediaShareAvailable(invite) };
+  }
   const response = NextResponse.json({
     id: invite.id,
     code: invite.code,
@@ -47,6 +52,7 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ code
     // already accepts). `pendingAttestationId` stays server-side — it is
     // resolved from the invite row by code at accept/onboard time instead.
     scopeDid: invite.scopeDid,
+    ...(mediaShare ? { mediaShare } : {}),
   });
 
   // Allow cross-origin reads from *.imajin.ai (auth needs to validate invites client-side)

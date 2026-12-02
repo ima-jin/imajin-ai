@@ -7,8 +7,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 
+const search = vi.hoisted(() => ({ value: '' }));
 vi.mock('next/navigation', () => ({
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(search.value),
 }));
 
 const { default: OnboardPage } = await import('../page');
@@ -23,9 +24,20 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  search.value = '';
 });
 
 describe('OnboardPage', () => {
+  it('email delivery opens verification rather than minting a new keypair DID', async () => {
+    search.value = 'emailOnly=true&invite=media-share';
+    installFetch();
+    render(<OnboardPage />);
+    expect(screen.getByPlaceholderText('Email address')).toBeDefined();
+    expect(screen.queryByText('Create identity')).toBeNull();
+    fireEvent.click(screen.getByText('← Back'));
+    await screen.findByText('Continue with email');
+    expect(screen.queryByText('Create identity')).toBeNull();
+  });
   it('reveals the email input and focuses it on mount, without crashing', async () => {
     installFetch();
 

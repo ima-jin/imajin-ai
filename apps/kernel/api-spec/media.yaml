@@ -44,6 +44,14 @@ components:
         on this token path — the pre-existing session cookie predates scoped
         grants, mirroring `requireSessionOrAppToken`'s own `requireScopes`.
   schemas:
+    GrantRecipient:
+      oneOf:
+        - type: string
+          description: Existing DID recipient (legacy behavior).
+        - type: object
+          required: [email]
+          properties:
+            email: { type: string, format: email }
     Asset:
       type: object
       properties:
@@ -434,6 +442,68 @@ paths:
           description: Forbidden — not the owner, or the app-token is missing the `media:write` scope
         "404":
           description: Asset not found
+
+  /api/assets/{id}/grants:
+    patch:
+      tags: [media]
+      operationId: updateAssetGrants
+      summary: Grant or revoke owner-controlled asset access by DID or email.
+      description: |
+        Email recipients resolve through the claimable-stub primitive. A share
+        reuses the recipient DID and creates a minimal email invite whose reason
+        names the asset title and MIME type, never its content. The grant stores
+        only DIDs. Claim activates the same DID; it does not migrate the grant.
+        Removing the DID or email revokes access and pending asset-bound invites.
+        Invite lookup and claim recheck the live grant. A link alone never serves
+        private content. Priced media still requires the existing buyer-bound
+        settlement receipt and preserves its .fair distribution and attribution.
+
+        Share and revoke records use the existing issuer-attributed node-witness
+        attestation model, with signatureModel=node-witness, not a device signature.
+
+        Markdown uploads and content saves may include an optional recipients
+        array of email or DID strings in YAML frontmatter (maximum 100). Saves
+        diff the header through this same grant service. Removing the field
+        revokes its former recipients. Body-only changes preserve addressing.
+        App/MCP callers need media:share as well as media:write to change that
+        addressing; delegated sessions still require the owner's countersign.
+        Non-markdown files do not interpret recipients.
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                add:
+                  type: array
+                  items: { $ref: "#/components/schemas/GrantRecipient" }
+                remove:
+                  type: array
+                  items: { $ref: "#/components/schemas/GrantRecipient" }
+      responses:
+        "200":
+          description: Updated asset with its DID-only .fair allowlist.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "400":
+          description: Empty change or invalid email recipient.
+        "401":
+          description: Authentication required.
+        "403":
+          description: Not the owner, immutable asset, or delegated disclosure without countersign.
+        "404":
+          description: Active asset not found.
+        "503":
+          description: Share could not be persisted or signed.
 
   /api/assets/{id}/transfer:
     post:

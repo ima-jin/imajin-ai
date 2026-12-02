@@ -32,13 +32,14 @@ function yamlQuote(value: string): string {
  * Serialize a validated article block into a `---\n...\n---\n` YAML header.
  * Only defined fields are emitted, in a stable key order.
  */
-export function serializeFrontmatter(article: ArticleBlock): string {
+export function serializeFrontmatter(article: ArticleBlock, recipients?: string[]): string {
   const lines: string[] = ["---"];
   lines.push(`slug: ${yamlQuote(article.slug)}`, `title: ${yamlQuote(article.title)}`);
   if (article.subtitle !== undefined) lines.push(`subtitle: ${yamlQuote(article.subtitle)}`);
   if (article.description !== undefined) lines.push(`description: ${yamlQuote(article.description)}`);
   lines.push(`status: ${yamlQuote(article.status)}`, `date: ${yamlQuote(article.date)}`);
   if (article.order !== undefined) lines.push(`order: ${article.order}`);
+  if (recipients !== undefined) lines.push(`recipients: [${recipients.map(yamlQuote).join(", ")}]`);
   lines.push("---");
   return `${lines.join("\n")}\n`;
 }
@@ -73,8 +74,8 @@ export function parseFrontmatter(markdown: string): ParsedFrontmatter {
  * body. Leading blank lines on the body are dropped so repeated writes don't
  * accumulate whitespace.
  */
-export function composeArticleFile(article: ArticleBlock, body: string): string {
-  const header = serializeFrontmatter(article);
+export function composeArticleFile(article: ArticleBlock, body: string, recipients?: string[]): string {
+  const header = serializeFrontmatter(article, recipients);
   const trimmedBody = body.replace(/^\n+/, "");
   return trimmedBody.length > 0 ? `${header}\n${trimmedBody}` : header;
 }

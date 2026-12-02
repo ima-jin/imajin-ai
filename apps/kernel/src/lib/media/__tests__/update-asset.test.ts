@@ -82,6 +82,7 @@ vi.mock('@imajin/bus', () => ({
 }));
 
 vi.mock('node:fs/promises', () => ({
+  readFile: vi.fn().mockResolvedValue(''),
   writeFile: vi.fn().mockResolvedValue(undefined),
 }));
 

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, resolveActingDid } from "@imajin/auth";
 import { corsHeaders } from "@/src/lib/kernel/cors";
 import { applyGrants } from "../apply-grants";
-import { enforceRoutePolicy } from "@imajin/auth/delegation-policy";
+import { grantDisclosureGate } from "../grant-policy";
+import { grantRecipientEntries } from "../grant-recipients";
 
 export async function patchGrants(
   request: NextRequest,
@@ -11,7 +12,7 @@ export async function patchGrants(
   const cors = corsHeaders(request);
 
   // 1. Auth
-  const authResult = await requireAuth(request);
+  const authResult = await requireAuth(request, { service: 'media' });
   if ("error" in authResult) {
     return NextResponse.json(
       { error: authResult.error },
@@ -19,7 +20,7 @@ export async function patchGrants(
     );
   }
   const requesterDid = resolveActingDid(authResult.identity);
-  const delegationDenied = enforceRoutePolicy(authResult.identity, "media.asset.grants", { resourceId: id, headers: cors });
+  const delegationDenied = grantDisclosureGate(authResult.identity, id, cors);
   if (delegationDenied) return delegationDenied;
 
   // 2. Parse body
@@ -33,8 +34,8 @@ export async function patchGrants(
     );
   }
 
-  const add = Array.isArray(body.add) ? (body.add as unknown[]).filter((d): d is string => typeof d === "string") : [];
-  const remove = Array.isArray(body.remove) ? (body.remove as unknown[]).filter((d): d is string => typeof d === "string") : [];
+  const add = grantRecipientEntries(body?.add);
+  const remove = grantRecipientEntries(body?.remove);
 
   const baseUrl =
     process.env.NEXT_PUBLIC_BASE_URL ||

@@ -1,10 +1,11 @@
 import { db, assets } from '@/src/db';
 import type { Asset } from '@/src/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { isFairManifestV11 } from '@imajin/fair';
 import type { FairManifest, FairManifestV11 } from '@imajin/fair';
 import { createLogger } from '@imajin/logger';
 import { updateManifestFlow } from '@/src/lib/media/manifest-helpers';
+import type { GrantRecipient } from './grant-recipients';
 
 const log = createLogger('kernel');
 
@@ -12,6 +13,13 @@ type ApplyGrantsOk = { ok: true; asset: Asset };
 type ApplyGrantsErr = { ok: false; status: number; message: string };
 export type ApplyGrantsResult = ApplyGrantsOk | ApplyGrantsErr;
 
+function grantManifestTarget(asset: Asset, mirrorSidecar: boolean) {
+  return {
+    id: asset.id, ownerDid: asset.ownerDid,
+    fairPath: mirrorSidecar ? asset.fairPath : null,
+    fairDfosEventId: asset.fairDfosEventId ?? null,
+  };
+}
 /**
  * Pure grant mutation — the canonical in-process path for adding/removing DIDs
  * from an asset's allowedDids list. Used by both patchGrants (HTTP) and the
@@ -25,9 +33,33 @@ export type ApplyGrantsResult = ApplyGrantsOk | ApplyGrantsErr;
 export async function applyGrants(
   assetId: string,
   requesterDid: string,
+  add: GrantRecipient[],
+  remove: GrantRecipient[],
+  baseUrl: string,
+  contentLockHeld = false,
+): Promise<ApplyGrantsResult> {
+  if (remove.length || add.some(entry => typeof entry !== 'string')) {
+    const { applyEmailGrants } = await import('./email-grants');
+    return applyEmailGrants(assetId, requesterDid, add, remove, baseUrl, contentLockHeld);
+  }
+  return db.transaction(async tx => {
+    if (!contentLockHeld) {
+      const lockKey = `legal-entity:${requesterDid}`;
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
+    }
+    return applyDidGrants(assetId, requesterDid, add as string[], [], baseUrl, tx);
+  });
+}
+
+/** Legacy DID mutation; the email adapter calls this with its transaction. */
+export async function applyDidGrants(
+  assetId: string,
+  requesterDid: string,
   add: string[],
   remove: string[],
   baseUrl: string,
+  executor: Pick<typeof db, 'select' | 'update'> = db,
+  mirrorSidecar = true,
 ): Promise<ApplyGrantsResult> {
   if (add.length === 0 && remove.length === 0) {
     return { ok: false, status: 400, message: 'add or remove must contain at least one DID string' };
@@ -35,7 +67,7 @@ export async function applyGrants(
 
   let asset: Asset | undefined;
   try {
-    [asset] = await db.select().from(assets).where(eq(assets.id, assetId)).limit(1);
+    [asset] = await executor.select().from(assets).where(eq(assets.id, assetId)).limit(1);
   } catch (err) {
     log.error({ err: String(err) }, 'DB lookup failed');
     return { ok: false, status: 500, message: 'Database failure' };
@@ -88,20 +120,16 @@ export async function applyGrants(
 
   try {
     await updateManifestFlow(
-      {
-        id: asset.id,
-        ownerDid: asset.ownerDid,
-        fairPath: asset.fairPath,
-        fairDfosEventId: asset.fairDfosEventId ?? null,
-      },
+      grantManifestTarget(asset, mirrorSidecar),
       manifest,
       baseUrl,
+      executor,
     );
   } catch (err) {
     log.error({ err: String(err), assetId }, 'updateManifestFlow failed');
     return { ok: false, status: 500, message: 'Failed to update manifest' };
   }
 
-  const [updated] = await db.select().from(assets).where(eq(assets.id, assetId)).limit(1);
+  const [updated] = await executor.select().from(assets).where(eq(assets.id, assetId)).limit(1);
   return { ok: true, asset: updated };
 }

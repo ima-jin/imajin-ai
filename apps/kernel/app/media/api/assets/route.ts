@@ -1,12 +1,13 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { db, assets, identities, type Asset } from "@/src/db";
-import { requireMediaAuth, mediaAuthErrorResponse } from "@/src/lib/media/require-media-auth";
+import { requireMediaAuth, mediaAuthErrorResponse, requireMediaSharePermission } from "@/src/lib/media/require-media-auth";
 import { corsHeaders } from "@/src/lib/kernel/cors";
 import { eq, and, sql, ilike, like, type SQL } from "drizzle-orm";
 import { rateLimit, getClientIP } from "@imajin/config";
 import { createLogger } from "@imajin/logger";
 import { createAsset, inferMime, isAllowedMime, type AssetContext } from "@/src/lib/media/create-asset";
+import { RecipientPermissionError, RecipientValidationError } from "@/src/lib/media/grant-recipients";
 import {
   articleWarningFields,
   checkArticleFrontmatter,
@@ -18,6 +19,18 @@ import { buildCompactAssetResponse } from "@/src/lib/media/compact-response";
 
 const log = createLogger("kernel");
 
+function uploadFailure(error: unknown, cors: Record<string, string>): NextResponse {
+  if (error instanceof RecipientPermissionError || error instanceof RecipientValidationError) {
+    return NextResponse.json({ error: error.message }, {
+      status: error instanceof RecipientPermissionError ? 403 : 400, headers: cors,
+    });
+  }
+  log.error({ err: String(error) }, "Asset creation failed");
+  return NextResponse.json(
+    { error: "Storage failure", detail: String(error) },
+    { status: 500, headers: cors }
+  );
+}
 export const dynamic = "force-dynamic";
 
 /** Resolve (and optionally rename) the upload filename. */
@@ -345,16 +358,13 @@ export async function POST(request: NextRequest) {
       mimeType,
       context,
       baseUrl,
+      authorizeRecipients: () => requireMediaSharePermission(request),
       ...(context?.app === "auth" && context.feature === "signed"
         ? { dedup: false, access: "private" }
         : {}),
     });
   } catch (err) {
-    log.error({ err: String(err) }, "Asset creation failed");
-    return NextResponse.json(
-      { error: "Storage failure", detail: String(err) },
-      { status: 500, headers: cors }
-    );
+    return uploadFailure(err, cors);
   }
 
   const { asset, deduplicated } = result;

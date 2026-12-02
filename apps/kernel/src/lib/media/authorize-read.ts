@@ -28,12 +28,20 @@ export interface AuthorizeSubject {
   metadata?: unknown;
 }
 
+async function checkClaimedGrant(subject: AuthorizeSubject, requesterDid: string | null, base: ReadDecision, deps: AuthorizeDeps): Promise<ReadDecision> {
+  if (!base.allowed || base.accessType !== 'trust-graph' || !requesterDid || requesterDid === subject.ownerDid) return base;
+  const pending = deps.isClaimPending ?? (await import('@/src/lib/auth/claimable-stub')).isClaimPending;
+  return await pending(requesterDid)
+    ? { allowed: false, requiresAuth: true, accessType: 'trust-graph', reason: 'Claim this delivery before opening the asset' }
+    : base;
+}
 type CheckAccessFn = (requesterDid: string, targetDid: string) => Promise<{ allowed: boolean }>;
 type IsGroupMemberFn = (ownerDid: string, requesterDid: string) => Promise<boolean>;
 
 export interface AuthorizeDeps {
   checkAccess?: CheckAccessFn;
   isGroupMember?: IsGroupMemberFn;
+  isClaimPending?: (did: string) => Promise<boolean>;
 }
 
 /**
@@ -74,7 +82,7 @@ export async function authorizeAssetRead(
 
   // Already allowed, or no authenticated requester to re-check against.
   if (base.allowed || !requesterDid) {
-    return base;
+    return checkClaimedGrant(subject, requesterDid, base, deps);
   }
 
   // Private (#1851): fall back to identity_members when the owner is a

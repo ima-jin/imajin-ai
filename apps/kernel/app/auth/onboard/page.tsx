@@ -35,8 +35,10 @@ function OnboardContent() {
   // pendingAttestationId) server-side by code once email verification
   // closes the Phase-1 claim ratchet.
   const inviteCode = params.get('invite') || '';
+  // Email-addressed deliveries must claim the existing stub, not mint a new keypair DID.
+  const emailOnly = params.get('emailOnly') === 'true';
 
-  const [flow, setFlow] = useState<Flow>('choose');
+  const [flow, setFlow] = useState<Flow>(emailOnly ? 'email' : 'choose');
   const [scopeProfile, setScopeProfile] = useState<ScopeProfile | null>(null);
   const [scopeLoading, setScopeLoading] = useState(!!scope);
   const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null);
@@ -324,13 +326,13 @@ function OnboardContent() {
               <span className="text-lg">📧</span>
               <span className="font-medium">Continue with email</span>
             </button>
-            <button type="button"
+            {!emailOnly && <button type="button"
               onClick={handleGenerateKeypair}
               className="w-full flex items-center gap-3 px-4 py-3 bg-amber-500 hover:bg-amber-400 rounded-xl text-gray-950 transition text-left font-semibold"
             >
               <span className="text-lg">🔑</span>
               <span>Create identity</span>
-            </button>
+            </button>}
             <a
               href={loginUrl}
               className="w-full flex items-center justify-center px-4 py-3 bg-transparent border border-gray-800 hover:border-gray-600 rounded-xl text-gray-400 hover:text-gray-200 transition text-sm no-underline"
