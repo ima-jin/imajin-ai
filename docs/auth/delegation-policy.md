@@ -27,6 +27,7 @@ Not governed here (separate authority models, left untouched): group impersonati
 - `packages/auth/src/delegation-policy.ts` — `enforceRoutePolicy(source, key, { resourceId, headers })` returns a ready `403` `Response` or `null`. `source` is an `Identity`, or a `resolveEffectiveDid` result (delegate = `composedBy` set), or `null` (app-token path). Standalone subpath export `@imajin/auth/delegation-policy`, so tests that mock the `@imajin/auth` root are unaffected.
 - `packages/auth/src/delegation-routes.ts` — `DELEGATION_ROUTES`, the registry: key → class, action, method, path, rationale. This is the inventory in code.
 - `apps/kernel/src/lib/media/require-media-auth.ts` — `mediaDelegationGate`, the media-route adapter (keeps the historical `assetId` field in the body).
+- `apps/kernel/src/lib/media/grant-policy.ts` — the single `media.asset.grants` disclosure gate shared by direct grants and frontmatter grant mutations. Upload/article/content saves call it only when addressing changes; body-only edits remain reversible.
 - `packages/auth/tests/delegation-policy-coverage.test.ts` — fails if a registered route stops calling the helper, a call names an unregistered key, or two handlers share a key.
 
 To put a route under the policy: add a line to `DELEGATION_ROUTES` and one `enforceRoutePolicy(...)` call right after the route resolves the caller's identity. `reversible` routes are registered (so the classification is explicit and a later flip is a one-line change) but make no call — there is nothing to enforce; the coverage test makes the call mandatory the moment a route is flipped to `irreversible` / `value-moving`. The one exception is `PATCH /media/api/assets/[id]` (rename), a [listed exception](#listed-exceptions): its registry entry carries `gatedUntil`, so it keeps its adapter call and a delegate is refused.
@@ -90,7 +91,6 @@ the historical state before the policy was applied.
 | `PATCH /media/api/assets/[id]/article` (kernel) | no | no | none | **reversible** | `media.asset.article` — article projection metadata |
 | `POST /media/api/assets/[id]/classify` (kernel) | no | no | none | **reversible** | `media.asset.classify` — classification metadata |
 | `PUT /media/api/assets/[id]/content` (kernel) | no | no | none | **reversible** | `media.asset.content-write` — versioned content overwrite |
-| `PUT /media/api/assets/[id]/content` when addressing changes (also shared by upload/article saves) | yes | no | owner-only sharing | **irreversible** | `media.asset.recipients` — changing frontmatter recipients applies disclosure grants; body-only edits remain reversible |
 | `PUT /media/api/assets/[id]/folders` (kernel) | no | no | none | **reversible** | `media.asset.folders` — folder membership |
 | `PATCH /media/api/assets/[id]` (kernel) | no | no | `AGENT_APPROVAL_REQUIRED` | **reversible** (listed exception: gated until `composedBy` is recorded) | `media.asset.rename` — filename metadata, version-preserving |
 | `PATCH /media/api/folders/[id]` (kernel) | no | no | none | **reversible** | `media.folder.update` — folder rename/move |

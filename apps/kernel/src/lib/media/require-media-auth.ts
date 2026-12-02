@@ -3,6 +3,7 @@ import { requireAuth, resolveActingDid, verifyAppToken, type Identity, type Scop
 import { enforceRoutePolicy, type DelegationRouteKey } from "@imajin/auth/delegation-policy";
 import { resolveAppServiceCaller } from "@/src/lib/auth/app-service-caller";
 import { RecipientPermissionError } from "./grant-recipients";
+import { grantDisclosureGate } from "./grant-policy";
 
 /**
  * The `aud` a scoped app-token must be minted for before these routes will
@@ -134,7 +135,7 @@ export function mediaDelegationGate(
 /** A content-write token is not a disclosure grant. Recheck only when addressing changes. */
 export async function requireMediaSharePermission(request: NextRequest): Promise<void> {
   const result = await requireMediaAuth(request, 'media:share');
-  if ('error' in result || mediaDelegationGate(result.auth, 'media.asset.recipients', 'recipients')) {
+  if ('error' in result || grantDisclosureGate(result.auth.identity, 'recipients')) {
     throw new RecipientPermissionError();
   }
 }

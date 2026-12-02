@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, resolveActingDid } from "@imajin/auth";
 import { corsHeaders } from "@/src/lib/kernel/cors";
 import { applyGrants } from "../apply-grants";
-import { enforceRoutePolicy } from "@imajin/auth/delegation-policy";
+import { grantDisclosureGate } from "../grant-policy";
 import { grantRecipientEntries } from "../grant-recipients";
 
 export async function patchGrants(
@@ -20,7 +20,7 @@ export async function patchGrants(
     );
   }
   const requesterDid = resolveActingDid(authResult.identity);
-  const delegationDenied = enforceRoutePolicy(authResult.identity, "media.asset.grants", { resourceId: id, headers: cors });
+  const delegationDenied = grantDisclosureGate(authResult.identity, id, cors);
   if (delegationDenied) return delegationDenied;
 
   // 2. Parse body
