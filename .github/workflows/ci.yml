@@ -1,4 +1,4 @@
-name: CI
+name: CI # PR-branch concurrency tracked in #3451.
 
 on:
   push:
