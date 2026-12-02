@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useId } from "react";
 import type { Asset } from "@/src/db/schemas/media";
-import { splitFrontmatter } from "@/src/lib/media/frontmatter";
+import { splitEditorFrontmatter, frontmatterError, recipientSaveMessage } from "./editor-frontmatter";
 
 // Lazily loaded — prismjs is side-effectful and large
 let highlightCode: ((code: string, lang: "json" | "markdown" | "none") => string) | null = null;
@@ -40,14 +40,18 @@ interface FileEditorProps {
 export function FileEditor({ asset, isOwner }: Readonly<FileEditorProps>) {
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [content, setContent] = useState<string | null>(null);
-  // Verbatim frontmatter header ("" when the file has none), split out so it
-  // never renders in the editor/preview (#1445). Reattached byte-for-byte on
-  // save — body edits never touch or destroy it, and unknown keys/order are
-  // preserved because it is never re-parsed or re-serialized.
+  // Keep raw header bytes separate from the body. YAML is parsed only for
+  // validation, never re-serialized for display or save.
   const [frontmatterHeader, setFrontmatterHeader] = useState("");
+  const [hasFrontmatter, setHasFrontmatter] = useState(false);
+  const [frontmatterExpanded, setFrontmatterExpanded] = useState(false);
+  const [headerError, setHeaderError] = useState<string | null>(null);
+  const [secondHeaderWarning, setSecondHeaderWarning] = useState(false);
+  const frontmatterId = useId();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
+  const [saveMessage, setSaveMessage] = useState("");
   const [EditorComponent, setEditorComponent] = useState<React.ComponentType<{
     value: string;
     onValueChange: (v: string) => void;
@@ -82,50 +86,77 @@ export function FileEditor({ asset, isOwner }: Readonly<FileEditorProps>) {
     setLoading(true);
     setContent(null);
     setFrontmatterHeader("");
+    setHasFrontmatter(false);
+    setFrontmatterExpanded(false);
+    setHeaderError(null);
+    setSecondHeaderWarning(false);
+    setSaveStatus("idle");
+    const controller = new AbortController();
     fetch(`/media/api/assets/${asset.id}?t=${Date.now()}`, { credentials: "include", cache: "no-store", headers: { Accept: "application/octet-stream" } })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.text();
       })
       .then((text) => {
+        if (controller.signal.aborted) return;
         // Only markdown files carry article frontmatter (#1445) — other text
         // types (json/plain/etc.) are shown and edited unchanged.
         const { header, body } = detectLang(asset.filename) === "markdown"
-          ? splitFrontmatter(text)
+          ? splitEditorFrontmatter(text)
           : { header: "", body: text };
         setFrontmatterHeader(header);
+        setHasFrontmatter(!!header);
         setContent(body);
         setLoading(false);
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setContent("");
         setLoading(false);
       });
+    return () => controller.abort();
   }, [asset.id, asset.filename]);
 
-  const handleSave = useCallback(async () => {
-    if (content === null) return;
-    setSaving(true);
+  const handleSave = useCallback(async (allowSecondHeader = false) => {
+    if (content === null || loading || saving || !isOwner) return;
     setSaveStatus("idle");
+    const validationError = hasFrontmatter ? frontmatterError(frontmatterHeader) : null;
+    setHeaderError(validationError);
+    if (validationError) {
+      setFrontmatterExpanded(true);
+      return;
+    }
+    if (frontmatterHeader && splitEditorFrontmatter(content).header && !allowSecondHeader) {
+      setSecondHeaderWarning(true);
+      return;
+    }
+    setSecondHeaderWarning(false);
+    setSaving(true);
     try {
-      // Reattach the original frontmatter header verbatim — this editor only
-      // ever edits the body, so the header (and any keys unknown to the
-      // structured metadata editor) is never touched (#1445).
-      const payload = frontmatterHeader ? `${frontmatterHeader}${content}` : content;
+      // A header loaded at EOF may not have a trailing newline. Only add the
+      // required separator if a body was subsequently added.
+      const separator = frontmatterHeader && !frontmatterHeader.endsWith("\n") && content ? "\n" : "";
+      const payload = `${frontmatterHeader}${separator}${content}`;
       const res = await fetch(`/media/api/assets/${asset.id}/content`, {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content: payload }),
       });
+      const data = await res.json().catch(() => ({}));
+      const serverMessage = typeof data?.error === "string" ? data.error : data?.message;
+      const errorMessage = typeof serverMessage === "string" ? serverMessage : `Save failed (HTTP ${res.status})`;
+      setSaveMessage(res.ok
+        ? recipientSaveMessage(data?.recipients)
+        : errorMessage);
       setSaveStatus(res.ok ? "saved" : "error");
     } catch {
+      setSaveMessage("Network error — check your connection and try again");
       setSaveStatus("error");
     } finally {
       setSaving(false);
-      setTimeout(() => setSaveStatus("idle"), 2500);
     }
-  }, [asset.id, content, frontmatterHeader]);
+  }, [asset.id, content, frontmatterHeader, hasFrontmatter, loading, saving, isOwner]);
 
   // Keyboard shortcut: Ctrl/Cmd+S to save
   useEffect(() => {
@@ -217,29 +248,45 @@ export function FileEditor({ asset, isOwner }: Readonly<FileEditorProps>) {
         </div>
 
         <span className="text-xs text-zinc-600 font-mono">{asset.filename}</span>
-        {frontmatterHeader && (
-          <span
-            className="text-[10px] text-zinc-600 border border-zinc-800 rounded px-1.5 py-0.5"
-            title="Frontmatter is hidden here — view or edit it from the 'Has metadata' panel"
+        {lang === "markdown" && (hasFrontmatter ? (
+          <button
+            type="button"
+            className="text-xs text-orange-300 border border-zinc-700 rounded px-2 py-1"
+            aria-expanded={frontmatterExpanded}
+            aria-controls={frontmatterId}
+            onClick={() => setFrontmatterExpanded((expanded) => !expanded)}
           >
-            frontmatter hidden
-          </span>
-        )}
+            Front matter detected
+          </button>
+        ) : isOwner && (
+          <button
+            type="button"
+            className="text-xs text-orange-300 border border-zinc-700 rounded px-2 py-1"
+            onClick={() => {
+              setFrontmatterHeader("---\n---\n");
+              setHasFrontmatter(true);
+              setFrontmatterExpanded(true);
+              setSaveStatus("idle");
+            }}
+          >
+            Add front matter
+          </button>
+        ))}
 
         <div className="flex-1" />
 
         {/* Save status */}
         {saveStatus === "saved" && (
-          <span className="text-xs text-green-400">Saved</span>
+          <output className="text-xs text-green-400">{saveMessage}</output>
         )}
         {saveStatus === "error" && (
-          <span className="text-xs text-red-400">Save failed</span>
+          <span role="alert" className="text-xs text-red-400">{saveMessage}</span>
         )}
 
         {/* Save button — owner only, edit mode only */}
         {isOwner && mode === "edit" && (
           <button type="button"
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             disabled={saving}
             className="px-3 py-1 text-xs bg-orange-500 hover:bg-orange-600 text-white rounded transition-colors disabled:opacity-50"
           >
@@ -255,12 +302,52 @@ export function FileEditor({ asset, isOwner }: Readonly<FileEditorProps>) {
         )}
       </div>
 
+      {frontmatterExpanded && (
+        <div id={frontmatterId} className="shrink-0 border-b border-zinc-700 p-4">
+          <label className="block text-xs text-gray-300">
+            <span>Front matter (YAML)</span>
+            <textarea
+              value={frontmatterHeader}
+              onChange={(event) => {
+                setFrontmatterHeader(event.target.value);
+                setHeaderError(null);
+                setSaveStatus("idle");
+                setSecondHeaderWarning(false);
+              }}
+              readOnly={!isOwner}
+              aria-invalid={!!headerError}
+              aria-describedby={headerError ? `${frontmatterId}-error` : undefined}
+              spellCheck={false}
+              rows={7}
+              className="mt-2 w-full max-h-64 bg-zinc-950 text-gray-200 border border-zinc-700 rounded p-3 font-mono text-sm"
+            />
+          </label>
+          {headerError && (
+            <p id={`${frontmatterId}-error`} role="alert" className="text-xs text-red-400 whitespace-pre-wrap">{headerError}</p>
+          )}
+        </div>
+      )}
+      {secondHeaderWarning && (
+        <div role="alert" className="shrink-0 border-b border-amber-700 p-3 text-sm text-amber-300">
+          <p>This looks like a second header. Edit it in front matter instead?</p>
+          <button type="button" className="mr-4 underline" onClick={() => {
+            setFrontmatterExpanded(true);
+            setSecondHeaderWarning(false);
+          }}>Edit front matter</button>
+          <button type="button" className="underline" onClick={() => void handleSave(true)}>Save anyway</button>
+        </div>
+      )}
+
       {/* Editor / Preview body */}
       {mode === "edit" && isOwner ? (
         <div className="flex-1 overflow-auto">
           <EditorComponent
             value={content ?? ""}
-            onValueChange={setContent}
+            onValueChange={(value) => {
+              setContent(value);
+              setSaveStatus("idle");
+              setSecondHeaderWarning(false);
+            }}
             highlight={highlightFn}
             padding={16}
             tabSize={2}
