@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { randomBytes } from 'node:crypto';
 
 /**
  * Hoisted mocks — evaluated before any module imports.
@@ -205,6 +206,8 @@ import {
   readConfigFlow,
   readConfigSetup,
   readGitRepository,
+  proxyGitRepository,
+  proxyGithubApi,
   requestDeviceCode,
   pollDeviceTokenOnce,
   DEFAULT_LIST_LIMIT,
@@ -333,17 +336,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('git read connector credential gate', () => {
-  const request = () => new Request(`https://kernel.test/github/git/${REPO}.git/info/refs?service=git-upload-pack`);
+describe.each([
+  { scope: 'github:read', service: 'git-upload-pack' as const, forward: readGitRepository },
+])('git $scope connector credential gate', ({ scope, service, forward }) => {
+  const request = () => new Request(`https://kernel.test/github/git/${REPO}.git/info/refs?service=${service}`);
   const target = {
-    repo: REPO, suffix: 'info/refs?service=git-upload-pack' as const,
-    contentType: 'application/x-git-upload-pack-advertisement',
+    repo: REPO, suffix: `info/refs?service=${service}` as const,
+    contentType: `application/x-${service}-advertisement`,
   };
   it('loads the owner credential through the existing gate, never returning it', async () => {
-    grant(['github:read']);
+    grant([scope]);
     sealedOAuth();
     vi.mocked(fetch).mockResolvedValue(new Response('0000', { headers: { 'Content-Type': target.contentType } }));
-    const response = await readGitRepository(OWNER, request(), target);
+    const response = await forward(OWNER, request(), target);
     expect(await response.text()).toBe('0000');
     expect(loadMock).toHaveBeenCalledWith(oauthVaultField(OWNER));
     expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get('authorization'))
@@ -351,17 +356,70 @@ describe('git read connector credential gate', () => {
   });
   it('denies a missing/revoked connector grant before loading any token', async () => {
     noGrant();
-    await expect(readGitRepository(OWNER, request(), target)).rejects.toThrow('github_no_grant');
+    await expect(forward(OWNER, request(), target)).rejects.toThrow('github_no_grant');
     expect(loadMock).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
   it('does not cache grants or credentials across discovery and pack requests', async () => {
-    grant(['github:read']);
+    grant([scope]);
     vi.mocked(fetch).mockResolvedValue(new Response('0000', { headers: { 'Content-Type': target.contentType } }));
-    await (await readGitRepository(OWNER, request(), target)).text();
+    await (await forward(OWNER, request(), target)).text();
     noGrant();
-    await expect(readGitRepository(OWNER, request(), target)).rejects.toThrow('github_no_grant');
+    await expect(forward(OWNER, request(), target)).rejects.toThrow('github_no_grant');
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('does not use the other connector scope as consent for this operation', async () => {
+    grant([scope === 'github:read' ? 'github:write' : 'github:read']);
+    await expect(forward(OWNER, request(), target)).rejects.toThrow('github_no_grant');
+    expect(loadMock).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('bound PAT proxy custody', () => {
+  const authority = (label: string) => ({
+    actorDid: `did:imajin:agent-${label}`, ownerDid: OWNER, grantId: `grant-${label}`, patLabel: label,
+  });
+  const target = { path: '/repos/ima-jin/imajin-ai/pulls', repo: 'ima-jin/imajin-ai', operation: 'POST /repos/ima-jin/imajin-ai/pulls' };
+  const request = () => new Request('https://kernel.test/github/proxy/repos/ima-jin/imajin-ai/pulls', { method: 'POST', body: '{}' });
+
+  it('uses each agent-bound PAT exclusively and passes GitHub write success or read-only 403 through', async () => {
+    const writer = randomBytes(32).toString('hex');
+    const reader = randomBytes(32).toString('hex');
+    loadMock.mockImplementation(async (field: string) => ({
+      [vaultField(OWNER, 'writer')]: writer, [vaultField(OWNER, 'reader')]: reader,
+    })[field]);
+    const audit = vi.fn();
+    vi.mocked(fetch).mockImplementation(async (_url, init) =>
+      Response.json({ result: 'github-decision' }, { status: new Headers(init?.headers).get('authorization') === `Bearer ${writer}` ? 201 : 403 }));
+    expect((await proxyGithubApi(authority('writer'), request(), target, audit)).status).toBe(201);
+    expect((await proxyGithubApi(authority('reader'), request(), target, audit)).status).toBe(403);
+    expect(loadMock.mock.calls).toEqual([[vaultField(OWNER, 'writer')], [vaultField(OWNER, 'reader')]]);
+    expect(audit).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(audit.mock.calls)).not.toContain(writer);
+    expect(JSON.stringify(audit.mock.calls)).not.toContain(reader);
+  });
+  it('uses the same bound credential lookup for fetch and push', async () => {
+    const token = randomBytes(32).toString('hex');
+    loadMock.mockResolvedValue(token);
+    for (const service of ['git-upload-pack', 'git-receive-pack'] as const) {
+      const parsed = { repo: REPO, suffix: `info/refs?service=${service}` as const, contentType: `application/x-${service}-advertisement` };
+      vi.mocked(fetch).mockResolvedValueOnce(new Response('0000', { headers: { 'Content-Type': parsed.contentType } }));
+      expect((await proxyGitRepository(authority('reader'), request(), parsed)).status).toBe(200);
+    }
+    expect(loadMock.mock.calls).toEqual([[vaultField(OWNER, 'reader')], [vaultField(OWNER, 'reader')]]);
+  });
+  it('does not fall back to the primary PAT or OAuth when the bound credential is unavailable', async () => {
+    loadMock.mockResolvedValue(undefined);
+    await expect(proxyGithubApi(authority('missing'), request(), target, vi.fn())).rejects.toThrow('github_bound_pat_unavailable');
+    expect(loadMock.mock.calls).toEqual([[vaultField(OWNER, 'missing')]]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('fails closed before an API write when its mandatory signed audit cannot commit', async () => {
+    loadMock.mockResolvedValue(randomBytes(32).toString('hex'));
+    await expect(proxyGithubApi(authority('writer'), request(), target, vi.fn().mockRejectedValue(new Error('audit unavailable'))))
+      .rejects.toThrow('audit unavailable');
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 

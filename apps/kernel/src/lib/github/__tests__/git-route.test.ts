@@ -5,7 +5,10 @@ const { authority, read, write, sign, insert } = vi.hoisted(() => ({
   authority: vi.fn(), read: vi.fn(), write: vi.fn(), sign: vi.fn(), insert: vi.fn(),
 }));
 vi.mock('../git-authority', () => ({ gitAuthority: authority }));
-vi.mock('../connector', () => ({ readGitRepository: read, writeGitRepository: write }));
+vi.mock('../connector', () => ({
+  proxyGitRepository: (...args: [unknown, Request, { suffix: string }]) =>
+    args[2].suffix.includes('git-receive-pack') ? write(...args) : read(...args),
+}));
 vi.mock('@/src/db', () => ({ db: { insert: () => ({ values: insert }) }, attestations: {} }));
 vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: sign }));
 import { GET, POST } from '@/app/github/git/[...path]/route';
@@ -13,7 +16,7 @@ import { GET, POST } from '@/app/github/git/[...path]/route';
 const request = () => new Request('https://kernel.test/github/git/ima-jin/private.git/info/refs?service=git-upload-pack');
 beforeEach(() => {
   vi.resetAllMocks();
-  authority.mockResolvedValue({ actorDid: 'did:imajin:agent', ownerDid: 'did:imajin:owner', grantId: 'grant' });
+  authority.mockResolvedValue({ actorDid: 'did:imajin:agent', ownerDid: 'did:imajin:owner', grantId: 'grant', patLabel: 'writer' });
   sign.mockResolvedValue({ id: 'audit' });
   insert.mockResolvedValue(undefined);
   read.mockResolvedValue(new Response('0000'));
@@ -21,13 +24,23 @@ beforeEach(() => {
 });
 
 describe('kernel git route', () => {
+  it.each([
+    'admin', 'secrets', 'environments', 'deployments', 'deployment_protection_rules',
+    'actions/runs/1/approve', 'pulls', 'issues', 'comments', 'graphql', 'HEAD',
+  ])('denies non-protocol operation %s before authority or credential access', async suffix => {
+    const req = new Request(`https://kernel.test/github/git/ima-jin/private.git/${suffix}`, { method: 'POST', body: '{}' });
+    expect((await POST(req)).status).toBe(400);
+    expect(authority).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
   it('checks authorization and persists distinct actor/owner attribution before credential access', async () => {
     expect((await GET(request())).status).toBe(200);
     expect(sign).toHaveBeenCalledWith(expect.objectContaining({
       subjectDid: 'did:imajin:owner',
       payload: expect.objectContaining({ actorDid: 'did:imajin:agent', ownerDid: 'did:imajin:owner', grantId: 'grant' }),
     }));
-    expect(read).toHaveBeenCalledWith('did:imajin:owner', expect.any(Request), expect.objectContaining({ repo: 'ima-jin/private' }));
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ ownerDid: 'did:imajin:owner', patLabel: 'writer' }), expect.any(Request), expect.objectContaining({ repo: 'ima-jin/private' }));
     expect(insert.mock.invocationCallOrder[0]).toBeLessThan(read.mock.invocationCallOrder[0]);
     expect(POST).toBe(GET);
   });
@@ -45,11 +58,11 @@ describe('kernel git route', () => {
         method: 'POST', body: '0000', headers: { 'Content-Type': 'application/x-git-receive-pack-request' },
       });
     expect((await POST(req)).status).toBe(200);
-    expect(authority).toHaveBeenCalledWith(req, 'github:write', 'ima-jin/private');
+    expect(authority).toHaveBeenCalledWith(req);
     expect(sign).toHaveBeenCalledWith(expect.objectContaining({
       type: 'github.write', contextId: 'ima-jin/private',
       payload: expect.objectContaining({
-        actorDid: 'did:imajin:agent', ownerDid: 'did:imajin:owner', grantId: 'grant',
+        actorDid: 'did:imajin:agent', ownerDid: 'did:imajin:owner', grantId: 'grant', patLabel: 'writer',
         repo: 'ima-jin/private', phase: 'requested',
       }),
     }));

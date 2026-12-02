@@ -104,7 +104,7 @@ describe('sealed credential upstream transport', () => {
     }));
     vi.stubGlobal('fetch', fetcher);
     const response = await fetchGitRead(request(), target(), token);
-    expect(response.status).toBe([401, 403, 404].includes(status) ? 404 : 502);
+    expect(response.status).toBe(status === 403 ? 403 : [401, 404].includes(status) ? 404 : 502);
     expect(await response.text()).not.toContain(token);
     expect(JSON.stringify([...response.headers])).not.toContain(token);
     expect(fetcher).toHaveBeenCalledTimes(1);

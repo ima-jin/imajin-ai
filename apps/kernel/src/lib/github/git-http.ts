@@ -27,9 +27,9 @@ export function gitReadTarget(request: Request): GitReadTarget | Response {
 export function gitError(status: number): Response {
   const messages: Record<number, string> = {
     401: 'GitHub proxy requires a live agent credential with the requested scope',
-    403: 'GitHub proxy denied: check live grant, repository audience and connector consent',
+    403: 'GitHub proxy denied: a live GitHub grant bound to one stored PAT is required',
     404: 'Not found',
-    409: 'GitHub proxy requires X-Acting-For to select a granting owner',
+    409: 'GitHub proxy requires X-Acting-For or X-Imajin-Grant-Id to select one PAT binding',
   };
   return new Response(messages[status] ?? 'Git request rejected', {
     status, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' },
@@ -37,7 +37,7 @@ export function gitError(status: number): Response {
 }
 
 /** Retain only a credential-sized tail; detect reflections even across chunk boundaries. */
-function guardedBody(body: ReadableStream<Uint8Array>, credentials: readonly string[]): ReadableStream<Uint8Array> {
+export function guardedBody(body: ReadableStream<Uint8Array>, credentials: readonly string[]): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   const needles = credentials.map(value => Buffer.from(value));
   const tailSize = Math.max(...needles.map(value => value.length)) - 1;
@@ -88,6 +88,10 @@ export async function fetchGitRead(request: Request, target: GitReadTarget, toke
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(120_000)]),
       cache: 'no-store',
     } as RequestInit);
+    if (upstream.status === 403) {
+      await upstream.body?.cancel();
+      return new Response('GitHub refused the bound PAT', { status: 403, headers: { 'Cache-Control': 'no-store' } });
+    }
     if (upstream.status !== 200 || upstream.headers.get('content-type')?.split(';')[0] !== target.contentType) {
       await upstream.body?.cancel();
       return gitError([401, 403, 404].includes(upstream.status) ? 404 : 502);

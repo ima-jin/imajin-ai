@@ -13,14 +13,14 @@ import { loadConfig } from '../../../../../../packages/openclaw-infer-passthroug
 
 const runtime = vi.hoisted(() => ({ allowed: true, writeAllowed: false, token: '', audit: vi.fn(), upstream: vi.fn() }));
 vi.mock('../git-authority', () => ({
-  gitAuthority: async (_req: Request, scope: string, repo: string) =>
-    runtime.allowed && repo === 'ima-jin/private' && (scope !== 'github:write' || runtime.writeAllowed)
-      ? { actorDid: 'did:imajin:agent', ownerDid: 'did:imajin:owner', grantId: 'fixture' } : 403,
+  gitAuthority: async (req: Request) =>
+    runtime.allowed && (!req.url.includes('git-receive-pack') || runtime.writeAllowed)
+      ? { actorDid: 'did:imajin:agent', ownerDid: 'did:imajin:owner', grantId: 'fixture', patLabel: 'writer' } : 403,
 }));
 vi.mock('../connector', async () => {
   const { fetchGitRead } = await import('../git-http');
-  const forward = (_owner: string, req: Request, target: Parameters<typeof fetchGitRead>[1]) => fetchGitRead(req, target, runtime.token);
-  return { readGitRepository: forward, writeGitRepository: forward };
+  const forward = (_authority: unknown, req: Request, target: Parameters<typeof fetchGitRead>[1]) => fetchGitRead(req, target, runtime.token);
+  return { proxyGitRepository: forward };
 });
 vi.mock('@/src/db', () => ({ db: { insert: () => ({ values: runtime.audit }) }, attestations: {} }));
 vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: async (value: unknown) => value }));

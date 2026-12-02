@@ -92,7 +92,9 @@ describe('local git passthrough', () => {
     upstream.mockResolvedValue(new Response(token, { status, headers: { Location: `https://elsewhere.test/${token}` } }));
     const response = await get();
     expect(response.status).toBe([400, 401, 403, 404, 409].includes(status) ? status : 502);
-    expect(await response.text()).not.toContain(token);
+    const text = await response.text();
+    expect(text).not.toContain(token);
+    if (status === 403) expect(text).toContain('live GitHub grant bound to one stored PAT');
     expect(JSON.stringify([...response.headers])).not.toContain(token);
     expect(upstream).toHaveBeenCalledTimes(1);
   });

@@ -647,10 +647,11 @@ describe('renewGrant — leases, not perpetual authority', () => {
 });
 
 describe('introspectGrant — fail-closed resolution', () => {
-  it('requires an exact repository audience for proxy writes and observes capability revoke immediately', async () => {
-    const targetDid = 'did:imajin:github-repo:ima-jin:imajin-ai';
+  it('narrows introspection to one PAT-bound grant and observes capability revoke immediately', async () => {
+    const targetDid = 'did:imajin:github-pat:writer';
+    let grantId = 'not-issued';
     const check = (target = targetDid) => introspectGrant({
-      agentDid: AGENT, capability: 'github:write', targetDid: target, requireTargetAudience: true,
+      agentDid: AGENT, capability: 'github:write', targetDid: target, grantId,
     });
     await issueGrant({ delegatorDid: DELEGATOR, agentDid: AGENT, capabilities: ['github:write'], audience: { type: 'all' } });
     expect(await check()).toMatchObject({ authorized: false });
@@ -659,10 +660,23 @@ describe('introspectGrant — fail-closed resolution', () => {
       audience: { type: 'dids', values: [targetDid] },
     });
     if (!('grant' in issued)) throw new Error('expected grant');
+    grantId = issued.grant.grantId;
     expect(await check()).toMatchObject({ authorized: true, grantId: issued.grant.grantId });
-    expect(await check('did:imajin:github-repo:ima-jin:other')).toMatchObject({ authorized: false });
+    expect(await check('did:imajin:github-pat:other')).toMatchObject({ authorized: false });
     await revokeGrantCapability({ grantId: issued.grant.grantId, capability: 'github:write', requestedBy: DELEGATOR });
     expect(await check()).toMatchObject({ authorized: false });
+  });
+  it('denies a PAT-bound write grant after whole-grant revocation', async () => {
+    const targetDid = 'did:imajin:github-pat:writer';
+    const issued = await issueGrant({
+      delegatorDid: DELEGATOR, agentDid: AGENT, capabilities: ['github:write'],
+      audience: { type: 'dids', values: [targetDid] },
+    });
+    if (!('grant' in issued)) throw new Error('expected grant');
+    const params = { agentDid: AGENT, capability: 'github:write', targetDid, grantId: issued.grant.grantId };
+    expect(await introspectGrant(params)).toMatchObject({ authorized: true });
+    await revokeGrant({ grantId: issued.grant.grantId, requestedBy: DELEGATOR });
+    expect(await introspectGrant(params)).toMatchObject({ authorized: false });
   });
   it('denies an agent with no grant at all', async () => {
     await expect(introspectGrant({ agentDid: OTHER_AGENT, capability: 'messages:write' })).resolves.toMatchObject({ authorized: false });
