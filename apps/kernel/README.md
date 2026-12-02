@@ -32,11 +32,17 @@ People connect providers on their profiles. Apps inspect safe connected state an
 
 Organization-held keys are sealed under the org DID. The registry records the vendor in `provider`, use in `purpose` (`inference` or `billing`), and custody holder in `ownerDid`; a provider-name prefix grants no authority. Human owner/admin act-as with connections-service access controls lifecycle and member grants. Values are write-only, including for the loading admin. Reads expose metadata, not secrets or generic vault export. Tier 0 remains node-controlled; unsupported external-owner loads fail closed.
 
+Imported credential cards show signed metadata read-only, with a copyable grant ID. Rotation keeps consumer and purpose fixed and can propose a new label or expiry; changing consumer requires revoke and a new approved import. Consumer means the agent's signing DID (`identity.did`), not its represented principal (`identity.actAs`). Confirmed owner-authorized revoke/destroy ends every grant, erases recovery wraps and the consumed private staging copy, and retains signed history and a tombstone. Subsequent kernel fetch returns `403 grant_revoked`; client tools may map that error differently.
+
 A human org owner/admin extends an org-held key's expiry from `/jin/vault/renew` through `POST /api/vault/org-held/renew`. This files a `vault:renew-org-held-key` proposal on the countersigned operator-approval rail. Approval extends expiry and re-signs the same grant in place with a signed `vault.key.renewed` attestation; the credential is never unsealed, regenerated or copied.
 
 Human members need active per-member grants. Assigned agents use their verified principal relationship, with live assignment, allowed-services and revocation checks per call. Membership removal revokes member grants atomically; rejoining does not restore them. Org-tagged personal connections have separate retained suspension policies; reconnecting or retagging does not clear them, and personal untagged use remains separate.
 
-Member-held Postman access exposes reviewed saved-data reads through a fixed target. App-hosted upstreams bind member consent to exact destinations and permissions, with separate read/write authority. Credentials are injected by the kernel, not returned to the app. Consult the [connections spec](https://jin.imajin.ai/connections/api/spec) for validation, limits, metadata and audit semantics.
+Member-held Postman access exposes reviewed saved-data reads through a fixed target. On `/connections/upstreams`, a personal human member reviews an app's exact destination and sorted permissions, seals a write-only key, checks consent/status and disconnects. Org act-as and agent/delegated sessions cannot manage these connections. Declaration changes require reconnecting; disconnect refuses the next app call. Postman uses the same custody implementation but a separate connection and lifecycle.
+
+App upstreams separate read/write authority and require member- or currently serving-agent-signed intents by default for new declarations. Intents bind signer, member, app, upstream, method, path, body hash, query, headers, expiry and nonce; durable single-use admission precedes egress. Legacy declarations can remain optional, but supplied intents are always verified and an enabled requirement cannot be downgraded.
+
+Each upstream may declare up to 32 unique query names; each call still accepts at most 16 bounded scalar values. Query-name permission changes require fresh consent. Only `If-Match` is accepted as a request header, and only `ETag` and `Retry-After` return inside the response envelope, not as forwarded HTTP headers. Bodies are JSON text, not multipart or binary streams. Credentials are injected only by the kernel; destination pinning, redirect refusal and credential-echo rejection remain enforced. Consult the [connections spec](https://jin.imajin.ai/connections/api/spec) for validation, limits, signing and audit semantics.
 
 Inference discovery returns the caller's usable model catalogue and safe route diagnostics. The signer stays the agent even where the credential belongs to its verified principal. A configured connector is not proof of tool authority or usable custody. Alternative identity selectors require their own authorization; a selector never grants access.
 
@@ -52,11 +58,15 @@ The [inference spec](https://jin.imajin.ai/infer/api/spec) defines discovery and
 
 Local OpenClaw provision bundles include a standalone passthrough installer and timer updater pinned to successful production deployment evidence. The agent host needs Node 22+ and systemd, not a monorepo checkout or build toolchain. The updater uses that agent's existing keypair in place; the runtime holds no credential. Candidate and live agent-mode health checks gate promotion and rollback. Follow [OpenClaw first boot](../../docs/agents/openclaw-first-boot.md); hosted placement and the operator-box updater remain separate, and kernel MCP registration is still pending.
 
-Agents can clone and fetch GitHub repositories through the loopback passthrough and kernel using their own scoped credential and the owner's live `github:read` grant. Only the kernel accesses the GitHub credential; push is refused. Multiple eligible owners require an explicit `X-Acting-For` selector, which cannot widen authority. The node-signed record describes a requested operation, not completed transfer. Repository allowlists per delegation grant are not implemented: access extends to repositories the selected owner's credential can read. Follow the [git-read runbook](../../docs/agents/github-git-read-proxy.md) for process-only credential injection and private-repository verification.
+Agents can clone, fetch, push and call GitHub REST/GraphQL through the loopback passthrough using their own Imajin JWT. A live `github:read` or `github:write` grant binds exactly one labelled PAT in the granting owner's vault; unbound grants never borrow primary or OAuth credentials. GitHub enforces the PAT's repository and operation permissions, including its own 403 responses. `X-Imajin-Grant-Id` selects among bindings and `X-Acting-For` narrows the owner; neither creates authority. Revocation refuses the next call, not an already in-flight transfer. Signed records describe attempted operations, not completed writes. Follow the [GitHub runbook](../../docs/agents/github-git-read-proxy.md) for PAT custody, process-only JWT injection and stock `gh api` absolute-URL setup; high-level `gh pr` is not supported by the loopback HTTP configuration.
 
 ## Attribution, payments and private records
 
 Use the [canonical patterns](../../docs/guide/canonical-patterns.md) for `.fair` construction, signature handling, settlement and disclosure. Fee and verification behavior is path-dependent; do not infer a universal fee or unsigned-manifest refusal from the presence of a sidecar. MJN and MJNx are separate ledger units, with no silent conversion.
+
+Media Access accepts DIDs, connections or email recipients with email/copy-link delivery. A new email uses a claimable stub whose DID stays stable through claim; Markdown `recipients:` and the Access list share the versioned save path, with an idempotent owner-attributed rewrite to DIDs after claim. Rows distinguish pending, claimed, opened and direct grants. Opened receipts require claim, landing disclosure and a successful authorized content read, not just a visit. Revocation retains signed history and invalidates delivery links; priced media still requires the existing buyer-bound settlement receipt. Recipient edits require `media:share`; scope refusals return `recipient_permission`. Share records are sender-attributed node-witness records, not sender-device signatures.
+
+Markdown files expose a collapsed **Front matter detected** YAML editor even without an article slug, or **Add front matter** when absent. Unknown keys, comments and order round-trip without serialization; invalid YAML blocks saving and a second body header prompts a warning. The separate **Has metadata** article panel, owner/read-only boundary and non-Markdown behavior remain unchanged; save failures are shown rather than silently accepted.
 
 Payment-request card checkout distinguishes party eligibility from control of the selected payer. A human owner/admin controlling the recipient org needs pay-service access. The authenticated human, effective caller and settlement payer remain separate. EMT retains its own capability and payer-control contract; it does not inherit the card party gate.
 
@@ -64,15 +74,21 @@ Legal-entity reads apply per-field disclosure through `getLegalEntity`. Bank ide
 
 ## Operator lanes
 
+`/jin` is summary-first: needs-action sections open, healthy details stay collapsed and available. Inbox and Runs lead; failed or blocked runs precede healthy rows. Agent cards distinguish the signing DID from the represented `actAs` DID.
+
 Registered-app views retain expandable expired and revoked provenance. Clear uses the registry revocation rail and retains consent history; it does not delete rows. DCR expiry applies only to eligible unused registrations, not protected provisions or claims.
 
 Record reads personal or authorized organization history and distinguishes the actor from the subject. Grant and approval links require their own access. Switching identity clears loaded views and stale requests; absent provenance is displayed as unknown rather than inferred.
 
 Inbox attention counts include actionable approvals. History retains resolved, expired, superseded and archived cards. Lease renewal, idle warnings and the agent's signer-scoped approvals-lease read are separate from granting authority. A transport delivery acknowledgement is not a signed command outcome.
 
+Approval cards show “bridge can’t apply: renew at /auth/agents” only when the original agent-signed degraded marker verifies against the proposal; absent, malformed or unverified markers produce no inferred warning.
+
 `OPERATOR_APPROVAL_EXPIRY_DAYS` sets the approval age limit (default seven days); source deadlines take precedence, and the ten-minute sweep records node-signed expiry without deleting history.
 
 Runs, decisions, briefs and loop events use principal-scoped recorded authority. Read the [Jin spec](https://jin.imajin.ai/jin/api/spec), [loop rail contract](../../docs/loops-rail-contract.md) and [notification contract](../../docs/notify-operator-approvals-contract.md) instead of interpreting harness-local references as public command capabilities.
+
+Warp briefs remain private, immutable and owned by the effective principal. New briefs use descriptive repo/issue/date/run filenames under `.briefs/project/<repo>/` (`_unsorted` when unknown). The dry-run-first `scripts/backfill-warp-briefs.ts` files verified legacy briefs without changing bytes, hashes or signed records; immutable legacy filenames remain unchanged. Source support does not establish that a production backfill ran.
 
 App-secret sync adds declaration slots only; it does not change identity, generate values or grant secrets. Generated slots require a separate signed Generate action; operator-supplied values require masked Set and countersignature. Prior grant history prevents regeneration. Runtime adoption loads typed server-only vault configuration before database/server imports. See the [author](../../docs/app-self-secrets-author.md) and [operator](../../docs/app-self-secrets-operator.md) guides.
 

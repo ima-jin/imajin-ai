@@ -48,7 +48,9 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Connect providers, discover usable models and authorize scoped operations without giving apps raw provider keys. Billing and inference use distinct credentials.
 - Manage org-held keys and member grants on `/auth/connectors`; owners/admins renew expiry from `/jin/vault/renew` through countersigned approval.
 - Discover an agent's own identity, models and read-only connector authority through `GET /infer/v1/self`; operators see serving-agent cards on `/jin`.
-- Clone/fetch GitHub repositories through the agent-mode loopback proxy and the owner's live `github:read` grant, without a GitHub login or token on the agent host. Push is refused; [repository access limits](docs/agents/github-git-read-proxy.md) still apply.
+- Clone, fetch, push and call GitHub REST/GraphQL through the agent-mode loopback proxy with a live grant bound to one owner-held PAT. GitHub enforces that PAT's permissions; [setup and limits](docs/agents/github-git-read-proxy.md) apply.
+- Review an app's declared upstreams, seal a personal key and disconnect from `/connections/upstreams`; signed intents bind calls to the member or their serving agent.
+- Share media with DIDs or email recipients, track disclosed first opens and revoke access; edit Markdown front matter without losing unknown keys.
 - Send mail as an org's verified custom domain through the node's Postal server, configured under Organization settings on `/jin` ([guide](docs/guide/domain-ownership.md#mail-domains)).
 - Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history.
 - Inspect an agent's own delegation grants through the [kernel's metadata-only projection](apps/kernel/README.md#identity-and-app-integration).
@@ -116,7 +118,7 @@ Rows are generated from workspace manifests, with source-grounded summaries wher
 | [`@imajin/media`](packages/media/package.json) | Media browser, asset display and reference resolution | [npm metadata](https://registry.npmjs.org/@ima-jin/media/latest) |
 | [`@imajin/money`](packages/money/package.json) | Currency-safe amounts, signed FX snapshots and rate caching | Workspace-only (not on public npm) |
 | [`@imajin/notify`](packages/notify/package.json) | Credential-provider-backed notification and broadcast client | Workspace-only (not on public npm) |
-| [`@imajin/onboard`](packages/onboard/package.json) | React onboarding gate for handle and identity setup in Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/onboard/latest) |
+| [`@imajin/onboard`](packages/onboard/package.json) | identity and authority for AI agents. React onboarding gate for handle and identity setup in Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/onboard/latest) |
 | [`@imajin/provision-bootstrap`](packages/provision-bootstrap/package.json) | Compiled service-bootstrap provisioning entrypoint | Workspace-only (not on public npm) |
 | [`@imajin/tokens`](packages/tokens/package.json) | Design tokens | [npm metadata](https://registry.npmjs.org/@ima-jin/tokens/latest) |
 | [`@imajin/trust-graph`](packages/trust-graph/package.json) | Pod membership traversal and trust-graph queries | Workspace-only (not on public npm) |
@@ -132,7 +134,7 @@ The external plugin, envelope, provisioner, channel, transport, reflex guard and
 | [`@imajin/claw-envelope`](packages/claw-envelope/package.json) | Harness-neutral context envelopes and agent identity bootstrap | Workspace-only (not on public npm) |
 | [`@imajin/claw-provisioner`](packages/claw-provisioner/package.json) | Operator-executed provision-record and envelope runner | Workspace-only (not on public npm) |
 | [`@imajin/nanoclaw-imajin-channel`](packages/nanoclaw-imajin-channel/package.json) | DID-addressed chat bridge and token/usage sidecars | Workspace-only (not on public npm) |
-| [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference, MCP and read-only GitHub transport; isolated non-agent host compatibility | Workspace-only (not on public npm) |
+| [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference, MCP and PAT-bound GitHub transport; isolated non-agent host compatibility | Workspace-only (not on public npm) |
 | [`@imajin/openclaw-reflex-guard`](packages/openclaw-reflex-guard/package.json) | Deterministic outbound instruction checks and reflex scaffold | Workspace-only (not on public npm) |
 | [`@imajin/usage-emitter-claude-code`](packages/usage-emitter-claude-code/package.json) | External incurred-usage observations from local harness sessions | Workspace-only (not on public npm) |
 
