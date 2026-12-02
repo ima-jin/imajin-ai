@@ -110,6 +110,7 @@ export async function patchArticle(
     const statusByCode = {
       not_found: 404,
       forbidden: 403,
+      recipient_permission: 403,
       immutable: 403,
       unsupported_media: 400,
       storage_failed: 500,
@@ -118,7 +119,7 @@ export async function patchArticle(
       invalid_document: 400,
       signing_failed: 500,
     } as const;
-    return NextResponse.json({ error: result.message }, { status: statusByCode[result.code], headers: cors });
+    return NextResponse.json({ error: result.message, ...(result.code === 'recipient_permission' ? { code: result.code } : {}) }, { status: statusByCode[result.code], headers: cors });
   }
 
   // 7. Emit bus event (best-effort)

@@ -247,6 +247,7 @@ function useDebouncedCallback<T extends (...args: any[]) => void>(
 
 export interface FairManifestEditorProps {
   assetId?: string;
+  onRecipientsChanged?: () => void;
   manifest: FairManifestV11;
   mimeType?: string;
   onChange: (manifest: FairManifestV11) => void;
@@ -259,6 +260,7 @@ export interface FairManifestEditorProps {
 
 export function FairManifestEditor({
   assetId,
+  onRecipientsChanged,
   manifest,
   mimeType = 'application/octet-stream',
   onChange,
@@ -531,7 +533,7 @@ export function FairManifestEditor({
         )}
         {assetId && !readOnly && (
           <AccessRecipients key={`${assetId}:${currentUserDid}`} assetId={assetId} currentDid={currentUserDid}
-            connectionsUrl={connectionsUrl} onManifest={next => { setLocal(next); onChange(next); }} />
+            connectionsUrl={connectionsUrl} onManifest={next => { setLocal(next); onChange(next); onRecipientsChanged?.(); }} />
         )}
       </Section>
 

@@ -30,6 +30,21 @@ vi.mock('../mcp-grant', () => ({
 }));
 
 import { handleMcpRpc } from '../server';
+import { RecipientPermissionError } from '../../media/grant-recipients';
+
+it('serializes recipient permission errors as a structured in-band denial, not success', async () => {
+  const response = await handleMcpRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'recipient_test' },
+  }, { did: 'owner', appDid: 'app', scopes: new Set(['media:write']) }, {
+    tools: [{
+      name: 'recipient_test', description: '', inputSchema: {}, requiredScope: 'media:write',
+      handler: async () => { throw new RecipientPermissionError(); },
+    }], discovery: {} as never,
+  });
+  expect(response).toMatchObject({ result: {
+    isError: true, code: 'recipient_permission', status: 403, message: 'Sharing permission is required to change recipients',
+  } });
+});
 
 beforeEach(() => {
   mockResolveGrant.mockReset();

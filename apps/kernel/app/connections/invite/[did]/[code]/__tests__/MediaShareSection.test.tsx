@@ -24,11 +24,14 @@ describe('media share landing', () => {
     const fetcher = vi.fn(() => new Promise(resolve => { finish = resolve; }));
     vi.stubGlobal('fetch', fetcher);
     render(<MediaShareSection code="abc" loginUrl="/auth/login" />);
+    expect(screen.getByText('The sender will see when you open this.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button'));
     expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
     finish({ ok: true, json: async () => ({ redirectUrl: '/auth/onboard?invite=abc&emailOnly=true' }) });
     await waitFor(() => expect(window.location.href).toContain('emailOnly=true'));
-    expect(fetcher).toHaveBeenCalledWith('/connections/api/invites/abc/accept', { method: 'POST', credentials: 'include' });
+    expect(fetcher).toHaveBeenCalledWith('/connections/api/invites/abc/accept', {
+      method: 'POST', credentials: 'include', headers: { 'x-media-open-disclosure': 'v1' },
+    });
   });
   it.each([403, 410, 503])('does not navigate after a %s refusal', async status => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({

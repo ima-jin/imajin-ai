@@ -32,7 +32,7 @@ export async function recordDisclosedOpen(assetId: string, did: string): Promise
     // Asset lock serializes first-open with grant/revoke and concurrent reads.
     const [asset] = await tx.select().from(assets).where(eq(assets.id, assetId)).for('update');
     if (asset?.status !== 'active' || asset.ownerDid === did
-      || !getAllowedDids((asset.fairManifest as FairManifest | null)?.access).includes(did)) return;
+      || !getAllowedDids((asset.fairManifest as FairManifest | null)?.access ?? 'private').includes(did)) return;
     const shares = await tx.select().from(invites).where(and(
       eq(invites.toDid, did), eq(invites.fromDid, asset.ownerDid), eq(invites.status, 'accepted'),
       eq(invites.reasonContextId, asset.id), eq(invites.reasonContextType, 'media_asset'),

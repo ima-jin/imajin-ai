@@ -105,7 +105,7 @@ async function revokeInvites(tx: Transaction, asset: Asset, did: string) {
   await tx.update(invites).set({ status: 'revoked' }).where(and(
     eq(invites.fromDid, asset.ownerDid), eq(invites.toDid, did),
     eq(invites.reasonContextId, asset.id), eq(invites.reasonContextType, 'media_asset'),
-    eq(invites.status, 'pending'),
+    inArray(invites.status, ['pending', 'accepted']),
   ));
   return related.length > 0;
 }
@@ -123,7 +123,7 @@ async function changeGrants(
   const additions = await resolveRecipients(add, true);
   const removals = await resolveRecipients(remove, false);
   if (!additions.length && !removals.length) {
-    return { result: { ok: true as const, asset }, deliveries: [] };
+    return { result: { ok: true as const, asset, recipients: { invited: [] as RecipientInviteOutcome[], granted: [] as string[], revoked: [] as string[] } }, deliveries: [] };
   }
   const before = new Set(getAllowedDids((asset.fairManifest as FairManifest)?.access));
   const deliveries = await recordGrantChanges(tx, asset, before, additions, removals, options);
@@ -166,8 +166,7 @@ export async function applyEmailGrants(
       });
     });
     if (result.ok) {
-      const recipients = { invited, granted: [], revoked: [], ...result.recipients };
-      recipients.invited = invited;
+      const recipients = { ...result.recipients, invited };
       options?.onOutcome?.(recipients);
       return { ...result, recipients };
     }

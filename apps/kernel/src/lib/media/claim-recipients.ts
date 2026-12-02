@@ -20,7 +20,7 @@ export async function reconcileClaimedRecipients(did: string): Promise<void> {
       const [asset] = await db.select().from(assets).where(eq(assets.id, share.reasonContextId!)).limit(1);
       if (asset?.status !== 'active' || asset.immutable || asset.mimeType !== 'text/markdown'
         || asset.ownerDid !== share.fromDid
-        || !getAllowedDids((asset.fairManifest as FairManifest | null)?.access).includes(did)) return;
+        || !getAllowedDids((asset.fairManifest as FairManifest | null)?.access ?? 'private').includes(did)) return;
       const [live] = await db.select().from(invites).where(eq(invites.id, share.id)).limit(1);
       if (live?.status !== 'accepted') return;
       const previous = await readFile(asset.storagePath, 'utf8');

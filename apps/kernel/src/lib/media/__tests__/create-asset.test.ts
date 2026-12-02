@@ -171,14 +171,16 @@ describe('createAsset — signed legal control document', () => {
   it('applies uploaded recipients through the grant service, starting private even in a public context', async () => {
     const record = setupInsert();
     mockDeriveArticleProjection.mockResolvedValue({ article: null });
-    vi.mocked(applyGrants).mockResolvedValueOnce({ ok: true, asset: record } as never);
+    const recipients = { invited: [{ email: 'person@example.org', delivery: 'email', emailSent: false, url: '/invite', code: 'code' }], granted: [], revoked: [] };
+    vi.mocked(applyGrants).mockResolvedValueOnce({ ok: true, asset: record, recipients } as never);
     const authorize = vi.fn().mockResolvedValue(undefined);
-    await createAsset({
+    const saved = await createAsset({
       ...MARKDOWN_INPUT, buffer: Buffer.from('---\ntitle: Letter\nrecipients: ["person@example.org"]\n---\nSecret'),
       context: { app: 'profile' }, authorizeRecipients: authorize,
     });
     expect(authorize).toHaveBeenCalledOnce();
-    expect(applyGrants).toHaveBeenCalledWith(record.id, record.ownerDid, [{ email: 'person@example.org' }], [], expect.any(String), false);
+    expect(applyGrants).toHaveBeenCalledWith(record.id, record.ownerDid, [{ email: 'person@example.org' }], [], expect.any(String), false, { onOutcome: expect.any(Function) });
+    expect(saved.recipients).toEqual(recipients);
     expect(mockInsertValues.mock.calls[0][0].fairManifest.access).toEqual({ type: 'private' });
   });
   it('rejects unauthorized recipients before file or database writes', async () => {

@@ -39,6 +39,7 @@ const mockAuthorizeAssetRead = vi.hoisted(() => vi.fn());
 vi.mock('@/src/lib/media/authorize-read', () => ({ authorizeAssetRead: mockAuthorizeAssetRead }));
 
 vi.mock('@/src/lib/media/update-asset', () => ({ updateAssetContent: vi.fn() }));
+vi.mock('@/src/lib/media/share-receipts', () => ({ recordShareRead: vi.fn() }));
 
 import { GET, PUT } from '@/app/media/api/assets/[id]/content/route';
 import { updateAssetContent } from '@/src/lib/media/update-asset';
@@ -87,6 +88,19 @@ beforeEach(() => {
 // ─── Tests ─────────────────────────────────────────────────────────────────
 
 describe('PUT /media/api/assets/[id]/content — article frontmatter guard (#1542)', () => {
+  it.each(['recipient_permission', 'forbidden'] as const)('distinguishes %s without exposing other failures', async code => {
+    vi.mocked(updateAssetContent).mockResolvedValueOnce({ ok: false, code, message: 'Sharing permission is required to change recipients' });
+    const response = await PUT(putRequest({ content: 'body' }), { params });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual(code === 'forbidden'
+      ? { error: 'Forbidden' }
+      : { code, error: 'Sharing permission is required to change recipients' });
+  });
+  it('reports the recipient save outcome', async () => {
+    const recipients = { invited: [{ email: 'friend@example.org', url: '/invite', emailSent: false }], granted: [], revoked: [] };
+    vi.mocked(updateAssetContent).mockResolvedValueOnce({ ok: true, asset, recipients } as never);
+    expect(await (await PUT(putRequest({ content: 'body' }), { params })).json()).toMatchObject({ ok: true, recipients });
+  });
   it('relays the warning and the articleProjection: null flag on success', async () => {
     vi.mocked(updateAssetContent).mockResolvedValueOnce({
       ok: true,

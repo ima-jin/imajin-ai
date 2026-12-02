@@ -17,11 +17,23 @@ export interface AccessRecipientRow {
   status: 'pending' | 'claimed' | 'opened' | 'granted';
 }
 
+function checkRecipientRemoval(values: string[], value: string) {
+  if (!values.includes(value)) throw new RecipientValidationError('Recipient not found');
+}
+
 export async function recipientValues(asset: Asset): Promise<string[]> {
   if (asset.mimeType === 'text/markdown') {
     return recipientsFromContent(await readFile(asset.storagePath, 'utf8'), asset.mimeType);
   }
-  return getAllowedDids((asset.fairManifest as FairManifest | null)?.access);
+  const dids = getAllowedDids((asset.fairManifest as FairManifest | null)?.access ?? 'private');
+  const deliveries = await shareInvites(asset);
+  const values: string[] = [];
+  for (const did of dids) {
+    const invite = deliveries.find(row => row.toDid === did);
+    const pending = invite && (invite.status !== 'accepted' || await isClaimPending(did));
+    values.push(pending && invite.toEmail ? invite.toEmail : did);
+  }
+  return values;
 }
 
 async function shareInvites(asset: Asset) {
@@ -66,9 +78,8 @@ export async function listAccessRecipients(asset: Asset): Promise<AccessRecipien
 
 async function assertNewRecipient(asset: Asset, values: string[], value: string) {
   if (values.includes(value)) throw new RecipientValidationError('This recipient already has access');
-  if (value.startsWith('did:')) return;
-  const did = await findClaimableStubDid(value) ?? await resolveDidForEmail(value);
-  if (did && getAllowedDids((asset.fairManifest as FairManifest | null)?.access).includes(did)) {
+  const did = value.startsWith('did:') ? value : await findClaimableStubDid(value) ?? await resolveDidForEmail(value);
+  if (did && getAllowedDids((asset.fairManifest as FairManifest | null)?.access ?? 'private').includes(did)) {
     throw new RecipientValidationError('This recipient already has access');
   }
 }
@@ -88,7 +99,7 @@ export async function changeAccessRecipients(
     const value = typeof entry === 'string' ? entry : entry.email;
     const values = await recipientValues(current);
     if (!revoke) await assertNewRecipient(current, values, value);
-    if (revoke && !values.includes(value)) throw new RecipientValidationError('Recipient not found');
+    if (revoke) checkRecipientRemoval(values, value);
     if (current.mimeType !== 'text/markdown') {
       return applyGrants(current.id, requesterDid, revoke ? [] : [entry], revoke ? [entry] : [], baseUrl, true, options);
     }

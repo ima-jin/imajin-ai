@@ -57,6 +57,14 @@ const memory = vi.hoisted(() => {
   return { rows, tables, db: { ...execute, transaction } };
 });
 
+const document = vi.hoisted(() => ({ content: '', save: vi.fn() }));
+vi.mock('node:fs/promises', async original => ({
+  ...await original<typeof import('node:fs/promises')>(),
+  readFile: vi.fn(async () => document.content),
+}));
+vi.mock('../update-asset', () => ({
+  withAssetContentLock: vi.fn(async (_did, action) => action(document.save)),
+}));
 vi.mock('@/src/db', () => ({ ...memory.tables, invitesInConnections: memory.tables.invites, db: memory.db }));
 vi.mock('drizzle-orm', () => ({
   eq: (key: string, value: unknown) => (row: Record<string, unknown>) => row[key.split('.')[1]] === value,
@@ -84,6 +92,11 @@ vi.mock('@/src/lib/media/manifest-helpers', () => ({
 }));
 import { applyGrants } from '../apply-grants';
 import { patchGrants } from '../routes/grants';
+import { getRecipients } from '../routes/grants';
+import { listAccessRecipients, changeAccessRecipients } from '../access-recipients';
+import { reconcileClaimedRecipients } from '../claim-recipients';
+import { recordDisclosedOpen, recordShareRead } from '../share-receipts';
+import { recipientsFromContent } from '../frontmatter-recipients';
 import { acceptMediaShare, mediaShareAvailable } from '../share-invite';
 import { canReadAsset } from '../read-access';
 import { authorizeAssetRead } from '../authorize-read';
@@ -124,10 +137,159 @@ beforeEach(() => {
   memory.rows.identities.push({ id: owner, name: 'Sender organization', handle: 'sender-org' });
   vi.mocked(getSessionFromCookies).mockResolvedValue(null);
   vi.mocked(sendKernelEmail).mockResolvedValue({ success: true } as never);
+  document.content = '';
+  document.save.mockImplementation(async input => {
+    let recipients;
+    if (!input.claimedRecipient) {
+      const { syncRecipientsBeforeSave } = await import('../frontmatter-recipients');
+      await syncRecipientsBeforeSave(getAsset(), input.content, input.authorizeRecipients, {
+        ...input.recipientDelivery, onOutcome: outcome => { recipients = outcome; },
+      });
+    }
+    document.content = input.content;
+    return { ok: true, asset: getAsset(), recipients };
+  });
 });
 afterEach(() => vi.unstubAllEnvs());
 
 describe('email media grant lifecycle', () => {
+  const accessRequest = (body: Record<string, unknown>) => new NextRequest('https://node.example/media/api/assets/asset_letter/grants', {
+    method: 'PATCH', body: JSON.stringify({ source: 'recipients', ...body }),
+  });
+  it.each([false, true])('Access markdown saves email → pending → claimed DID → revoke with acting identity (org=%s)', async org => {
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: org ? 'personal' : owner, actingAs: org ? owner : undefined } } as never);
+    document.content = '---\ntitle: Letter\n---\nBody';
+    const added = await patchGrants(accessRequest({ recipient: email, delivery: 'link' }), 'asset_letter');
+    expect(added.status).toBe(200);
+    expect(await added.json()).toMatchObject({
+      rows: [{ name: email, status: 'pending' }],
+      recipients: { invited: [{ delivery: 'link', url: expect.stringContaining('/invite/') }] },
+    });
+    expect(recipientsFromContent(document.content, 'text/markdown')).toEqual([email]);
+    await acceptMediaShare(request(), getInvite());
+    await verifyClaimantEmail(email);
+    const did = getInvite().toDid!;
+    expect(recipientsFromContent(document.content, 'text/markdown')).toEqual([did]);
+    const removed = await patchGrants(accessRequest({ recipient: did, revoke: true }), 'asset_letter');
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toMatchObject({ rows: [], recipients: { revoked: [did] } });
+    expect(getInvite().status).toBe('revoked');
+    expect(recipientsFromContent(document.content, 'text/markdown')).toEqual([]);
+    expect(canReadAsset(access(), did).allowed).toBe(false);
+  });
+  it.each([
+    { recipient: 'invalid' }, { recipient: email, delivery: 'other' },
+    { recipient: email, note: 7 }, { recipient: email, note: 'a'.repeat(2001) },
+  ])('Access rejects invalid input before minting: %j', async body => {
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: owner } } as never);
+    const response = await patchGrants(accessRequest(body), 'asset_letter');
+    expect(response.status).toBe(400);
+    expect(memory.rows.invites).toHaveLength(0);
+    expect(memory.rows.claimStubIndex).toHaveLength(0);
+  });
+  it('does not mint or change content when the Access sharing gate refuses', async () => {
+    memory.rows.assets[0].mimeType = 'audio/mpeg';
+    const authorize = vi.fn().mockRejectedValue(new Error('scope denied'));
+    await expect(changeAccessRecipients(getAsset(), owner, email, false, '', {}, authorize)).rejects.toThrow('scope denied');
+    expect(memory.rows.invites).toHaveLength(0);
+    expect(document.save).not.toHaveBeenCalled();
+  });
+  it.each(['email', 'link'] as const)('reports %s delivery with fallback URL and no email on grant rows', async delivery => {
+    const result = await applyGrants('asset_letter', owner, [{ email }], [], '', false, { delivery, note: 'For you' });
+    expect(result).toMatchObject({ ok: true, recipients: {
+      invited: [{ email, delivery, emailSent: delivery === 'email', url: expect.stringContaining('/invite/'), code: expect.any(String) }],
+    } });
+    expect(getInvite()).toMatchObject({ delivery, note: 'For you' });
+    expect(sendKernelEmail).toHaveBeenCalledTimes(delivery === 'email' ? 1 : 0);
+    expect(JSON.stringify(getAsset().fairManifest)).not.toContain(email);
+  });
+  it('reports a failed email without losing the link', async () => {
+    vi.mocked(sendKernelEmail).mockResolvedValueOnce({ success: false } as never);
+    expect(await share()).toMatchObject({ ok: true, recipients: { invited: [{ emailSent: false, url: expect.stringContaining('/invite/') }] } });
+  });
+  it('projects pending without a stub identifier, then claimed name and disclosed opened', async () => {
+    memory.rows.assets[0].mimeType = 'audio/mpeg';
+    await share();
+    const did = getInvite().toDid!;
+    expect(await listAccessRecipients(getAsset())).toEqual([{ value: email, name: email, status: 'pending' }]);
+    await acceptMediaShare(new Request(request(), { headers: { 'x-media-open-disclosure': 'v1' } }), getInvite());
+    await recordDisclosedOpen('asset_letter', did);
+    expect(memory.rows.attestations.some(row => row.type === 'media.access.opened')).toBe(false);
+    await verifyClaimantEmail(email);
+    Object.assign(memory.rows.identities.find(row => row.id === did)!, { name: 'Recipient' });
+    expect(await listAccessRecipients(getAsset())).toEqual([{ value: did, did, name: 'Recipient', status: 'claimed' }]);
+    await recordDisclosedOpen('asset_letter', did);
+    await recordDisclosedOpen('asset_letter', did);
+    expect(memory.rows.attestations.filter(row => row.type === 'media.access.opened')).toHaveLength(1);
+    expect((await listAccessRecipients(getAsset()))[0]).toMatchObject({ name: 'Recipient', status: 'opened' });
+  });
+  it('never records opened without disclosure, for a wrong DID, or after revoke', async () => {
+    memory.rows.assets[0].mimeType = 'audio/mpeg';
+    await share();
+    await acceptMediaShare(request(), getInvite());
+    await verifyClaimantEmail(email);
+    const did = getInvite().toDid!;
+    await recordDisclosedOpen('asset_letter', did);
+    expect(memory.rows.attestations.some(row => row.type === 'media.access.opened')).toBe(false);
+    await acceptMediaShare(new Request(request(), { headers: { 'x-media-open-disclosure': 'v1' } }), getInvite());
+    await recordDisclosedOpen('asset_letter', 'did:imajin:wrong');
+    await share([], [did]);
+    await recordDisclosedOpen('asset_letter', did);
+    expect(memory.rows.attestations.some(row => row.type === 'media.access.opened')).toBe(false);
+    expect(getInvite().status).toBe('revoked');
+  });
+  it.each([402, 403, 404, 202, 304])('does not attempt an opened receipt on HTTP %s', async status => {
+    await recordShareRead(new NextRequest('https://node.example/media/api/assets/asset_letter'), getAsset(), new Response(null, { status }));
+    expect(memory.rows.attestations).toHaveLength(0);
+  });
+  it('rewrites the claimed email through an owner save once, retaining other frontmatter and body', async () => {
+    document.content = `---\ntitle: Letter\nrecipients: [${email}]\n---\nBody`;
+    await share();
+    await acceptMediaShare(request(), getInvite());
+    expect(document.save).not.toHaveBeenCalled();
+    await verifyClaimantEmail(email);
+    const did = getInvite().toDid!;
+    expect(document.save).toHaveBeenCalledOnce();
+    expect(document.save).toHaveBeenCalledWith(expect.objectContaining({
+      requesterDid: owner, composedBy: owner, claimedRecipient: { email, did },
+    }));
+    expect(recipientsFromContent(document.content, 'text/markdown')).toEqual([did]);
+    expect(document.content).toContain('title: Letter');
+    expect(document.content).toContain('Body');
+    await reconcileClaimedRecipients(did);
+    expect(document.save).toHaveBeenCalledOnce();
+    expect(getAsset().fairManifest).toMatchObject({ access: { allowedDids: [did] } });
+  });
+  it.each([false, true])('Access list is owner-only with effective identity (org=%s)', async org => {
+    document.content = `---\nrecipients: [${email}]\n---\nBody`;
+    await share();
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: org ? 'personal' : owner, actingAs: org ? owner : undefined } } as never);
+    const req = new NextRequest('https://node.example/media/api/assets/asset_letter/grants');
+    expect((await getRecipients(req, 'asset_letter')).status).toBe(200);
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: 'did:imajin:wrong' } } as never);
+    expect((await getRecipients(req, 'asset_letter')).status).toBe(403);
+  });
+  it('rejects duplicate, malformed, missing removal, immutable and unauthorized Access edits', async () => {
+    const authorize = vi.fn();
+    memory.rows.assets[0].mimeType = 'audio/mpeg';
+    await share();
+    const change = (raw: unknown, revoke = false, did = owner) =>
+      changeAccessRecipients(getAsset(), did, raw, revoke, '', {}, authorize);
+    await expect(change(email)).rejects.toThrow('already has access');
+    await expect(change('not-an-email')).rejects.toThrow('Invalid recipient');
+    await expect(change('missing@example.org', true)).rejects.toThrow('Recipient not found');
+    expect(await change('friend@example.org', false, 'wrong')).toMatchObject({ ok: false, status: 403 });
+    memory.rows.assets[0].immutable = true;
+    expect(await change('friend@example.org')).toMatchObject({ ok: false, status: 403 });
+  });
+  it('grants a named DID directly with no invite and a structured outcome', async () => {
+    memory.rows.assets[0].mimeType = 'audio/mpeg';
+    memory.rows.identities.push({ id: 'did:imajin:friend', name: 'Friend' });
+    expect(await changeAccessRecipients(getAsset(), owner, 'did:imajin:friend', false, '', {}, async () => {}))
+      .toMatchObject({ ok: true, recipients: { granted: ['did:imajin:friend'], invited: [] } });
+    expect(memory.rows.invites).toHaveLength(0);
+    expect(await listAccessRecipients(getAsset())).toEqual([{ value: 'did:imajin:friend', did: 'did:imajin:friend', name: 'Friend', status: 'granted' }]);
+  });
   it.each([false, true])('uses effective sender and labels in HTTP (acting-as-org=%s)', async org => {
     vi.mocked(requireAuth).mockResolvedValue({ identity: {
       id: org ? 'did:imajin:personal' : owner, actingAs: org ? owner : undefined,

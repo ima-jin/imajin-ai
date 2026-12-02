@@ -135,6 +135,7 @@ export function AssetDetail({ asset, folders, currentDid, onClose, onDeleted, on
   const isOwner = !!currentDid && currentDid === asset.ownerDid;
   const showFileEditor = isTextAsset(asset);
   const [editingFair, setEditingFair] = useState(false);
+  const [contentRevision, setContentRevision] = useState(0);
   const [fairManifest, setFairManifest] = useState<FairManifest | null>(() => {
     const m = asset.fairManifest;
     if (m && typeof m === "object" && Object.keys(m as object).length > 0) {
@@ -341,7 +342,7 @@ export function AssetDetail({ asset, folders, currentDid, onClose, onDeleted, on
             </video>
           )}
           {!isImage && !isAudio && !isVideo && showFileEditor && (
-            <FileEditor asset={asset} isOwner={isOwner} />
+            <FileEditor key={`${asset.id}:${contentRevision}`} asset={asset} isOwner={isOwner} />
           )}
           {!isImage && !isAudio && !isVideo && !showFileEditor && (
             <div className="text-center space-y-4">
@@ -542,6 +543,7 @@ export function AssetDetail({ asset, folders, currentDid, onClose, onDeleted, on
             if (isV1_1) return (
               <FairManifestEditor
                 assetId={isOwner ? asset.id : undefined}
+                onRecipientsChanged={() => { setContentRevision(revision => revision + 1); onMetadataUpdated?.(); }}
                 manifest={fairManifest as FairManifestV11}
                 mimeType={asset.mimeType}
                 onChange={(m) => setFairManifest(m)}
