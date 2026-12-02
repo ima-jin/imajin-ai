@@ -67,7 +67,7 @@ import { canonicalize, crypto, generateKeypair, loadFromVault, requireAuth } fro
 import { decideOperatorApproval, recordApprovalRequested } from '@/src/lib/notify/operator-approvals-service';
 import { executeVaultApproval } from '../approvals-execution';
 import { executeImportApproval, importedKeyField, listImportedKeyCards, validateImportBody } from '../import';
-import { importFingerprint, stageImport } from '../import-staging';
+import { importFingerprint, stageImport, purgeImportedStaging } from '../import-staging';
 import { listImportOwners, canExecuteImport } from '../import-authority';
 import { getNodeSigningIdentity, _resetSealingCache } from '../sealing';
 import { fetchGrantSecret, listGrantsForGrantee, vaultService } from '../index';
@@ -193,6 +193,7 @@ describe('vault import acceptance — real SQL, signatures, encryption and grant
     expect(envelopes[0]).toMatchObject({ wrappedKey: '', wrappedNonce: '' });
     expect(await vaultService.get(grant.field)).toBeUndefined();
     expect((await vaultService.peek(grant.field))?.deleted).toBe(true);
+    expect(h.vault.entries.filter(entry => entry.field.startsWith('internal-secret:app-self:staging:'))).toEqual([]);
     const [audit] = await db.select().from(attestations).where(eq(attestations.type, 'vault.key.revoked'));
     expect(audit.payload).toMatchObject({ ownerDid, actorDid: HUMAN, signingDid: HUMAN,
       field: grant.field, fingerprint: proposal.fingerprint, revokedAt: rows[0].revokedAt!.toISOString() });
@@ -220,6 +221,14 @@ describe('vault import acceptance — real SQL, signatures, encryption and grant
     expect((await revoke(ORG, importedKeyField('missing'))).status).toBe(401);
     expect(await db.select().from(attestations)).toEqual([]);
   });
+
+  it.each([undefined, null, 2, '', 'not-a-reference', '../other', '00000000-0000-0000-0000-000000000000'])(
+    'refuses invalid staging references without purging vault history: %s', async ref => {
+      const before = structuredClone(h.vault);
+      await expect(purgeImportedStaging(ref)).rejects.toThrow('Import staging unavailable');
+      expect(h.vault).toEqual(before);
+    },
+  );
 
   it('refuses unsupported external custody before changing any lifecycle state', async () => {
     const { grant } = await imported('FAKE_CUSTODY_INPUT_ONLY');

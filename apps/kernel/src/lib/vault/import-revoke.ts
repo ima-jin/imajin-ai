@@ -6,6 +6,7 @@ import { importedKeyField, importCapabilityGrantId, validImportMetadata } from '
 import { parseVaultFieldName, isImportedKeyField, IMPORTED_KEY_NAMESPACE } from './field-grammar';
 import { deleteFromVault } from './index';
 import { isVaultTier1 } from './sealing';
+import { purgeImportedStaging } from './import-staging';
 
 /** Only references are accepted; no credential bytes or caller-supplied audit fields. */
 export function validImportRevoke(raw: unknown): raw is { ownerDid: string; field: string } {
@@ -58,6 +59,9 @@ export async function revokeImportedCredential(ownerDid: string, field: string, 
         id: `gevt_${crypto.randomUUID()}`, grantId, event: 'revoked', actorDid, createdAt: revokedAt,
       });
     }
+    // Consumed private v1 staging remains recoverable with the node key until
+    // purged, unlike v2 history whose field-key copies have just been erased.
+    await purgeImportedStaging(detail.stagingRef);
     // Last external write: failure rolls back the audit and key erasure together.
     if (!await deleteFromVault(field)) throw new Error('Import credential unavailable');
     return true;
