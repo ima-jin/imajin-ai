@@ -1319,8 +1319,10 @@ async function expectUpstreamRefused(status: number, input: unknown = upstreamCa
 describe('upstream signed intents: route, real SQL and Ed25519', () => {
   const agentKeys = generateKeypair();
   const agentDid = () => `${member}agent`;
-  async function setup(tagged = true) {
-    await installUpstream(true, tagged, true, { ...declaration(), requireIntent: true });
+  async function setup(tagged = true, queryParameters?: string[]) {
+    await installUpstream(true, tagged, true, { ...declaration(), requireIntent: true, ...(
+      queryParameters ? { queryParameters } : {}
+    ) });
     await database.insert(identities).values({
       id: agentDid(), publicKey: agentKeys.publicKey, scope: 'actor', subtype: 'agent',
     });
@@ -1334,6 +1336,8 @@ describe('upstream signed intents: route, real SQL and Ed25519', () => {
       domain: 'app-upstream-call-v1', signerDid: asMember ? member : agentDid(),
       memberDid: member, appDid, upstreamId: input.upstreamId, method: input.method, path: input.path,
       bodyHash: credentialHash(typeof input.body === 'string' ? input.body : ''),
+      ...('query' in input ? { query: input.query } : {}),
+      ...('headers' in input ? { headers: input.headers } : {}),
       expiresAt: Date.now() + 60_000, nonce: randomUUID(), ...fields,
     };
     return { ...input, intent: {
@@ -1371,6 +1375,67 @@ describe('upstream signed intents: route, real SQL and Ed25519', () => {
     await setup();
     await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, agentDid()));
     expect((await call(UPSTREAM, 'POST', signed({}, {}, true), serviceHeaders)).status).toBe(200);
+  });
+  it.each([true, false])('combines signed intent, canonical query and If-Match with member signer=%s', async asMember => {
+    await setup(true, ['account', 'cursor']);
+    const input = signed({
+      method: 'PATCH', body: '{"name":"fixture"}', reason: 'member-request',
+      query: { cursor: 'page+2/=', account: 'fixture' }, headers: { 'If-Match': '"v1"' },
+    }, {}, asMember);
+    h.upstream.mockResolvedValue(new Response('{}', { headers: { ETag: '"v2"' } }));
+    const response = await call(UPSTREAM, 'POST', {
+      ...input, query: { account: 'fixture', cursor: 'page+2/=' },
+    }, serviceHeaders);
+    expect(response).toMatchObject({ status: 200, body: { status: 200, headers: { ETag: '"v2"' } } });
+    expect(h.upstream).toHaveBeenCalledWith(`${upstreamOrigin}/items?account=fixture&cursor=page%2B2%2F%3D`, {
+      method: 'PATCH', body: input.body, headers: {
+        'Content-Type': 'application/json', 'X-API-Key': h.secrets[0], 'If-Match': '"v1"',
+      },
+    }, { connector: 'app-upstream', timeoutMs: 30_000, allowPrivate: false });
+    const records = await database.select().from(attestations).where(eq(attestations.subjectDid, member));
+    expect(records.filter(row => (row.payload as { action: string }).action === 'call-admitted')).toHaveLength(1);
+  });
+  it.each([
+    { query: { account: 'other', cursor: 'page+2/=' } },
+    { query: { account: 'fixture' } },
+    { query: undefined },
+    { headers: { 'If-Match': '*' } },
+    { headers: undefined },
+  ])('refuses query or conditional-header tampering before vault access %#', async extra => {
+    await setup(true, ['account', 'cursor']);
+    const input = signed({
+      method: 'PATCH', body: '{}', reason: 'member-request',
+      query: { account: 'fixture', cursor: 'page+2/=' }, headers: { 'If-Match': '"v1"' },
+    });
+    await refused({ ...input, ...extra });
+    // Refusal does not consume the original intent or its nonce.
+    expect((await call(UPSTREAM, 'POST', input, serviceHeaders)).status).toBe(200);
+  });
+  it.each([
+    { query: { account: 'fixture' } },
+    { headers: { 'If-Match': '"v1"' } },
+  ])('refuses adding unsigned selectors or headers to an otherwise valid intent %#', async extra => {
+    await setup(true, ['account']);
+    await refused({ ...signed(), ...extra });
+  });
+  it.each(['query', 'headers'])('checks %s binding even with a valid signature on different values', async field => {
+    await setup(true, ['account']);
+    const input = signed({ query: { account: 'fixture' }, headers: { 'If-Match': '"v1"' } }, {
+      [field]: field === 'query' ? { account: 'other' } : { 'If-Match': '*' },
+    });
+    await refused(input);
+  });
+  it.each([
+    { query: { account: 'other' } }, { headers: { 'If-Match': '*' } },
+  ])('refuses rewriting both the call and signed fields without a new signature %#', async extra => {
+    await setup(true, ['account']);
+    const input = signed({ query: { account: 'fixture' }, headers: { 'If-Match': '"v1"' } });
+    await refused({ ...input, ...extra, intent: { ...input.intent, ...extra } });
+  });
+  it('keeps old no-query signatures compatible with empty query and header maps', async () => {
+    await setup();
+    const input = signed();
+    expect((await call(UPSTREAM, 'POST', { ...input, query: {}, headers: {} }, serviceHeaders)).status).toBe(200);
   });
   it.each(['unrelated', 'removed', 'wrong-role', 'human', 'wrong-scope', 'suspended', 'unknown'])(
     'refuses signer boundary %s with no unseal, upstream or persisted changes', async boundary => {

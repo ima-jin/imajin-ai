@@ -55,6 +55,8 @@ export const upstreamIntent = z.object({
   domain: z.literal('app-upstream-call-v1'),
   signerDid: memberDidSchema, memberDid: memberDidSchema, appDid: memberDidSchema,
   upstreamId: identifier, method, path,
+  query: query.optional(),
+  headers: requestHeaders.optional(),
   bodyHash: z.string().regex(/^[a-f0-9]{64}$/),
   expiresAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   nonce: z.string().min(16).max(128).regex(/^[a-zA-Z0-9_-]+$/),

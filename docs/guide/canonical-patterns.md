@@ -108,6 +108,12 @@ Query grants appear as `QUERY name`. Query values are bounded scalar selectors,
 not URLs. The kernel serializes them, accepts only `If-Match` from the caller,
 and returns only `ETag` and `Retry-After` in the JSON envelope's `headers` object.
 Multipart upload is excluded; request bodies remain JSON text only.
+When relaying a signed upstream intent, include the call's bounded `query` and
+`headers` maps in its signed payload alongside method, path and body hash.
+Canonical comparison binds the actual query string and `If-Match` value before
+vault access; changing selectors or conditional headers invalidates the intent.
+No-query intents remain compatible with no-query calls. Signer, freshness,
+serving-agent, nonce admission and rollout checks remain on the shared intent rail.
 See `/connections/api/spec` for exact declarations, destination binding and separate
 read/write grants; neither app registration nor org membership is member consent.
 

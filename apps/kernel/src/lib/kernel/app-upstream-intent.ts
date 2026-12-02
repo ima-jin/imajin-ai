@@ -28,7 +28,9 @@ export async function verifyUpstreamIntent(appDid: string, call: AppUpstreamCall
   assertFresh(intent);
   if (intent.appDid !== appDid || intent.memberDid !== call.memberDid
     || intent.upstreamId !== call.upstreamId || intent.method !== call.method
-    || intent.path !== call.path || intent.bodyHash !== digest(call.body ?? '')) {
+    || intent.path !== call.path || intent.bodyHash !== digest(call.body ?? '')
+    || canonicalize(intent.query ?? {}) !== canonicalize(call.query ?? {})
+    || canonicalize(intent.headers ?? {}) !== canonicalize(call.headers ?? {})) {
     throw connectionUnavailable();
   }
   const [signer] = await db.select({ publicKey: identities.publicKey }).from(identities)

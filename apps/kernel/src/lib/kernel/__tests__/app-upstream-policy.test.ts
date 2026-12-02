@@ -149,6 +149,7 @@ it.each([
   Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`param${i}`, '1'])),
 ])('refuses invalid scalar query %#', query => {
   expect(upstreamCallInput.safeParse({ ...call(), query }).success).toBe(false);
+  expect(upstreamIntent.safeParse({ ...intent(), query }).success).toBe(false);
 });
 it.each([
   null, [], { Authorization: 'value' }, { Cookie: 'value' }, { Host: 'evil.test' },
@@ -157,6 +158,7 @@ it.each([
   { 'If-Match': 1 }, { 'If-Match': 'é' },
 ])('refuses arbitrary or invalid request headers %#', headers => {
   expect(upstreamCallInput.safeParse({ ...call(), headers }).success).toBe(false);
+  expect(upstreamIntent.safeParse({ ...intent(), headers }).success).toBe(false);
 });
 it.each(['--boundary\r\nContent-Disposition: form-data', 'not-json', ''])('excludes multipart and non-JSON bodies %#', body => {
   expect(upstreamCallInput.safeParse({ ...call(), method: 'POST', reason: 'member-request', body }).success).toBe(false);
@@ -181,9 +183,16 @@ it('publishes the same bounded channels and multipart exclusion in the OpenAPI c
   const operation = spec.paths['/api/upstreams/call'].post;
   const input = operation.requestBody.content['application/json'].schema;
   expect(input.additionalProperties).toBe(false);
-  expect(input.properties.query).toMatchObject({ maxProperties: 16, additionalProperties: { maxLength: 1024 } });
-  expect(input.properties.headers.additionalProperties).toBe(false);
-  expect(Object.keys(input.properties.headers.properties)).toEqual(['If-Match']);
+  const schemas = spec.components.schemas;
+  expect(schemas.AppUpstream.properties.requireIntent.default).toBe(true);
+  expect(input.properties.intent).toEqual({ $ref: '#/components/schemas/AppUpstreamIntent' });
+  expect(input.properties.query).toEqual({ $ref: '#/components/schemas/AppUpstreamQuery' });
+  expect(input.properties.headers).toEqual({ $ref: '#/components/schemas/AppUpstreamRequestHeaders' });
+  expect(schemas.AppUpstreamIntent.properties.query).toEqual(input.properties.query);
+  expect(schemas.AppUpstreamIntent.properties.headers).toEqual(input.properties.headers);
+  expect(schemas.AppUpstreamQuery).toMatchObject({ maxProperties: 16, additionalProperties: { maxLength: 1024 } });
+  expect(schemas.AppUpstreamRequestHeaders.additionalProperties).toBe(false);
+  expect(Object.keys(schemas.AppUpstreamRequestHeaders.properties)).toEqual(['If-Match']);
   const response = operation.responses['200'].content['application/json'].schema;
   expect(response.required).toEqual(['status', 'body', 'headers']);
   expect(response.properties.headers.additionalProperties).toBe(false);
