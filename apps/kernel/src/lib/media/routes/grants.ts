@@ -23,7 +23,7 @@ async function patchRecipients(request: NextRequest, id: string, requesterDid: s
   if (asset?.status !== 'active') return NextResponse.json({ error: 'Not found' }, { status: 404 });
   if (asset.ownerDid !== requesterDid) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   try {
-    if (body.delivery !== undefined && !['email', 'link'].includes(String(body.delivery))) {
+    if (body.delivery !== undefined && body.delivery !== 'email' && body.delivery !== 'link') {
       throw new RecipientValidationError('Choose email or copy link');
     }
     if (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > 2000)) {

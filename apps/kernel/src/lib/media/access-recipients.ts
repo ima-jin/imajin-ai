@@ -27,16 +27,14 @@ export async function recipientValues(asset: Asset): Promise<string[]> {
   }
   const dids = getAllowedDids((asset.fairManifest as FairManifest | null)?.access ?? 'private');
   const deliveries = await shareInvites(asset);
-  const values: string[] = [];
-  for (const did of dids) {
+  return Promise.all(dids.map(async did => {
     const invite = deliveries.find(row => row.toDid === did);
     const pending = invite && (invite.status !== 'accepted' || await isClaimPending(did));
-    values.push(pending && invite.toEmail ? invite.toEmail : did);
-  }
-  return values;
+    return pending && invite.toEmail ? invite.toEmail : did;
+  }));
 }
 
-async function shareInvites(asset: Asset) {
+function shareInvites(asset: Asset) {
   return db.select().from(invites).where(and(
     eq(invites.fromDid, asset.ownerDid), eq(invites.reasonContextId, asset.id),
     eq(invites.reasonContextType, 'media_asset'), inArray(invites.status, ['pending', 'accepted']),
@@ -53,13 +51,11 @@ async function personRow(value: string, did: string, shared: boolean): Promise<A
 export async function listAccessRecipients(asset: Asset): Promise<AccessRecipientRow[]> {
   const values = await recipientValues(asset);
   const deliveries = await shareInvites(asset);
-  const rows: AccessRecipientRow[] = [];
-  for (const value of values) {
+  return Promise.all(values.map(async (value): Promise<AccessRecipientRow> => {
     const invite = deliveries.find(row => row.toDid === value || row.toEmail === value);
     const did = invite?.toDid ?? (value.startsWith('did:') ? value : null);
     if (!did || (invite && (invite.status !== 'accepted' || await isClaimPending(did)))) {
-      rows.push({ value, name: invite?.toEmail || value, status: 'pending' });
-      continue;
+      return { value, name: invite?.toEmail || value, status: 'pending' };
     }
     const row = await personRow(value, did, !!invite);
     if (invite) {
@@ -71,9 +67,8 @@ export async function listAccessRecipients(asset: Asset): Promise<AccessRecipien
       if (evidence.some(proof => proof.type === 'media.access.disclosed')
         && evidence.some(proof => proof.type === 'media.access.opened')) row.status = 'opened';
     }
-    rows.push(row);
-  }
-  return rows;
+    return row;
+  }));
 }
 
 async function assertNewRecipient(asset: Asset, values: string[], value: string) {

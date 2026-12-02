@@ -230,6 +230,13 @@ function validateStagedAsset(input: CreateAssetInput): void {
     throw new Error('Staged assets require a transaction, immutable private access, and no upload side effects');
   }
 }
+function validateCreateAsset(input: CreateAssetInput): void {
+  if (input.status === 'processing') validateStagedAsset(input);
+  // Defense-in-depth for non-HTTP callers (the route also 415s before this).
+  if (!isAllowedMime(input.mimeType)) {
+    throw new Error(`MIME type ${input.mimeType} is not allowed`);
+  }
+}
 async function prepareAssetManifest(input: CreateAssetInput, assetId: string, addressed = false) {
   const { ownerDid, buffer, mimeType } = input;
   const uploadedBy = input.uploadedBy ?? ownerDid;
@@ -309,12 +316,7 @@ export async function createAsset(input: CreateAssetInput): Promise<CreateAssetR
   } = input;
   const uploadedBy = input.uploadedBy ?? ownerDid;
   const staged = input.status === 'processing';
-  if (staged) validateStagedAsset(input);
-
-  // Defense-in-depth for non-HTTP callers (the route also 415s before this).
-  if (!isAllowedMime(mimeType)) {
-    throw new Error(`MIME type ${mimeType} is not allowed`);
-  }
+  validateCreateAsset(input);
   const recipients = await validateCreateRecipients(input);
 
   const assetId = `asset_${nanoid(16)}`;

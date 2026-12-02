@@ -81,11 +81,12 @@ export function EmailInvitePanel({
     );
   }
 
+  const sendLabel = delivery === 'link' ? 'Create link' : 'Send Invite';
   return (
     <div>
       {onDeliveryChange && (
         <label className="block text-sm text-gray-300 mb-3">
-          Delivery
+          <span>Delivery</span>
           <select aria-label="Invite delivery" value={delivery}
             onChange={event => onDeliveryChange(event.target.value as 'email' | 'link')}
             className="ml-2 bg-black border border-white/20 rounded p-1">
@@ -123,7 +124,7 @@ export function EmailInvitePanel({
           disabled={sendingEmail || !inviteEmail.trim()}
           className="px-4 py-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-medium rounded-lg transition text-sm"
         >
-          {sendingEmail ? 'Sending…' : (delivery === 'link' ? 'Create link' : 'Send Invite')}
+          {sendingEmail ? 'Sending…' : sendLabel}
         </button>
         <button type="button"
           onClick={onCancel}

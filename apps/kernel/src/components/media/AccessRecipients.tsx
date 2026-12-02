@@ -29,8 +29,8 @@ export function AccessRecipients({ assetId, currentDid, connectionsUrl, onManife
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Unable to load recipients');
       if (!signal?.aborted) { setRows(data.recipients); setError(''); }
-    } catch (failure) {
-      if (!signal?.aborted) setError(failure instanceof Error ? failure.message : 'Unable to load recipients');
+    } catch (error_) {
+      if (!signal?.aborted) setError(error_ instanceof Error ? error_.message : 'Unable to load recipients');
     }
   }, [endpoint]);
   useEffect(() => {
@@ -59,11 +59,16 @@ export function AccessRecipients({ assetId, currentDid, connectionsUrl, onManife
       setValue('');
       const outcome = data.recipients as RecipientOutcome | undefined;
       const invite = outcome?.invited[0];
-      if (invite) setResult(invite.delivery === 'link'
-        ? { type: 'link', url: invite.url, code: invite.code }
-        : (invite.emailSent ? { type: 'success' } : { type: 'email-failed', url: invite.url, code: invite.code }));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Recipients could not be saved');
+      if (invite) {
+        const emailResult: EmailInviteResult = invite.emailSent
+          ? { type: 'success' }
+          : { type: 'email-failed', url: invite.url, code: invite.code };
+        setResult(invite.delivery === 'link'
+          ? { type: 'link', url: invite.url, code: invite.code }
+          : emailResult);
+      }
+    } catch (error_) {
+      setError(error_ instanceof Error ? error_.message : 'Recipients could not be saved');
     } finally { setBusy(false); }
   }
 
@@ -73,7 +78,7 @@ export function AccessRecipients({ assetId, currentDid, connectionsUrl, onManife
       if (typeof entry === 'string') { void change(entry); return; }
       if (rows.some(row => row.value.toLowerCase() === entry.email)) throw new Error('This recipient already has access');
       setEmail(entry.email); setResult(null); setError('');
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Enter a DID, connection, or email'); }
+    } catch (error_) { setError(error_ instanceof Error ? error_.message : 'Enter a DID, connection, or email'); }
   }
 
   return (

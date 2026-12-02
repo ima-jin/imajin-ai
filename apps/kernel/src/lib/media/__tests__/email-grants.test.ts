@@ -179,6 +179,8 @@ describe('email media grant lifecycle', () => {
   });
   it.each([
     { recipient: 'invalid' }, { recipient: email, delivery: 'other' },
+    { recipient: email, delivery: ['email'] }, { recipient: email, delivery: { type: 'email' } },
+    { recipient: email, delivery: null },
     { recipient: email, note: 7 }, { recipient: email, note: 'a'.repeat(2001) },
   ])('Access rejects invalid input before minting: %j', async body => {
     vi.mocked(requireAuth).mockResolvedValue({ identity: { id: owner } } as never);
@@ -237,6 +239,44 @@ describe('email media grant lifecycle', () => {
     await recordDisclosedOpen('asset_letter', did);
     expect(memory.rows.attestations.some(row => row.type === 'media.access.opened')).toBe(false);
     expect(getInvite().status).toBe('revoked');
+  });
+  it('retains mixed recipient order without disclosing pending identities', async () => {
+    memory.rows.assets[0].mimeType = 'audio/mpeg';
+    const friend = 'did:imajin:friend';
+    memory.rows.identities.push({ id: friend, name: 'Friend' });
+    await share([{ email }, friend, { email: 'second@example.org' }]);
+    await acceptMediaShare(request(), getInvite());
+    await verifyClaimantEmail(email);
+    const did = getInvite().toDid!;
+    expect(await listAccessRecipients(getAsset())).toEqual([
+      { value: did, did, name: 'Shared recipient', status: 'claimed' },
+      { value: friend, did: friend, name: 'Friend', status: 'granted' },
+      { value: 'second@example.org', name: 'second@example.org', status: 'pending' },
+    ]);
+  });
+  it('batches only disclosed unopened shares and remains idempotent', async () => {
+    memory.rows.assets[0].mimeType = 'audio/mpeg';
+    await share();
+    await acceptMediaShare(new Request(request(), { headers: { 'x-media-open-disclosure': 'v1' } }), getInvite());
+    await verifyClaimantEmail(email);
+    const did = getInvite().toDid!;
+    const disclosure = memory.rows.attestations.find(row => row.type === 'media.access.disclosed')!;
+    memory.rows.invites.push(
+      { ...getInvite(), id: 'second-share' },
+      { ...getInvite(), id: 'already-opened' },
+      { ...getInvite(), id: 'undisclosed' },
+    );
+    memory.rows.attestations.push(
+      { ...disclosure, id: 'second-disclosure', contextId: 'second-share' },
+      { ...disclosure, id: 'prior-disclosure', contextId: 'already-opened' },
+      { ...disclosure, id: 'prior-open', contextId: 'already-opened', type: 'media.access.opened' },
+      { ...disclosure, id: 'wrong-subject', contextId: 'undisclosed', subjectDid: owner },
+    );
+    await recordDisclosedOpen('asset_letter', did);
+    await recordDisclosedOpen('asset_letter', did);
+    const opened = memory.rows.attestations.filter(row => row.type === 'media.access.opened');
+    expect(opened.map(row => row.contextId)).toEqual(['already-opened', getInvite().id, 'second-share']);
+    expect(opened.every(row => row.subjectDid === did)).toBe(true);
   });
   it.each([402, 403, 404, 202, 304])('does not attempt an opened receipt on HTTP %s', async status => {
     await recordShareRead(new NextRequest('https://node.example/media/api/assets/asset_letter'), getAsset(), new Response(null, { status }));

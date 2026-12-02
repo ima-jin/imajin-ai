@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { NextRequest } from 'next/server';
 import type { FairManifest } from '@imajin/fair';
 import { db, assets, invites, attestations, type Asset } from '@/src/db';
@@ -37,18 +37,23 @@ export async function recordDisclosedOpen(assetId: string, did: string): Promise
       eq(invites.toDid, did), eq(invites.fromDid, asset.ownerDid), eq(invites.status, 'accepted'),
       eq(invites.reasonContextId, asset.id), eq(invites.reasonContextType, 'media_asset'),
     ));
-    for (const share of shares) {
-      const evidence = await tx.select({ type: attestations.type }).from(attestations).where(and(
-        eq(attestations.contextId, share.id), eq(attestations.contextType, 'media_share_receipt'),
-        eq(attestations.subjectDid, did),
+    if (!shares.length) return;
+    const evidence = await tx.select({ contextId: attestations.contextId, type: attestations.type })
+      .from(attestations).where(and(
+        inArray(attestations.contextId, shares.map(share => share.id)),
+        eq(attestations.contextType, 'media_share_receipt'), eq(attestations.subjectDid, did),
       ));
-      if (!evidence.some(row => row.type === 'media.access.disclosed')
-        || evidence.some(row => row.type === 'media.access.opened')) continue;
-      await tx.insert(attestations).values(await prepareMechanicalAttestation({
+    const unopened = shares.filter(share => {
+      const proofs = evidence.filter(row => row.contextId === share.id);
+      return proofs.some(row => row.type === 'media.access.disclosed')
+        && !proofs.some(row => row.type === 'media.access.opened');
+    });
+    const receipts = await Promise.all(unopened.map(share =>
+      prepareMechanicalAttestation({
         subjectDid: did, type: 'media.access.opened', contextId: share.id, contextType: 'media_share_receipt',
         payload: { assetId, senderDid: asset.ownerDid, disclosure: 'sender-sees-first-open:v1' },
-      }));
-    }
+      })));
+    if (receipts.length) await tx.insert(attestations).values(receipts);
   });
 }
 
