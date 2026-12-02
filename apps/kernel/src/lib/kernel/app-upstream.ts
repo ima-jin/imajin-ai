@@ -5,11 +5,12 @@ import { auditMemberConnection, authorizeExternalMcp, disconnectExternalMcp } fr
 import { ExternalMcpError } from './external-mcp-policy';
 import { forwardAppUpstream } from './external-mcp-transport';
 import { reserveExternalMcpCall } from './external-mcp-limits';
+import { admitUpstreamIntent, verifyUpstreamIntent } from './app-upstream-intent';
 import {
   connectionUnavailable, requireConnectionApp, type ExternalMcpCaller,
 } from './member-connection-gate';
 import {
-  assertDeclaredCall, parseUpstream, upstreamBinding, upstreamCallInput, upstreamDeclarations,
+  assertDeclaredCall, parseUpstream, storedUpstreamDeclarations, upstreamBinding, upstreamCallInput, upstreamDeclarations,
   upstreamProvider, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE, type AppUpstream,
 } from './app-upstream-policy';
 
@@ -45,7 +46,8 @@ export async function disconnectAppUpstream(memberDid: string, appDid: string, u
 }
 export async function resolveAppUpstream(appDid: string, upstreamId: string): Promise<AppUpstream> {
   const app = await requireConnectionApp(db, appDid, UPSTREAM_READ_SCOPE, true);
-  const { upstreams } = parseUpstream(upstreamDeclarations, { upstreams: app.upstreams });
+  // Stored pre-rollout declarations stay compatible; all new PUTs default true.
+  const { upstreams } = parseUpstream(storedUpstreamDeclarations, { upstreams: app.upstreams });
   const target = upstreams.find(item => item.id === upstreamId);
   if (!target) throw new ExternalMcpError(403, 'Upstream not declared');
   return target;
@@ -62,12 +64,20 @@ export async function invokeAppUpstream(caller: ExternalMcpCaller & { scopes?: r
   const release = reserveExternalMcpCall(caller.memberDid, appDid);
   try {
     const target = await resolveAppUpstream(appDid, call.upstreamId);
+    const intent = await verifyUpstreamIntent(appDid, call, target.requireIntent);
     const provider = upstreamProvider(target);
     const scope = ['GET', 'HEAD'].includes(call.method) ? UPSTREAM_READ_SCOPE : UPSTREAM_WRITE_SCOPE;
     if (!caller.scopes?.includes(scope)) throw connectionUnavailable();
     const context = await authorizeExternalMcp(
       caller, appConnectionTarget(appDid, target, scope), () => assertDeclaredCall(target, call),
     );
+    // Keep admission outside the transport catch: refusal is not an upstream failure.
+    try {
+      if (intent) await admitUpstreamIntent(intent, context.orgContextDid);
+    } catch (error) {
+      context.credential = '';
+      throw error;
+    }
     let result;
     try {
       result = { value: await forwardAppUpstream(target, call, context.credential) };
@@ -77,7 +87,8 @@ export async function invokeAppUpstream(caller: ExternalMcpCaller & { scopes?: r
     // Only authorized upstream exchanges are recorded; refusals persist nothing.
     // Metadata only: not path/body/query/header/provider output or raw reason text.
     await db.transaction(tx => auditMemberConnection(tx, caller.memberDid, context.orgContextDid, 'call', {
-      appDid, upstreamId: call.upstreamId, method: call.method, reason: call.reason ?? null,
+      appDid, signerDid: intent?.signerDid ?? null,
+      upstreamId: call.upstreamId, method: call.method, reason: call.reason ?? null,
       outcome: 'value' in result ? 'returned' : 'upstream-failed',
     }, provider));
     if ('error' in result) throw new ExternalMcpError(502, 'External MCP upstream unavailable');

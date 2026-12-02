@@ -7,7 +7,7 @@ import { NextRequest } from 'next/server';
 import type { Identity } from '@imajin/auth';
 import type { VaultFile } from '@imajin/vault-core';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const h = vi.hoisted(() => ({
@@ -93,7 +93,7 @@ import { GET as DECLARATION, PUT as DECLARE, OPTIONS as DECLARE_OPTIONS } from '
 import { GET as CONNECTION_STATUS, POST as CONNECT_UPSTREAM, DELETE as DISCONNECT_UPSTREAM, OPTIONS as CONNECTION_OPTIONS } from '@/app/connections/api/upstreams/connection/route';
 import { POST as UPSTREAM, OPTIONS as UPSTREAM_OPTIONS } from '@/app/connections/api/upstreams/call/route';
 import { UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE, upstreamProvider } from '../app-upstream-policy';
-import { invokeAppUpstream } from '../app-upstream';
+import { invokeAppUpstream, resolveAppUpstream } from '../app-upstream';
 import { GET as ORG_LIST, OPTIONS as ORG_OPTIONS } from '@/app/connections/api/org-held/route';
 import { GET as ORG_GET, POST as ORG_LOAD, DELETE as ORG_REMOVE, OPTIONS as ORG_PROVIDER_OPTIONS } from '@/app/connections/api/org-held/[provider]/route';
 import { GET as ORG_STATUS, POST as ORG_CHANGE } from '@/app/auth/api/org-connections/route';
@@ -1279,7 +1279,7 @@ describe('read-only connector discovery matches actual call authorization (#3256
 const upstreamOrigin = 'https://external-api.example';
 const serviceHeaders = { authorization: 'Bearer FAKE_APP_TOKEN' };
 function declaration(origin = upstreamOrigin) {
-  return { id: 'catalog', origin, credentialHeader: 'X-API-Key', credentialPrefix: '',
+  return { id: 'catalog', origin, credentialHeader: 'X-API-Key', credentialPrefix: '', requireIntent: false,
     paths: [{ path: '/items', methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] }] };
 }
 function upstreamCall(extra: Record<string, unknown> = {}) {
@@ -1316,6 +1316,160 @@ async function expectUpstreamRefused(status: number, input: unknown = upstreamCa
   expect(await permanentState()).toBe(before);
   return result;
 }
+describe('upstream signed intents: route, real SQL and Ed25519', () => {
+  const agentKeys = generateKeypair();
+  const agentDid = () => `${member}agent`;
+  async function setup(tagged = true) {
+    await installUpstream(true, tagged, true, { ...declaration(), requireIntent: true });
+    await database.insert(identities).values({
+      id: agentDid(), publicKey: agentKeys.publicKey, scope: 'actor', subtype: 'agent',
+    });
+    await database.insert(identityMembers).values({
+      identityDid: member, memberDid: agentDid(), role: 'agent',
+    });
+  }
+  function signed(extra: Record<string, unknown> = {}, fields: Record<string, unknown> = {}, asMember = false) {
+    const input = upstreamCall(extra);
+    const payload = {
+      domain: 'app-upstream-call-v1', signerDid: asMember ? member : agentDid(),
+      memberDid: member, appDid, upstreamId: input.upstreamId, method: input.method, path: input.path,
+      bodyHash: credentialHash(typeof input.body === 'string' ? input.body : ''),
+      expiresAt: Date.now() + 60_000, nonce: randomUUID(), ...fields,
+    };
+    return { ...input, intent: {
+      ...payload, signature: crypto.signSync(canonicalize(payload), asMember ? keys.privateKey : agentKeys.privateKey),
+    } };
+  }
+  async function refused(input: unknown, status = 403) {
+    const read = vi.spyOn(vaultService, 'get');
+    try {
+      const result = await expectUpstreamRefused(status, input);
+      expect(read).not.toHaveBeenCalled();
+      return result;
+    } finally { read.mockRestore(); }
+  }
+  it.each([true, false])('accepts a serving agent with personal custody, org-tagged=%s, despite act-as headers', async tagged => {
+    await setup(tagged);
+    const input = signed({ method: 'POST', body: '{"message":"é"}', reason: 'member-request' });
+    expect((await call(UPSTREAM, 'POST', input, { ...serviceHeaders, 'x-acting-as': org })).status).toBe(200);
+    const records = (await database.select().from(attestations).where(eq(attestations.subjectDid, member)))
+      .filter(row => ['call', 'call-admitted'].includes((row.payload as { action: string }).action));
+    expect(records).toHaveLength(2);
+    for (const row of records) {
+      expect(row.payload).toMatchObject({
+        signerDid: agentDid(), memberDid: member, appDid, orgContextDid: tagged ? org : null,
+      });
+      expect(crypto.verifySync(row.signature, canonicalize({
+        subject_did: row.subjectDid, type: row.type, context_id: row.contextId,
+        context_type: row.contextType, payload: row.payload, issued_at: row.issuedAt.getTime(),
+      }), keys.publicKey)).toBe(true);
+      expect(JSON.stringify(row.payload)).not.toMatch(/message|signature|bodyHash|nonce|\/items/);
+    }
+    expect(h.upstream).toHaveBeenCalledTimes(1);
+  });
+  it('accepts the member signature without requiring any agent relationship', async () => {
+    await setup();
+    await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, agentDid()));
+    expect((await call(UPSTREAM, 'POST', signed({}, {}, true), serviceHeaders)).status).toBe(200);
+  });
+  it.each(['unrelated', 'removed', 'wrong-role', 'human', 'wrong-scope', 'suspended', 'unknown'])(
+    'refuses signer boundary %s with no unseal, upstream or persisted changes', async boundary => {
+      await setup();
+      if (boundary === 'unrelated') await database.update(identityMembers).set({ identityDid: org }).where(eq(identityMembers.memberDid, agentDid()));
+      if (boundary === 'removed') await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, agentDid()));
+      if (boundary === 'wrong-role') await database.update(identityMembers).set({ role: 'member' }).where(eq(identityMembers.memberDid, agentDid()));
+      if (boundary === 'human') await database.update(identities).set({ subtype: 'human' }).where(eq(identities.id, agentDid()));
+      if (boundary === 'wrong-scope') await database.update(identities).set({ scope: 'business' }).where(eq(identities.id, agentDid()));
+      if (boundary === 'suspended') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, agentDid()));
+      await refused(signed({}, boundary === 'unknown' ? { signerDid: 'did:imajin:unknown' } : {}));
+    });
+  it.each([
+    { method: 'HEAD' }, { path: '/other' }, { body: '{"changed":true}' },
+    { memberDid: 'did:imajin:other' }, { upstreamId: 'other' },
+  ])('refuses relay tampering %#', async extra => {
+    await setup();
+    const input = signed();
+    // POST permits a body so the body-tamper case reaches the intent verifier.
+    const original = 'body' in extra ? signed({ method: 'POST', reason: 'member-request', body: '{}' }) : input;
+    await refused({ ...original, ...extra });
+  });
+  it.each([
+    { appDid: 'did:imajin:other' }, { memberDid: 'did:imajin:other' },
+    { upstreamId: 'other' }, { method: 'HEAD' }, { path: '/other' },
+    { bodyHash: 'a'.repeat(64) }, { expiresAt: 1 },
+    { expiresAt: Number.MAX_SAFE_INTEGER },
+  ])('refuses signed mismatches or invalid freshness %#', async fields => {
+    await setup();
+    await refused(signed({}, fields));
+  });
+  it('refuses invalid signature and does not burn a nonce on refusal', async () => {
+    await setup();
+    const input = signed();
+    await refused({ ...input, intent: { ...input.intent, signature: crypto.signSync('wrong payload', keys.privateKey) } });
+    expect((await call(UPSTREAM, 'POST', input, serviceHeaders)).status).toBe(200);
+  });
+  it('rechecks the agent relationship on each new intent', async () => {
+    await setup();
+    expect((await call(UPSTREAM, 'POST', signed(), serviceHeaders)).status).toBe(200);
+    await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, agentDid()));
+    await refused(signed());
+  });
+  it('refuses a used nonce even on a newly signed different call', async () => {
+    await setup();
+    const input = signed();
+    expect((await call(UPSTREAM, 'POST', input, serviceHeaders)).status).toBe(200);
+    await refused(input);
+    await refused(signed({ method: 'HEAD' }, { nonce: input.intent.nonce }));
+  });
+  it('arbitrates concurrent identical intents with one upstream and one admission', async () => {
+    await setup();
+    const input = signed();
+    const results = await Promise.all([
+      call(UPSTREAM, 'POST', input, serviceHeaders), call(UPSTREAM, 'POST', input, serviceHeaders),
+    ]);
+    expect(results.map(result => result.status).sort()).toEqual([200, 403]);
+    expect(h.upstream).toHaveBeenCalledTimes(1);
+    const records = await database.select().from(attestations).where(eq(attestations.subjectDid, member));
+    expect(records.filter(row => (row.payload as { action: string }).action === 'call-admitted')).toHaveLength(1);
+  });
+  it('consumes admission on transport failure and never retries a captured intent', async () => {
+    await setup();
+    const input = signed();
+    h.upstream.mockRejectedValueOnce(new Error('Synthetic upstream failure'));
+    expect((await call(UPSTREAM, 'POST', input, serviceHeaders)).status).toBe(502);
+    await refused(input);
+  });
+  it.each(['consent', 'reason', 'path', 'custody'])('writes no admission on existing %s refusal', async boundary => {
+    await setup();
+    if (boundary === 'consent') await database.update(channelLinks).set({ revokedAt: new Date() }).where(eq(channelLinks.did, member));
+    if (boundary === 'custody') await database.update(vaultDelegationGrants).set({ status: 'revoked' }).where(eq(vaultDelegationGrants.subject, member));
+    const input = boundary === 'reason' ? signed({ method: 'POST' })
+      : boundary === 'path' ? signed({ path: '/not-declared' }) : signed();
+    await expectUpstreamRefused(boundary === 'reason' ? 400 : 403, input);
+  });
+  it('does not call upstream or persist if admission cannot be signed', async () => {
+    await setup();
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    await expectUpstreamRefused(503, signed());
+  });
+  it('defaults new declarations to required, permits explicit rollout and keeps legacy stored callers', async () => {
+    await installUpstream();
+    const { requireIntent: _flag, ...legacy } = declaration();
+    // Pre-rollout storage, not a fresh declaration.
+    await database.update(registryApps).set({ upstreams: [legacy] }).where(eq(registryApps.appDid, appDid));
+    expect((await resolveAppUpstream(appDid, 'catalog')).requireIntent).toBe(false);
+    expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(200);
+    const updated = await call(DECLARE, 'PUT', { upstreams: [legacy] }, serviceHeaders);
+    expect(updated.body.upstreams[0].requireIntent).toBe(true);
+    await refused(upstreamCall());
+    // Requirement-only updates do not rotate the connection binding or key.
+    expect((await call(UPSTREAM, 'POST', signed({}, {}, true), serviceHeaders)).status).toBe(200);
+    expect((await call(DECLARE, 'PUT', { upstreams: [declaration()] }, serviceHeaders)).status).toBe(200);
+    expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(200);
+    await refused(signed({}, { appDid: org }, true));
+  });
+});
+
 describe('registered app service → declared external API', () => {
   it('rate-limits before any database read or transaction and writes no refusal audit', async () => {
     await installUpstream();

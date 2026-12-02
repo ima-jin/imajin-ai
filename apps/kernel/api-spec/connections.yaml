@@ -78,6 +78,14 @@ components:
         origin: { type: string, description: "Exact HTTPS origin only, without userinfo." }
         credentialHeader: { type: string, enum: [Authorization, X-API-Key], default: Authorization }
         credentialPrefix: { type: string, enum: ["Bearer ", ""], default: "Bearer " }
+        requireIntent:
+          type: boolean
+          default: true
+          description: >-
+            Require a member- or serving-agent-signed call intent. New PUT
+            declarations default true. Pre-rollout stored declarations without
+            this field remain false; explicitly set false for connector rollout.
+            Changing this flag alone does not invalidate the member connection.
         paths:
           type: array
           minItems: 1
@@ -93,6 +101,34 @@ components:
                 minItems: 1
                 maxItems: 7
                 items: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+    AppUpstreamIntent:
+      type: object
+      additionalProperties: false
+      required: [domain, signerDid, memberDid, appDid, upstreamId, method, path, bodyHash, expiresAt, nonce, signature]
+      description: >-
+        Sign the entire object except signature with the signer's registered
+        Ed25519 key using @imajin/auth canonicalize (recursively sorted JSON keys).
+        No caller-provided public key is accepted. The signer must be active and
+        either the member or an actor/agent whose live serviceOf includes the member.
+        appDid must equal the authenticated service app DID; all call fields must
+        match exactly. bodyHash is lowercase SHA-256 of the UTF-8 body string,
+        or the empty string when absent. expiresAt is epoch milliseconds, strictly
+        in the future and at most five minutes ahead. Nonces are single-use per
+        signer across apps, processes and restarts. A committed signed admission
+        consumes the nonce even if transport fails or the process stops; retry
+        with a new signed intent. Supplied intents are verified even when optional.
+      properties:
+        domain: { type: string, const: app-upstream-call-v1 }
+        signerDid: { type: string }
+        memberDid: { type: string }
+        appDid: { type: string }
+        upstreamId: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
+        method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+        path: { type: string, maxLength: 1024 }
+        bodyHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expiresAt: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        nonce: { type: string, minLength: 16, maxLength: 128, pattern: '^[a-zA-Z0-9_-]+$' }
+        signature: { type: string, pattern: '^[a-fA-F0-9]{128}$', description: Hex Ed25519 signature. }
     AppUpstreamSelector:
       type: object
       additionalProperties: false
@@ -582,6 +618,8 @@ paths:
         Any addition, change or removal invalidates it until explicit reconnection;
         reordering or repeating equivalent pairs does not.
         Request body limit 16 KiB. No rows deleted.
+        New declarations require signed call intents unless requireIntent is
+        explicitly false. This rollout flag is not part of the destination binding.
       security:
         - appServiceAuth: []
       requestBody:
@@ -712,11 +750,16 @@ paths:
         Connect timeout and body deadline each 30 seconds. Existing shared member/app
         quotas and concurrency cap apply before any database read. Successful calls
         are recorded, as are authorized upstream failures, with node-signed memberDid,
-        appDid, orgContextDid,
+        signerDid (null only for legacy unsigned calls), appDid, orgContextDid,
         upstream ID, method, outcome and reason; never body, arguments or credential.
         Admission, validation and permission refusals write nothing permanent and
         make no upstream call.
         Invalid/authentication-rejected requests cannot invoke or impersonate a member.
+        When requireIntent is true, the app must relay an AppUpstreamIntent signed
+        by the member or their currently serving agent. Supplied intents are always
+        verified, including when the flag is false. A durable node-signed admission
+        record atomically claims each signer/nonce before egress, after all policy,
+        grant and custody checks. Concurrent replays refuse without another write.
       security:
         - appServiceAuth: []
       requestBody:
@@ -734,6 +777,7 @@ paths:
                 method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
                 body: { type: string, maxLength: 12000, description: "JSON text; forbidden for GET/HEAD." }
                 reason: { type: string, enum: [member-request, app-workflow, scheduled-task], description: "Required for non-GET/HEAD; codes only, not free text." }
+                intent: { $ref: "#/components/schemas/AppUpstreamIntent" }
       responses:
         "200":
           description: Upstream status and bounded text body only; no-store
@@ -747,7 +791,7 @@ paths:
                   body: { type: string }
         "400": { description: Invalid input or missing mutation reason }
         "401": { description: Scoped app authentication required }
-        "403": { description: Grant, standing, custody, destination or declaration refused }
+        "403": { description: Grant, standing, custody, destination, declaration or missing/invalid/expired/replayed intent refused }
         "413": { description: Body exceeds 16 KiB }
         "429": { description: Member or app rate exceeded }
         "502": { description: Generic upstream failure, redirect, oversized body or credential echo }
