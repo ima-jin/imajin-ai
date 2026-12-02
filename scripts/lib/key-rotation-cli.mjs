@@ -232,7 +232,19 @@ function sanitizeForLog(value) {
   return String(value).replace(/[\u0000-\u001f\u007f]/g, ' ');
 }
 
-/** Parse `--flag value` / `--flag=value` for the flags a command allows. Returns `{ flags }` or `{ error }`. */
+function flagArgument(name, arg, args, index) {
+  const equals = arg.indexOf('=');
+  if (name === 'check-only') {
+    return equals === -1
+      ? { value: true, next: index }
+      : { error: '--check-only does not accept a value' };
+  }
+  const value = equals === -1 ? args[index] : arg.slice(equals + 1);
+  if (value === undefined || value === '' || value.startsWith('--')) return { error: `--${name} needs a value` };
+  return { value, next: index + (equals === -1 ? 1 : 0) };
+}
+
+/** Parse command-specific value flags and the valueless --check-only switch. */
 function parseFlags(command, args) {
   const allowed = FLAGS_BY_COMMAND[command];
   const flags = {};
@@ -245,19 +257,11 @@ function parseFlags(command, args) {
     if (!arg.startsWith('--') || !allowed.includes(name)) {
       return { error: 'Unexpected argument' };
     }
-    if (name === 'check-only') {
-      if (equals !== -1 || Object.hasOwn(flags, name)) return { error: 'Unexpected or duplicate --check-only value' };
-      flags[name] = true;
-      continue;
-    }
-    let value = arg.slice(equals + 1);
-    if (equals === -1) {
-      value = args[i];
-      i += 1;
-    }
-    if (value === undefined || value === '' || value.startsWith('--')) return { error: `--${name} needs a value` };
     if (Object.hasOwn(flags, name)) return { error: 'Duplicate argument' };
-    flags[name] = value;
+    const parsed = flagArgument(name, arg, args, i);
+    if (parsed.error) return parsed;
+    flags[name] = parsed.value;
+    i = parsed.next;
   }
   return { flags };
 }

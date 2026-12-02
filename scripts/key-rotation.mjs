@@ -81,7 +81,7 @@ try {
         max: 1,
         connect_timeout: 10,
         connection: { statement_timeout: 10000, lock_timeout: 5000 },
-        onnotice: () => {},
+        onnotice: () => { /* Database notices must not enter operator transcripts. */ },
       });
     },
     out: { log: (line) => console.log(line), error: (line) => console.error(line) },
