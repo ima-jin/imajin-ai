@@ -8,16 +8,15 @@
  * Dry-run is the default and writes nothing. Apply is idempotent. Immutable
  * assets retain their legacy filename because media forbids renaming them.
  */
-import { getClient } from '@imajin/db';
-import { backfillWarpBriefs } from '../apps/kernel/src/lib/warp/brief-backfill';
-
 async function main() {
   const args = process.argv.slice(2);
   if (args.some(arg => arg !== '--dry-run' && arg !== '--apply') || args.length > 1) {
     throw new Error('Usage: backfill-warp-briefs.ts [--dry-run|--apply]');
   }
   const dryRun = !args.includes('--apply');
+  const { getClient } = await import('../apps/kernel/src/db');
   try {
+    const { backfillWarpBriefs } = await import('../apps/kernel/src/lib/warp/brief-backfill');
     const result = await backfillWarpBriefs({ dryRun });
     console.log(JSON.stringify({ dryRun, ...result }));
   } finally {

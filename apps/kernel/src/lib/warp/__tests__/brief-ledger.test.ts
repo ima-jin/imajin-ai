@@ -108,6 +108,16 @@ function verifyRow(row: Record<string, unknown>) {
 }
 
 describe('brief ledger', () => {
+  it('uses dispatch titles and the existing run id for follow-up filenames', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      run_id: '12345678-run', state: 'INPROGRESS', title: 'imajin-ai #3440',
+    })));
+    await dispatchAgentRun(DID, { prompt: 'Unlabelled prompt', title: 'imajin-ai #3440' });
+    expect(mocks.createAsset.mock.calls[0][0].filename).toMatch(/^warp-brief-imajin-ai-3440-\d{4}-\d{2}-\d{2}-[a-f0-9]{8}\.txt$/);
+    await sendFollowup(DID, '12345678-run', { message: 'Unlabelled follow-up' });
+    expect(mocks.createAsset.mock.calls[1][0].filename).toMatch(/^warp-brief-imajin-ai-3440-\d{4}-\d{2}-\d{2}-12345678\.txt$/);
+  });
+
   it.each([DID, 'did:imajin:org'])('files under the effective principal %s, never a session identity', async did => {
     mocks.metadata[did] = {};
     await recordWarpBrief(did, '# imajin-ai #3440 — filing', { runId: '12345678-rest' });
