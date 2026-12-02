@@ -86,6 +86,8 @@ components:
             declarations default true. Pre-rollout stored declarations without
             this field remain false; explicitly set false for connector rollout.
             Changing this flag alone does not invalidate the member connection.
+            Once true, the app cannot disable it, including by withdrawing and
+            re-declaring the same upstream ID. This prevents relay-side downgrades.
         paths:
           type: array
           minItems: 1
@@ -641,6 +643,7 @@ paths:
         "400": { description: Invalid or duplicate declarations }
         "401": { description: Scoped app authentication required }
         "403": { description: Not an active operator-approved app service }
+        "409": { description: A previously enabled intent requirement cannot be disabled }
         "413": { description: Body exceeds 16 KiB }
         "503": { description: Signing or store unavailable }
   /api/upstreams/connection:

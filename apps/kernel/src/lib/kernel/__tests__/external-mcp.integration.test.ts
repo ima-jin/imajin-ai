@@ -1464,9 +1464,42 @@ describe('upstream signed intents: route, real SQL and Ed25519', () => {
     await refused(upstreamCall());
     // Requirement-only updates do not rotate the connection binding or key.
     expect((await call(UPSTREAM, 'POST', signed({}, {}, true), serviceHeaders)).status).toBe(200);
-    expect((await call(DECLARE, 'PUT', { upstreams: [declaration()] }, serviceHeaders)).status).toBe(200);
+    const before = await permanentState();
+    expect((await call(DECLARE, 'PUT', { upstreams: [declaration()] }, serviceHeaders)).status).toBe(409);
+    expect(await permanentState()).toBe(before);
+    expect((await call(DECLARE, 'PUT', { upstreams: [] }, serviceHeaders)).status).toBe(200);
+    const withdrawn = await permanentState();
+    expect((await call(DECLARE, 'PUT', { upstreams: [declaration()] }, serviceHeaders)).status).toBe(409);
+    expect(await permanentState()).toBe(withdrawn);
+    await refused(upstreamCall());
+  });
+  it('keeps explicit rollout opt-out but never ignores an invalid supplied intent', async () => {
+    await installUpstream();
     expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(200);
     await refused(signed({}, { appDid: org }, true));
+  });
+  it('does not let withdrawing and re-adding an upstream bypass enabled intent checks', async () => {
+    await setup();
+    expect((await call(DECLARE, 'PUT', { upstreams: [] }, serviceHeaders)).status).toBe(200);
+    const before = await permanentState();
+    expect((await call(DECLARE, 'PUT', { upstreams: [declaration()] }, serviceHeaders)).status).toBe(409);
+    expect(await permanentState()).toBe(before);
+    expect((await call(DECLARE, 'PUT', { upstreams: [{ ...declaration(), requireIntent: true }] }, serviceHeaders)).status).toBe(200);
+    await refused(upstreamCall());
+    expect((await call(UPSTREAM, 'POST', signed(), serviceHeaders)).status).toBe(200);
+  });
+  it('also protects a required stored declaration without historical declaration evidence', async () => {
+    await installUpstream();
+    await database.update(registryApps).set({
+      upstreams: [{ ...declaration(), requireIntent: true }],
+    }).where(eq(registryApps.appDid, appDid));
+    const before = await permanentState();
+    expect((await call(DECLARE, 'PUT', { upstreams: [declaration()] }, serviceHeaders)).status).toBe(409);
+    expect(await permanentState()).toBe(before);
+    expect((await call(DECLARE, 'PUT', { upstreams: [] }, serviceHeaders)).status).toBe(200);
+    const withdrawn = await permanentState();
+    expect((await call(DECLARE, 'PUT', { upstreams: [declaration()] }, serviceHeaders)).status).toBe(409);
+    expect(await permanentState()).toBe(withdrawn);
   });
 });
 

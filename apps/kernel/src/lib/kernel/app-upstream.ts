@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { db, attestations, registryApps } from '@/src/db';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import { auditMemberConnection, authorizeExternalMcp, disconnectExternalMcp } from './external-mcp';
@@ -20,6 +20,24 @@ export function declareAppUpstreams(appDid: string, raw: unknown) {
   return db.transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
     const app = await requireConnectionApp(tx, appDid, UPSTREAM_READ_SCOPE, true);
+    const previous = parseUpstream(storedUpstreamDeclarations, { upstreams: app.upstreams }).upstreams;
+    for (const target of upstreams.filter(item => !item.requireIntent)) {
+      // Once enabled, the untrusted relay cannot opt back out, even by withdrawing
+      // and re-adding the same upstream. Declaration history is immutable.
+      const requirement = JSON.stringify([{ id: target.id, requireIntent: true }]);
+      const [enabled] = await tx.select({ id: attestations.id }).from(attestations).where(and(
+        eq(attestations.subjectDid, appDid), eq(attestations.type, 'connector.external-mcp'),
+        eq(attestations.contextType, 'app-upstreams'),
+        sql`${attestations.payload}->>'action' = 'upstreams-declared'`,
+        or(
+          sql`${attestations.payload}->'upstreams' @> ${requirement}::jsonb`,
+          sql`${attestations.payload}->'previous' @> ${requirement}::jsonb`,
+        ),
+      )).limit(1);
+      if (enabled || previous.some(item => item.id === target.id && item.requireIntent)) {
+        throw new ExternalMcpError(409, 'Upstream intent requirement cannot be disabled');
+      }
+    }
     await tx.update(registryApps).set({ upstreams, updatedAt: new Date() }).where(eq(registryApps.id, app.id));
     await tx.insert(attestations).values(await prepareMechanicalAttestation({
       subjectDid: appDid, type: 'connector.external-mcp', contextId: appDid, contextType: 'app-upstreams',
