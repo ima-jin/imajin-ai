@@ -13,6 +13,7 @@ dist/
 .turbo/
 next-env.d.ts
 .build-report
+/data/infer-passthrough/
 
 # Env
 .env

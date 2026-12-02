@@ -3,12 +3,18 @@
  * local-placement-only full file bundle download.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createServer } from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { once } from 'node:events';
 
 const { requireAuthMock, getProvisionMock, renderEnvelopeForRowMock } = vi.hoisted(() => ({
   requireAuthMock: vi.fn(),
   getProvisionMock: vi.fn(),
   renderEnvelopeForRowMock: vi.fn(),
 }));
+const { addBundleMock } = vi.hoisted(() => ({ addBundleMock: vi.fn() }));
+vi.mock('@/src/lib/auth/passthrough-bundle', () => ({ addPassthroughBundle: addBundleMock }));
 
 vi.mock('@imajin/auth', () => ({
   requireAuth: requireAuthMock,
@@ -49,9 +55,56 @@ function ctx(id = 'prov_1') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  addBundleMock.mockImplementation(async rendered => rendered);
 });
 
 describe('GET /auth/api/agents/provision/[id]/bundle', () => {
+  it('serves the bundle through curl (local HTTP adapter, mocked owner auth and release)', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER } });
+    getProvisionMock.mockResolvedValue({ servingDid: OWNER, placement: 'local', harness: 'openclaw' });
+    renderEnvelopeForRowMock.mockReturnValue({ harness: 'openclaw', files: [], manualSteps: [] });
+    addBundleMock.mockResolvedValueOnce({
+      harness: 'openclaw', files: [{ relativePath: 'passthrough/release.json', content: '{"sha":"approved-fixture"}' }], manualSteps: [],
+    });
+    const server = createServer(async (_request, response) => {
+      const result = await GET(makeRequest(), ctx());
+      response.writeHead(result.status, { 'Content-Type': 'application/json' });
+      response.end(await result.text());
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing fixture listener');
+      const { stdout } = await promisify(execFile)('curl', [
+        '--silent', '--show-error', '--fail', '--max-time', '10',
+        `http://127.0.0.1:${address.port}/auth/api/agents/provision/prov_1/bundle`,
+      ], { encoding: 'utf8' });
+      expect(JSON.parse(stdout)).toMatchObject({
+        harness: 'openclaw', files: [{ relativePath: 'passthrough/release.json' }],
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+  it('refuses revoked provisions', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER } });
+    getProvisionMock.mockResolvedValue({ servingDid: OWNER, placement: 'local', status: 'revoked' });
+    expect((await GET(makeRequest(), ctx())).status).toBe(403);
+    expect(addBundleMock).not.toHaveBeenCalled();
+  });
+
+  it('adds passthrough files for an organization-owned local OpenClaw provision', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, actingAs: 'did:imajin:org' } });
+    getProvisionMock.mockResolvedValue({ servingDid: 'did:imajin:org', placement: 'local', harness: 'openclaw' });
+    renderEnvelopeForRowMock.mockReturnValue({ harness: 'openclaw', files: [], manualSteps: [] });
+    addBundleMock.mockResolvedValueOnce({ harness: 'openclaw', files: [{ relativePath: 'passthrough/install.mjs', content: 'installer' }], manualSteps: [] });
+    const response = await GET(makeRequest(), ctx());
+    expect(response.status).toBe(200);
+    expect((await response.json()).files[0].relativePath).toBe('passthrough/install.mjs');
+    expect(addBundleMock).toHaveBeenCalledOnce();
+  });
   it('propagates an unauthenticated caller', async () => {
     requireAuthMock.mockResolvedValue({ error: 'Not authenticated', status: 401 });
 
