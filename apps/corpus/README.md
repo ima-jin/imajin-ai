@@ -41,9 +41,24 @@ granted owner partitions as status, reusing its live grant checks. A revoked gra
 fails closed, without partial results. Ranked hits are deduplicated with a global
 result/evidence budget. Workspace writes must target the signed principal's own
 partition, even when that principal has write authority for a group.
-The remaining agent/principal proxy contract belongs to #3086. Membership-only
-access remains #3100; this change does not mint grants or expand membership into
-authority. Corpus-context remains opt-in and fail closed.
+MCP and authenticated kernel HTTP operations accept an optional `onBehalfOf`
+target DID. The shared transport checks a live owner-issued `corpus:read` grant
+for reads or `corpus:write` for mutations before minting a target-bound claim;
+the caller remains in signed provenance. Source ownership must match the target,
+and workspace writes remain principal-owned. Without an explicit target, existing
+own-DID, source-owner and granted-partition search behavior is preserved.
+Human organization context uses the verified acting DID; coarse agent assignment
+or membership cannot substitute for a grant. Delegated operations record a
+node-signed `corpus.access` authorization event, not proof of completed retrieval.
+Corpus-context remains opt-in and fail closed. The kernel's
+[auth spec](https://jin.imajin.ai/auth/api/spec) and the daemon's private `/spec`
+own the wire contracts; callers never forward their credentials to the daemon.
+
+Removing a source requires write authority and appends a signed
+`corpus.source.removed` tombstone. Threads, indexes, embeddings and ingestion
+history remain stored but hidden from active search, status and embedding work.
+Removed sources cannot be silently reactivated by load, sync or owner transfer;
+repeating removal is a no-op. Signing failure leaves the source active.
 
 ## One-shot owner migration
 
