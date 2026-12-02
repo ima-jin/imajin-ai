@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import * as keyRotation from '../../packages/auth/src/key-rotation.ts';
 import * as authCrypto from '../../packages/auth/src/crypto.ts';
 import { runKeyRotationCli } from '../lib/key-rotation-cli.mjs';
+import { rotationDatabaseOptions } from '../lib/key-rotation-announce.mjs';
 import { announcementDatabase, NODE_DID } from './helpers/key-rotation-db.mjs';
 
 // #2081: the machine checks behind the AUTH_PRIVATE_KEY rotation runbook. The
@@ -851,6 +852,42 @@ describe('verify', () => {
 });
 
 describe('announce (#2987)', () => {
+  it('pins driver target defaults and never inherits a password or debug setting from the shell', async () => {
+    const options = rotationDatabaseOptions('postgresql://rotation@localhost/scratch');
+    expect(options.host).toBe('localhost');
+    expect(options.port).toBe(5432);
+    expect(options.user).toBe('rotation');
+    expect(options.database).toBe('scratch');
+    expect(typeof options.password).toBe('function');
+    expect(options.password() === '').toBe(true);
+    expect(options.debug).toBe(false);
+    expect(options.connection).toEqual({ application_name: 'key-rotation', statement_timeout: 10000, lock_timeout: 5000 });
+    const password = randomUUID();
+    const encoded = rotationDatabaseOptions(`postgresql://rotation:${encodeURIComponent(password)}@localhost:5433/scratch`);
+    expect(encoded.port).toBe(5433);
+    expect(encoded.password() === password).toBe(true);
+    vi.stubEnv('PGPASSWORD', randomUUID());
+    vi.stubEnv('PGPORT', '65534');
+    vi.stubEnv('PGDEBUG', '1');
+    const { default: postgres } = await import('postgres');
+    const sql = postgres('postgresql://rotation@localhost/scratch', options);
+    try {
+      expect((await sql.options.pass()) === '').toBe(true);
+      expect(sql.options.port).toEqual([5432]);
+      expect(sql.options.debug).toBe(false);
+    } finally {
+      await sql.end();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    'not-a-url', 'https://rotation@localhost/scratch',
+    'postgresql://localhost/scratch', 'postgresql://rotation@localhost/',
+  ])('refuses an incomplete or non-PostgreSQL target %#', (value) => {
+    expect(() => rotationDatabaseOptions(value)).toThrow();
+  });
+
   async function fixture() {
     const f = await rotationFixture();
     const databaseUrl = `postgresql://rotation:${randomUUID()}@localhost/scratch`;
@@ -1044,7 +1081,7 @@ describe('rotation operator runbook synchronization (#2987)', () => {
     const commands = blocks.filter((block) => block.includes('scripts/key-rotation.mjs'));
     expect(commands.length).toBe(6);
     const f = await rotationFixture();
-    await fs.appendFile(f.filename, 'DATABASE_URL=postgresql://localhost/scratch\n');
+    await fs.appendFile(f.filename, 'DATABASE_URL=postgresql://rotation@localhost/scratch\n');
     const database = announcementDatabase(f.oldKey.publicKey);
     for (const text of commands) {
       const command = text.replace(/\\\n\s*/g, ' ').trim();

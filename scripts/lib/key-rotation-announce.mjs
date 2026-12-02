@@ -1,8 +1,30 @@
 /**
- * Operator-only node identity publication. Receives public keys only; the CLI
- * owns env-file reading and the database connection. No shell or kernel imports.
+ * Operator-only node identity publication and contained driver configuration.
+ * Only public keys reach the transaction; the CLI owns env-file reading and
+ * connection lifetime. No shell or kernel imports.
  * The ceremony's retained, dual-signed key.rotated record is filed in step 9.
  */
+export function rotationDatabaseOptions(databaseUrl) {
+  const target = new URL(databaseUrl);
+  if (!['postgres:', 'postgresql:'].includes(target.protocol) || !target.hostname || !target.username || target.pathname.length < 2) {
+    throw new Error('A complete PostgreSQL URL is required');
+  }
+  return {
+    host: target.hostname,
+    port: Number(target.port || 5432),
+    user: decodeURIComponent(target.username),
+    database: decodeURIComponent(target.pathname.slice(1)),
+    // A function is intentionally truthy even for an empty password. postgres.js
+    // would otherwise fall through to process.env.PGPASSWORD for that case.
+    password: () => decodeURIComponent(target.password),
+    max: 1,
+    debug: false,
+    connect_timeout: 10,
+    connection: { application_name: 'key-rotation', statement_timeout: 10000, lock_timeout: 5000 },
+    onnotice: () => { /* Database notices must not enter operator transcripts. */ },
+  };
+}
+
 function configError(config, nodeDid, relayDid) {
   if (config.length !== 1 || config[0].imajin_did !== nodeDid) {
     return 'FAIL: node DID must match relay_config; no fallback or caller-selected identity is allowed';

@@ -59,6 +59,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runKeyRotationCli } from './lib/key-rotation-cli.mjs';
+import { rotationDatabaseOptions } from './lib/key-rotation-announce.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const KEY_ROTATION_BUILD = path.join(REPO_ROOT, 'packages', 'auth', 'dist', 'key-rotation.js');
@@ -77,12 +78,7 @@ try {
     readFile,
     connectDatabase: async (databaseUrl) => {
       const { default: postgres } = await import('postgres');
-      return postgres(databaseUrl, {
-        max: 1,
-        connect_timeout: 10,
-        connection: { statement_timeout: 10000, lock_timeout: 5000 },
-        onnotice: () => { /* Database notices must not enter operator transcripts. */ },
-      });
+      return postgres(databaseUrl, rotationDatabaseOptions(databaseUrl));
     },
     out: { log: (line) => console.log(line), error: (line) => console.error(line) },
   });

@@ -498,7 +498,9 @@ exactly one boot. Confirm a corpus read succeeds.
       `NODE_DID` is public, pinned from step 1's `source: relay_config`, never
       the separate relay identity (§2.5). The command reads `DATABASE_URL` only
       from the env file, NEW from that file and OLD from its adjacent rollback
-      backup. No shell credential fallback, copied cookie, SQL client password,
+      backup. The URL must explicitly name the PostgreSQL host, user and database;
+      omitted port means 5432 and an omitted password stays empty, never inherited
+      from shell `PG*` variables. No shell credential fallback, copied cookie, SQL client password,
       private key argument or environment dump is needed.
       It validates the pair with the shared preflight, locks the singleton
       config and exactly one active, single-key node identity in a transaction,
