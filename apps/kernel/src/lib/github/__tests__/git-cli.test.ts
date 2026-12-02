@@ -11,13 +11,16 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createProxyServer } from '../../../../../../packages/openclaw-infer-passthrough/src/server.js';
 import { loadConfig } from '../../../../../../packages/openclaw-infer-passthrough/src/config.js';
 
-const runtime = vi.hoisted(() => ({ allowed: true, token: '', audit: vi.fn(), upstream: vi.fn() }));
+const runtime = vi.hoisted(() => ({ allowed: true, writeAllowed: false, token: '', audit: vi.fn(), upstream: vi.fn() }));
 vi.mock('../git-authority', () => ({
-  gitAuthority: async () => runtime.allowed ? { actorDid: 'did:imajin:agent', ownerDid: 'did:imajin:owner', grantId: 'fixture' } : 403,
+  gitAuthority: async (req: Request) =>
+    runtime.allowed && (!req.url.includes('git-receive-pack') || runtime.writeAllowed)
+      ? { actorDid: 'did:imajin:agent', ownerDid: 'did:imajin:owner', grantId: 'fixture', patLabel: 'writer' } : 403,
 }));
 vi.mock('../connector', async () => {
   const { fetchGitRead } = await import('../git-http');
-  return { readGitRepository: (_owner: string, req: Request, target: Parameters<typeof fetchGitRead>[1]) => fetchGitRead(req, target, runtime.token) };
+  const forward = (_authority: unknown, req: Request, target: Parameters<typeof fetchGitRead>[1]) => fetchGitRead(req, target, runtime.token);
+  return { proxyGitRepository: forward };
 });
 vi.mock('@/src/db', () => ({ db: { insert: () => ({ values: runtime.audit }) }, attestations: {} }));
 vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: async (value: unknown) => value }));
@@ -47,7 +50,8 @@ async function listen(server: Server): Promise<string> {
 }
 function boxEnvironment(): NodeJS.ProcessEnv {
   return {
-    ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '3',
+    PATH: process.env.PATH, HOME: directory, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '3',
     GIT_CONFIG_KEY_0: `url.${localUrl}/github/git/.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/',
     GIT_CONFIG_KEY_1: `http.${localUrl}/github/git/.extraHeader`, GIT_CONFIG_VALUE_1: `Authorization: Bearer ${jwt}`,
     GIT_CONFIG_KEY_2: 'credential.helper', GIT_CONFIG_VALUE_2: '',
@@ -90,16 +94,19 @@ beforeAll(async () => {
     expect(url.startsWith('https://github.com/ima-jin/private.git/')).toBe(true);
     expect(new Headers(init.headers).get('authorization'))
       .toBe(`Basic ${Buffer.from(`x-access-token:${runtime.token}`).toString('base64')}`);
-    if (url.endsWith('info/refs?service=git-upload-pack')) {
-      const refs = await git(['upload-pack', '--stateless-rpc', '--advertise-refs', repository]);
-      return new Response(Buffer.concat([Buffer.from('001e# service=git-upload-pack\n0000'), refs]), {
-        headers: { 'Content-Type': 'application/x-git-upload-pack-advertisement' },
+    const service = url.includes('git-receive-pack') ? 'receive-pack' : 'upload-pack';
+    if (url.includes('info/refs?service=')) {
+      const refs = await git([service, '--stateless-rpc', '--advertise-refs', repository]);
+      const banner = `# service=git-${service}\n`;
+      const packet = `${(Buffer.byteLength(banner) + 4).toString(16).padStart(4, '0')}${banner}0000`;
+      return new Response(Buffer.concat([Buffer.from(packet), refs]), {
+        headers: { 'Content-Type': `application/x-git-${service}-advertisement` },
       });
     }
-    expect(url.endsWith('/git-upload-pack')).toBe(true);
+    expect(url.endsWith(`/git-${service}`)).toBe(true);
     const input = Buffer.from(await new Response(init.body).arrayBuffer());
-    return new Response(await git(['upload-pack', '--stateless-rpc', repository], process.env, input), {
-      headers: { 'Content-Type': 'application/x-git-upload-pack-result' },
+    return new Response(await git([service, '--stateless-rpc', repository], process.env, input), {
+      headers: { 'Content-Type': `application/x-git-${service}-result` },
     });
   });
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => url.startsWith('https://github.com/')
@@ -115,8 +122,9 @@ afterAll(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
-it('real git clones/pulls through both HTTP boundaries, denies push/revoke, and leaves no credential on disk', async () => {
+it('real git clones/pulls/pushes through both HTTP boundaries, denies missing grant/revoke, and leaves no credential on disk', async () => {
   const env = boxEnvironment();
+  expect(JSON.stringify(env)).not.toContain(runtime.token);
   await git(['clone', 'https://github.com/ima-jin/private.git', checkout], env);
   expect((await readFile(join(checkout, 'content.txt'), 'utf8')).replaceAll('\r\n', '\n')).toBe('first\n');
   await writeFile(join(repository, 'content.txt'), 'second\n');
@@ -126,6 +134,19 @@ it('real git clones/pulls through both HTTP boundaries, denies push/revoke, and 
   const beforePush = runtime.upstream.mock.calls.length;
   await expect(git(['-C', checkout, 'push', '--dry-run'], env)).rejects.toThrow('403');
   expect(runtime.upstream).toHaveBeenCalledTimes(beforePush);
+  runtime.writeAllowed = true;
+  await git(['-C', checkout, 'push', 'origin', 'HEAD:refs/heads/proxy-write'], env);
+  expect((await git(['-C', repository, 'rev-parse', 'refs/heads/proxy-write'])).toString())
+    .toBe((await git(['-C', checkout, 'rev-parse', 'HEAD'])).toString());
+  expect(runtime.audit).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'github.write', payload: expect.objectContaining({
+      actorDid: 'did:imajin:agent', grantId: 'fixture', repo: 'ima-jin/private', operation: 'git-receive-pack',
+    }),
+  }));
+  runtime.writeAllowed = false;
+  const afterPush = runtime.upstream.mock.calls.length;
+  await expect(git(['-C', checkout, 'push', 'origin', 'HEAD:refs/heads/refused'], env)).rejects.toThrow('403');
+  expect(runtime.upstream).toHaveBeenCalledTimes(afterPush);
   runtime.allowed = false;
   await expect(git(['-C', checkout, 'fetch'], env)).rejects.toThrow('403');
   const config = await readFile(join(checkout, '.git', 'config'), 'utf8');

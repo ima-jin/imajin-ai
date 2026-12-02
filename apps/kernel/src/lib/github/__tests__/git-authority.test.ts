@@ -37,7 +37,9 @@ function req(headers: Record<string, string> = {}, bearer = true) {
 }
 function rows(owners = [owner], identity = { subtype: 'agent' }, auth = authorization()) {
   select.mockReset().mockReturnValueOnce([auth]).mockReturnValueOnce([identity])
-    .mockReturnValue(owners.map(ownerDid => ({ ownerDid })));
+    .mockReturnValue([...new Set(owners)].map(ownerDid => ({
+      ownerDid, grantId: 'grant', audience: { type: 'dids', values: ['did:imajin:github-pat:writer'] },
+    })));
 }
 beforeEach(() => {
   vi.resetAllMocks();
@@ -48,8 +50,65 @@ beforeEach(() => {
 });
 
 describe('git owner authority', () => {
+  it('narrows same-owner PAT choices by grant ID and never accepts a caller-selected label', async () => {
+    const candidates = ['writer', 'reader'].map(label => ({
+      ownerDid: owner, grantId: `grant-${label}`,
+      audience: { type: 'dids', values: [`did:imajin:github-pat:${label}`] },
+    }));
+    rows();
+    select.mockReturnValue(candidates);
+    expect(await gitAuthority(req())).toBe(409);
+    rows();
+    select.mockReturnValue(candidates);
+    expect(await gitAuthority(req({ 'X-Imajin-Grant-Id': 'grant-reader', 'X-Pat-Label': 'writer' })))
+      .toMatchObject({ patLabel: 'reader', grantId: 'grant-reader' });
+    rows();
+    select.mockReturnValue(candidates);
+    expect(await gitAuthority(req({ 'X-Imajin-Grant-Id': 'foreign-grant' }))).toBe(403);
+  });
+  it.each([
+    { type: 'all' },
+    { type: 'dids', values: ['did:imajin:github-connector'] },
+    { type: 'dids', values: ['did:imajin:github-pat:writer', 'did:imajin:github-pat:reader'] },
+  ])('refuses an unbound or multiply-bound grant %# before introspection', async audience => {
+    rows();
+    select.mockReturnValue([{ ownerDid: owner, grantId: 'grant', audience }]);
+    expect(await gitAuthority(req())).toBe(403);
+    expect(introspect).not.toHaveBeenCalled();
+  });
+  function writeRows(owners = [owner]) {
+    verify.mockResolvedValue({ ...payload(), scope: 'github:write' });
+    rows(owners, { subtype: 'agent' }, { ...authorization(), payload: { scopes: ['github:write'] } });
+  }
+  it('binds either GitHub capability to exactly one labelled PAT, not repository permissions', async () => {
+    writeRows();
+    expect(await gitAuthority(req())).toMatchObject({ grantId: 'grant', patLabel: 'writer' });
+    expect(introspect).toHaveBeenCalledWith({
+      agentDid: agent, delegatorDid: owner, capability: 'github:write',
+      targetDid: 'did:imajin:github-pat:writer', grantId: 'grant',
+    });
+  });
+  it('rechecks the bound grant after capability revocation', async () => {
+    writeRows();
+    expect(await gitAuthority(req())).toMatchObject({ grantId: 'grant', patLabel: 'writer' });
+    writeRows();
+    introspect.mockResolvedValue({ authorized: false });
+    expect(await gitAuthority(req())).toBe(403);
+  });
+  it('requires intersecting JWT/consent scopes but does not interpret PAT permissions', async () => {
+    verify.mockResolvedValue({ ...payload(), scope: 'github:write' });
+    rows();
+    expect(await gitAuthority(req())).toBe(401);
+    expect(introspect).not.toHaveBeenCalled();
+  });
+  it.each([undefined, 'did:imajin:org'])('retains verified direct-human write ownership in context %s', async actingAs => {
+    session.mockResolvedValue({ identity: { id: owner, subtype: 'human', actingAs } });
+    expect(await gitAuthority(req({}, false))).toEqual({
+      actorDid: owner, ownerDid: actingAs ?? owner,
+    });
+  });
   it('resolves the unique live scoped grant, never the JWT app registrant', async () => {
-    expect(await gitAuthority(req())).toEqual({ actorDid: agent, ownerDid: owner, grantId: 'grant' });
+    expect(await gitAuthority(req())).toEqual({ actorDid: agent, ownerDid: owner, grantId: 'grant', patLabel: 'writer' });
     expect(introspect).toHaveBeenCalledWith(expect.objectContaining({
       agentDid: agent, delegatorDid: owner, capability: 'github:read',
     }));
@@ -72,12 +131,12 @@ describe('git owner authority', () => {
     rows([owner, other]);
     expect(await gitAuthority(req({ 'X-Acting-For': 'did:imajin:stranger' }))).toBe(403);
   });
-  it('cannot override a consent-bound owner and still requires the multi-owner selector', async () => {
+  it('cannot override a consent-bound owner or select another owner grant', async () => {
     verify.mockResolvedValue({ ...payload(), sub: agent, actingFor: owner });
     rows([owner], { subtype: 'agent' }, { ...authorization(), issuerDid: agent });
     expect(await gitAuthority(req({ 'X-Acting-For': other }))).toBe(403);
     rows([owner, other], { subtype: 'agent' }, { ...authorization(), issuerDid: agent });
-    expect(await gitAuthority(req())).toBe(409);
+    expect(await gitAuthority(req())).toMatchObject({ ownerDid: owner, patLabel: 'writer' });
     expect(binding).toHaveBeenCalled();
   });
   it('does not fall back to a human cookie on an invalid bearer', async () => {
@@ -86,7 +145,7 @@ describe('git owner authority', () => {
     expect(session).not.toHaveBeenCalled();
   });
   it.each([
-    { isServiceToken: true }, { sub: '' }, { aud: 'https://unrelated.test' }, { scope: 'github:write' },
+    { isServiceToken: true }, { sub: '' }, { aud: 'https://unrelated.test' }, { scope: 'media:read' },
   ])('refuses invalid credential ceiling %#', async patch => {
     verify.mockResolvedValue({ ...payload(), ...patch });
     expect(await gitAuthority(req())).toBe(401);

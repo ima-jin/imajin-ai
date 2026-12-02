@@ -500,6 +500,8 @@ export async function introspectGrant(params: {
   capability: string;
   targetDid?: string;
   delegatorDid?: string;
+  /** Select one bound credential grant; never combine its audience with another grant. */
+  grantId?: string;
 }): Promise<IntrospectionResult> {
   const { agentDid, capability, targetDid, delegatorDid } = params;
   if (!agentDid || !capability) {
@@ -526,6 +528,7 @@ export async function introspectGrant(params: {
         eq(delegationGrants.status, 'active'),
         gt(delegationGrants.expiresAt, now),
         ...(delegatorDid ? [eq(delegationGrants.delegatorDid, delegatorDid)] : []),
+        ...(params.grantId ? [eq(delegationGrants.id, params.grantId)] : []),
       ),
     );
 

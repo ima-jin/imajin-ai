@@ -7,6 +7,7 @@
 export const ATTESTATION_TYPES = [
   'corpus.access',
   'github.git.fetch',
+  'github.write',
   'ops.liveness.restart',
   'connector.org-held',
   'connector.external-mcp',
@@ -338,6 +339,7 @@ export type AttestationType = typeof ATTESTATION_TYPES[number];
 export const MECHANICAL_ATTESTATION_TYPES = [
   'corpus.access',
   'github.git.fetch',
+  'github.write',
   'ops.liveness.restart',
   'connector.org-held',
   'connector.external-mcp',

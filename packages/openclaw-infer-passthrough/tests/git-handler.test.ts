@@ -40,6 +40,30 @@ function get(suffix = 'info/refs?service=git-upload-pack', headers: Record<strin
 }
 
 describe('local git passthrough', () => {
+  it.each([201, 204, 403, 500])('forwards API methods and GitHub status %s without upstream headers', async status => {
+    upstream.mockResolvedValue(new Response(status === 204 ? null : '{"message":"fixture"}', {
+      status, headers: { 'Content-Type': 'application/json', 'Set-Cookie': 'stripped' },
+    }));
+    const response = await fetch(`${base}/api/v3/repos/ima-jin/imajin-ai/environments/production`, {
+      method: 'PUT', headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' }, body: '{}',
+    });
+    expect(response.status).toBe(status);
+    expect(response.headers.has('set-cookie')).toBe(false);
+    expect(upstream.mock.calls[0][0]).toBe('https://kernel.test/github/proxy/repos/ima-jin/imajin-ai/environments/production');
+  });
+  it('serves GraphQL and direct proxy routes but refuses API redirects and raw transport errors', async () => {
+    upstream.mockResolvedValueOnce(Response.json({ data: {} }));
+    expect((await fetch(`${base}/api/graphql`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: '{}',
+    })).status).toBe(200);
+    upstream.mockResolvedValueOnce(new Response(token, { status: 302, headers: { Location: token } }));
+    expect((await fetch(`${base}/github/proxy/user`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(502);
+    upstream.mockRejectedValueOnce(new Error(token));
+    const failure = await fetch(`${base}/api/v3/user`, { headers: { Authorization: `Bearer ${token}` } });
+    expect(failure.status).toBe(502);
+    expect(await failure.text()).not.toContain(token);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
   it('forwards only to the kernel with the calling credential and explicit owner selector', async () => {
     expect((await get(undefined, { Authorization: `Bearer ${token}`, 'X-Acting-For': 'did:imajin:org', 'Git-Protocol': 'version=2' })).status).toBe(200);
     const [url, init] = upstream.mock.calls[0];
@@ -67,9 +91,22 @@ describe('local git passthrough', () => {
     expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
     for (const header of ['www-authenticate', 'set-cookie', 'location']) expect(response.headers.has(header)).toBe(false);
   });
-  it.each(['git-receive-pack', 'info/refs?service=git-receive-pack'])('rejects push at %s without contacting kernel', async suffix => {
-    expect((await get(suffix)).status).toBe(403);
-    expect(upstream).not.toHaveBeenCalled();
+  it('forwards push discovery and binary packs for kernel-side authority enforcement', async () => {
+    upstream.mockResolvedValueOnce(new Response('0000', {
+      headers: { 'Content-Type': 'application/x-git-receive-pack-advertisement' },
+    }));
+    expect((await get('info/refs?service=git-receive-pack')).status).toBe(200);
+    const bytes = randomBytes(64 * 1024);
+    upstream.mockImplementationOnce(async (_url, init) => {
+      expect(Buffer.from(await new Response(init.body).arrayBuffer())).toEqual(bytes);
+      return new Response('0000', { headers: { 'Content-Type': 'application/x-git-receive-pack-result' } });
+    });
+    const response = await fetch(`${base}${prefix}git-receive-pack`, {
+      method: 'POST', body: bytes,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/x-git-receive-pack-request' },
+    });
+    expect(response.status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(2);
   });
   it.each([{}, { Authorization: 'Bearer invalid' }, { 'x-api-key': 'invalid' }])('refuses absent or invalid agent credentials %#', async headers => {
     expect((await get(undefined, headers)).status).toBe(401);
@@ -79,7 +116,9 @@ describe('local git passthrough', () => {
     upstream.mockResolvedValue(new Response(token, { status, headers: { Location: `https://elsewhere.test/${token}` } }));
     const response = await get();
     expect(response.status).toBe([400, 401, 403, 404, 409].includes(status) ? status : 502);
-    expect(await response.text()).not.toContain(token);
+    const text = await response.text();
+    expect(text).not.toContain(token);
+    if (status === 403) expect(text).toContain('live GitHub grant bound to one stored PAT');
     expect(JSON.stringify([...response.headers])).not.toContain(token);
     expect(upstream).toHaveBeenCalledTimes(1);
   });

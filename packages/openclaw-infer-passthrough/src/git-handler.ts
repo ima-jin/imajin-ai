@@ -7,12 +7,17 @@ import type { ProxyConfig } from './types.js';
 
 function reject(res: ServerResponse, status: number): void {
   res.writeHead(status, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
-  res.end('Git request rejected');
+  const messages: Record<number, string> = {
+    401: 'GitHub proxy requires a live agent credential with the requested scope',
+    403: 'GitHub proxy denied: a live GitHub grant bound to one stored PAT is required',
+    409: 'GitHub proxy requires X-Acting-For or X-Imajin-Grant-Id to select one PAT binding',
+  };
+  res.end(messages[status] ?? 'Git request rejected');
 }
 
 function gitHeaders(req: IncomingMessage, token: string): Headers {
   const headers = new Headers({ Authorization: `Bearer ${token}` });
-  for (const name of ['content-type', 'git-protocol', 'x-acting-for', 'x-acting-as']) {
+  for (const name of ['content-type', 'accept', 'git-protocol', 'x-acting-for', 'x-acting-as', 'x-imajin-grant-id']) {
     const value = req.headers[name];
     if (typeof value === 'string') headers.set(name, value);
   }
@@ -20,53 +25,38 @@ function gitHeaders(req: IncomingMessage, token: string): Headers {
 }
 
 /** Agent mode only; no host principal, minting, retries or direct GitHub fallback. */
-export async function forwardGitRequest(
+async function forwardGithubRequest(
   config: Pick<ProxyConfig, 'kernelBaseUrl' | 'kernelTimeoutMs'>,
   req: IncomingMessage, res: ServerResponse,
+  api: boolean,
 ): Promise<void> {
   const controller = new AbortController();
   const disconnected = () => controller.abort();
   res.once('close', disconnected);
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    if (url.pathname.includes('git-receive-pack') || url.searchParams.getAll('service').includes('git-receive-pack')) {
-      req.resume();
-      reject(res, 403);
-      return;
-    }
-    if (req.method !== 'GET' && req.method !== 'POST') {
+    if (!api && req.method !== 'GET' && req.method !== 'POST') {
       req.resume();
       reject(res, 400);
       return;
     }
-    const credential = readAgentCredential(req.headers, false);
+    // gh's enterprise transport uses "token"; only an Imajin JWT is accepted.
+    const authorization = req.headers.authorization?.replace(/^token /, 'Bearer ');
+    const credential = readAgentCredential({ ...req.headers, authorization }, false);
     if ('status' in credential) {
       req.resume();
       reject(res, 401);
       return;
     }
     const headers = gitHeaders(req, credential.token);
-    const upstream = await fetch(`${stripTrailingSlashes(config.kernelBaseUrl)}${url.pathname}${url.search}`, {
+    const path = api ? apiPath(url.pathname) : url.pathname;
+    const upstream = await fetch(`${stripTrailingSlashes(config.kernelBaseUrl)}${path}${url.search}`, {
       method: req.method, headers, redirect: 'manual',
-      body: req.method === 'POST' ? Readable.toWeb(req) : undefined,
+      body: ['GET', 'HEAD'].includes(req.method ?? '') ? undefined : Readable.toWeb(req),
       duplex: 'half',
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(config.kernelTimeoutMs, 120_000))]),
     } as RequestInit);
-    if (upstream.status !== 200) {
-      await upstream.body?.cancel();
-      reject(res, [400, 401, 403, 404, 409].includes(upstream.status) ? upstream.status : 502);
-      return;
-    }
-    const contentType = upstream.headers.get('content-type');
-    if (!upstream.body || ![
-      'application/x-git-upload-pack-advertisement', 'application/x-git-upload-pack-result',
-    ].includes(contentType ?? '')) {
-      await upstream.body?.cancel();
-      reject(res, 502);
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': contentType!, 'Cache-Control': 'no-store' });
-    await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream), res);
+    await (api ? apiResponse : gitResponse)(res, upstream);
   } catch {
     // Never route credential-bearing network/stream errors to the server's general logger.
     if (res.headersSent) res.destroy();
@@ -75,4 +65,58 @@ export async function forwardGitRequest(
     res.off('close', disconnected);
     controller.abort();
   }
+}
+
+async function apiResponse(res: ServerResponse, upstream: Response): Promise<void> {
+  if (upstream.status >= 300 && upstream.status < 400) {
+    await upstream.body?.cancel();
+    reject(res, 502);
+    return;
+  }
+  const type = upstream.headers.get('content-type')?.split(';')[0];
+  res.writeHead(upstream.status, {
+    'Content-Type': type === 'application/json' ? type : 'application/octet-stream',
+    'Cache-Control': 'no-store',
+  });
+  if (upstream.body) await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream), res);
+  else res.end();
+}
+
+async function gitResponse(res: ServerResponse, upstream: Response): Promise<void> {
+  if (upstream.status !== 200) {
+    await upstream.body?.cancel();
+    reject(res, [400, 401, 403, 404, 409].includes(upstream.status) ? upstream.status : 502);
+    return;
+  }
+  const contentType = upstream.headers.get('content-type');
+  if (!upstream.body || ![
+    'application/x-git-upload-pack-advertisement', 'application/x-git-upload-pack-result',
+    'application/x-git-receive-pack-advertisement', 'application/x-git-receive-pack-result',
+  ].includes(contentType ?? '')) {
+    await upstream.body?.cancel();
+    reject(res, 502);
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': contentType!, 'Cache-Control': 'no-store' });
+  await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream), res);
+}
+
+function apiPath(path: string): string {
+  if (path === '/api/graphql') return '/github/proxy/graphql';
+  if (path.startsWith('/api/v3/')) return `/github/proxy/${path.slice('/api/v3/'.length)}`;
+  return path;
+}
+
+export function forwardGitRequest(
+  config: Pick<ProxyConfig, 'kernelBaseUrl' | 'kernelTimeoutMs'>,
+  req: IncomingMessage, res: ServerResponse,
+): Promise<void> {
+  return forwardGithubRequest(config, req, res, false);
+}
+
+export function forwardGithubApiRequest(
+  config: Pick<ProxyConfig, 'kernelBaseUrl' | 'kernelTimeoutMs'>,
+  req: IncomingMessage, res: ServerResponse,
+): Promise<void> {
+  return forwardGithubRequest(config, req, res, true);
 }

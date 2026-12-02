@@ -76,6 +76,9 @@ import { readReadAllowlist, filterOrgs, filterRepos, isRepoAllowed } from './all
 import { GITHUB_CONNECTOR_DID } from './constants';
 import { pendingApprovalMessage } from './pending-message';
 import { fetchGitRead, type GitReadTarget } from './git-http';
+import { fetchGithubApi, type GithubApiTarget } from './api-http';
+import { apiAuditTarget } from './api-audit';
+import type { GitAuthority } from './git-authority';
 import { connectionVaultField } from '../kernel/connection-slots';
 import { currentConnectionSlot } from '../kernel/connector-connection-context';
 import {
@@ -338,6 +341,34 @@ export async function readGitRepository(
 ): Promise<Response> {
   const token = await requireGrantAndToken(ownerDid, 'github:read');
   return fetchGitRead(request, target, token);
+}
+
+/** Shared credential lookup for agent reads, pushes, REST and GraphQL. No OAuth fallback. */
+async function boundProxyToken(authority: GitAuthority, request: Request): Promise<string> {
+  if (!authority.grantId) {
+    return requireGrantAndToken(authority.ownerDid, ['GET', 'HEAD'].includes(request.method) ? 'github:read' : 'github:write');
+  }
+  if (!authority.patLabel) throw new Error('github_pat_binding_required');
+  const token = await loadAndUnseal(vaultField(authority.ownerDid, authority.patLabel));
+  if (!token) throw new Error('github_bound_pat_unavailable');
+  return token;
+}
+
+export async function proxyGitRepository(
+  authority: GitAuthority, request: Request, target: GitReadTarget,
+): Promise<Response> {
+  return fetchGitRead(request, target, await boundProxyToken(authority, request));
+}
+
+export async function proxyGithubApi(
+  authority: GitAuthority, request: Request, target: GithubApiTarget,
+  audit: (target: GithubApiTarget) => Promise<void>,
+): Promise<Response> {
+  const token = await boundProxyToken(authority, request);
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+    await audit(await apiAuditTarget(request, target, token));
+  }
+  return fetchGithubApi(request, target, token);
 }
 
 // ── Confirm rail + append/mutate tiering (#1366, #1370) ──────────────────────────

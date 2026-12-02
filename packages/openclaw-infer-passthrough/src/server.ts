@@ -33,7 +33,7 @@ import { stripTrailingSlashes } from './url-utils.js';
 import type { ProxyConfig } from './types.js';
 import { handleAgentRequest, readAgentCredential, type AgentEndpoint } from './agent-handler.js';
 import { installGracefulShutdown } from './shutdown.js';
-import { forwardGitRequest } from './git-handler.js';
+import { forwardGitRequest, forwardGithubApiRequest } from './git-handler.js';
 
 const log = createLogger('openclaw-infer-passthrough');
 
@@ -244,6 +244,10 @@ async function routeAgentRequest(
   }
   if (path.startsWith('/github/git/')) {
     await forwardGitRequest(config, req, res);
+    return;
+  }
+  if (path.startsWith('/api/v3/') || path === '/api/graphql' || path.startsWith('/github/proxy/')) {
+    await forwardGithubApiRequest(config, req, res);
     return;
   }
   const endpoint = agentEndpoint(req.method, path);
