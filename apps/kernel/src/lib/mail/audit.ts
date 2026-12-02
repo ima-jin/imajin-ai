@@ -2,6 +2,7 @@ import { and, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { createLogger } from '@imajin/logger';
 import { db, attestations, mailAuditOutbox } from '@/src/db';
 import { createAttestationEntry } from '@/src/lib/auth/dfos';
+import { forEachSequential } from '@/src/lib/async/sequential';
 
 const log = createLogger('kernel');
 
@@ -34,12 +35,12 @@ export async function retryMailAudits(): Promise<{ attempted: number; chained: n
     .where(and(isNotNull(mailAuditOutbox.deliveredAt), isNull(mailAuditOutbox.chainedAt), lte(mailAuditOutbox.nextAttemptAt, new Date())))
     .orderBy(mailAuditOutbox.nextAttemptAt).limit(50);
   let chained = 0;
-  for (const row of pending) {
+  await forEachSequential(pending, async row => {
     try {
       if (await chainMailAudit(row.id)) chained++;
     } catch {
       log.warn({ event: 'mail.audit.pending', auditId: row.id }, 'Mail audit retry failed; retained for next tick');
     }
-  }
+  });
   return { attempted: pending.length, chained };
 }
