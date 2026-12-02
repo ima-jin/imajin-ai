@@ -33,6 +33,8 @@ Imajin records proof of history, not proof that a statement is true. Actor-key s
 2. Connect through the kernel's [MCP server](https://mcp.imajin.ai/mcp) with OAuth discovery, PKCE and explicit consent. Keep each agent's client and refresh store separate. A header cannot switch a consent-bound principal.
 3. Use a person's node-served `/reach/<handle>/mcp` and `/reach/<handle>/openapi.json` for recipient-bound contact, not general kernel authority.
 
+Inspect your own live delegation grants with `GET /auth/api/agents/me/grants` using your agent credential. Results include scope names, issuer, targets and expiry; no secrets. `?include=expired` explicitly adds flagged expired/revoked history. Human sessions cannot use this route. See the [auth spec](https://jin.imajin.ai/auth/api/spec) for the stable response contract.
+
 The [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [MCP runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/ops/openclaw-mcp.md) describe agent integration.
 
 ### Build an app
