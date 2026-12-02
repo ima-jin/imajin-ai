@@ -3,6 +3,9 @@ import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { NextRequest } from 'next/server';
+vi.mock('@/src/lib/media/share-receipts', () => ({ recordShareRead: vi.fn() }));
+import { recordShareRead } from '../share-receipts';
+import { handleSettlement } from '../settle';
 
 // ─── Mocks ─────────────────────────────────────────────────────────────────
 //
@@ -179,6 +182,19 @@ describe('PATCH /media/api/assets/[id] — never overwrites a file on disk (#268
 // ─── Normal rename ─────────────────────────────────────────────────────────
 
 describe('PATCH /media/api/assets/[id] — normal rename (#2681)', () => {
+  it('does not record a share read when settlement denies the asset response', async () => {
+    vi.mocked(handleSettlement).mockResolvedValueOnce(new Response(null, { status: 402 }) as never);
+    const response = await GET(get(), { params });
+    expect(response.status).toBe(402);
+    expect(recordShareRead).not.toHaveBeenCalled();
+  });
+  it('offers a receipt only after returning actual asset bytes', async () => {
+    const req = get();
+    const response = await GET(req, { params });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(ASSET_BYTES);
+    expect(recordShareRead).toHaveBeenCalledWith(req, asset, response);
+  });
   it('updates only the display filename and keeps storagePath', async () => {
     const res = await PATCH(patch('  renamed notes.txt  '), { params });
 

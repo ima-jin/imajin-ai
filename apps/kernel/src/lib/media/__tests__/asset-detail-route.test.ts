@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { NextRequest } from 'next/server';
+vi.mock('@/src/lib/media/share-receipts', () => ({ recordShareRead: vi.fn() }));
 
 // ─── Mocks ─────────────────────────────────────────────────────────────────
 //
