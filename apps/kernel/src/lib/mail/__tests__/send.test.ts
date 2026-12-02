@@ -82,7 +82,6 @@ describe('signed kernel email', () => {
     expect(mocks.values).not.toHaveBeenCalled();
     expect(mocks.chain).not.toHaveBeenCalled();
     expect(mocks.confirm).not.toHaveBeenCalled();
-    expect(mocks.confirm).not.toHaveBeenCalled();
   });
   it('defaults subject/on-behalf-of to node and generates an opaque ref', async () => {
     await sendKernelEmail({ ...options, messageRef: undefined });

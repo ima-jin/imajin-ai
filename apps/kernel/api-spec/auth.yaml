@@ -2223,12 +2223,18 @@ paths:
         authenticate by key, not by email.
 
         Set `wantPolling: true` to receive a `pollHandle` for cross-tab handoff via
-        `/api/onboard/poll`. Rate-limited to 5 req/min per IP.
+        `/api/onboard/poll`. Rate-limited to 20 req/min per IP and 3 emails/hour per address.
 
-        A 502 with error `mail_audit_failed_after_delivery_do_not_retry`,
-        retryable=false and deliveredMayHaveOccurred=true means provider
-        acceptance preceded an audit failure. Do not retry or claim audited
-        success. The verification bearer is never returned in the response.
+        A delivered email returns 200 even when relay auditing fails, with
+        `audit: pending` instead of `audit: chained`. Do not retry delivery.
+        The retained kernel mail audit outbox retries only the signed audit
+        every minute until chaining succeeds. The verification bearer is
+        never returned in the response.
+
+        A recognized inviteCode gives the single-use link a 24-hour lifetime;
+        other onboard links last 15 minutes. expiresInSeconds reflects that
+        server-selected lifetime. Failures include a stable code and correlationId
+        (also in X-Correlation-Id) for user-visible diagnostics.
       requestBody:
         required: true
         content:
@@ -2242,6 +2248,7 @@ paths:
                 redirectUrl: { type: string }
                 context: { type: string, description: "Context label shown in email (e.g. event name, 'log back in')" }
                 scopeDid: { type: string, description: "Optional scope DID to bind the resulting session to" }
+                inviteCode: { type: string, description: "Invite code; context and lifetime are resolved server-side" }
                 wantPolling: { type: boolean, description: "Return a pollHandle for cross-tab session handoff" }
                 mode:
                   type: string
@@ -2257,8 +2264,10 @@ paths:
                 properties:
                   sent: { type: boolean }
                   pollHandle: { type: string, description: "Present when wantPolling=true" }
+                  audit: { type: string, enum: [pending, chained], description: "Delivery is complete; pending never means audited" }
+                  expiresInSeconds: { type: integer, enum: [900, 86400] }
         "502":
-          description: Email delivery or audit failure; do not retry a post-delivery audit failure
+          description: Verification email could not be delivered
           content:
             application/json:
               schema:
@@ -2266,8 +2275,8 @@ paths:
                 required: [error]
                 properties:
                   error: { type: string }
-                  retryable: { type: boolean, const: false }
-                  deliveredMayHaveOccurred: { type: boolean, const: true }
+                  code: { type: string }
+                  correlationId: { type: string }
         "400":
           description: Invalid email
           content:

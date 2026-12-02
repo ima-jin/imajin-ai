@@ -114,6 +114,7 @@ describe('kernel manifest', () => {
       'google-gmail-watch-renew': '0 3 * * *',
       'domain-recheck': '17 * * * *',
       'mail-domain-check': '* * * * *',
+      'mail-audit-retry': '* * * * *',
     });
   });
 

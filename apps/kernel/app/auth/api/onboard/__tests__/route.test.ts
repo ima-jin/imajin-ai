@@ -168,6 +168,24 @@ describe('POST /api/onboard — invite context threading (#1834 Phase 2)', () =>
 });
 
 describe('POST /api/onboard — post-delivery audit safety', () => {
+  it.each([null, 42, '', 'invalid'])('rejects invalid email %s before persistence or delivery', async email => {
+    const res = await POST(makeReq({ email }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: 'Valid email required', code: 'ONBOARD_INVALID_EMAIL', correlationId: 'cor_route_test',
+    });
+    expect(mockDbInsertValues).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+  it.each([1, 2])('rejects rate limit boundary %s before persistence or delivery', async call => {
+    if (call === 2) mockRateLimit.mockReturnValueOnce({ limited: false, retryAfter: 0 });
+    mockRateLimit.mockReturnValueOnce({ limited: true, retryAfter: 60 });
+    const res = await POST(makeReq({ email: 'rate@example.test' }));
+    expect(res.status).toBe(429);
+    expect(await res.json()).toMatchObject({ code: 'ONBOARD_RATE_LIMITED', correlationId: 'cor_route_test' });
+    expect(mockDbInsertValues).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
   it('returns check-your-email success with a pending marker without leaking token or provider ID', async () => {
     mockSendEmail.mockResolvedValueOnce({
       success: true, audit: 'pending', messageId: 'provider-private-fixture',

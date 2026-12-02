@@ -195,7 +195,7 @@ export async function GET(request: NextRequest) {
     }
     return withSessionCookie(response, sessionToken, cookieOptions);
 
-  } catch (error) {
+  } catch {
     log.error({ code: 'ONBOARD_VERIFY_FAILED', correlationId }, 'Onboard verify error');
     return failure('Verification Error', 'Email verification could not finish.', 'ONBOARD_VERIFY_FAILED', 500);
   }
