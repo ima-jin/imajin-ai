@@ -7,12 +7,6 @@ on:
     branches: [main]
   merge_group:
   workflow_dispatch:
-    inputs:
-      pull_request:
-        description: Pull request number for Sonar analysis (0 for branch analysis)
-        type: number
-        required: false
-        default: 0
 
 # Merge-group contract (#2928): recheck affected packages against the queue's
 # base SHA, while retaining migration/schema and CI guards for cross-PR
@@ -692,9 +686,6 @@ jobs:
       - name: SonarCloud Scan
         if: ${{ env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
-        with:
-          args: >-
-            ${{ github.event_name == 'workflow_dispatch' && inputs.pull_request != 0 && format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} -Dsonar.pullrequest.base=main -Dsonar.scm.revision={2}', inputs.pull_request, github.ref_name, github.sha) || '' }}
 
       - name: NOT SCANNED on fork — see sonarcloud/trusted
         if: ${{ env.SONAR_TOKEN == '' }}

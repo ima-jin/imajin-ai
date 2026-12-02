@@ -189,28 +189,6 @@ describe('turbo local cache on the self-hosted container jobs (#2605)', () => {
   });
 });
 
-describe('manual CI pull request analysis', () => {
-  const ci = loadWorkflow('ci.yml');
-  const scan = steps(ci.jobs.sonarcloud).find(step => step.name === 'SonarCloud Scan');
-
-  it('keeps PR analysis opt-in with a numeric PR number', () => {
-    expect(ci.on.workflow_dispatch.inputs.pull_request).toMatchObject({
-      type: 'number', required: false, default: 0,
-    });
-    expect(scan.with.args).toContain("github.event_name == 'workflow_dispatch' && inputs.pull_request != 0");
-  });
-
-  it('binds manual analysis to the dispatched branch and SHA without changing the gate', () => {
-    expect(scan.with.args).toContain('-Dsonar.pullrequest.key={0}');
-    expect(scan.with.args).toContain('-Dsonar.pullrequest.branch={1}');
-    expect(scan.with.args).toContain('-Dsonar.pullrequest.base=main');
-    expect(scan.with.args).toContain('-Dsonar.scm.revision={2}');
-    expect(scan.with.args).toContain('inputs.pull_request, github.ref_name, github.sha');
-    expect(scan.with.args).not.toContain('sonar.qualitygate');
-    expect(ci.jobs.sonarcloud.needs).toEqual(['test']);
-  });
-});
-
 describe('no remote turbo cache (#2605)', () => {
   it.each(allWorkflows().map((w) => [w.file, w.workflow]))(
     '%s declares no TURBO_TOKEN / TURBO_TEAM',
