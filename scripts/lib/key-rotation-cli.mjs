@@ -24,13 +24,15 @@ import { constants } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { isDeepStrictEqual, parseEnv } from 'node:util';
+import { announceNodeKey } from './key-rotation-announce.mjs';
 
 const USAGE = [
-  'Usage: node scripts/key-rotation.mjs <generate|destroy|preflight|sign|submit|verify> [options]',
+  'Usage: node scripts/key-rotation.mjs <generate|destroy|preflight|sign|announce|submit|verify> [options]',
   '  generate   --env-file <file> [--grace-hours N]  mint and install; exclusive <file>.key-rotation.bak rollback backup',
   '  destroy    --env-file <file>            remove the rotation backup after verification',
   '  preflight  [--env-file <file>] [--grace-hours N]  check installed new key and adjacent rollback backup',
   '  sign       [--env-file <file>] --effective-at ISO-8601  restart instant; public payload JSON on stdout',
+  '  announce   --env-file <file> --node-did <DID> [--check-only]  check DFOS absence, or publish and read back the new node key',
   '  Without --env-file, preflight/sign retain legacy OLD_AUTH_PRIVATE_KEY, NEW_AUTH_PRIVATE_KEY mode (not the operator runbook path).',
   '  submit     --payload <file>             legacy cookie mode; use /admin/keys in the browser instead',
   '  verify     [--anchor PUBLIC_KEY_HEX]    legacy cookie mode; use /admin/keys in the browser instead',
@@ -43,6 +45,7 @@ const FLAGS_BY_COMMAND = {
   destroy: ['env-file'],
   preflight: ['env-file', 'grace-hours'],
   sign: ['env-file', 'effective-at'],
+  announce: ['env-file', 'node-did', 'check-only'],
   submit: ['payload'],
   verify: ['anchor'],
 };
@@ -64,7 +67,7 @@ function assignmentEnd(lines, start, value) {
 }
 
 /** Identify whole assignments, not apparent assignments inside multiline values. */
-function envAssignments(text) {
+function envAssignments(text, trackedNames = ROTATION_ENV_NAMES) {
   const lines = text.split(/(?<=\n)/);
   const assignments = new Map();
   let cursor = 0;
@@ -76,7 +79,7 @@ function envAssignments(text) {
     const end = assignmentEnd(lines, start, match[2]);
     cursor = end + 1;
     const name = match[1];
-    if (!ROTATION_ENV_NAMES.has(name)) continue;
+    if (!trackedNames.has(name)) continue;
     if (assignments.has(name)) throw new Error('Duplicate rotation assignment');
     assignments.set(name, { start, end });
   }
@@ -229,7 +232,19 @@ function sanitizeForLog(value) {
   return String(value).replace(/[\u0000-\u001f\u007f]/g, ' ');
 }
 
-/** Parse `--flag value` / `--flag=value` for the flags a command allows. Returns `{ flags }` or `{ error }`. */
+function flagArgument(name, arg, args, index) {
+  const equals = arg.indexOf('=');
+  if (name === 'check-only') {
+    return equals === -1
+      ? { value: true, next: index }
+      : { error: '--check-only does not accept a value' };
+  }
+  const value = equals === -1 ? args[index] : arg.slice(equals + 1);
+  if (value === undefined || value === '' || value.startsWith('--')) return { error: `--${name} needs a value` };
+  return { value, next: index + (equals === -1 ? 1 : 0) };
+}
+
+/** Parse command-specific value flags and the valueless --check-only switch. */
 function parseFlags(command, args) {
   const allowed = FLAGS_BY_COMMAND[command];
   const flags = {};
@@ -242,14 +257,11 @@ function parseFlags(command, args) {
     if (!arg.startsWith('--') || !allowed.includes(name)) {
       return { error: 'Unexpected argument' };
     }
-    let value = arg.slice(equals + 1);
-    if (equals === -1) {
-      value = args[i];
-      i += 1;
-    }
-    if (value === undefined || value === '' || value.startsWith('--')) return { error: `--${name} needs a value` };
     if (Object.hasOwn(flags, name)) return { error: 'Duplicate argument' };
-    flags[name] = value;
+    const parsed = flagArgument(name, arg, args, i);
+    if (parsed.error) return parsed;
+    flags[name] = parsed.value;
+    i = parsed.next;
   }
   return { flags };
 }
@@ -345,6 +357,51 @@ async function sign(deps, flags) {
   return 0;
 }
 
+async function announce(deps, flags) {
+  const { out, keyRotation, fileSystem = fs, connectDatabase } = deps;
+  const nodeDid = flags['node-did'];
+  if (!flags['env-file'] || typeof nodeDid !== 'string' || nodeDid.length > 256 || !/^did:imajin:[A-Za-z0-9_-]+$/.test(nodeDid)) {
+    out.error('announce requires --env-file <file> and --node-did <public node DID from the browser baseline>');
+    return 2;
+  }
+  const filename = path.resolve(flags['env-file']);
+  const current = await readRegularEnv(fileSystem, filename);
+  envAssignments(current.text, new Set([...ROTATION_ENV_NAMES, 'DATABASE_URL', 'RELAY_DID']));
+  const config = parseEnv(current.text);
+  if (!config.DATABASE_URL) {
+    out.error('FAIL: DATABASE_URL is required in the env file; shell credentials are never used');
+    return 1;
+  }
+  const checkOnly = flags['check-only'] === true;
+  let keys;
+  if (!checkOnly) {
+    const check = keyRotation.evaluateKeyRotationPreflight(await rotationKeyPair(deps, flags));
+    if (!check.ok) {
+      out.error('FAIL: announce requires a usable installed key and rollback pair');
+      return 1;
+    }
+    keys = { oldPublicKey: check.oldKey.publicKey, newPublicKey: check.newKey.publicKey };
+  }
+  const sql = await connectDatabase(config.DATABASE_URL);
+  let result;
+  try {
+    result = await announceNodeKey({ sql, nodeDid, relayDid: config.RELAY_DID, checkOnly, ...keys });
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+  if (result.error) {
+    out.error(result.error);
+    return 1;
+  }
+  out.log('OK: node DID pinned to relay_config; no local DFOS identity chain or DFOS credential');
+  out.log(`identity publication: ${result.status}`);
+  if (!checkOnly) {
+    out.log(`new public key: ${keys.newPublicKey}`);
+    out.log('Next: submit the public handover in /admin/keys (step 9), then verify the pinned anchor before retiring the backup.');
+  }
+  return 0;
+}
+
 async function submit({ env, fetchImpl, readFile, out }, flags) {
   if (!flags.payload) {
     out.error(`--payload <file> is required\n${USAGE}`);
@@ -404,7 +461,7 @@ async function verify({ env, fetchImpl, out }, flags) {
   return report.ok ? 0 : 1;
 }
 
-const COMMANDS = { generate, destroy, preflight, sign, submit, verify };
+const COMMANDS = { generate, destroy, preflight, sign, announce, submit, verify };
 
 /**
  * Run the CLI. Returns the process exit code: 0 ok, 1 a check failed, 2 bad usage.

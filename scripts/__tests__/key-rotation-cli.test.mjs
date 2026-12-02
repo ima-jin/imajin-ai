@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
-import { createPrivateKey } from 'node:crypto';
+import { createPrivateKey, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { parseEnv } from 'node:util';
 import { dirname, join, resolve } from 'node:path';
@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import * as keyRotation from '../../packages/auth/src/key-rotation.ts';
 import * as authCrypto from '../../packages/auth/src/crypto.ts';
 import { runKeyRotationCli } from '../lib/key-rotation-cli.mjs';
+import { rotationDatabaseOptions } from '../lib/key-rotation-announce.mjs';
+import { announcementDatabase, NODE_DID } from './helpers/key-rotation-db.mjs';
 
 // #2081: the machine checks behind the AUTH_PRIVATE_KEY rotation runbook. The
 // crypto is exercised for real (source, so no build is needed); only env,
@@ -849,6 +851,226 @@ describe('verify', () => {
   });
 });
 
+describe('announce (#2987)', () => {
+  it('pins driver target defaults and never inherits a password or debug setting from the shell', async () => {
+    const options = rotationDatabaseOptions('postgresql://rotation@localhost/scratch');
+    expect(options.host).toBe('localhost');
+    expect(options.port).toBe(5432);
+    expect(options.user).toBe('rotation');
+    expect(options.database).toBe('scratch');
+    expect(typeof options.password).toBe('function');
+    expect(options.password() === '').toBe(true);
+    expect(options.debug).toBe(false);
+    expect(options.connection).toEqual({ application_name: 'key-rotation', statement_timeout: 10000, lock_timeout: 5000 });
+    const password = randomUUID();
+    const encoded = rotationDatabaseOptions(`postgresql://rotation:${encodeURIComponent(password)}@localhost:5433/scratch`);
+    expect(encoded.port).toBe(5433);
+    expect(encoded.password() === password).toBe(true);
+    vi.stubEnv('PGPASSWORD', randomUUID());
+    vi.stubEnv('PGPORT', '65534');
+    vi.stubEnv('PGDEBUG', '1');
+    const { default: postgres } = await import('postgres');
+    const sql = postgres('postgresql://rotation@localhost/scratch', options);
+    try {
+      expect((await sql.options.pass()) === '').toBe(true);
+      expect(sql.options.port).toEqual([5432]);
+      expect(sql.options.debug).toBe(false);
+    } finally {
+      await sql.end();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    'not-a-url', 'https://rotation@localhost/scratch',
+    'postgresql://localhost/scratch', 'postgresql://rotation@localhost/',
+  ])('refuses an incomplete or non-PostgreSQL target %#', (value) => {
+    expect(() => rotationDatabaseOptions(value)).toThrow();
+  });
+
+  async function fixture() {
+    const f = await rotationFixture();
+    const databaseUrl = `postgresql://rotation:${randomUUID()}@localhost/scratch`;
+    await fs.appendFile(f.filename, `DATABASE_URL=${databaseUrl}\n`);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(0);
+    const database = announcementDatabase(f.oldKey.publicKey);
+    f.deps.connectDatabase = vi.fn(async (value) => {
+      expect(value === databaseUrl).toBe(true);
+      return database.sql;
+    });
+    const safe = () => {
+      expectSafeCapture(f);
+      expect((f.stdout() + f.stderr()).includes(databaseUrl)).toBe(false);
+      expect((f.stdout() + f.stderr()).includes(new URL(databaseUrl).password)).toBe(false);
+      expect(JSON.stringify(database.calls).includes(databaseUrl)).toBe(false);
+      expectNoPrivateMaterial(JSON.stringify(database.calls), f.oldKey.privateKey, f.newKey.privateKey);
+      expect(f.deps.fetchImpl).not.toHaveBeenCalled();
+    };
+    return { ...f, ...database, databaseUrl, safe, argv: ['announce', '--env-file', f.filename, '--node-did', NODE_DID] };
+  }
+
+  it('uses only env-file credentials, a parameterized one-row update and read-back, then closes the connection', async () => {
+    const f = await fixture();
+    f.deps.env = { DATABASE_URL: 'must-not-be-used', OLD_AUTH_PRIVATE_KEY: 'ignored', NEW_AUTH_PRIVATE_KEY: 'ignored' };
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(0);
+    expect(f.state.committed).toBe(true);
+    expect(f.updates()).toHaveLength(1);
+    expect(f.updates()[0].values).toEqual([f.newKey.publicKey, NODE_DID, f.oldKey.publicKey]);
+    expect(f.calls[0].query).toContain('FOR UPDATE');
+    expect(f.calls[1].query).toContain('FOR UPDATE');
+    expect(f.calls.at(-1).query).toBe('SELECT public_key FROM auth.identities WHERE id = ?');
+    expect(f.state.identities[0].public_key).toBe(f.newKey.publicKey);
+    expect(f.stdout()).toContain('identity publication: updated');
+    expect(f.sql.end).toHaveBeenCalledWith({ timeout: 5 });
+    f.safe();
+  });
+
+  it.each(['FROM relay.relay_config', 'FROM auth.identity_chains', 'FROM auth.credentials'])('never treats %s read failures as proof of DFOS absence', async (query) => {
+    const f = await fixture();
+    f.state.failQuery = query;
+    expect(await runKeyRotationCli([...f.argv, '--check-only'], f.deps)).toBe(1);
+    expect(f.updates()).toHaveLength(0);
+    expect(f.sql.end).toHaveBeenCalledTimes(1);
+    f.safe();
+  });
+
+  it('rejects an unsafe current env file before connecting even for check-only', async () => {
+    const f = await fixture();
+    await fs.rename(f.filename, join(f.directory, 'real-env'));
+    await fs.symlink(join(f.directory, 'real-env'), f.filename);
+    expect(await runKeyRotationCli([...f.argv, '--check-only'], f.deps)).toBe(1);
+    expect(f.deps.connectDatabase.mock.calls.length).toBe(0);
+    f.safe();
+  });
+
+  it('checks DFOS absence before generation without reading a backup or changing any row', async () => {
+    const f = await fixture();
+    await fs.unlink(f.backup);
+    expect(await runKeyRotationCli([...f.argv, '--check-only'], f.deps)).toBe(0);
+    expect(f.updates()).toHaveLength(0);
+    expect(f.state.identities[0].public_key).toBe(f.oldKey.publicKey);
+    expect(f.stdout()).toContain('identity publication: checked');
+    f.safe();
+  });
+
+  it('is idempotent when the configured node already publishes NEW', async () => {
+    const f = await fixture();
+    f.state.identities[0].public_key = f.newKey.publicKey;
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(0);
+    expect(f.updates()).toHaveLength(0);
+    expect(f.stdout()).toContain('identity publication: unchanged');
+    f.safe();
+  });
+
+  it.each([
+    ['missing config', (f) => { f.state.config = []; }],
+    ['missing node DID', (f) => { f.state.config[0].imajin_did = null; }],
+    ['different node DID', (f) => { f.state.config[0].imajin_did = 'did:imajin:other'; }],
+    ['relay DB identity', (f) => { f.state.config[0].did = NODE_DID; }],
+    ['missing identity', (f) => { f.state.identities = []; }],
+    ['duplicate identity', (f) => { f.state.identities.push(f.state.identities[0]); }],
+    ['personal identity', (f) => { f.state.identities[0].subtype = 'human'; }],
+    ['organization identity', (f) => { f.state.identities[0].scope = 'business'; }],
+    ['suspended node', (f) => { f.state.identities[0].suspended_at = new Date(); }],
+    ['role-separated keys', (f) => { f.state.identities[0].key_roles = {}; }],
+    ['DFOS chain', (f) => { f.state.chains = [{ did: NODE_DID }]; }],
+    ['tombstoned chain', (f) => { f.state.chains = [{ did: NODE_DID, is_deleted: true }]; }],
+    ['orphan DFOS credential', (f) => { f.state.credentials = [{ id: 'cred-dfos' }]; }],
+  ])('refuses %s in precheck and write modes without mutations', async (_name, prepare) => {
+    const f = await fixture();
+    prepare(f);
+    for (const argv of [[...f.argv, '--check-only'], f.argv]) {
+      expect(await runKeyRotationCli(argv, f.deps)).toBe(1);
+      expect(f.updates()).toHaveLength(0);
+    }
+    f.safe();
+  });
+
+  it('rejects the env relay identity and an unrelated predecessor key', async () => {
+    const f = await fixture();
+    await fs.appendFile(f.filename, `RELAY_DID=${NODE_DID}\n`);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    expect(f.stderr()).toContain('separate relay identity');
+    await fs.writeFile(f.filename, `AUTH_PRIVATE_KEY=${f.newKey.privateKey}\nDATABASE_URL=${f.databaseUrl}\n`);
+    f.state.identities[0].public_key = newKeypair().publicKey;
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    expect(f.stderr()).toContain('matches neither');
+    expect(f.updates()).toHaveLength(0);
+    f.safe();
+  });
+
+  it.each([
+    ['no rows', (f) => { f.state.updateCount = 0; }],
+    ['multiple rows', (f) => { f.state.updateCount = 2; }],
+    ['no read-back', (f) => { f.state.readback = []; }],
+    ['mismatched read-back', (f) => { f.state.readback = [{ public_key: f.oldKey.publicKey }]; }],
+    ['query failure', (f) => { f.state.failQuery = 'SELECT public_key FROM'; }],
+  ])('rolls back %s and closes the connection without printing exceptions', async (_name, prepare) => {
+    const f = await fixture();
+    prepare(f);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    expect(f.state.rolledBack).toBe(true);
+    expect(f.state.identities[0].public_key).toBe(f.oldKey.publicKey);
+    expect(f.sql.end).toHaveBeenCalledTimes(1);
+    f.safe();
+  });
+
+  it.each(['DATABASE_URL', 'RELAY_DID'])('rejects duplicate %s assignments before connecting', async (name) => {
+    const f = await fixture();
+    if (name === 'RELAY_DID') await fs.appendFile(f.filename, 'RELAY_DID=did:dfos:first\n');
+    await fs.appendFile(f.filename, `${name}=duplicate\n`);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    expect(f.deps.connectDatabase.mock.calls.length).toBe(0);
+    f.safe();
+  });
+
+  it('does not fall back to shell credentials, keys or an absent/unsafe backup', async () => {
+    const f = await fixture();
+    f.deps.env = { DATABASE_URL: f.databaseUrl, OLD_AUTH_PRIVATE_KEY: f.oldKey.privateKey, NEW_AUTH_PRIVATE_KEY: f.newKey.privateKey };
+    await fs.writeFile(f.filename, `AUTH_PRIVATE_KEY=${f.newKey.privateKey}\n`);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    expect(f.stderr()).toContain('DATABASE_URL is required');
+    await fs.appendFile(f.filename, `DATABASE_URL=${f.databaseUrl}\n`);
+    await fs.unlink(f.backup);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    await fs.symlink(f.filename, f.backup);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    await fs.unlink(f.backup);
+    await fs.writeFile(f.backup, `AUTH_PRIVATE_KEY=${f.newKey.privateKey}\n`);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    expect(f.deps.connectDatabase).not.toHaveBeenCalled();
+    f.safe();
+  });
+
+  it('redacts even connection, query and close errors containing secret material', async () => {
+    const f = await fixture();
+    const failure = new Error(`${f.databaseUrl} ${f.oldKey.privateKey} ${f.newKey.privateKey}`);
+    f.deps.connectDatabase.mockRejectedValueOnce(failure);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    f.sql.begin.mockRejectedValueOnce(failure);
+    expect(await runKeyRotationCli(f.argv, f.deps)).toBe(1);
+    f.sql.end.mockRejectedValueOnce(failure);
+    expect(await runKeyRotationCli([...f.argv, '--check-only'], f.deps)).toBe(1);
+    f.safe();
+  });
+
+  it.each([
+    [], ['--node-did', NODE_DID], ['--env-file', '/not-read'],
+    ['--env-file', '/not-read', '--node-did', 'did:dfos:relay'],
+    ['--env-file', '/not-read', '--node-did', 'did:imajin:bad\ninjection'],
+    ['--env-file', '/not-read', '--node-did', `did:imajin:${'a'.repeat(256)}`],
+    ['--check-only=false'], ['--check-only', '--check-only'], ['--check-only', 'false'],
+    ['--cookie', 'no'], ['--database-url', 'no'],
+  ].map((argv) => ({ argv })))('rejects invalid usage %# without reading files or connecting', async ({ argv }) => {
+    const f = makeDeps();
+    f.deps.connectDatabase = vi.fn();
+    f.deps.fileSystem = { open: vi.fn() };
+    expect(await runKeyRotationCli(['announce', ...argv], f.deps)).toBe(2);
+    expect(f.deps.fileSystem.open).not.toHaveBeenCalled();
+    expect(f.deps.connectDatabase).not.toHaveBeenCalled();
+  });
+});
+
 describe('rotation operator runbook synchronization (#2987)', () => {
   const docFile = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/security/node-key-roles-and-rotation.md');
 
@@ -857,8 +1079,10 @@ describe('rotation operator runbook synchronization (#2987)', () => {
     const runbook = doc.split('## 4. Rotation runbook')[1].split('## 5.')[0];
     const blocks = [...runbook.matchAll(/```bash\n([\s\S]*?)```/g)].map((match) => match[1]);
     const commands = blocks.filter((block) => block.includes('scripts/key-rotation.mjs'));
-    expect(commands.length).toBe(4);
+    expect(commands.length).toBe(6);
     const f = await rotationFixture();
+    await fs.appendFile(f.filename, 'DATABASE_URL=postgresql://rotation@localhost/scratch\n');
+    const database = announcementDatabase(f.oldKey.publicKey);
     for (const text of commands) {
       const command = text.replace(/\\\n\s*/g, ' ').trim();
       expect(command.startsWith('node -- scripts/key-rotation.mjs ')).toBe(true);
@@ -866,9 +1090,11 @@ describe('rotation operator runbook synchronization (#2987)', () => {
         .replace('node -- scripts/key-rotation.mjs ', '')
         .replace('apps/kernel/.env.local', f.filename)
         .replace('"$RESTART_AT"', '2026-10-06T12:00:00.000Z')
+        .replace('"$NODE_DID"', NODE_DID)
         .replace(' > key-rotated.json', '')
         .split(/\s+/);
       const capture = makeDeps();
+      capture.deps.connectDatabase = async () => database.sql;
       expect(await runKeyRotationCli(argv, capture.deps)).toBe(0);
       const current = parseEnv(await fs.readFile(f.filename, 'utf8')).AUTH_PRIVATE_KEY;
       expectNoPrivateMaterial(capture.stdout() + capture.stderr(), f.oldKey.privateKey, current);
@@ -888,6 +1114,7 @@ describe('rotation operator runbook synchronization (#2987)', () => {
       '### Step 4. Restart',
       '### Step 5. Sign the handover offline',
       '### Step 6. Phase 2 sweep: reimport',
+      '### Step 8. Re-announce',
       '### Step 9. Record the handover',
       '### Step 10. Verify the whole chain',
     ];
@@ -922,6 +1149,10 @@ describe('rotation operator runbook synchronization (#2987)', () => {
     expect(runbook).toContain('key-rotation.sealed.lock');
     expect(runbook).toContain('pending:false');
     expect(runbook).toContain('legacy compatibility, not this operator runbook');
+    expect(runbook).not.toContain('UPDATE auth.identities');
+    expect(runbook).toContain('--node-did "$NODE_DID" --check-only');
+    expect(runbook).toContain('identity publication: updated');
+    expect(runbook).toContain('reads it back before commit');
   });
 });
 
@@ -932,6 +1163,19 @@ const entrypoint = join(repoRoot, 'scripts', 'key-rotation.mjs');
 const built = existsSync(join(repoRoot, 'packages', 'auth', 'dist', 'key-rotation.js'));
 
 describe.skipIf(!built)('key-rotation.mjs entrypoint', () => {
+  it('contains database credentials and keys when the real announce adapter cannot connect', async () => {
+    const f = await rotationFixture();
+    const password = randomUUID();
+    await fs.appendFile(f.filename, `DATABASE_URL=postgresql://rotation:${password}@127.0.0.1:1/unused\n`);
+    const result = spawnSync(process.execPath, [
+      '--', entrypoint, 'announce', '--env-file', f.filename, '--node-did', NODE_DID, '--check-only',
+    ], { cwd: repoRoot, encoding: 'utf8', env: {}, timeout: 20000 });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('FAIL: rotation command failed');
+    expect((result.stdout + result.stderr).includes(password)).toBe(false);
+    expectNoPrivateMaterial(result.stdout + result.stderr, f.oldKey.privateKey, f.newKey.privateKey);
+  }, 25000);
+
   it('generates in a real process with only paths in argv, no keys in child env, and captures both streams', async () => {
     const f = await rotationFixture();
     const run = (command, filename = f.filename) => spawnSync(process.execPath, [entrypoint, command, '--env-file', filename], {

@@ -250,6 +250,8 @@ internal secrets have settled.
 - [ ] The current env file is readable by the operator; generation retains its
       **old** key in the adjacent rollback backup until step 12.
 - [ ] You know whether the node has a DFOS identity chain (S7).
+      Keep identity-chain creation and credential registration quiesced for the
+      entire ceremony. Step 1 proves local absence before any key generation.
 
 ### Step 1. Browser baseline before generation
 
@@ -259,6 +261,25 @@ verification **before generate**, with the old key still loaded.
 - [ ] `node DID` is shown with `source: relay_config` (§2.5). Record that DID as
       `NODE_DID`. A `RELAY_DID` source fails the check: fix
       `relay.relay_config.imajin_did` before going further.
+- [ ] On the host, prove the node has no local DFOS chain or DFOS credential
+      using the public `NODE_DID` from that baseline:
+
+      ```bash
+      node -- scripts/key-rotation.mjs announce --env-file apps/kernel/.env.local \
+        --node-did "$NODE_DID" --check-only
+      ```
+
+      Require exit 0, `no local DFOS identity chain or DFOS credential` and
+      `identity publication: checked`. This reads only the local DB through the
+      env file in-process, requires the pinned `relay_config` node (not either
+      relay DID), and writes nothing. It needs no rollback backup.
+      A DB error, missing table, DFOS chain (including a tombstone), orphaned
+      DFOS credential, non-node identity or role-separated identity fails closed:
+      **stop before generation**. Absence is scoped to this node's local
+      `auth.identity_chains` / `auth.credentials`, the same lookup used by
+      `createAttestationEntry`; it is not a claim about arbitrary remote relays.
+      If the node has a chain, reviewed controller-signed chain-update tooling
+      is required before this runbook can be used (§7).
 - [ ] No error about `identities.public_key`. A mismatch means the node's identity row
       never carried the key in `AUTH_PRIVATE_KEY`; resolve that first, because step 8 and
       the final verify assume it did.
@@ -466,18 +487,37 @@ exactly one boot. Confirm a corpus read succeeds.
 
 ### Step 8. Re-announce: node identity row and DFOS chain
 
-- [ ] Update the node identity row so node-issued signatures resolve to the new key
-      (S3/S4). `NODE_DID` is the one step 1 printed with `source: relay_config`. Never
-      use `RELAY_DID` (§2.5):
-      ```sql
-      UPDATE auth.identities SET public_key = '<NEW_PUBLIC_KEY_HEX>', updated_at = now()
-      WHERE id = '<NODE_DID>'; -- must affect exactly 1 row
+- [ ] Publish the new public key for the node identity (S3/S4), keeping database
+      credentials and keys in-process:
+
+      ```bash
+      node -- scripts/key-rotation.mjs announce --env-file apps/kernel/.env.local \
+        --node-did "$NODE_DID"
       ```
-- [ ] **Only if the node has a DFOS identity chain** (S7): publish a chain `update` that
-      replaces the auth key with the new one, signed by the chain's controller key
-      (`updateIdentityChain`, `packages/dfos/src/bridge.ts`), ingest it at the local
-      relay, and let peers re-fetch. This needs the old key if it is the controller, so do
-      it **before** step 12. There is no node-side script for this yet (§7).
+
+      `NODE_DID` is public, pinned from step 1's `source: relay_config`, never
+      the separate relay identity (§2.5). The command reads `DATABASE_URL` only
+      from the env file, NEW from that file and OLD from its adjacent rollback
+      backup. The URL must explicitly name the PostgreSQL host, user and database;
+      omitted port means 5432 and an omitted password stays empty, never inherited
+      from shell `PG*` variables. No shell credential fallback, copied cookie, SQL client password,
+      private key argument or environment dump is needed.
+      It validates the pair with the shared preflight, locks the singleton
+      config and exactly one active, single-key node identity in a transaction,
+      and repeats the local DFOS-absence check. It updates only a row whose
+      public key still matches OLD and reads it back before commit. Any count
+      or read-back mismatch rolls back. An already matching NEW key is an
+      idempotent `identity publication: unchanged`; otherwise require
+      `identity publication: updated` and the public key from step 2.
+      Other keys, identity types, relay DIDs or DFOS records fail closed.
+      Connection/SQL/file failures print fixed status text, never credentials.
+- [ ] The no-chain proof means S7 has nothing to re-announce for this node.
+      If a DFOS chain or credential appeared since step 1, **stop and retain
+      the rollback backup and handoff evidence**; do not work around the guard
+      or sign a chain update by hand. From step 6 onward recovery is roll-forward.
+- [ ] Complete step 9 immediately: its retained dual-signed `key.rotated`
+      attestation records this publication; announce alone is not a completed
+      rotation and does not authorize destruction of the old key.
 - [ ] The relay identity (`RELAY_DID`) needs nothing (§2.4).
 
 ### Step 9. Record the handover: `key.rotated` (machine-checked)
@@ -536,6 +576,7 @@ or echoing private material. Keep the old **public** key: it is the anchor for
 | Step 5 | `sign` requires `--effective-at` and runs preflight | stale or missing instant; unusable pair |
 | Step 6 | `resealed == exported` | vault not fully carried over |
 | Step 7 | adoption WARN per secret, no `nothing readable left` ERROR, no new `vault.secret.generated`, internal call works | an internal secret was regenerated; consumers hold a stale key |
+| Step 8 | `announce --env-file --node-did`; local DFOS absence, exactly one guarded update and read-back | DFOS update tooling needed, wrong identity/keys or DB failure; retain recovery material |
 | Step 9 | `submit` accepts only a payload whose new key is the loaded key and whose node DID is from `relay_config` | wrong key loaded, stale payload, or relay-identity DID |
 | Step 10 | `verify --anchor` | broken chain, un-attested rotation, identity row mismatch, or relay-identity DID |
 
