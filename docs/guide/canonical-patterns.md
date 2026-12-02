@@ -91,9 +91,18 @@ make no upstream call and write nothing permanent. Never audit an app-selected
 member until the call has passed authorization and reached the upstream transport.
 Member bindings include the canonical set of declared path/method pairs: additions,
 changes and removals require reconnecting, while reordering does not. Earlier
-destination-only bindings require one reconnect. The API-only connect/status
-responses include a sorted plain-text `permissions` list (for example `GET /me`);
+destination-only bindings require one reconnect. Members review and seal on
+`/connections/upstreams?appDid=...&upstreamId=...`. The page submits the reviewed
+declaration's `binding` hash so a changed permission list is refused before sealing.
+Connect/status responses include a sorted plain-text `permissions` list (for example `GET /me`);
 with `connected: false` it is the current review list, not previously granted consent.
+`consentedPermissions` separately returns the last recorded approval list, and
+`reconnectNeeded` identifies a live old binding rather than a disconnected row.
+Earlier connections without recorded permission metadata show an empty historical
+list when changed; a current matching binding proves the current list.
+Postman MCP shares the registry table and custody machinery, but uses the separate
+`external-mcp-postman` / `primary` connection, not an app-bound slot. The app
+upstream page does not change or disconnect that separate connection.
 See `/connections/api/spec` for exact declarations, destination binding and separate
 read/write grants; neither app registration nor org membership is member consent.
 

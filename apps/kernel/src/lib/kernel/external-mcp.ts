@@ -82,7 +82,10 @@ export function connectExternalMcp(memberDid: string, raw: unknown, target: Memb
     });
     await auditMemberConnection(tx, memberDid, orgContextDid ?? null, 'connected', {
       appDid: appDid ?? null,
-      ...(target.upstreamId ? { upstreamId: target.upstreamId, connectionId } : {}),
+      ...(target.upstreamId ? {
+        upstreamId: target.upstreamId, connectionId, binding: target.binding,
+        permissions: target.permissions ?? [],
+      } : {}),
     }, target.provider);
     await vaultService.set(sealed.entry);
     if (previous?.sealedKeyField) await deleteFromVault(previous.sealedKeyField);

@@ -92,7 +92,7 @@ import { EXTERNAL_MCP_APP_LIMIT, EXTERNAL_MCP_IN_FLIGHT_LIMIT, EXTERNAL_MCP_MEMB
 import { GET as DECLARATION, PUT as DECLARE, OPTIONS as DECLARE_OPTIONS } from '@/app/connections/api/upstreams/route';
 import { GET as CONNECTION_STATUS, POST as CONNECT_UPSTREAM, DELETE as DISCONNECT_UPSTREAM, OPTIONS as CONNECTION_OPTIONS } from '@/app/connections/api/upstreams/connection/route';
 import { POST as UPSTREAM, OPTIONS as UPSTREAM_OPTIONS } from '@/app/connections/api/upstreams/call/route';
-import { UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE, upstreamProvider } from '../app-upstream-policy';
+import { UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE, upstreamBinding, upstreamPermissions, upstreamProvider } from '../app-upstream-policy';
 import { invokeAppUpstream, resolveAppUpstream } from '../app-upstream';
 import { GET as ORG_LIST, OPTIONS as ORG_OPTIONS } from '@/app/connections/api/org-held/route';
 import { GET as ORG_GET, POST as ORG_LOAD, DELETE as ORG_REMOVE, OPTIONS as ORG_PROVIDER_OPTIONS } from '@/app/connections/api/org-held/[provider]/route';
@@ -1732,7 +1732,7 @@ describe('registered app service → declared external API', () => {
     expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(502);
     const after = await database.select().from(attestations);
     expect(after).toHaveLength(before.length + 1);
-    expect(after.at(-1)?.payload).toMatchObject({
+    expect(after.find(row => row.subjectDid === member && (row.payload as { action: string }).action === 'call')?.payload).toMatchObject({
       action: 'call', outcome: 'upstream-failed', appDid, memberDid: member, orgContextDid: org,
     });
     // afterEach additionally asserts every persisted row, app response, bus event and log is credential-free.
@@ -1769,7 +1769,9 @@ describe('registered app service → declared external API', () => {
     await installUpstream();
     const query = new URLSearchParams(selector()).toString();
     const read = async (handler: typeof GET) => handler(new NextRequest(`https://kernel.test/connections/api/upstreams?${query}`));
-    expect(await (await read(DECLARATION)).json()).toEqual(declaration());
+    expect(await (await read(DECLARATION)).json()).toEqual({
+      ...declaration(), permissions: upstreamPermissions(declaration()), binding: upstreamBinding(appDid, declaration()),
+    });
     expect(await (await read(CONNECTION_STATUS)).json()).toMatchObject({ connected: true, orgContextDid: org });
     h.identity = { ...h.identity, actingAs: org };
     expect((await read(DECLARATION)).status).toBe(403);
@@ -1805,7 +1807,9 @@ describe('registered app service → declared external API', () => {
     expect((await readUpstreamStatus()).connected).toBe(true);
     expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(200);
     expect((await call(DECLARE, 'PUT', { upstreams: [{ ...declaration(), paths }] }, serviceHeaders)).status).toBe(200);
-    expect((await readUpstreamStatus()).connected).toBe(false);
+    expect(await readUpstreamStatus()).toMatchObject({
+      connected: false, reconnectNeeded: true, consentedPermissions: ['GET /items', 'GET /me', 'HEAD /items'],
+    });
     const readKey = vi.spyOn(vaultService, 'get');
     try {
       const refused = await expectUpstreamRefused(403);
@@ -1832,6 +1836,59 @@ describe('registered app service → declared external API', () => {
     expect((await call(UPSTREAM, 'POST', upstreamCall(), serviceHeaders)).status).toBe(200);
     expect(await database.select().from(attestations)).toHaveLength(before.length + 1);
   });
+});
+
+describe('member upstream review metadata', () => {
+  it('refuses a stale reviewed binding at the same destination before sealing or writes', async () => {
+    await installUpstream();
+    const binding = upstreamBinding(appDid, declaration());
+    await call(DECLARE, 'PUT', { upstreams: [{ ...declaration(), paths: [{ path: '/new', methods: ['GET'] }] }] }, serviceHeaders);
+    const before = await permanentState();
+    expect((await call(CONNECT_UPSTREAM, 'POST', {
+      ...selector(), origin: upstreamOrigin, binding, secret: fakeSecret(),
+    })).status).toBe(409);
+    expect(await permanentState()).toBe(before);
+    expect((await call(CONNECT_UPSTREAM, 'POST', {
+      ...selector(), origin: upstreamOrigin, binding: 'invalid', secret: fakeSecret(),
+    })).status).toBe(400);
+    expect(await permanentState()).toBe(before);
+  });
+  it('returns no consent for a new member and retains consent history after disconnect without reconnect-needed', async () => {
+    await installUpstream();
+    const readKey = vi.spyOn(vaultService, 'get');
+    try {
+      expect(await readUpstreamStatus()).toMatchObject({ connected: true, reconnectNeeded: false, consentedPermissions: upstreamPermissions(declaration()) });
+      expect(readKey).not.toHaveBeenCalled();
+      await call(DISCONNECT_UPSTREAM, 'DELETE', selector());
+      expect(await readUpstreamStatus()).toMatchObject({
+        connected: false, reconnectNeeded: false, consentedPermissions: upstreamPermissions(declaration()),
+      });
+      h.identity.id = `${member}other`;
+      expect(await readUpstreamStatus()).toMatchObject({ connected: false, reconnectNeeded: false, consentedPermissions: [] });
+    } finally { readKey.mockRestore(); }
+  });
+  it.each(['actingAs', 'actingFor', 'agent', 'agent-capable', 'non-actor', 'unauthenticated'])(
+    'refuses %s sessions on every member upstream read and mutation', async boundary => {
+      await installUpstream();
+      if (boundary === 'actingAs') h.identity.actingAs = org;
+      if (boundary === 'actingFor') h.identity.actingFor = org;
+      if (boundary === 'agent') h.identity.subtype = 'agent';
+      if (boundary === 'agent-capable') h.identity.subtype = 'presence';
+      if (boundary === 'non-actor') h.identity.scope = 'business';
+      if (boundary === 'unauthenticated') h.authError = true;
+      const expected = boundary === 'unauthenticated' ? 401 : 403;
+      const before = await permanentState();
+      const url = `https://kernel.test/connections/api/upstreams?${new URLSearchParams(selector())}`;
+      for (const handler of [DECLARATION, CONNECTION_STATUS]) {
+        expect((await handler(new NextRequest(url))).status).toBe(expected);
+      }
+      expect((await call(CONNECT_UPSTREAM, 'POST', {
+        ...selector(), origin: upstreamOrigin, secret: fakeSecret(),
+      })).status).toBe(expected);
+      expect((await call(DISCONNECT_UPSTREAM, 'DELETE', selector())).status).toBe(expected);
+      expect(await permanentState()).toBe(before);
+    },
+  );
 });
 
 async function asOrg(role = 'admin') {
