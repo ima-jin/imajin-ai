@@ -40,24 +40,25 @@ export function SummaryCard({
   );
 }
 
-/** Render actionable rows first; retain the rest behind a single counted disclosure. */
+/** Render actionable rows first. With listLabel, renderItem must return a native li. */
 export function SummaryList<T>({
-  items, needsAction, renderItem, collapseHealthy = true,
+  items, needsAction, renderItem, collapseHealthy = true, listLabel,
 }: Readonly<{
   items: readonly T[];
   needsAction: (item: T) => boolean;
   renderItem: (item: T) => ReactNode;
   collapseHealthy?: boolean;
+  listLabel?: string;
 }>) {
+  const asList = listLabel !== undefined;
   const actionable = items.filter(needsAction);
   const healthy = items.filter(item => !needsAction(item));
-  if (!collapseHealthy) return <>{actionable.map(renderItem)}{healthy.map(renderItem)}</>;
-  return (
-    <>
-      {actionable.map(renderItem)}
-      {healthy.length > 0 && <SummaryCard title={`+${healthy.length} healthy`} status="Show details">
-        {healthy.map(renderItem)}
-      </SummaryCard>}
-    </>
-  );
+  let remainder: ReactNode = healthy.map(renderItem);
+  if (collapseHealthy && healthy.length > 0) {
+    const body = asList ? <ul className="space-y-2">{remainder}</ul> : remainder;
+    const card = <SummaryCard title={`+${healthy.length} healthy`} status="Show details">{body}</SummaryCard>;
+    remainder = asList ? <li>{card}</li> : card;
+  }
+  const content = <>{actionable.map(renderItem)}{remainder}</>;
+  return asList ? <ul aria-label={listLabel} className="space-y-2">{content}</ul> : content;
 }

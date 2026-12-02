@@ -72,3 +72,18 @@ it('does not render an empty healthy disclosure', () => {
   }));
   expect(container.querySelector('details')).toBeNull();
 });
+
+it.each([true, false])('uses native ul/li structure without ARIA list substitutes (collapseHealthy: %s)', collapseHealthy => {
+  const { container } = render(h(SummaryList<{ id: string; action: boolean }>, {
+    items: [{ id: 'Healthy', action: false }, { id: 'Failure', action: true }],
+    listLabel: 'Threads', collapseHealthy, needsAction: item => item.action,
+    renderItem: item => h('li', { key: item.id }, item.id),
+  }));
+  const list = screen.getByRole('list', { name: 'Threads' });
+  expect(list.tagName).toBe('UL');
+  expect(list.firstElementChild?.textContent).toBe('Failure');
+  for (const ul of container.querySelectorAll('ul')) {
+    expect([...ul.children].every(child => child.tagName === 'LI')).toBe(true);
+  }
+  expect(container.querySelector('[role="list"], [role="listitem"]')).toBeNull();
+});

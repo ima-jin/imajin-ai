@@ -106,37 +106,35 @@ export function RunsPanel({ client }: Readonly<{ client?: SessionCommandClient }
       {error && <p role="alert" className="mb-3 text-sm text-red-300">{error}</p>}
       <h3 className="mb-2 text-sm font-semibold">Threads</h3>
       {threads.length === 0 && <p className="text-sm text-gray-500">No loops recorded.</p>}
-      <div className="space-y-2" role="list" aria-label="Run threads">
-        <SummaryList items={runTree(threads)} collapseHealthy={needsAction} needsAction={({ loop }) => runNeedsAction(loop)} renderItem={({ loop, depth, orphan }) => (
-          <div role="listitem" key={loop.loopId} id={`run-${encodeURIComponent(loop.loopId)}`} className="min-w-0 rounded-lg border border-gray-800" style={{ marginLeft: `${Math.min(depth, 3) * 8}px` }} data-testid="run-card">
-            <button
-              type="button"
-              aria-expanded={selected === loop.loopId}
-              onClick={() => setSelected((value) => value === loop.loopId ? null : loop.loopId)}
-              className="min-h-11 w-full px-3 py-3 text-left"
-            >
-              <span className="block break-words text-sm text-gray-100">{loop.summary}</span>
-              {orphan && <span className="block text-xs text-gray-500">Parent outside loaded page</span>}
-              <span className="mt-1 flex flex-wrap gap-2 text-xs text-gray-400">
-                <span>{loop.kind}</span>
-                <span className={isBlockedLoop(loop) ? 'text-amber-300' : 'text-gray-300'}>{loop.state}</span>
-                {isBlockedLoop(loop) && <span className="text-amber-300">Needs attention</span>}
-              </span>
-              <time className="mt-1 block break-all text-[11px] text-gray-500" dateTime={loop.lastSeenAt}>{loop.lastSeenAt}</time>
-            </button>
-            {conflictsForLoop(loop.loopId, conflicts).map((conflict) => <details key={conflict.id} className="min-w-0 break-words px-3 text-xs text-amber-300">
-              <summary className="min-h-11 cursor-pointer py-3">Surface conflict · warning only</summary>
-              <p className="break-all pb-3">{conflict.surface} · {conflict.loopId} ↔ {conflict.otherLoopId}. Observation only; neither thread is stopped.</p>
-            </details>)}
-            {selected === loop.loopId && (
-              <div className="px-3 pb-3">
-                <RunsPanelDetail loopId={selected} onSelect={setSelected} onDenied={hide} client={client} />
-                <RunApprovalRows cards={approvals.approvals.filter((card) => card.sessionBinding?.loopId === selected)} controller={approvals} />
-              </div>
-            )}
-          </div>
-        )} />
-      </div>
+      <SummaryList listLabel="Run threads" items={runTree(threads)} collapseHealthy={needsAction} needsAction={({ loop }) => runNeedsAction(loop)} renderItem={({ loop, depth, orphan }) => (
+        <li key={loop.loopId} id={`run-${encodeURIComponent(loop.loopId)}`} className="min-w-0 rounded-lg border border-gray-800" style={{ marginLeft: `${Math.min(depth, 3) * 8}px` }} data-testid="run-card">
+          <button
+            type="button"
+            aria-expanded={selected === loop.loopId}
+            onClick={() => setSelected((value) => value === loop.loopId ? null : loop.loopId)}
+            className="min-h-11 w-full px-3 py-3 text-left"
+          >
+            <span className="block break-words text-sm text-gray-100">{loop.summary}</span>
+            {orphan && <span className="block text-xs text-gray-500">Parent outside loaded page</span>}
+            <span className="mt-1 flex flex-wrap gap-2 text-xs text-gray-400">
+              <span>{loop.kind}</span>
+              <span className={isBlockedLoop(loop) ? 'text-amber-300' : 'text-gray-300'}>{loop.state}</span>
+              {isBlockedLoop(loop) && <span className="text-amber-300">Needs attention</span>}
+            </span>
+            <time className="mt-1 block break-all text-[11px] text-gray-500" dateTime={loop.lastSeenAt}>{loop.lastSeenAt}</time>
+          </button>
+          {conflictsForLoop(loop.loopId, conflicts).map((conflict) => <details key={conflict.id} className="min-w-0 break-words px-3 text-xs text-amber-300">
+            <summary className="min-h-11 cursor-pointer py-3">Surface conflict · warning only</summary>
+            <p className="break-all pb-3">{conflict.surface} · {conflict.loopId} ↔ {conflict.otherLoopId}. Observation only; neither thread is stopped.</p>
+          </details>)}
+          {selected === loop.loopId && (
+            <div className="px-3 pb-3">
+              <RunsPanelDetail loopId={selected} onSelect={setSelected} onDenied={hide} client={client} />
+              <RunApprovalRows cards={approvals.approvals.filter((card) => card.sessionBinding?.loopId === selected)} controller={approvals} />
+            </div>
+          )}
+        </li>
+      )} />
       <div className="mb-4 min-w-0 space-y-2" data-testid="blocked-on-you">
         <h3 className="text-sm font-semibold text-amber-200">Blocked on you</h3>
         <ApprovalControllerNotices controller={approvals} />

@@ -143,6 +143,7 @@ including when new actionable data arrives. People can still close them.
 Keep polling and authorization in the owning panel; disclosure does not unmount
 its children or change permissions. Use `SummaryList` to put actionable rows
 first and retain the rest behind a counted “+N healthy” disclosure.
+For native lists, pass `listLabel` and return `<li>` rows from `renderItem`.
 Both use visible borders, zero radius and no shadows. Native summary controls
 support keyboard activation and expose their expanded state.
 
