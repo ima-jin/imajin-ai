@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 import { useEffect, useRef, useState } from 'react';
 import type { RecordEventRow, RecordEventsPage } from '@/src/lib/jin/record-events';
 import { JinList, JinListPages } from './jin-list';
@@ -109,10 +111,9 @@ export function RecordPanel({ transport = defaultTransport }: Readonly<{ transpo
   if (denied) return null;
 
   return (
-    <section id="record" aria-label="Record" className="mt-8 min-w-0" data-testid="record-panel">
+    <SummaryCard title="Record" count={page?.total} needsAction={error} id="record" aria-label="Record" className="min-w-0" data-testid="record-panel">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-gray-100">Record</h2>
           <p className="text-xs text-gray-500">Signed events for your current identity</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -146,6 +147,6 @@ export function RecordPanel({ transport = defaultTransport }: Readonly<{ transpo
           </JinListPages>
         </>
       )}
-    </section>
+    </SummaryCard>
   );
 }

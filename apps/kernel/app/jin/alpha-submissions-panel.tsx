@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 import { useEffect, useRef, useState } from 'react';
 import { getActingAsHeaders } from '@imajin/ui/server';
 import { ALPHA_CHOICES, isAlphaIntent, type AlphaSubmissionsPage } from '@/src/lib/alpha/contract';
@@ -64,9 +66,9 @@ export function AlphaSubmissionsPanel() {
   }, [intent, offset, revision]);
 
   if (!page && !error) return null;
-  return <section id="alpha-submissions" aria-label="Alpha requests" className="mt-8 min-w-0 space-y-3">
+  return <SummaryCard title="Alpha requests" count={page?.submissions.length} needsAction={error} id="alpha-submissions" aria-label="Alpha requests" className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h2 className="text-base font-semibold">Alpha requests</h2>
+      <div>
         <p className="text-xs text-gray-400">Newest first · private operator intake</p></div>
       <label className="text-xs text-gray-400">Request type{' '}
         <select className="ml-2 min-h-11 rounded border border-gray-700 bg-gray-900 px-2 text-gray-100"
@@ -97,5 +99,5 @@ export function AlphaSubmissionsPanel() {
       <JinListPages label="Alpha request pages" offset={offset} hasMore={page.hasMore} onOffset={setOffset}
         newer="Newer requests" older="Older requests" />
     </>}
-  </section>;
+  </SummaryCard>;
 }

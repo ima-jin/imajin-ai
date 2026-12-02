@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 /**
  * "Provision app" form on `/jin` (#2559) — the operator's seat for proposing
  * `apps.provision` (#2375) without a browser-console `fetch` or a curl with a
@@ -492,9 +494,8 @@ export function ProvisionAppPanel() {
   if (!visible) return null;
 
   return (
-    <section className="mt-8" data-testid="provision-app-panel">
+    <SummaryCard title="Provision app" count={provisionedApps.length} needsAction={outcome?.phase === 'failed' || flash?.type === 'err' || hasProvisionErrors(errors)} className="min-w-0" data-testid="provision-app-panel">
       <div className="mb-3">
-        <h2 className="text-base font-semibold text-gray-100">Provision app</h2>
         <p className="text-xs text-gray-500">
           Propose <span className="font-mono">apps.provision</span> — creates or uses an existing app repo and registers it. Nothing
           happens until you approve the proposal in Operator approvals below.
@@ -624,6 +625,6 @@ export function ProvisionAppPanel() {
         // The ledger carries no display name; the reissue card is labelled by slug.
         onReissue={(app) => void reissueClaimCode({ slug: app.slug, displayName: app.slug })}
       />
-    </section>
+    </SummaryCard>
   );
 }

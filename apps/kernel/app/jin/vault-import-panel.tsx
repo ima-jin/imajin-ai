@@ -1,5 +1,8 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+import { importNeedsAction } from './summary-attention';
+
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { approvalCardAnchorId, requestApprovalsRefresh } from './approval-anchor';
 import { CLOUDFLARE_CAPABILITIES, cloudflarePurpose, isCloudflareImport, type CloudflareImport } from '@/src/lib/cloudflare/contract';
@@ -198,8 +201,7 @@ export function VaultImportPanel() {
   const owner = metadata.owners.find((entry) => entry.did === ownerDid);
   const submitLabel = replacement ? 'Seal replacement and propose rotation' : 'Seal and propose import';
   return (
-    <section className="mt-8 min-w-0 space-y-3" data-testid="vault-import-panel">
-      <h2 className="text-base font-semibold text-gray-100">Import credential</h2>
+    <SummaryCard title="Import credential" count={metadata.cards.length} needsAction={metadata.cards.some(importNeedsAction) || !!notice} className="min-w-0 space-y-3" data-testid="vault-import-panel">
       <p className="text-xs text-gray-400">
         Paste a third-party credential once. It is sealed in this identity&apos;s vault, never revealed or copied.
         Approval issues a purpose-bound grant to the agent or service DID below.
@@ -300,6 +302,6 @@ export function VaultImportPanel() {
           <ImportedCredentialCard key={card.field} card={card} onRotate={rotate} busy={busy} />
         ))}
       </div>
-    </section>
+    </SummaryCard>
   );
 }

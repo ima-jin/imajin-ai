@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 /**
  * Live per-turn agent usage feed panel for the `/jin` kernel dashboard
  * (#1864). Sits alongside the confirm-rail panel (#1429) this file mirrors
@@ -261,10 +263,9 @@ function UsageFeedPanelInner() {
   const groups = groupBySession(rows);
 
   return (
-    <section className="mt-8">
+    <SummaryCard title="Agent usage feed" count={rows.length} needsAction={!!error} className="min-w-0">
       <div className="flex items-center justify-between mb-3">
         <div>
-          <h2 className="text-base font-semibold text-gray-100">Agent usage feed</h2>
           <p className="text-xs text-gray-500">Per-turn token usage, grouped by session · polls every 10s</p>
         </div>
         {subjectDid && (
@@ -283,7 +284,7 @@ function UsageFeedPanelInner() {
       )}
 
       {subjectDid ? renderFeedBody(loading, groups) : renderNoSubjectState()}
-    </section>
+    </SummaryCard>
   );
 }
 

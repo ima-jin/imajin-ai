@@ -1,5 +1,8 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+import { appNeedsAction } from './summary-attention';
+
 import { useCallback, useEffect, useState } from 'react';
 import type { AppDeclaredSecretStatus } from '@/src/lib/apps/self-secrets';
 import type { AppSecretAction } from '@/src/lib/apps/secrets-kind';
@@ -190,8 +193,7 @@ export function AppSecretsPanel() {
   };
   if (apps === null) return null;
   return (
-    <section className="mt-8 min-w-0 space-y-3 [overflow-wrap:anywhere]" data-testid="app-secrets-panel">
-      <h2 className="text-base font-semibold text-gray-100">App secrets</h2>
+    <SummaryCard title="App secrets" count={apps.length} needsAction={apps.some(appNeedsAction) || !!notice} className="min-w-0 space-y-3 [overflow-wrap:anywhere]" data-testid="app-secrets-panel">
       <p className="text-xs text-gray-500">
         Names and status only — no reveal. Sync proposes only new manifest secret declarations; all changes require your signature.
         Removals, kind changes and non-secret declarations are not applied.
@@ -246,6 +248,6 @@ export function AppSecretsPanel() {
           ))}
         </article>
       ))}
-    </section>
+    </SummaryCard>
   );
 }

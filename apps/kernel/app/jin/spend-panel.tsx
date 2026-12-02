@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 /**
  * Spend lane on `/jin` (#2725, epic #2288) — what the agents cost, readable on
  * a phone: today's cost per provider, each provider's current-period spend
@@ -323,10 +325,9 @@ export function SpendPanel() {
   if (!isOperator) return null;
 
   return (
-    <section className="mt-8" data-testid="spend-lane">
+    <SummaryCard title="Spend" count={spend?.providers.length} needsAction={!!error || !!spend?.providers.some(provider => ['near', 'over', 'unknown'].includes(provider.status))} className="min-w-0" data-testid="spend-lane">
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-gray-100">Spend</h2>
           <p className="text-xs text-gray-500">Provider cost vs caps · USD from usage.incurred</p>
         </div>
         <button
@@ -341,6 +342,6 @@ export function SpendPanel() {
       {error && <div className="mb-3 px-3 py-2 rounded text-xs font-medium bg-red-900/40 text-red-300">{error}</div>}
       {spend && <ProviderBlock spend={spend} />}
       {runSpend && <RunSpendBlock interim={runSpend} />}
-    </section>
+    </SummaryCard>
   );
 }

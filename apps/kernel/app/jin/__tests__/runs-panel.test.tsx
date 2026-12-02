@@ -44,6 +44,33 @@ afterEach(() => {
 });
 
 describe('RunsPanel', () => {
+  it('opens failures, puts them ahead of healthy runs and retains a counted healthy disclosure', async () => {
+    const failed = runLoop({ loopId: 'failed', summary: 'Failed run needs review', state: 'failed' });
+    setFetch(vi.fn().mockResolvedValue(response(page([runLoop({ state: 'completed' }), failed]))));
+    render(<RunsPanel />);
+    const lane = await screen.findByTestId('runs-lane');
+    await screen.findByText('Failed run needs review');
+    expect(lane.querySelector('details')?.open).toBe(true);
+    expect(screen.getAllByTestId('run-card')[0].textContent).toContain('Failed run needs review');
+    const healthy = screen.getByText('+1 healthy').closest('details')!;
+    expect(healthy.open).toBe(false);
+    fireEvent.click(healthy.querySelector('summary')!);
+    expect(healthy.open).toBe(true);
+    expect(screen.getAllByTestId('run-card')).toHaveLength(2);
+  });
+
+  it('keeps healthy runs collapsed by default with their count and details retained', async () => {
+    setFetch(vi.fn().mockResolvedValue(response(page([runLoop({ state: 'completed' })]))));
+    render(<RunsPanel />);
+    const lane = await screen.findByTestId('runs-lane');
+    expect(lane.querySelector('details')?.open).toBe(false);
+    expect(lane.querySelector('summary')?.textContent).toContain('(1)');
+    fireEvent.click(lane.querySelector('summary')!);
+    expect(lane.querySelector('details')?.open).toBe(true);
+    expect(screen.getByTestId('run-card')).toBeDefined();
+    expect(screen.queryByText('+1 healthy')).toBeNull();
+  });
+
   it.each([
     response({ isOperator: false, page: null }),
     response({}, 401),

@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 /**
  * Vault section on `/jin` (#2247) — one card per vault-minted key, rendered
  * as a TIMELINE, never a value. There is deliberately NO reveal or copy
@@ -507,10 +509,9 @@ export function VaultKeysPanel() {
   if (!visible) return null;
 
   return (
-    <section className="mt-8" data-testid="vault-keys-panel">
+    <SummaryCard title="Vault" count={keys.length} needsAction={keys.some(key => key.fetchWithoutAck) || flash?.type === 'err'} className="min-w-0" data-testid="vault-keys-panel">
       <div className="flex items-center justify-between mb-3">
         <div>
-          <h2 className="text-base font-semibold text-gray-100">Vault</h2>
           <p className="text-xs text-gray-500">Vault-native service keys — a timeline, never a value. No reveal, no copy.</p>
         </div>
         <div className="flex items-center gap-3">
@@ -592,6 +593,6 @@ export function VaultKeysPanel() {
       )}
 
       {renderKeysList(loading, keys, { onGrant: handleGrant, onRotate: handleRotate, onRevoke: handleRevoke, busy })}
-    </section>
+    </SummaryCard>
   );
 }

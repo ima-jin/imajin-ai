@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { installIntervalSpy } from './panel-test-support';
+import { runLoop } from '@/src/lib/jin/__tests__/runs-fixture';
 
 // The nested UsageFeedPanel calls `useSearchParams`, which needs a Next
 // router context that does not exist outside the app runtime.
@@ -37,6 +38,47 @@ afterEach(() => {
 });
 
 describe('JinPage', () => {
+  it('puts pending approvals and failed runs first while healthy sections stay one click away', async () => {
+    const base = installFetch();
+    const fallback = base.getMockImplementation()!;
+    base.mockImplementation(async (url: string) => {
+      if (url === '/jin/api/runs') return Response.json({
+        isOperator: true, page: { loops: [runLoop({ state: 'failed', summary: 'Failed build needs review' })], nextCursor: null },
+      });
+      if (url === '/api/loops/surfaces') return Response.json({ conflicts: [] });
+      if (url === '/jin/api/runs/loop-1' || url === '/jin/api/runs/horizon-status') return Response.json({
+        isOperator: true, lastStepEventAt: null,
+        detail: { horizon: { steps: [], depth: 0, targetDepth: 12 } }, commandTarget: { available: false },
+      });
+      if (url === '/jin/api/operator-approvals?view=acting') return Response.json({
+        isOperator: true, approvals: [{
+          proposalId: 'pending-summary', source: 'system-agent', kind: 'system-agent:restart',
+          summary: 'Pending restart needs approval', status: 'pending', keysTouched: [],
+          detail: null, decision: null, createdAt: new Date().toISOString(),
+        }],
+      });
+      return fallback(url);
+    });
+    const { container } = render(<JinPage />);
+    await screen.findAllByText('Pending restart needs approval');
+    await screen.findByText('Failed build needs review');
+    const failure = screen.getByText('Failed build needs review');
+    expect(failure.compareDocumentPosition(screen.getByTestId('blocked-on-you')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const main = container.querySelector('main')!;
+    const sections = [...main.querySelectorAll(':scope > section')];
+    expect(sections[0].getAttribute('aria-label')).toBe('Inbox');
+    expect(sections[1].getAttribute('aria-label')).toBe('Runs');
+    expect(main.className).toContain('[&>section[data-needs-action=true]]:order-1');
+    for (const section of sections) {
+      expect(section.querySelector('details')!.open).toBe(section.getAttribute('data-needs-action') === 'true');
+    }
+    const record = screen.getByTestId('record-panel');
+    expect(record.querySelector('details')!.open).toBe(false);
+    fireEvent.click(record.querySelector('summary')!);
+    expect(record.querySelector('details')!.open).toBe(true);
+    expect(screen.getByText('No matching events.')).toBeDefined();
+  });
+
   function installActingInbox() {
     localStorage.setItem('imajin:acting-as', 'did:imajin:org');
     const card = {

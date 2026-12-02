@@ -54,6 +54,16 @@ export function AgentIdentityCard({ card }: Readonly<{ card: OperatorIdentityCar
   return <article aria-label={`Identity card for ${card.name || identity.handle || identity.did}`}
     className="min-w-0 space-y-3 rounded border border-gray-700 p-4 [overflow-wrap:anywhere]">
     <h3 className="text-base font-semibold">{card.name || identity.handle || identity.did}</h3>
+    <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <div className="min-w-0">
+        <dt className="text-gray-400">Signing DID — vault credential consumer and signatures</dt>
+        <dd className="break-all font-mono select-all">{identity.did}</dd>
+      </div>
+      <div className="min-w-0">
+        <dt className="text-gray-400">actAs DID — principal the agent acts for</dt>
+        <dd className="break-all font-mono select-all">{identity.actAs ?? 'None — acts as itself'}</dd>
+      </div>
+    </dl>
     <dl className="space-y-1">
       <Detail label="DID" value={identity.did} />
       <Detail label="Handle" value={identity.handle ?? 'Unknown'} />

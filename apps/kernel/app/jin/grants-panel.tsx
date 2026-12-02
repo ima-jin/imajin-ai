@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 /**
  * Grants lane panel on `/jin` (#2292) — one read projection of every grant
  * this operator has standing over, normalized across sources: agent grants
@@ -40,6 +42,11 @@ function surplusIds(card: GrantCard): string[] {
   if (card.source !== 'app-authorization' || card.status !== 'active' || !card.appDid || !card.revocable) return [];
   const survivor = card.id.replace(/^app-authorization:/, '');
   return [...new Set(card.surplusGrantIds ?? [])].filter(id => id && id !== survivor);
+}
+
+function grantNeedsAction(card: GrantCard): boolean {
+  const expiryWarning = card.expiresAt ? operatorGrantExpiryWarning({ ...card, expiresAt: card.expiresAt }) : null;
+  return surplusIds(card).length > 0 || Boolean(expiryWarning) || card.ackState === 'failed';
 }
 
 function lastUsedLabel(card: GrantCard): string {
@@ -395,10 +402,9 @@ export function GrantsPanel({ transport = defaultTransport }: Readonly<{ transpo
   };
 
   return (
-    <section id="grants" className={`${styles.panel} mt-8`} data-testid="grants-panel">
+    <SummaryCard title="Grants" count={visible.length} needsAction={flash?.type === 'err' || visible.some(grantNeedsAction)} id="grants" className={styles.panel} data-testid="grants-panel">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
-          <h2 className="font-mono text-base font-semibold text-gray-100">Grants</h2>
           <p className="text-xs text-gray-500">Who acts for you, with what capabilities — one-tap revoke</p>
           {delegatorDid && <p className="text-xs text-gray-400 break-all">Organization delegator: <span className="font-mono">{delegatorDid}</span></p>}
           {actorDid && <p className="text-xs text-gray-500 break-all">Authenticated human: <span className="font-mono">{actorDid}</span></p>}
@@ -438,6 +444,6 @@ export function GrantsPanel({ transport = defaultTransport }: Readonly<{ transpo
           {renderCardsList(loading, history, actions)}
         </div>
       )}
-    </section>
+    </SummaryCard>
   );
 }

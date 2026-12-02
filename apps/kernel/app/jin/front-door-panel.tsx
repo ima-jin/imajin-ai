@@ -1,5 +1,7 @@
 'use client';
 
+import { SummaryCard } from '@imajin/ui';
+
 /**
  * Front door lane on `/jin` (#2598) — the operator authors their own agent-
  * reach gate: which tiers may reach them, which topics are open, which of
@@ -260,10 +262,9 @@ export function FrontDoorPanel() {
   const capValid = isValidCap(draft.dailyCap, limits);
 
   return (
-    <section className="mt-8" data-testid="front-door-panel">
+    <SummaryCard title="Front door" count={options.length} needsAction={flash?.type === 'err' || !capValid} className="min-w-0" data-testid="front-door-panel">
       <div className="flex items-center justify-between mb-3">
         <div>
-          <h2 className="text-base font-semibold text-gray-100">Front door</h2>
           <p className="text-xs text-gray-500">
             Who may reach you, about what, and how. Only the topic labels you publish appear on your agent card; the rules stay private.
           </p>
@@ -329,6 +330,6 @@ export function FrontDoorPanel() {
           </div>
         </div>
       )}
-    </section>
+    </SummaryCard>
   );
 }
