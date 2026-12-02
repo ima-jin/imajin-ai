@@ -90,7 +90,7 @@ components:
             re-declaring the same upstream ID. This prevents relay-side downgrades.
         queryParameters:
           type: array
-          maxItems: 16
+          maxItems: 32
           uniqueItems: true
           items: { type: string, maxLength: 64, pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,63}$' }
           description: >-
