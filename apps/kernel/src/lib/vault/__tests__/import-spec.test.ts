@@ -11,6 +11,18 @@ describe('vault import API contract (#2260)', () => {
   it('validates the complete discoverable OpenAPI contract, including existing shared routes', async () => {
     await expect(SwaggerParser.validate(resolve('apps/kernel/api-spec/vault.yaml'))).resolves.toMatchObject({ openapi: '3.1.0' });
   });
+
+  it('documents signed owner revocation and destruction without an unsigned edit endpoint', () => {
+    const revoke = path.delete;
+    expect(revoke.requestBody.content['application/json'].schema).toMatchObject({
+      additionalProperties: false, required: ['ownerDid', 'field'],
+    });
+    for (const term of ['node-signed', 'fingerprint', 'timestamp', 'recovery envelopes', 'tombstone', 'grant_revoked', 'idempotent']) {
+      expect(revoke.description).toContain(term);
+    }
+    expect(revoke.responses['200'].content['application/json'].schema.properties.status.const).toBe('revoked');
+    expect(path.patch).toBeUndefined();
+  });
   it('documents explicit owning identity, consumer, purpose and write-only input', () => {
     const body = path.post.requestBody.content['application/json'].schema;
     expect(body.required).toEqual(['ownerDid', 'secret']);

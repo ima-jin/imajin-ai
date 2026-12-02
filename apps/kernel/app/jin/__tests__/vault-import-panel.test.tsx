@@ -33,6 +33,88 @@ async function fillImport() {
 }
 
 describe('VaultImportPanel', () => {
+  it('renders and copies only a non-null grant ID, with a manual-copy fallback', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(metadata)));
+    render(<VaultImportPanel />);
+    const card = await screen.findByTestId('imported-credential-card');
+    expect(within(card).getByText('vdg-test').className).toContain('select-all');
+    fireEvent.click(within(card).getByRole('button', { name: 'Copy grant ID' }));
+    await screen.findByText('Grant ID copied.');
+    expect(writeText).toHaveBeenCalledWith('vdg-test');
+    writeText.mockRejectedValue(new Error('denied'));
+    fireEvent.click(within(card).getByRole('button', { name: 'Copy grant ID' }));
+    await screen.findByText('Copy failed. Select the grant ID and copy it manually.');
+  });
+
+  it.each([person, org])('explains read-only signed metadata and signing DID for %s', async ownerDid => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      ...metadata, ownerDid, cards: [{ ...metadata.cards[0], ownerDid, expiresAt: '2027-01-01T00:00:00Z' }],
+    })));
+    render(<VaultImportPanel />);
+    const card = await screen.findByTestId('imported-credential-card');
+    expect(within(card).queryByRole('textbox')).toBeNull();
+    expect(within(card).queryByRole('button', { name: /save|edit/i })).toBeNull();
+    expect(within(card).getByText(/Consumer, label and expiry are read-only/).textContent).toContain('signed import');
+    expect(within(card).getByText(/Use the agent's signing DID/).textContent)
+      .toContain('identity.did in imajin_status, not identity.actAs');
+    expect(within(card).getByText(/Grant expiry:/).textContent).toContain('2027-01-01T00:00:00Z');
+    const consumerInput = screen.getByLabelText('Consumer agent or service DID');
+    expect(consumerInput.getAttribute('aria-describedby')).toBe('import-consumer-hint');
+    fireEvent.click(within(card).getByRole('button', { name: 'Re-import to rotate' }));
+    expect((consumerInput as HTMLInputElement).readOnly).toBe(true);
+    expect((screen.getByLabelText('Purpose') as HTMLInputElement).readOnly).toBe(true);
+    expect(screen.getByText(/Rotation keeps the signed consumer/)).toBeDefined();
+  });
+
+  it('confirms revoke, refreshes revoked metadata and timestamp, and hides lifecycle actions', async () => {
+    const revokedAt = '2026-12-02T04:00:00Z';
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(metadata))
+      .mockResolvedValueOnce(Response.json({ status: 'revoked' }))
+      .mockResolvedValue(Response.json({ ...metadata, cards: [{
+        ...metadata.cards[0], status: 'revoked',
+        timeline: [...metadata.cards[0].timeline, { type: 'revoked', at: revokedAt }],
+      }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<VaultImportPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke and destroy' }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel revoke' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke and destroy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm revoke and destroy' }));
+    await screen.findByText('SonarCloud · revoked');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: 'DELETE', credentials: 'include', body: JSON.stringify({ ownerDid: org, field: metadata.cards[0].field }),
+    });
+    expect(screen.getByTestId('imported-credential-card').querySelector('[data-timeline-type="revoked"] time')
+      ?.getAttribute('datetime')).toBe(revokedAt);
+    expect(screen.queryByRole('button', { name: 'Revoke and destroy' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Re-import to rotate' })).toBeNull();
+  });
+
+  it.each(['http', 'network'])('shows a safe explicit failure on revoke %s failure', async failure => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(metadata));
+    if (failure === 'http') fetchMock.mockResolvedValueOnce(Response.json({ error: 'PRIVATE_PROVIDER_DIAGNOSTIC' }, { status: 503 }));
+    else fetchMock.mockRejectedValueOnce(new Error('PRIVATE_PROVIDER_DIAGNOSTIC'));
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(<VaultImportPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke and destroy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm revoke and destroy' }));
+    await screen.findByText('Revocation failed. Refresh the card and try again.');
+    expect(container.textContent).not.toContain('PRIVATE_PROVIDER_DIAGNOSTIC');
+  });
+
+  it('omits grant ID controls when no grant was issued', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      ...metadata, cards: [{ ...metadata.cards[0], grantId: null }],
+    })));
+    render(<VaultImportPanel />);
+    await screen.findByTestId('imported-credential-card');
+    expect(screen.queryByText(/Grant ID:/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy grant ID' })).toBeNull();
+  });
+
   it('rotates an existing Cloudflare import through the same zone-bound masked form', async () => {
     const cloudflare = { domain: 'example.com', zoneId: 'a'.repeat(32), granteeDid: consumer, capabilities: ['cloudflare:read', 'cloudflare:dns'] };
     const cloudflareMetadata = {
@@ -113,7 +195,7 @@ describe('VaultImportPanel', () => {
     const link = await screen.findByRole('link', { name: 'Review import proposal' });
     expect(link.getAttribute('href')).toBe('#approval-test-proposal');
     expect(refresh).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('button', { name: /reveal|copy/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /reveal|copy credential/i })).toBeNull();
     globalThis.removeEventListener(APPROVALS_REFRESH_EVENT, refresh);
   });
 
@@ -203,6 +285,7 @@ describe('VaultImportPanel', () => {
   it.each([null, {}, { ...metadata, owners: [] }, { ...metadata, ownerDid: 'unknown' },
     { ...metadata, cards: [null] }, { ...metadata, cards: [{ ...metadata.cards[0], timeline: [null] }] },
     { ...metadata, owners: [null] }, { ...metadata, cards: [{ ...metadata.cards[0], grantId: {} }] },
+    { ...metadata, cards: [{ ...metadata.cards[0], expiresAt: {} }] },
   ])('fails closed on malformed metadata', async (body) => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json(body));
     vi.stubGlobal('fetch', fetchMock);

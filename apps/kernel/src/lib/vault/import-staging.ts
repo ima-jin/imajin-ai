@@ -11,6 +11,8 @@ import { appSecretsKind } from '@/src/lib/apps/secrets-kind';
 import type { OperatorApprovalCard } from '@/src/lib/notify/operator-approvals-service';
 import type { CloudflareImport } from '@/src/lib/cloudflare/contract';
 import type { DeploymentReadImport } from './deployment-read-binding';
+import { vaultService } from './index';
+import { INTERNAL_SECRET_NAMESPACE } from './field-grammar';
 
 export interface ImportDetail {
   [key: string]: unknown;
@@ -47,6 +49,14 @@ export async function consumeImport(card: OperatorApprovalCard, detail: ImportDe
   const value = await consumeAppSecret(card.detail.stagingRef, binding(card.proposalId, card.operatorDid, detail));
   if (importFingerprint(value) !== detail.fingerprint) throw new Error('Import staging unavailable');
   return value;
+}
+
+/** Consumed staging is ephemeral, not audit history; its v1 ciphertext must not survive destroy. */
+export async function purgeImportedStaging(stagingRef: unknown): Promise<void> {
+  if (typeof stagingRef !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(stagingRef)) {
+    throw new Error('Import staging unavailable');
+  }
+  await vaultService.purge(`${INTERNAL_SECRET_NAMESPACE}:app-self:staging:${stagingRef}`);
 }
 
 /** Adapt only the lifecycle binding; the existing cleaner verifies it against the sealed bytes. */

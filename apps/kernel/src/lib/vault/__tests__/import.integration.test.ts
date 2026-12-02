@@ -59,15 +59,15 @@ import { identities, identityMembers, delegationGrants, delegationGrantCapabilit
 import { internalSecretProvisions, vaultDelegationGrants, vaultOwnerEnvelopes } from '@/src/db/schemas/vault';
 import { operatorApprovals } from '@/src/db/schemas/operator-approvals';
 import { NextRequest } from 'next/server';
-import { GET, POST } from '@/app/api/vault/import/route';
+import { GET, POST, DELETE } from '@/app/api/vault/import/route';
 import { GET as listRoute } from '@/app/api/vault/delegation/grants/route';
 import { POST as fetchRoute } from '@/app/api/vault/delegation/grants/[grantId]/fetch/route';
 import { POST as ackRoute } from '@/app/api/vault/delegation/grants/[grantId]/ack/route';
-import { canonicalize, crypto, generateKeypair, loadFromVault } from '@imajin/auth';
+import { canonicalize, crypto, generateKeypair, loadFromVault, requireAuth } from '@imajin/auth';
 import { decideOperatorApproval, recordApprovalRequested } from '@/src/lib/notify/operator-approvals-service';
 import { executeVaultApproval } from '../approvals-execution';
 import { executeImportApproval, importedKeyField, listImportedKeyCards, validateImportBody } from '../import';
-import { importFingerprint, stageImport } from '../import-staging';
+import { importFingerprint, stageImport, purgeImportedStaging } from '../import-staging';
 import { listImportOwners, canExecuteImport } from '../import-authority';
 import { getNodeSigningIdentity, _resetSealingCache } from '../sealing';
 import { fetchGrantSecret, listGrantsForGrantee, vaultService } from '../index';
@@ -170,6 +170,141 @@ async function imported(secret: string, extra: Record<string, unknown> = {}) {
 }
 
 describe('vault import acceptance — real SQL, signatures, encryption and grants', () => {
+  const revoke = (ownerDid: string, field: string) => DELETE(request({ ownerDid, field }));
+
+  it.each([HUMAN, ORG])('destroys %s import, every grant and owner recovery, with a signed attributed record', async ownerDid => {
+    h.identity = { id: HUMAN, scope: 'actor', subtype: 'human', ...(ownerDid === ORG ? { actingAs: ORG } : {}) };
+    const { grant, proposal } = await imported('FAKE_LIFECYCLE_INPUT_ONLY', { ownerDid });
+    const [original] = await db.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.id, grant.grantId));
+    // An extra recipient and a non-active historical grant must also lose their wraps.
+    await db.insert(vaultDelegationGrants).values([
+      { ...original, id: 'vdg_extra', grantedTo: STRANGER },
+      { ...original, id: 'vdg_history', status: 'superseded' },
+    ]);
+    expect((await revoke(ownerDid, grant.field)).status).toBe(200);
+    const rows = await db.select().from(vaultDelegationGrants);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row).toMatchObject({ status: 'revoked', wrappedKey: '', wrappedNonce: '', revokedAt: expect.any(Date) });
+      expect(await fetchGrantSecret({ grantId: row.id, granteeDid: row.grantedTo })).toEqual({ status: 'inactive' });
+    }
+    const envelopes = await db.select().from(vaultOwnerEnvelopes).where(eq(vaultOwnerEnvelopes.field, grant.field));
+    expect(envelopes).toHaveLength(1);
+    expect(envelopes[0]).toMatchObject({ wrappedKey: '', wrappedNonce: '' });
+    expect(await vaultService.get(grant.field)).toBeUndefined();
+    expect((await vaultService.peek(grant.field))?.deleted).toBe(true);
+    expect(h.vault.entries.filter(entry => entry.field.startsWith('internal-secret:app-self:staging:'))).toEqual([]);
+    const [audit] = await db.select().from(attestations).where(eq(attestations.type, 'vault.key.revoked'));
+    expect(audit.payload).toMatchObject({ ownerDid, actorDid: HUMAN, signingDid: HUMAN,
+      field: grant.field, fingerprint: proposal.fingerprint, revokedAt: rows[0].revokedAt!.toISOString() });
+    expect(crypto.verifySync(audit.signature!, canonicalize({
+      subject_did: audit.subjectDid, type: audit.type, context_id: audit.contextId, context_type: audit.contextType,
+      payload: audit.payload, issued_at: audit.issuedAt.getTime(),
+    }), nodeKeys.publicKey)).toBe(true);
+    expect(await listImportedKeyCards([ownerDid])).toEqual([expect.objectContaining({
+      status: 'revoked', grantId: expect.any(String),
+      timeline: expect.arrayContaining([{ type: 'revoked', at: rows[0].revokedAt!.toISOString() }]),
+    })]);
+    // Repeat is idempotent and retains proposals, grants, envelopes and one audit.
+    expect((await revoke(ownerDid, grant.field)).status).toBe(200);
+    expect(await db.select().from(attestations).where(eq(attestations.type, 'vault.key.revoked'))).toHaveLength(1);
+    expect(await db.select().from(operatorApprovals)).toHaveLength(1);
+    h.identity = { id: AGENT, scope: 'actor', subtype: 'agent' };
+    const fetched = await fetchRoute(request({}), { params: Promise.resolve({ grantId: grant.grantId }) });
+    expect(fetched.status).toBe(403);
+    expect(await fetched.json()).toMatchObject({ code: 'grant_revoked' });
+    expect(JSON.stringify([h.vault, h.log.mock.calls, audit])).not.toContain('FAKE_LIFECYCLE_INPUT_ONLY');
+  });
+
+  it('requires authentication before processing revocation', async () => {
+    vi.mocked(requireAuth).mockResolvedValueOnce({ error: 'Authentication required', status: 401 });
+    expect((await revoke(ORG, importedKeyField('missing'))).status).toBe(401);
+    expect(await db.select().from(attestations)).toEqual([]);
+  });
+
+  it.each([undefined, null, 2, '', 'not-a-reference', '../other', '00000000-0000-0000-0000-000000000000'])(
+    'refuses invalid staging references without purging vault history: %s', async ref => {
+      const before = structuredClone(h.vault);
+      await expect(purgeImportedStaging(ref)).rejects.toThrow('Import staging unavailable');
+      expect(h.vault).toEqual(before);
+    },
+  );
+
+  it('refuses unsupported external custody before changing any lifecycle state', async () => {
+    const { grant } = await imported('FAKE_CUSTODY_INPUT_ONLY');
+    vi.stubEnv('VAULT_OWNER_X_PUB', 'a'.repeat(64));
+    vi.stubEnv('VAULT_OWNER_ED_PUB', 'b'.repeat(64));
+    _resetSealingCache();
+    try {
+      expect((await revoke(ORG, grant.field)).status).toBe(503);
+      expect((await db.select().from(vaultDelegationGrants))[0].status).toBe('active');
+      expect(await db.select().from(attestations)).toEqual([]);
+    } finally {
+      vi.stubEnv('VAULT_OWNER_X_PUB', '');
+      vi.stubEnv('VAULT_OWNER_ED_PUB', '');
+      _resetSealingCache();
+    }
+  });
+
+  it('destroys an already-withdrawn import rather than confusing grant revoke with destruction', async () => {
+    const { grant } = await imported('FAKE_WITHDRAWN_INPUT_ONLY');
+    await db.update(vaultDelegationGrants).set({ status: 'revoked', revokedAt: new Date() });
+    expect((await revoke(ORG, grant.field)).status).toBe(200);
+    expect((await vaultService.peek(grant.field))?.deleted).toBe(true);
+    expect((await db.select().from(vaultOwnerEnvelopes))[0].wrappedKey).toBe('');
+  });
+
+  it('withdraws Cloudflare operation authority along with the sealed credential', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ success: true, result: { id: ZONE, name: 'example.com' } })));
+    const proposal = await propose('FAKE_ZONE_INPUT_ONLY', { cloudflare: zoneImport });
+    expect(await executeImportApproval(await approve(proposal.proposalId))).toEqual({ ok: true });
+    expect((await revoke(ORG, importedKeyField(proposal.proposalId))).status).toBe(200);
+    expect(await introspectGrant({ agentDid: AGENT, capability: 'cloudflare:dns',
+      delegatorDid: ORG, targetDid: cloudflareZoneDid(ZONE) })).toMatchObject({ authorized: false });
+    expect(await db.select().from(delegationGrantEvents)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ actorDid: HUMAN, event: 'revoked' }),
+    ]));
+  });
+
+  it.each(['signing', 'persistence'])('rolls back grant erasure and audit on %s failure', async failure => {
+    const { grant } = await imported('FAKE_ROLLBACK_INPUT_ONLY');
+    if (failure === 'signing') vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    else h.saveError = new Error('PRIVATE_PROVIDER_DIAGNOSTIC');
+    const response = await revoke(ORG, grant.field);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'Import revocation unavailable' });
+    expect((await db.select().from(vaultDelegationGrants))[0].status).toBe('active');
+    expect((await db.select().from(vaultOwnerEnvelopes))[0].wrappedKey).not.toBe('');
+    expect(await db.select().from(attestations).where(eq(attestations.type, 'vault.key.revoked'))).toEqual([]);
+    expect((await vaultService.peek(grant.field))?.deleted).not.toBe(true);
+  });
+
+  it.each(['removed', 'member', 'restricted', 'agent', 'delegated', 'foreign-owner'])('refuses revoke across the %s boundary', async boundary => {
+    const { grant } = await imported('FAKE_BOUNDARY_INPUT_ONLY');
+    if (boundary === 'removed') await db.update(identityMembers).set({ removedAt: new Date() });
+    if (boundary === 'member') await db.update(identityMembers).set({ role: 'member' });
+    if (boundary === 'restricted') await db.update(identityMembers).set({ allowedServices: ['pay'] });
+    if (boundary === 'agent') h.identity = { id: AGENT, scope: 'actor', subtype: 'agent' };
+    if (boundary === 'delegated') h.identity = { id: HUMAN, scope: 'actor', subtype: 'human', actingFor: HUMAN };
+    const response = await revoke(boundary === 'foreign-owner' ? HUMAN : ORG, grant.field);
+    expect([403, 404]).toContain(response.status);
+    expect((await db.select().from(vaultDelegationGrants))[0].status).toBe('active');
+    expect(await db.select().from(attestations).where(eq(attestations.type, 'vault.key.revoked'))).toEqual([]);
+  });
+
+  it.each([null, [], {}, { ownerDid: ORG }, { field: 'vault-import:missing' },
+    { ownerDid: ORG, field: 'internal-secret:other' }, { ownerDid: ORG, field: 2 },
+    { ownerDid: 2, field: importedKeyField('missing') }, { ownerDid: ORG, field: importedKeyField('missing'), actorDid: HUMAN },
+  ])('rejects invalid revoke input without any transition: %j', async raw => {
+    expect((await DELETE(request(raw))).status).toBe(400);
+    expect(await db.select().from(attestations)).toEqual([]);
+  });
+
+  it('refuses malformed JSON and unknown imports', async () => {
+    expect((await DELETE(new NextRequest('https://kernel.test/api/vault/import', { method: 'DELETE', body: '{' }))).status).toBe(400);
+    expect((await revoke(ORG, importedKeyField('missing'))).status).toBe(404);
+  });
+
   async function gatewayImport(ownerDid: string, extra: Record<string, unknown> = {}) {
     const recipientDid = `did:imajin:${agentKeys.publicKey.slice(0, 16)}`;
     vi.stubEnv('INFER_DEPLOY_READ_OWNER_DID', ownerDid);

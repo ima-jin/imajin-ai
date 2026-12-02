@@ -26,6 +26,7 @@ interface ImportCard {
   status: string;
   timeline: { type: string; at: string; alert?: boolean }[];
   cloudflare?: CloudflareImport;
+  expiresAt?: string | null;
 }
 
 interface ImportMetadata {
@@ -47,6 +48,7 @@ function isImportCard(value: unknown): value is ImportCard {
     && value.provenance === 'imported'
     && (value.cloudflare === undefined || isCloudflareImport(value.cloudflare))
     && (value.label === undefined || value.label === null || typeof value.label === 'string')
+    && (value.expiresAt === undefined || value.expiresAt === null || typeof value.expiresAt === 'string')
     && (value.grantId === null || typeof value.grantId === 'string')
     && Array.isArray(value.timeline)
     && value.timeline.every((event) => isRecord(event) && typeof event.type === 'string' && typeof event.at === 'string');
@@ -64,18 +66,55 @@ function isImportMetadata(value: unknown): value is ImportMetadata {
 }
 
 const inputClass = 'w-full min-w-0 rounded border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100';
+const consumerHint = "Use the agent's signing DID: identity.did in imajin_status, not identity.actAs or the principal it acts as.";
 
-function ImportedCredentialCard({ card, onRotate, busy }: Readonly<{
+function ImportedCredentialCard({ card, onRotate, onRefresh, busy }: Readonly<{
   card: ImportCard;
   onRotate: (card: ImportCard) => void;
+  onRefresh: () => Promise<void>;
   busy: boolean;
 }>) {
+  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState('');
+  const revoke = async () => {
+    setPending(true);
+    setNotice('');
+    try {
+      const response = await fetch('/api/vault/import', {
+        method: 'DELETE', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ownerDid: card.ownerDid, field: card.field }),
+      });
+      if (!response.ok) throw new Error('Unavailable');
+      setConfirming(false);
+      setNotice('Credential revoked and sealed value destroyed.');
+      await onRefresh();
+    } catch { setNotice('Revocation failed. Refresh the card and try again.'); }
+    finally { setPending(false); }
+  };
+  const copyGrant = async () => {
+    try {
+      await navigator.clipboard.writeText(card.grantId!);
+      setNotice('Grant ID copied.');
+    } catch { setNotice('Copy failed. Select the grant ID and copy it manually.'); }
+  };
   return (
     <article className="min-w-0 rounded-lg border border-gray-800 p-3 space-y-2" data-testid="imported-credential-card">
       <h3 className="text-sm font-medium break-words">{card.label || card.purpose} · {card.status}</h3>
       <p className="text-xs break-all text-gray-400">Owner: {card.ownerDid}</p>
       <p className="text-xs break-all text-gray-400">Consumer: {card.consumerDid}</p>
+      <p className="text-xs text-gray-400">{consumerHint}</p>
       <p className="text-xs break-words text-gray-400">Purpose: {card.purpose}</p>
+      <p className="text-xs text-gray-400">Grant expiry: {card.expiresAt ?? 'No expiry'}</p>
+      <p className="text-xs text-gray-400">
+        Consumer, label and expiry are read-only because they are bound to the signed import.
+        To change the consumer, revoke this credential and submit a new import for approval.
+        Re-import to rotate can change the label and expiry through a new signed approval.
+      </p>
+      {card.grantId !== null && <div className="text-xs break-all text-gray-400">
+        Grant ID: <code className="select-all">{card.grantId}</code>
+        <button type="button" onClick={() => void copyGrant()} className="ml-2 min-h-11 underline">Copy grant ID</button>
+      </div>}
       <p className="text-xs font-mono break-all text-gray-500">Fingerprint: {card.fingerprint}</p>
       <p className="text-xs text-gray-500">provenance: imported · hand-provisioned</p>
       <ol className="space-y-1 text-xs">
@@ -88,10 +127,19 @@ function ImportedCredentialCard({ card, onRotate, busy }: Readonly<{
         ))}
       </ol>
       {['active', 'expired'].includes(card.status) && (
-        <button type="button" disabled={busy} onClick={() => onRotate(card)}
+        <button type="button" disabled={busy || pending} onClick={() => onRotate(card)}
           className="min-h-11 text-sm text-amber-300 disabled:opacity-40">Re-import to rotate</button>
       )}
-      {card.cloudflare && <CloudflareDelegations ownerDid={card.ownerDid} zone={card.cloudflare} />}
+      {card.status !== 'revoked' && (confirming ? <div className="text-xs text-red-300">
+        Revoke every grant and permanently destroy this sealed value? This cannot be undone.{' '}
+        <button type="button" disabled={busy || pending} onClick={() => void revoke()}
+          className="ml-2 min-h-11 underline">{pending ? 'Revoking…' : 'Confirm revoke and destroy'}</button>
+        <button type="button" disabled={pending} onClick={() => setConfirming(false)}
+          className="ml-2 min-h-11 underline">Cancel revoke</button>
+      </div> : <button type="button" disabled={busy || pending} onClick={() => setConfirming(true)}
+        className="min-h-11 text-sm text-red-300">Revoke and destroy</button>)}
+      {notice && <output className="block text-xs text-amber-300">{notice}</output>}
+      {card.cloudflare && card.status !== 'revoked' && <CloudflareDelegations ownerDid={card.ownerDid} zone={card.cloudflare} />}
     </article>
   );
 }
@@ -222,6 +270,8 @@ export function VaultImportPanel() {
             <option value="cloudflare">Cloudflare zone authority</option>
           </select>
         </label>
+        <p id="import-consumer-hint" className="text-xs text-gray-400">{consumerHint}
+          {replacement && ' Rotation keeps the signed consumer and purpose unchanged; revoke and create a new import to change them.'}</p>
         <label className="block text-xs text-gray-300"><span>Owning identity</span>
           <select aria-label="Owning identity" value={ownerDid} disabled={busy || replacement !== null}
             onChange={(event) => {
@@ -270,11 +320,12 @@ export function VaultImportPanel() {
         </div>}
         <div hidden={cloudflare}>
         <label className="block text-xs text-gray-300"><span>Purpose</span>
-          <input name="purpose" aria-label="Purpose" required={!cloudflare} maxLength={200} disabled={busy || cloudflare}
+          <input name="purpose" aria-label="Purpose" required={!cloudflare} maxLength={200} disabled={busy || cloudflare} readOnly={replacement !== null}
             placeholder="e.g. SonarCloud analysis" className={`${inputClass} mt-1`} />
         </label>
         <label className="block text-xs text-gray-300"><span>Consumer agent or service DID</span>
           <input name="consumerDid" aria-label="Consumer agent or service DID" required={!cloudflare} disabled={busy || cloudflare}
+            readOnly={replacement !== null} aria-describedby="import-consumer-hint"
             placeholder="did:imajin:…" autoCapitalize="none" spellCheck={false} className={`${inputClass} mt-1`} />
         </label>
         </div>
@@ -299,7 +350,7 @@ export function VaultImportPanel() {
         : 'Consumer boot: use loadFromVault with this purpose and acknowledge use. Remove the old .env.local credential line after migration; never paste it into a shell.'}</p>
       <div className="grid min-w-0 gap-3 md:grid-cols-2">
         {metadata.cards.filter((card) => card.ownerDid === ownerDid).map((card) => (
-          <ImportedCredentialCard key={card.field} card={card} onRotate={rotate} busy={busy} />
+          <ImportedCredentialCard key={card.field} card={card} onRotate={rotate} onRefresh={load} busy={busy} />
         ))}
       </div>
     </SummaryCard>
