@@ -12,18 +12,21 @@ export function briefProject(context: BriefNamingContext): { repo?: string; issu
   if (reference) return { repo: reference[1].toLowerCase(), issue: reference[2] };
   const url = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/([A-Za-z0-9_-][A-Za-z0-9_.-]{0,99})\/issues\/([1-9][0-9]*)\b/.exec(title);
   if (url) return { repo: url[1].toLowerCase(), issue: url[2] };
-  const repo = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\/)?([A-Za-z0-9_-][A-Za-z0-9_.-]{0,99})$/.exec(title);
+  const repo = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\/([A-Za-z0-9_-][A-Za-z0-9_.-]{0,99})$/.exec(title);
   if (repo) return { repo: repo[1].toLowerCase() };
   return { issue: /^#([1-9][0-9]*)\b/.exec(title)?.[1] };
 }
 
-/** Dispatch title wins; otherwise use the brief's own heading/explicit issue line. */
+/** Prefer explicit repo references, then issue-only references; never infer a repo from generic prose. */
 export function briefNamingContext(text: string, context: BriefNamingContext = {}): BriefNamingContext {
-  if (context.title) return context;
   const lines = text.split('\n');
   const heading = lines.find(line => line.startsWith('# '));
   const issue = lines.find(line => line.startsWith('Issue: https://github.com/'));
-  return { ...context, title: heading?.slice(2) ?? issue?.slice('Issue: '.length) };
+  const titles = [context.title, heading?.slice(2), issue?.slice('Issue: '.length)];
+  const title = titles.find(value => briefProject({ title: value }).repo)
+    ?? titles.find(value => briefProject({ title: value }).issue)
+    ?? context.title;
+  return { ...context, title };
 }
 
 export function briefFilename(hash: string, date: Date, context: BriefNamingContext = {}): string {

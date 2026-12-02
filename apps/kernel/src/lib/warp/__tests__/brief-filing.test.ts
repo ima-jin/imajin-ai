@@ -78,6 +78,7 @@ describe('brief filenames', () => {
     [{ title: 'ima-jin/imajin-ai' }, 'warp-brief-imajin-ai-2026-12-02-abcdef12.txt'],
     [{ title: '#3440 — filing' }, 'warp-brief-3440-2026-12-02-abcdef12.txt'],
     [{}, 'warp-brief-2026-12-02-abcdef12.txt'],
+    [{ title: 'Dispatch' }, 'warp-brief-2026-12-02-abcdef12.txt'],
     [{ title: '../unsafe #3440', runId: '../bad' }, 'warp-brief-2026-12-02-abcdef12.txt'],
     [{ title: 'https://github.com/ima-jin/IMAJIN-AI/issues/3440' }, 'warp-brief-imajin-ai-3440-2026-12-02-abcdef12.txt'],
   ])('constructs %j without inventing missing fields', (context, expected) => {
@@ -89,6 +90,9 @@ describe('brief filenames', () => {
     expect(briefProject(briefNamingContext('Issue: https://github.com/ima-jin/imajin-ai/issues/3440.'))).toEqual({ repo: 'imajin-ai', issue: '3440' });
     expect(briefNamingContext('# other #1', { title: 'imajin-ai #3440' })).toEqual({ title: 'imajin-ai #3440' });
     expect(briefNamingContext('unlabelled text')).toEqual({ title: undefined });
+    expect(briefNamingContext('# imajin-ai #3440', { title: 'Organize stored briefs' })).toEqual({ title: 'imajin-ai #3440' });
+    expect(briefNamingContext('# Task\nIssue: https://github.com/ima-jin/imajin-ai/issues/3440', { title: 'Dispatch' }))
+      .toEqual({ title: 'https://github.com/ima-jin/imajin-ai/issues/3440' });
   });
 });
 
