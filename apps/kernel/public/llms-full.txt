@@ -83,13 +83,13 @@ Use user-delegated tokens for consented user operations and operator-approved ap
 
 Use the calling agent's refreshed credential with the [passthrough](https://github.com/ima-jin/imajin-ai/blob/main/packages/openclaw-infer-passthrough/README.md). A configured selector never grants access to another identity's key; there is no agent-mode shared, personal or direct-provider fallback after refusal. Billing reconciliation uses a separate sealed credential and billing scope; incurred usage is not a complete provider invoice, and missing cost is not evidence of free use.
 
-### Clone or fetch GitHub repositories
+### Clone, fetch, push and call GitHub APIs
 
-Use the agent-mode loopback passthrough and the owner's active primary GitHub connector plus live `github:read` delegation. Only the kernel contacts GitHub with the owner's sealed credential. Push is refused; host-static mode does not serve git and there is no proxy mint, GitHub login or direct fallback.
+Agents can clone, fetch, push and call GitHub REST/GraphQL through the loopback passthrough using their own Imajin JWT. A live `github:read` or `github:write` grant binds exactly one labelled PAT in the granting owner's vault; unbound grants never borrow primary or OAuth credentials. GitHub enforces the PAT's repository and operation permissions, including its own 403 responses. `X-Imajin-Grant-Id` selects among bindings and `X-Acting-For` narrows the owner; neither creates authority.
 
-Supply the fresh Imajin Bearer only through process memory/environment, never persistent git configuration. Multiple eligible owners require `X-Acting-For`; it narrows granted authority and cannot override a consent-bound owner. Do not send inference's `x-acting-as` header on the agent git lane. Grants and connector authority are rechecked per protocol request. Revocation denies the next request, not bytes already transferred.
+Only the kernel accesses the owner's GitHub credential. Use agent mode; host-static mode does not serve this transport, and there is no proxy mint, GitHub login or direct fallback. Supply the fresh Imajin JWT only through process memory/environment, never persistent git configuration. Selectors cannot override a consent-bound owner; do not send inference's `x-acting-as` header on the agent git lane. Grants are rechecked per protocol request. Revocation denies the next call, not an already in-flight transfer or bytes already transferred.
 
-The node-signed `github.git.fetch` record describes a requested operation, not successful transfer. Per-grant repository allowlists are not implemented: the selected credential's readable repositories bound access. Follow the [git-read runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/github-git-read-proxy.md) for configuration, refusal behavior and private-repository verification; the GitHub service spec currently describes OAuth/connection operations, not this transport.
+Signed records describe attempted operations, not completed writes. There are no proxy-side repository or operation permission lists: the bound PAT determines access. Follow the [GitHub runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/github-git-read-proxy.md) for PAT custody, process-only JWT injection and stock `gh api` absolute-URL setup; high-level `gh pr` is not supported by the loopback HTTP configuration. The GitHub service spec describes OAuth/connection operations, not this transport.
 
 ### Run a node
 

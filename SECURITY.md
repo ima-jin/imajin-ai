@@ -105,15 +105,27 @@ close them as the work lands. As of this writing:
   personal-connector fallback exists. The private kernel-to-corpus credential
   transport must remain on a trusted network or TLS. See the
   [owner migration and credential runbook](apps/corpus/README.md).
-- **GitHub checkout delegation is not repository-scoped.** The read-only git
-  transport checks the owner's live `github:read` grant and primary connector
-  on every protocol request; only the kernel accesses the GitHub credential.
-  An eligible grant permits reads of any repository that credential can read,
-  not just repositories in the connector's discovery disclosure list. Push is
-  refused, but revocation cannot retract bytes already transferred or end an
-  in-flight transfer immediately. The node-signed requested-operation record
-  proves an attempt, not a completed checkout. See the
-  [git-read contract](docs/agents/github-git-read-proxy.md).
+- **GitHub proxy authority is PAT-bound.** Agents can clone, fetch, push and call GitHub REST/GraphQL through the loopback passthrough using their own Imajin JWT. A live `github:read` or `github:write` grant binds exactly one labelled PAT in the granting owner's vault; unbound grants never borrow primary or OAuth credentials. GitHub enforces the PAT's repository and operation permissions, including its own 403 responses. `X-Imajin-Grant-Id` selects among bindings and `X-Acting-For` narrows the owner; neither creates authority.
+  A directly authenticated human seals the fine-grained PAT under the verified
+  personal or acting-as-org owner DID via `POST /github/api/pats`, completing
+  required custody approval. The human-issued `POST /auth/api/grants` delegation
+  names the agent, a GitHub capability and exactly one
+  `did:imajin:github-pat:<label>` audience. The agent JWT and live `app.authorized`
+  consent must intersect that grant on `github:read` or `github:write`.
+  Both scopes use the same PAT lookup for reads and writes; a scope name is
+  not a proxy-side write ceiling. An agent can push only where the bound PAT
+  and GitHub repository protections permit it, never beyond that authority.
+  There are no proxy-side repository or operation permission lists; a separate
+  PAT is needed for different permissions. Selectors cannot override a
+  consent-bound owner, and agent git rejects inference's `x-acting-as` header.
+  Only the kernel accesses the owner's GitHub credential. Host-static mode
+  does not serve this transport; there is no proxy mint or direct GitHub fallback.
+  Grants are rechecked per protocol request. Revocation denies the next call,
+  not an already in-flight transfer, and cannot retract bytes already transferred.
+  Signed records describe attempted operations, not completed writes.
+  Signing/storage failure blocks the operation; GitHub's production environment
+  reviewer remains the production gate. See the
+  [GitHub contract](docs/agents/github-git-read-proxy.md).
 - **The node key is a server secret.** `AUTH_PRIVATE_KEY` sits in the kernel's process
   environment and plays every node role at once: signing identity, vault sealing and
   delegation keys, session-token key. A kernel compromise can forge anything the node
