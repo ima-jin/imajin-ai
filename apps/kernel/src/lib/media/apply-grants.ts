@@ -1,6 +1,6 @@
 import { db, assets } from '@/src/db';
 import type { Asset } from '@/src/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { isFairManifestV11 } from '@imajin/fair';
 import type { FairManifest, FairManifestV11 } from '@imajin/fair';
 import { createLogger } from '@imajin/logger';
@@ -13,6 +13,13 @@ type ApplyGrantsOk = { ok: true; asset: Asset };
 type ApplyGrantsErr = { ok: false; status: number; message: string };
 export type ApplyGrantsResult = ApplyGrantsOk | ApplyGrantsErr;
 
+function grantManifestTarget(asset: Asset, mirrorSidecar: boolean) {
+  return {
+    id: asset.id, ownerDid: asset.ownerDid,
+    fairPath: mirrorSidecar ? asset.fairPath : null,
+    fairDfosEventId: asset.fairDfosEventId ?? null,
+  };
+}
 /**
  * Pure grant mutation — the canonical in-process path for adding/removing DIDs
  * from an asset's allowedDids list. Used by both patchGrants (HTTP) and the
@@ -29,12 +36,19 @@ export async function applyGrants(
   add: GrantRecipient[],
   remove: GrantRecipient[],
   baseUrl: string,
+  contentLockHeld = false,
 ): Promise<ApplyGrantsResult> {
   if (remove.length || add.some(entry => typeof entry !== 'string')) {
     const { applyEmailGrants } = await import('./email-grants');
-    return applyEmailGrants(assetId, requesterDid, add, remove, baseUrl);
+    return applyEmailGrants(assetId, requesterDid, add, remove, baseUrl, contentLockHeld);
   }
-  return applyDidGrants(assetId, requesterDid, add as string[], [], baseUrl);
+  return db.transaction(async tx => {
+    if (!contentLockHeld) {
+      const lockKey = `legal-entity:${requesterDid}`;
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
+    }
+    return applyDidGrants(assetId, requesterDid, add as string[], [], baseUrl, tx);
+  });
 }
 
 /** Legacy DID mutation; the email adapter calls this with its transaction. */
@@ -45,6 +59,7 @@ export async function applyDidGrants(
   remove: string[],
   baseUrl: string,
   executor: Pick<typeof db, 'select' | 'update'> = db,
+  mirrorSidecar = true,
 ): Promise<ApplyGrantsResult> {
   if (add.length === 0 && remove.length === 0) {
     return { ok: false, status: 400, message: 'add or remove must contain at least one DID string' };
@@ -105,12 +120,7 @@ export async function applyDidGrants(
 
   try {
     await updateManifestFlow(
-      {
-        id: asset.id,
-        ownerDid: asset.ownerDid,
-        fairPath: asset.fairPath,
-        fairDfosEventId: asset.fairDfosEventId ?? null,
-      },
+      grantManifestTarget(asset, mirrorSidecar),
       manifest,
       baseUrl,
       executor,

@@ -19,6 +19,15 @@ describe('frontmatter recipients', () => {
     const after = recipientsFromContent(md(['new@example.org', 'did:imajin:keep', 'NEW@example.org']), 'text/markdown');
     expect(recipientDiff(before, after)).toEqual({ add: [{ email: 'new@example.org' }], remove: [{ email: 'old@example.org' }] });
   });
+  it('checks share permission before changing addresses, but not for a body-only edit', async () => {
+    const authorize = vi.fn().mockRejectedValue(new Error('Missing media:share'));
+    vi.mocked(readFile).mockResolvedValue(md(['old@example.org']));
+    await expect(syncRecipientsBeforeSave(asset, md(['new@example.org']), authorize)).rejects.toThrow('Sharing permission');
+    expect(applyGrants).not.toHaveBeenCalled();
+    authorize.mockClear();
+    await syncRecipientsBeforeSave(asset, md(['old@example.org']) + '\nbody edit', authorize);
+    expect(authorize).not.toHaveBeenCalled();
+  });
   it.each([null, 'person@example.org', [1], [{}], ['not-an-email'], ['did:bad'], Array(101).fill('a@example.org')])(
     'rejects invalid addressing %j', value => expect(() => parseRecipients(value)).toThrow(),
   );
@@ -37,12 +46,12 @@ describe('frontmatter recipients', () => {
     const updated = { ...asset, fairManifest: { access: { type: 'trust-graph' } } } as Asset;
     vi.mocked(applyGrants).mockResolvedValue({ ok: true, asset: updated });
     expect(await syncRecipients(asset, md(['new@example.org']), md(['old@example.org']), 'https://node.example')).toBe(updated);
-    expect(applyGrants).toHaveBeenCalledWith(asset.id, asset.ownerDid, [{ email: 'new@example.org' }], [{ email: 'old@example.org' }], 'https://node.example');
+    expect(applyGrants).toHaveBeenCalledWith(asset.id, asset.ownerDid, [{ email: 'new@example.org' }], [{ email: 'old@example.org' }], 'https://node.example', false);
   });
   it('revokes when recipients or the whole header are removed', async () => {
     vi.mocked(applyGrants).mockResolvedValue({ ok: true, asset });
     await syncRecipients(asset, 'plain letter', md(['did:imajin:old']), '');
-    expect(applyGrants).toHaveBeenCalledWith(asset.id, asset.ownerDid, [], ['did:imajin:old'], '');
+    expect(applyGrants).toHaveBeenCalledWith(asset.id, asset.ownerDid, [], ['did:imajin:old'], '', false);
   });
   it('does nothing for semantically unchanged addressing', async () => {
     expect(await syncRecipients(asset, md(['A@example.org']), md(['a@example.org']), '')).toBe(asset);

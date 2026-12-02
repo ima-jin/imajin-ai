@@ -6,7 +6,7 @@ import { mockIdentity, mockRequest } from './test-helpers';
 vi.mock('../email-grants', () => ({
   applyEmailGrants: async (...args: unknown[]) => {
     const { applyDidGrants } = await import('../apply-grants');
-    return applyDidGrants(...args as Parameters<typeof applyDidGrants>);
+    return applyDidGrants(...args.slice(0, 5) as [string, string, string[], string[], string]);
   },
 }));
 
@@ -20,6 +20,11 @@ const mockDbWhere = vi.fn();
 
 vi.mock('@/src/db', () => ({
   db: {
+    transaction: vi.fn(async fn => fn({
+      execute: vi.fn(),
+      select: vi.fn(() => ({ from: mockFrom })),
+      update: vi.fn(() => ({ set: mockSet })),
+    })),
     select: vi.fn(() => ({ from: mockFrom })),
     update: vi.fn(() => ({ set: mockSet })),
   },

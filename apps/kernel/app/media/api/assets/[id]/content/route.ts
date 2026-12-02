@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { readFile } from "node:fs/promises";
 import { db, assets, type Asset } from "@/src/db";
-import { requireMediaAuth, mediaAuthErrorResponse } from "@/src/lib/media/require-media-auth";
+import { requireMediaAuth, mediaAuthErrorResponse, requireMediaSharePermission } from "@/src/lib/media/require-media-auth";
 import { eq } from "drizzle-orm";
 import { updateAssetContent } from "@/src/lib/media/update-asset";
 import { createLogger } from "@imajin/logger";
@@ -152,7 +152,10 @@ export async function PUT(
   // tool (#1170). The route keeps HTTP concerns (auth, body parse, content type);
   // updateAssetContent owns authorization + the write/CID/Lore/.fair/versionCount
   // pipeline.
-  const result = await updateAssetContent({ assetId: id, requesterDid, content, strict });
+  const result = await updateAssetContent({
+    assetId: id, requesterDid, content, strict,
+    authorizeRecipients: () => requireMediaSharePermission(request),
+  });
   if (!result.ok) {
     switch (result.code) {
       case "not_found":

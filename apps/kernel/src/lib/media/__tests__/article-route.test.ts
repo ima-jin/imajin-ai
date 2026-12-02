@@ -87,6 +87,22 @@ beforeEach(() => {
 // ─── Tests ─────────────────────────────────────────────────────────────────
 
 describe('PATCH /media/api/assets/[id]/article', () => {
+  it.each([undefined, [], ['new@example.org']])('preserves or explicitly replaces source recipients (%j)', async recipients => {
+    vi.mocked(requireAuth).mockResolvedValueOnce({ identity: mockIdentity() });
+    const asset = setupAsset();
+    vi.mocked(readFile).mockResolvedValueOnce('---\nrecipients: ["old@example.org"]\n---\nBody');
+    vi.mocked(updateAssetContent).mockResolvedValueOnce({ ok: true, asset } as never);
+    expect((await patchArticle(makeRequest({ slug: 'letter', title: 'Letter', recipients }), asset.id)).status).toBe(200);
+    const content = vi.mocked(updateAssetContent).mock.calls[0][0].content;
+    expect(content).toContain(`recipients: [${(recipients ?? ['old@example.org']).map(value => `"${value}"`).join(', ')}]`);
+  });
+  it.each([null, 'bad', [1]])('refuses invalid source recipients %j before writing', async recipients => {
+    vi.mocked(requireAuth).mockResolvedValueOnce({ identity: mockIdentity() });
+    setupAsset();
+    vi.mocked(readFile).mockResolvedValueOnce('# Body');
+    expect((await patchArticle(makeRequest({ slug: 'letter', title: 'Letter', recipients }), 'asset_test')).status).toBe(400);
+    expect(updateAssetContent).not.toHaveBeenCalled();
+  });
   it('returns 401 when not authenticated', async () => {
     vi.mocked(requireAuth).mockResolvedValueOnce({ error: 'Not authenticated', status: 401 });
 

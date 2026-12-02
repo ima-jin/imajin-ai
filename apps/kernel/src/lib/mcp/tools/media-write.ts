@@ -1,4 +1,4 @@
-import type { McpTool } from '../types';
+import type { McpTool, McpToolContext } from '../types';
 import { str, json } from './utils';
 import * as bus from '@imajin/bus';
 import { requireMcpGrant } from '../mcp-grant';
@@ -35,6 +35,10 @@ const log = createLogger('kernel');
 const MAX_UPLOAD_MB = 10;
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 
+async function authorizeRecipientScope(ctx: McpToolContext): Promise<void> {
+  if (!ctx.scopes.has('media:share')) throw new Error('Missing required scope: media:share');
+  await requireMcpGrant(ctx.did, 'media:share', ctx.appDid);
+}
 
 const createNoteTool: McpTool = {
   name: 'media_create_note',
@@ -60,6 +64,7 @@ const createNoteTool: McpTool = {
 
     const { asset } = await createAsset({
       ownerDid: ctx.did,
+      authorizeRecipients: () => authorizeRecipientScope(ctx),
       uploadedBy: ctx.did,
       buffer: Buffer.from(content, 'utf8'),
       filename,
@@ -131,6 +136,7 @@ const createArticleTool: McpTool = {
       ownerDid: ctx.did,
       uploadedBy: ctx.did,
       buffer: Buffer.from(fileContent, 'utf8'),
+      authorizeRecipients: () => authorizeRecipientScope(ctx),
       filename,
       mimeType: 'text/markdown',
       access: 'private',
@@ -222,6 +228,7 @@ const uploadTool: McpTool = {
       ownerDid: ctx.did,
       uploadedBy: ctx.did,
       buffer,
+      authorizeRecipients: () => authorizeRecipientScope(ctx),
       filename,
       mimeType,
       access: 'private',
@@ -283,6 +290,7 @@ const updateTool: McpTool = {
       content,
       requireTextMime: true,
       strict: args.strict === true,
+      authorizeRecipients: () => authorizeRecipientScope(ctx),
     });
     if (!result.ok) throw new Error(result.message);
 

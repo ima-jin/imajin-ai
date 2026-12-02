@@ -615,6 +615,7 @@ file: ``- `path` — role``.
 - `apps/kernel/src/lib/domains/signing.ts` — S3 (DNS domain verification/revocation; organization issuance uses its own vault-granted key)
 - `apps/kernel/src/lib/auth/emit-recovery-attestation.ts` — S3
 - `apps/kernel/src/lib/pay/payment-requests/attestations.ts` — S3
+- `apps/kernel/src/lib/media/email-grants.ts` — S3 (sender-attributed media grant/revoke records via the existing attestation preparer; node-witness custody model, not a sender-device signature)
 - `apps/kernel/src/lib/auth/knock.ts` — S3
 - `apps/kernel/app/auth/api/attestations/internal/route.ts` — S3
 - `apps/kernel/app/api/admin/registry/apps/route.ts` — S3

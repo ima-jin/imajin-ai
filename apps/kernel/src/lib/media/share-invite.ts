@@ -22,7 +22,7 @@ export async function mediaShareAvailable(invite: Invite, executor: Executor = d
 
 export function mediaShareUrls(invite: Invite) {
   const assetUrl = `${buildPublicUrlAbsolute('kernel')}/media/api/assets/${encodeURIComponent(invite.reasonContextId!)}`;
-  const onboardUrl = `${buildPublicUrlAbsolute('auth')}/onboard?invite=${encodeURIComponent(invite.code)}&redirect=${encodeURIComponent(assetUrl)}`;
+  const onboardUrl = `${buildPublicUrlAbsolute('auth')}/onboard?invite=${encodeURIComponent(invite.code)}&emailOnly=true&redirect=${encodeURIComponent(assetUrl)}`;
   return { assetUrl, onboardUrl };
 }
 

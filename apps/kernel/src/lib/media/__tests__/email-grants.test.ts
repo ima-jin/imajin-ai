@@ -10,38 +10,41 @@ const memory = vi.hoisted(() => {
   const tables = Object.fromEntries(['assets', 'invites', 'identities', 'attestations', 'credentials', 'claimStubIndex', 'settlements', 'accessLog']
     .map(name => [name, table(name)]));
   const matches = (condition: any, row: Row): boolean => !condition || condition(row);
+  function queryRows(target: any, condition: any) {
+    const found = () => structuredClone((rows[target.name] ?? []).filter(row => matches(condition, row)));
+    return { limit: async (n: number) => found().slice(0, n), for: async () => found(), then: (fn: any) => Promise.resolve(found()).then(fn) };
+  }
+  function selectFrom(target: any) {
+    return { where: (condition: any) => queryRows(target, condition) };
+  }
+  function insertRows(target: any, raw: Row | Row[]) {
+    const values = (Array.isArray(raw) ? raw : [raw]).map(row => ({
+      ...(target.name === 'claimStubIndex' ? { stubStatus: 'active' } : {}),
+      ...(target.name === 'invites' ? { usedCount: 0 } : {}), ...row,
+    }));
+    (rows[target.name] ??= []).push(...values);
+    return {
+      returning: async () => structuredClone(values),
+      onConflictDoNothing: async () => undefined,
+      then: (fn: any) => Promise.resolve(undefined).then(fn),
+    };
+  }
+  function insertInto(target: any) {
+    return { values: (raw: Row | Row[]) => insertRows(target, raw) };
+  }
+  function updateRows(target: any, values: Row, condition: any) {
+    const updated = (rows[target.name] ?? []).filter(row => matches(condition, row));
+    updated.forEach(row => Object.assign(row, structuredClone(values)));
+    return { returning: async () => structuredClone(updated), then: (fn: any) => Promise.resolve(undefined).then(fn) };
+  }
+  function updateTable(target: any) {
+    return { set: (values: Row) => ({ where: (condition: any) => updateRows(target, values, condition) }) };
+  }
   const execute = {
-    select: vi.fn(() => ({
-      from: (target: any) => ({
-        where: (condition: any) => {
-          const found = () => structuredClone((rows[target.name] ?? []).filter(row => matches(condition, row)));
-          return { limit: async (n: number) => found().slice(0, n), for: async () => found(), then: (fn: any) => Promise.resolve(found()).then(fn) };
-        },
-      }),
-    })),
-    insert: vi.fn((target: any) => ({
-      values: (raw: Row | Row[]) => {
-        const values = (Array.isArray(raw) ? raw : [raw]).map(row => ({
-          ...(target.name === 'claimStubIndex' ? { stubStatus: 'active' } : {}),
-          ...(target.name === 'invites' ? { usedCount: 0 } : {}), ...row,
-        }));
-        (rows[target.name] ??= []).push(...values);
-        return {
-          returning: async () => structuredClone(values),
-          onConflictDoNothing: async () => undefined,
-          then: (fn: any) => Promise.resolve(undefined).then(fn),
-        };
-      },
-    })),
-    update: vi.fn((target: any) => ({
-      set: (values: Row) => ({
-        where: (condition: any) => {
-          const updated = (rows[target.name] ?? []).filter(row => matches(condition, row));
-          updated.forEach(row => Object.assign(row, structuredClone(values)));
-          return { returning: async () => structuredClone(updated), then: (fn: any) => Promise.resolve(undefined).then(fn) };
-        },
-      }),
-    })),
+    execute: vi.fn().mockResolvedValue(undefined),
+    select: vi.fn(() => ({ from: selectFrom })),
+    insert: vi.fn(insertInto),
+    update: vi.fn(updateTable),
   };
   const transaction = vi.fn(async (fn: any) => {
     const snapshot = structuredClone(rows);
@@ -73,6 +76,7 @@ vi.mock('@/src/lib/mail/send', () => ({ sendKernelEmail: vi.fn().mockResolvedVal
 vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: vi.fn().mockResolvedValue('did:imajin:node') }));
 vi.mock('@/src/lib/kernel/session', () => ({ getSessionFromCookies: vi.fn().mockResolvedValue(null) }));
 vi.mock('@/src/lib/media/manifest-helpers', () => ({
+  writeManifestToDisk: vi.fn().mockResolvedValue(undefined),
   updateManifestFlow: vi.fn(async (asset, manifest, _base, executor = memory.db) => {
     await executor.update(memory.tables.assets).set({ fairManifest: manifest }).where((row: any) => row.id === asset.id);
     return { signedManifest: manifest, dfosEventId: null };

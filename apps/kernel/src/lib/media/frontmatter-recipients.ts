@@ -2,7 +2,7 @@ import matter from 'gray-matter';
 import { readFile } from 'node:fs/promises';
 import type { Asset } from '@/src/db';
 import { applyGrants } from './apply-grants';
-import { normalizeRecipientEmail, RecipientValidationError, type GrantRecipient } from './grant-recipients';
+import { authorizeRecipients, normalizeRecipientEmail, RecipientValidationError, type GrantRecipient } from './grant-recipients';
 
 /** Only markdown has addressing. Emails live in the source header, never a grant. */
 export function parseRecipients(value: unknown): string[] {
@@ -36,20 +36,22 @@ export function recipientDiff(before: string[], after: string[]) {
   };
 }
 
-export async function syncRecipients(asset: Asset, content: string, previousContent: string, baseUrl: string): Promise<Asset> {
+export async function syncRecipients(asset: Asset, content: string, previousContent: string, baseUrl: string, contentLockHeld = false): Promise<Asset> {
   const before = recipientsFromContent(previousContent, asset.mimeType);
   const after = recipientsFromContent(content, asset.mimeType);
   const diff = recipientDiff(before, after);
   if (!diff.add.length && !diff.remove.length) return asset;
-  const result = await applyGrants(asset.id, asset.ownerDid, diff.add, diff.remove, baseUrl);
+  const result = await applyGrants(asset.id, asset.ownerDid, diff.add, diff.remove, baseUrl, contentLockHeld);
   if (!result.ok) throw new Error(result.message);
   return result.asset;
 }
 
 /** Read before writing, so removals remain recoverable when grant mutation fails. */
-export async function syncRecipientsBeforeSave(asset: Asset, content: string): Promise<Asset> {
+export async function syncRecipientsBeforeSave(asset: Asset, content: string, authorize?: () => Promise<void>): Promise<Asset> {
   if (asset.mimeType !== 'text/markdown') return asset;
   recipientsFromContent(content, asset.mimeType);
   const previous = await readFile(asset.storagePath, 'utf8');
-  return syncRecipients(asset, content, previous, process.env.NEXT_PUBLIC_BASE_URL || process.env.MEDIA_PUBLIC_URL || '');
+  const diff = recipientDiff(recipientsFromContent(previous, asset.mimeType), recipientsFromContent(content, asset.mimeType));
+  if (diff.add.length || diff.remove.length) await authorizeRecipients(authorize);
+  return syncRecipients(asset, content, previous, process.env.NEXT_PUBLIC_BASE_URL || process.env.MEDIA_PUBLIC_URL || '', true);
 }

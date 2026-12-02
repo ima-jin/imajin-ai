@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { buildPublicUrlAbsolute } from '@imajin/config';
 import { resolveDidForEmail } from '@imajin/auth';
 import { trustGraphInviteEmail } from '@imajin/email';
@@ -12,6 +12,7 @@ import { applyDidGrants, type ApplyGrantsResult } from './apply-grants';
 import { getAllowedDids } from './read-access';
 import type { FairManifest } from '@imajin/fair';
 import { validateGrantRecipients, RecipientValidationError, type GrantRecipient } from './grant-recipients';
+import { writeManifestToDisk } from './manifest-helpers';
 
 const log = createLogger('kernel');
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -120,21 +121,31 @@ async function changeGrants(
     return { result: { ok: true as const, asset }, deliveries: [] };
   }
   const before = new Set(getAllowedDids((asset.fairManifest as FairManifest)?.access));
-  const result = await applyDidGrants(assetId, requesterDid, additions.map(r => r.did), removals.map(r => r.did), baseUrl, tx);
-  if (!result.ok) throw new GrantFailure(result);
   const deliveries = await recordGrantChanges(tx, asset, before, additions, removals);
+  const result = await applyDidGrants(assetId, requesterDid, additions.map(r => r.did), removals.map(r => r.did), baseUrl, tx, false);
+  if (!result.ok) throw new GrantFailure(result);
   return { result, deliveries };
 }
 
 /** Stable DID grants + one reason-bearing invite per active email share; no social quota. */
 export async function applyEmailGrants(
   assetId: string, requesterDid: string, add: GrantRecipient[], remove: GrantRecipient[], baseUrl: string,
+  contentLockHeld = false,
 ): Promise<ApplyGrantsResult> {
   try {
     const additions = validateGrantRecipients(add);
     const removals = validateGrantRecipients(remove);
-    const { result, deliveries } = await db.transaction(tx =>
-      changeGrants(tx, assetId, requesterDid, additions, removals, baseUrl));
+    const { result, deliveries } = await db.transaction(async tx => {
+      if (!contentLockHeld) {
+        const lockKey = `legal-entity:${requesterDid}`;
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
+      }
+      return changeGrants(tx, assetId, requesterDid, additions, removals, baseUrl);
+    });
+    if (result.ok && result.asset.fairPath && result.asset.fairManifest) {
+      await writeManifestToDisk(result.asset.fairManifest as FairManifest, result.asset.fairPath)
+        .catch(() => log.warn({ assetId }, 'Committed share sidecar could not be mirrored'));
+    }
     for (const delivery of deliveries) await deliverShare(delivery);
     return result;
   } catch (error) {

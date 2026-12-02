@@ -1,6 +1,13 @@
 export type GrantRecipient = string | { email: string };
 
 export class RecipientValidationError extends Error {}
+export class RecipientPermissionError extends Error {
+  constructor() { super('Sharing permission is required to change recipients'); }
+}
+
+export async function authorizeRecipients(authorize?: () => Promise<void>): Promise<void> {
+  try { await authorize?.(); } catch { throw new RecipientPermissionError(); }
+}
 
 export function normalizeRecipientEmail(value: unknown): string {
   if (typeof value !== 'string') throw new RecipientValidationError('Recipient email must be a string');

@@ -11,7 +11,7 @@ import { composeArticleFile, parseFrontmatter } from "../frontmatter";
 import { updateAssetContent } from "@/src/lib/media/update-asset";
 import { buildAssetViewUrl } from "@/src/lib/media/view-url";
 import { parseRecipients } from "../frontmatter-recipients";
-import { enforceRoutePolicy } from "@imajin/auth/delegation-policy";
+import { requireMediaSharePermission } from "../require-media-auth";
 
 const log = createLogger("kernel");
 
@@ -22,7 +22,7 @@ export async function patchArticle(
   const cors = corsHeaders(request);
 
   // 1. Auth
-  const authResult = await requireAuth(request);
+  const authResult = await requireAuth(request, { service: 'media' });
   if ("error" in authResult) {
     return NextResponse.json(
       { error: authResult.error },
@@ -30,8 +30,6 @@ export async function patchArticle(
     );
   }
   const requesterDid = resolveActingDid(authResult.identity);
-  const delegationDenied = enforceRoutePolicy(authResult.identity, "media.asset.grants", { resourceId: id, headers: cors });
-  if (delegationDenied) return delegationDenied;
 
   // 2. Parse body
   let body: ArticleInput & { recipients?: unknown };
@@ -91,7 +89,7 @@ export async function patchArticle(
     const parsed = parseFrontmatter(raw);
     currentBody = parsed.body;
     if (body.recipients !== undefined || parsed.data.recipients !== undefined) {
-      recipients = parseRecipients(body.recipients ?? parsed.data.recipients);
+      recipients = parseRecipients(body.recipients === undefined ? parsed.data.recipients : body.recipients);
     }
   } catch {
     log.warn({ assetId: id }, "Could not read or validate article addressing");
@@ -106,6 +104,7 @@ export async function patchArticle(
     requesterDid,
     content: composeArticleFile(article, currentBody, recipients),
     requireTextMime: true,
+    authorizeRecipients: () => requireMediaSharePermission(request),
   });
   if (!result.ok) {
     const statusByCode = {

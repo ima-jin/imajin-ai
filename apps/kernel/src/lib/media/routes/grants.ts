@@ -12,7 +12,7 @@ export async function patchGrants(
   const cors = corsHeaders(request);
 
   // 1. Auth
-  const authResult = await requireAuth(request);
+  const authResult = await requireAuth(request, { service: 'media' });
   if ("error" in authResult) {
     return NextResponse.json(
       { error: authResult.error },
