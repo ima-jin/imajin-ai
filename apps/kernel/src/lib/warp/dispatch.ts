@@ -1115,7 +1115,7 @@ export async function dispatchAgentRun(
 
   assertWarpBriefSize(prompt);
   const { recordWarpBrief } = await import('./brief-ledger');
-  const brief = await recordWarpBrief(principalDid, prompt);
+  const brief = await recordWarpBrief(principalDid, prompt, { title: input.title });
   const payload = await warpFetchWithBrief(principalDid, brief, agentKey, '/agent/run', {
     method: 'POST',
     body: {
@@ -1584,7 +1584,7 @@ export async function sendFollowup(
 
   const mode = input.mode ?? 'normal';
   const { recordWarpBrief } = await import('./brief-ledger');
-  const brief = await recordWarpBrief(principalDid, message);
+  const brief = await recordWarpBrief(principalDid, message, { title: current.title ?? undefined, runId: id });
   const followupPayload = await warpFetchWithBrief(principalDid, brief, agentKey, runPath(id, '/followups'), {
     method: 'POST',
     body: {

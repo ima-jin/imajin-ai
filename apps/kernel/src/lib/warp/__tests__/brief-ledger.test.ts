@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   rows: [] as Record<string, unknown>[],
   updates: [] as unknown[],
   createAsset: vi.fn(), failInsert: false,
+  getBriefFolder: vi.fn().mockResolvedValue('folder_briefs'),
   requireKey: vi.fn(), searchCorpus: vi.fn(),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -28,17 +29,25 @@ vi.mock('@imajin/logger', () => ({ createLogger: () => mocks.log }));
 vi.mock('drizzle-orm', () => ({ eq: (column: string, value: string) => [column, value] }));
 vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: async () => 'did:imajin:node' }));
 vi.mock('@/src/lib/media/create-asset', () => ({ createAsset: mocks.createAsset }));
+vi.mock('../brief-filing', async importOriginal => ({
+  ...await importOriginal<typeof import('../brief-filing')>(), getBriefFolder: mocks.getBriefFolder,
+}));
+vi.mock('@/src/lib/media/folders', () => ({ getOrCreateSystemFolder: vi.fn() }));
 vi.mock('@/src/db', () => {
   const where = ([, did]: string[]) => ({
     limit: async () => mocks.metadata[did] ? [{ metadata: mocks.metadata[did] }] : [],
     for: async () => [],
   });
+
   const from = () => ({ where });
   const executor = {
     select: () => ({ from }),
-    insert: () => ({ values: async (row: Record<string, unknown>) => {
-      if (mocks.failInsert) throw new Error('insert failed');
-      mocks.rows.push(row);
+    insert: (table: string) => ({ values: (row: Record<string, unknown>) => {
+      const insert = async () => {
+        if (mocks.failInsert) throw new Error('insert failed');
+        if (table === 'attestations') mocks.rows.push(row);
+      };
+      return Object.assign(insert(), { onConflictDoNothing: async () => undefined });
     } }),
     update: (table: { name?: string }) => ({ set: (values: Record<string, unknown>) => ({
       where: async ([, id]: string[]) => {
@@ -52,7 +61,7 @@ vi.mock('@/src/db', () => {
       const snapshot = structuredClone({ metadata: mocks.metadata, rows: mocks.rows, updates: mocks.updates });
       try { return await fn(executor); } catch (error) { Object.assign(mocks, snapshot); throw error; }
     } },
-    assets: { id: 'asset.id' }, attestations: 'attestations',
+    assets: { id: 'asset.id' }, attestations: 'attestations', assetFolders: 'assetFolders',
     identities: { name: 'identities', id: 'identity.id', metadata: 'metadata' },
   };
 });
@@ -79,6 +88,7 @@ beforeEach(() => {
   mocks.rows = [];
   mocks.updates = [];
   mocks.failInsert = false;
+  mocks.getBriefFolder.mockResolvedValue('folder_briefs');
   mocks.requireKey.mockResolvedValue('fixture-agent-credential');
   mocks.searchCorpus.mockReset();
   mocks.createAsset.mockImplementation(async () => ({ asset: { id: `asset_${mocks.createAsset.mock.calls.length}` } }));
@@ -98,6 +108,39 @@ function verifyRow(row: Record<string, unknown>) {
 }
 
 describe('brief ledger', () => {
+  it('uses dispatch titles and the existing run id for follow-up filenames', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      run_id: '12345678-run', state: 'INPROGRESS', title: 'imajin-ai #3440',
+    })));
+    await dispatchAgentRun(DID, { prompt: 'Unlabelled prompt', title: 'imajin-ai #3440' });
+    expect(mocks.createAsset.mock.calls[0][0].filename).toMatch(/^warp-brief-imajin-ai-3440-\d{4}-\d{2}-\d{2}-[a-f0-9]{8}\.txt$/);
+    await sendFollowup(DID, '12345678-run', { message: 'Unlabelled follow-up' });
+    expect(mocks.createAsset.mock.calls[1][0].filename).toMatch(/^warp-brief-imajin-ai-3440-\d{4}-\d{2}-\d{2}-12345678\.txt$/);
+  });
+
+  it.each([DID, 'did:imajin:org'])('files under the effective principal %s, never a session identity', async did => {
+    mocks.metadata[did] = {};
+    await recordWarpBrief(did, '# imajin-ai #3440 — filing', { runId: '12345678-rest' });
+    expect(mocks.getBriefFolder).toHaveBeenCalledWith(did, {
+      title: 'imajin-ai #3440 — filing', runId: '12345678-rest',
+    }, expect.anything());
+    expect(mocks.createAsset).toHaveBeenCalledWith(expect.objectContaining({
+      ownerDid: did, filename: expect.stringMatching(/^warp-brief-imajin-ai-3440-\d{4}-\d{2}-\d{2}-12345678\.txt$/),
+      access: 'private', immutable: true,
+    }));
+    expect(mocks.updates).toContainEqual(expect.objectContaining({
+      values: { status: 'active', folderId: 'folder_briefs' },
+    }));
+  });
+
+  it('fails before creating an asset or sending a dispatch if folder assignment fails', async () => {
+    mocks.getBriefFolder.mockRejectedValueOnce(new Error('folder unavailable'));
+    vi.stubGlobal('fetch', vi.fn());
+    await expect(attempt('dispatch')).rejects.toThrow('folder unavailable');
+    expect(mocks.createAsset).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.rows).toEqual([]);
+  });
   it('refuses oversized direct ledger writes in both retention modes before any asset or attestation', async () => {
     const text = '今'.repeat(Math.floor(WARP_BRIEF_MAX_BYTES / 3) + 1);
     for (const did of [DID, OTHER]) await expect(recordWarpBrief(did, text)).rejects.toBeInstanceOf(WarpBriefSizeError);
@@ -124,6 +167,7 @@ describe('brief ledger', () => {
     const brief = await recordWarpBrief(OTHER, TEXT);
     expect(brief).toMatchObject({ storage: 'hash-only', assetId: null, hash: createHash('sha256').update(TEXT).digest('hex') });
     expect(mocks.createAsset).not.toHaveBeenCalled();
+    expect(mocks.getBriefFolder).not.toHaveBeenCalled();
     expect(mocks.updates).toEqual([]);
     expect(verifyRow(mocks.rows[0])).toBe(true);
     expect(await readBriefStorage(DID)).toBe('full-text');
