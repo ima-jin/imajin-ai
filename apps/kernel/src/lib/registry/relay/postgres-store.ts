@@ -202,10 +202,28 @@ export class PostgresRelayStore implements RelayStore, RelayWriteStore, RelayWri
       .where(eq(relayIdentityChains.did, did));
     const row = rows[0];
     if (!row) return undefined;
+    let state = row.state as StoredIdentityChain['state'];
+    if (!state.seenKeys?.length) {
+      // Protocol 0.55 requires full replay: removed, unproved key IDs must
+      // remain bound. Effective/declared keys alone cannot reconstruct them.
+      state = await verifyIdentityChain({ didPrefix: 'did:dfos', log: row.log as string[] });
+      const tail = decodeJwsUnsafe((row.log as string[]).at(-1)!);
+      if (state.did !== row.did || tail?.header.cid !== row.headCid
+        || Date.parse(tail?.payload.createdAt as string) !== row.lastCreatedAt?.getTime()) {
+        throw new Error('Identity replay does not match stored chain metadata');
+      }
+      // Compare-and-swap only derived state. Never overwrite a concurrent head.
+      const repaired = await this.db.update(relayIdentityChains).set({ state })
+        .where(and(eq(relayIdentityChains.did, did),
+          eq(relayIdentityChains.headCid, row.headCid!),
+          eq(relayIdentityChains.state, row.state)))
+        .returning({ did: relayIdentityChains.did });
+      if (repaired.length === 0) throw new Error('Identity changed during replay; retry');
+    }
     return {
       did: row.did,
       log: row.log as string[],
-      state: row.state as StoredIdentityChain['state'],
+      state,
       headCID: row.headCid ?? '',
       lastCreatedAt: row.lastCreatedAt?.toISOString() ?? '',
     };
