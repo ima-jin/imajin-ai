@@ -27,7 +27,8 @@ export const upstreamDeclarations = z.object({
   upstreams: z.array(declaration).max(16).refine(values => new Set(values.map(item => item.id)).size === values.length),
 }).strict();
 export const storedUpstreamDeclarations = upstreamDeclarations.extend({
-  upstreams: z.array(declaration.extend({ requireIntent: z.boolean().default(false) })).max(16),
+  upstreams: z.array(declaration.extend({ requireIntent: z.boolean().default(false) })).max(16)
+    .refine(values => new Set(values.map(item => item.id)).size === values.length),
 });
 export type AppUpstream = z.infer<typeof declaration>;
 export const upstreamSelector = z.object({ appDid: memberDidSchema, upstreamId: identifier }).strict();

@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import {
   assertDeclaredCall, parseUpstream, upstreamBinding, upstreamCallInput, upstreamConnectionInput,
-  upstreamDeclarations, upstreamIntent, upstreamPermissions, upstreamProvider, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE,
+  storedUpstreamDeclarations, upstreamDeclarations, upstreamIntent, upstreamPermissions, upstreamProvider,
+  UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE,
 } from '../app-upstream-policy';
 import { isServiceEligibleScope, scopeEntry } from '@imajin/auth/scope-vocabulary';
 
@@ -35,6 +36,8 @@ it('defaults new declarations to required, permits false, and does not bind the 
   expect(upstreamDeclarations.safeParse({ upstreams: [{ ...input(), requireIntent: 'false' }] }).success).toBe(false);
   expect(upstreamBinding('did:imajin:app', { ...target, requireIntent: false }))
     .toBe(upstreamBinding('did:imajin:app', target));
+  expect(parseUpstream(storedUpstreamDeclarations, { upstreams: [input()] }).upstreams[0].requireIntent).toBe(false);
+  expect(storedUpstreamDeclarations.safeParse({ upstreams: [input(), input()] }).success).toBe(false);
 });
 it('derives a lowercase host without port or new declaration metadata, while bindings isolate apps on the same host', () => {
   expect(upstreamProvider({ origin: 'https://API.example:8443' })).toBe('api.example');
