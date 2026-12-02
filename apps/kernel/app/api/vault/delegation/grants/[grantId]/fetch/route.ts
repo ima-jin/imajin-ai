@@ -119,7 +119,8 @@ export async function POST(request: Request, props: { params: Promise<{ grantId:
         outcome: outcome.status,
       });
       return NextResponse.json(
-        { error: errorForOutcome(outcome.status) },
+        { error: errorForOutcome(outcome.status), ...(outcome.status === 'inactive' && grant?.status === 'revoked'
+          ? { code: 'grant_revoked' } : {}) },
         { status: statusForOutcome(outcome.status) },
       );
     }

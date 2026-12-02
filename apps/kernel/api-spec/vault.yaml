@@ -624,6 +624,7 @@ paths:
                         label: { type: [string, "null"] }
                         fingerprint: { type: string, description: SHA-256 digest; never credential bytes or last4 }
                         grantId: { type: [string, "null"] }
+                        expiresAt: { type: [string, "null"], format: date-time }
                         provenance: { type: string, const: imported }
                         status: { type: string }
                         timeline:
@@ -641,6 +642,46 @@ paths:
           description: Delegated agent or unauthorized owning identity
         "503":
           description: Metadata unavailable; generic error without credential material
+    delete:
+      tags: [vault-import]
+      operationId: vaultImportRevoke
+      summary: Revoke every grant and destroy an imported credential
+      description: |
+        Requires the current owner or an authorized group owner/admin with vault
+        access. Coarse agent delegation is refused. Writes a node-signed
+        vault.key.revoked record binding the human actor, signing DID, owning
+        identity, credential fingerprint, timestamp and grant IDs.
+        Erases all grant wraps and owner recovery envelopes, revokes associated
+        Cloudflare operation authority, then writes a signed vault tombstone.
+        No database rows or audit history are deleted. Repeated revocation is
+        idempotent. Later consumer fetch calls fail with code grant_revoked.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ownerDid, field]
+              properties:
+                ownerDid: { type: string }
+                field: { type: string, description: Immutable imported credential field }
+      responses:
+        "200":
+          description: Credential revoked; Cache-Control no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: revoked }
+        "400": { description: Invalid JSON or revocation reference }
+        "401": { description: Authentication required }
+        "403": { description: Owner not authorized or delegated agent }
+        "404": { description: Imported credential unavailable for this owner }
+        "503": { description: Signed revocation or synchronous custody unavailable }
     post:
       tags: [vault-import]
       operationId: vaultImport

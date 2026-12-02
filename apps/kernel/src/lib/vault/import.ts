@@ -228,6 +228,7 @@ export interface ImportedKeyCard {
   fingerprint: string; grantId: string | null; provenance: 'imported'; status: string;
   timeline: Array<{ type: string; at: string; alert?: boolean }>;
   cloudflare?: CloudflareImport;
+  expiresAt?: string | null;
 }
 
 /** Reads metadata only. Neither ciphertext nor wrapped keys are selected. */
@@ -272,6 +273,7 @@ export async function listImportedKeyCards(ownerDids: string[]): Promise<Importe
       field, ownerDid: detail.ownerDid, consumerDid: detail.consumerDid, purpose: detail.purpose,
       ...(detail.label ? { label: detail.label } : {}), fingerprint: detail.fingerprint,
       grantId: grant?.id ?? null, provenance: 'imported' as const, status,
+      expiresAt: grant?.expiresAt?.toISOString() ?? null,
       ...(detail.cloudflare ? { cloudflare: detail.cloudflare } : {}),
       timeline,
     }];
