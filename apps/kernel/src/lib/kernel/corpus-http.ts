@@ -69,6 +69,7 @@ export async function corpusHttpRequest(
   path: string,
   body?: unknown,
   targetDid?: string,
+  tool?: string,
 ): Promise<CorpusHttpResult> {
   const sources = corpusRequestSources(body);
   const owners = await Promise.all(sources.map(source => resolveCorpusDid(source, did)));
@@ -82,6 +83,17 @@ export async function corpusHttpRequest(
   }
   if (!await authorizeCorpusOwner(did, ownerDid, scope)) {
     return { ok: false, status: 403, statusText: 'Forbidden', payload: { error: `An owner-issued ${scope} grant is required` } };
+  }
+  if (tool && (targetDid !== undefined || ownerDid !== did)) {
+    const { emitMechanicalAttestation } = await import('../auth/emit-mechanical-attestation');
+    const attestationId = await emitMechanicalAttestation({
+      subjectDid: ownerDid,
+      type: 'corpus.access',
+      contextId: ownerDid,
+      contextType: 'corpus',
+      payload: { callerDid: did, targetDid: ownerDid, tool, scope, outcome: 'authorized' },
+    });
+    if (!attestationId) throw new Error('Corpus access audit unavailable');
   }
   const url = `${corpusServiceUrl()}/corpus/${encodeURIComponent(ownerDid)}${path}`;
   let credentialHeaders: Record<string, string>;

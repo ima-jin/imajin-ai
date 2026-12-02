@@ -352,13 +352,21 @@ export class CorpusEngine {
     return addFreshnessWarnings(this.store.freshness(did), this.now());
   }
 
-  deleteSource(did: string, source: string): { deleted: number } {
+  assertSourceAvailable(did: string, source: string): void {
+    this.store.assertSourceAvailable(did, source);
+  }
+
+  deleteSource(did: string, source: string, callerDid: string = did): { deleted: number } {
     validateDid(did);
     if (!source) {
       throw new Error('source is required');
     }
 
-    return { deleted: this.store.deleteSource(did, source) };
+    const identity = loadCorpusIdentity();
+    if (!identity) throw new Error('Corpus signing identity unavailable; cannot attest source removal');
+    const deleted = this.store.deleteSource(did, source, identity, callerDid);
+    markCorpusIdentityUsedForSigning();
+    return { deleted };
   }
 }
 

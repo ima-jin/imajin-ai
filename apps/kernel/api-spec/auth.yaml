@@ -20,6 +20,8 @@ servers:
     description: local development
 
 tags:
+  - name: corpus
+    description: Kernel-authorized corpus proxy; no agent credentials reach the corpus service
   - name: auth
     description: imajin auth service
   - name: grants
@@ -64,6 +66,42 @@ components:
       name: x-internal-key
       description: "Service-to-service key (AUTH_INTERNAL_API_KEY)"
   schemas:
+    CorpusTarget:
+      type: string
+      pattern: '^did:[a-z0-9]+:[^\s]+$'
+      description: |
+        Optional onBehalfOf principal or source-owner corpus DID. An explicit
+        target requires that owner's live corpus:read or corpus:write delegation
+        grant to the authenticated caller. Source ownership is resolved separately
+        and must match the target. Org membership or agent assignment is not a
+        corpus grant. Omission preserves existing own-DID/source-owner behavior.
+    CorpusSearch:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        onBehalfOf: { $ref: "#/components/schemas/CorpusTarget" }
+        query: { type: string }
+        source: { type: string }
+        sourceType: { type: string }
+        state: { oneOf: [{ type: string }, { type: array, items: { type: string } }] }
+        type: { oneOf: [{ type: string }, { type: array, items: { type: string } }] }
+        labels: { type: array, items: { type: string } }
+        author: { type: string }
+        limit: { type: number }
+        budget: { type: number }
+        ref: { type: string, description: Requires source }
+    CorpusSource:
+      type: object
+      additionalProperties: false
+      required: [source]
+      properties:
+        onBehalfOf: { $ref: "#/components/schemas/CorpusTarget" }
+        source: { type: string, minLength: 1 }
+        credentialRef:
+          type: string
+          pattern: '^github:.+$'
+          description: Owner OAuth connector reference only, never a token or node credential fallback
     AgentGrant:
       type: object
       additionalProperties: false
@@ -668,6 +706,129 @@ components:
         error_description: { type: string, example: "This app is not registered with the kernel, or its registration has been revoked." }
 
 paths:
+  /api/corpus/search:
+    post:
+      tags: [corpus]
+      operationId: delegatedCorpusSearch
+      summary: Search linked corpus evidence with corpus:read on the target
+      description: |
+        Same operation as MCP corpus_search. Checks the target owner's live grant,
+        then mints a short-lived CorpusAccessClaim for the target partition.
+        The service receives no caller session, agent token or agent key.
+        Authorized onBehalfOf attempts persist a node-signed corpus.access
+        attestation on the target DID, with callerDid, targetDid, tool and scope,
+        before contacting corpus; audit failure refuses access. This is operation
+        authorization provenance, not proof that the upstream call succeeded.
+        Read-only authority cannot manage sources. Denials are explicit 403,
+        naming corpus:read or corpus:write, never empty search results.
+        Human x-acting-as uses verified acting identity; coarse agent actingFor
+        membership never substitutes for the caller's target-bound corpus grant.
+        MCP also requires the tool scope in its OAuth token; both transport eras
+        return HTTP 403 and structuredContent {status:403, requiredScope} on
+        corpus scope/grant refusal.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CorpusSearch" }
+      responses: &corpusResponses
+        "200": { description: Corpus operation result; search preserves evidence URLs }
+        "400": { description: Invalid arguments, malformed target or target/source mismatch }
+        "401": { description: Authentication required }
+        "403": { description: Missing corpus:read or corpus:write on the target DID }
+        "410": { description: Source or bound connection removed }
+        "502": { description: Corpus or signed access audit unavailable }
+  /api/corpus/status:
+    get:
+      tags: [corpus]
+      operationId: delegatedCorpusStatus
+      summary: Read target corpus status (MCP corpus_status, corpus:read)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: &corpusTargetQuery
+        - name: onBehalfOf
+          in: query
+          schema: { $ref: "#/components/schemas/CorpusTarget" }
+      responses: *corpusResponses
+  /api/corpus/sources:
+    get:
+      tags: [corpus]
+      operationId: delegatedCorpusSourcesList
+      summary: List target corpus sources (MCP corpus_sources_list, corpus:read)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: *corpusTargetQuery
+      responses: *corpusResponses
+    post:
+      tags: [corpus]
+      operationId: delegatedCorpusSourceAdd
+      summary: Register a source (MCP corpus_source_add, corpus:write)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CorpusSource" }
+      responses: *corpusResponses
+  /api/corpus/source:
+    delete:
+      tags: [corpus]
+      operationId: delegatedCorpusSourceRemove
+      summary: Soft-remove a source (MCP corpus_source_remove, corpus:write)
+      description: |
+        Requires target corpus:write, not just corpus:read. Corpus appends a signed
+        tombstone and hides the source without deleting rows. History is retained;
+        repeated removal is a no-op. Removed sources cannot be reactivated through
+        load, sync or source registration. The legacy deleted count means hidden.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source]
+              properties:
+                source: { type: string, minLength: 1 }
+                onBehalfOf: { $ref: "#/components/schemas/CorpusTarget" }
+      responses: *corpusResponses
+  /api/corpus/load:
+    post:
+      tags: [corpus]
+      operationId: delegatedCorpusLoad
+      summary: Ingest thread documents (MCP corpus_load, corpus:write)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, documents]
+              properties:
+                onBehalfOf: { $ref: "#/components/schemas/CorpusTarget" }
+                source: { type: string }
+                documents: { type: array, items: { type: object } }
+      responses: *corpusResponses
+  /api/corpus/sync:
+    post:
+      tags: [corpus]
+      operationId: delegatedCorpusSync
+      summary: Request source refresh (MCP corpus_sync, corpus:write)
+      description: The backend may return 501 for unsupported or omitted sources.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                onBehalfOf: { $ref: "#/components/schemas/CorpusTarget" }
+                source: { type: string }
+      responses: *corpusResponses
   /api/channel-link/speaker:
     post:
       tags: [auth]

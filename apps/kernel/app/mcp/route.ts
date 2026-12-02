@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyAppToken, type AppTokenPayload } from '@/src/lib/auth/jwt';
 import { getMcpResource, getProtectedResourceMetadataUrl, MCP_SCOPE_SET } from '@/src/lib/mcp/oauth-config';
 import { handleMcpRpc } from '@/src/lib/mcp/server';
+import { corpusAuthorizationStatus } from '@/src/lib/mcp/corpus-denial';
 import { agentCardUrl } from '@/src/lib/http/node-url';
 import { resolveDelegateGrantBearer } from '@/src/lib/access/delegate-grant';
 import { AgentOAuthError, mcpOAuthContext } from '@/src/lib/mcp/agent-binding';
@@ -219,7 +220,7 @@ export async function POST(request: NextRequest) {
     ).filter((r): r is object => r !== null);
     return responses.length === 0
       ? new NextResponse(null, { status: 202, headers })
-      : NextResponse.json(responses, { headers });
+      : NextResponse.json(responses, { status: responses.some(response => corpusAuthorizationStatus(response) === 403) ? 403 : 200, headers });
   }
 
   const msg = body as RpcMessage;
@@ -244,7 +245,7 @@ export async function POST(request: NextRequest) {
     return new NextResponse(null, { status: 202, headers });
   }
   return NextResponse.json(response, {
-    status: modern ? httpStatusForModernResponse(response) : 200,
+    status: corpusAuthorizationStatus(response) ?? (modern ? httpStatusForModernResponse(response) : 200),
     headers,
   });
 }

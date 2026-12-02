@@ -55,6 +55,20 @@ beforeEach(() => {
 });
 
 describe('POST /mcp — no bearer', () => {
+  it.each([false, true])('returns HTTP 403 for corpus denial, including legacy batch=%s', async batch => {
+    mockVerifyAppToken.mockResolvedValue({ sub: 'did:imajin:agent', aud: 'https://mcp.imajin.ai/mcp', scope: 'corpus:read', azp: 'app_x' });
+    mockHandleMcpRpc.mockResolvedValue({
+      jsonrpc: '2.0', id: 1, result: {
+        isError: true, content: [{ type: 'text', text: 'corpus:read required' }],
+        structuredContent: { status: 403, requiredScope: 'corpus:read' },
+      },
+    });
+    const message = { jsonrpc: '2.0', id: 1, method: 'tools/call' };
+    const res = await POST(makeReq({ authorization: 'Bearer test-fixture', body: batch ? [message] : message }) as Parameters<typeof POST>[0]);
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain('corpus:read');
+  });
+
   it('returns 401 invalid_token when no Authorization header is present', async () => {
     const res = await POST(makeReq() as Parameters<typeof POST>[0]);
     expect(res.status).toBe(401);

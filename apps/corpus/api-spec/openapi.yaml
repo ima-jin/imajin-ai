@@ -406,8 +406,16 @@ paths:
     delete:
       tags: [corpus]
       operationId: corpusDeleteSource
-      summary: Delete every indexed thread for a `{ source }` from a DID's corpus.
-      description: Requires a CorpusAccessClaim (see ImajinClaim) scoped corpus:write to this :did; minted by the kernel's corpus-client.ts (dashboard delete flow).
+      summary: Hide a source with a signed removal tombstone, retaining indexed data and history.
+      description: |
+        Requires a kernel-minted CorpusAccessClaim scoped corpus:write to this DID.
+        Appends a service-signed corpus.source.removed tombstone, with caller DID
+        from the verified claim, atomically with the visibility change. Requires
+        the configured corpus signing identity; no unsigned removal fallback.
+        Threads, snapshots, chunks, vectors and attestations are never deleted.
+        Removed sources are hidden from search and status, and cannot be synced,
+        loaded, re-registered or transferred to reactivate them. Repeated removal
+        is a no-op. The legacy deleted count is the number of threads hidden.
       security:
         - ImajinClaim: []
       parameters:
@@ -425,7 +433,7 @@ paths:
                 source: { type: string }
       responses:
         "200":
-          description: Delete result
+          description: Removal result (deleted is the number hidden; no rows deleted)
           content:
             application/json:
               schema:

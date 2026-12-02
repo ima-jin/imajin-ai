@@ -101,7 +101,7 @@ describe('corpus-client CorpusAccessClaim attachment', () => {
     vi.mocked(grantedCorpusOwners).mockResolvedValue(['did:imajin:org']);
     vi.mocked(authorizeCorpusOwner).mockImplementation(async (_principal, owner) => owner !== 'did:imajin:org');
     fetchMock.mockResolvedValue(jsonResponse(200, { results: [], totalHits: 0, tokensUsed: 0 }));
-    await expect(searchCorpus('did:imajin:jin', { query: 'ruling' })).rejects.toMatchObject({ status: 403 });
+    await expect(searchCorpus('did:imajin:jin', { query: 'ruling' })).rejects.toMatchObject({ status: 403, message: expect.stringContaining('corpus:read') });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
   it('deduplicates, ranks, and applies global result/evidence limits across partitions', async () => {
