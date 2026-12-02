@@ -791,7 +791,7 @@ paths:
                   body: { type: string }
         "400": { description: Invalid input or missing mutation reason }
         "401": { description: Scoped app authentication required }
-        "403": { description: Grant, standing, custody, destination, declaration or missing/invalid/expired/replayed intent refused }
+        "403": { description: "Grant, standing, custody, destination, declaration or missing/invalid/expired/replayed intent refused" }
         "413": { description: Body exceeds 16 KiB }
         "429": { description: Member or app rate exceeded }
         "502": { description: Generic upstream failure, redirect, oversized body or credential echo }
