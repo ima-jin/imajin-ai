@@ -171,17 +171,12 @@ function UpstreamConnection({ selector }: Readonly<{ selector: Selector }>) {
 export default function UpstreamConnectionsPage() {
   const { loading, isLoggedIn } = useIdentity();
   const [selector, setSelector] = useState<Selector | null>(null);
-  const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
     const params = new URLSearchParams(globalThis.location.search);
     const appDid = params.get('appDid');
     const upstreamId = params.get('upstreamId');
     if (appDid && upstreamId) {
       setSelector({ appDid, upstreamId });
-      if (form.current) {
-        (form.current.elements.namedItem('appDid') as HTMLInputElement).value = appDid;
-        (form.current.elements.namedItem('upstreamId') as HTMLInputElement).value = upstreamId;
-      }
     }
   }, []);
   if (loading) return <p role="status">Loading session…</p>;
@@ -195,12 +190,12 @@ export default function UpstreamConnectionsPage() {
     <a href="/connections" className="text-amber-400">← Connections</a>
     <h1 className="my-4 text-3xl font-bold">App upstream connections</h1>
     <p className="mb-5 text-gray-400">Review the destination and exact calls an app declares before sealing your own key. Personal member sessions only.</p>
-    <form ref={form} onSubmit={select} className="space-y-4">
+    <form onSubmit={select} className="space-y-4">
       <label className="block text-sm">App DID
-        <input name="appDid" required maxLength={256} pattern="did:[a-z0-9]+:[a-zA-Z0-9._:\-]+" className={fieldClass} />
+        <input name="appDid" defaultValue={selector?.appDid ?? ''} required maxLength={256} pattern="did:[a-z0-9]+:[a-zA-Z0-9._:\-]+" className={fieldClass} />
       </label>
       <label className="block text-sm">Upstream ID
-        <input name="upstreamId" required maxLength={64} pattern="[a-z][a-z0-9\-]{0,63}" className={fieldClass} />
+        <input name="upstreamId" defaultValue={selector?.upstreamId ?? ''} required maxLength={64} pattern="[a-z][a-z0-9\-]{0,63}" className={fieldClass} />
       </label>
       <button type="submit" className={buttonClass}>Review upstream</button>
     </form>

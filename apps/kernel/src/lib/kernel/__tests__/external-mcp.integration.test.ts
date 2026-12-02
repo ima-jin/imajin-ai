@@ -1839,6 +1839,16 @@ describe('registered app service → declared external API', () => {
 });
 
 describe('member upstream review metadata', () => {
+  it('keeps Postman primary custody separate from app-bound custody in the shared registry', async () => {
+    await installUpstream();
+    await connect();
+    expect((await call(DISCONNECT_UPSTREAM, 'DELETE', selector())).status).toBe(200);
+    await expectUpstreamRefused(403);
+    expect((await call(GET)).body.connected).toBe(true);
+    const rows = await database.select().from(connectors).where(eq(connectors.ownerDid, member));
+    expect(rows.find(row => row.provider === 'external-mcp-postman')).toMatchObject({ slot: 'primary', status: 'active' });
+    expect(rows.find(row => row.provider === upstreamProvider(declaration()))?.status).toBe('revoked');
+  });
   it('refuses a stale reviewed binding at the same destination before sealing or writes', async () => {
     await installUpstream();
     const binding = upstreamBinding(appDid, declaration());

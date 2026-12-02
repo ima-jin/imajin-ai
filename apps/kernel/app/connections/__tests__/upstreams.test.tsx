@@ -75,6 +75,16 @@ describe('member upstream connection page', () => {
     expect(fetchMock).toHaveBeenCalledWith(`/connections/api/upstreams?${query}`, expect.objectContaining({ cache: 'no-store', credentials: 'same-origin' }));
     expect(fetchMock).toHaveBeenCalledWith(`/connections/api/upstreams/connection?${query}`, expect.anything());
   });
+  it('populates deep-link selectors when the form mounts after session loading', async () => {
+    identity.loading = true;
+    globalThis.history.replaceState({}, '', `/connections/upstreams?${query}`);
+    const view = render(<Page />);
+    identity.loading = false;
+    view.rerender(<Page />);
+    await screen.findByLabelText('Your upstream key');
+    expect((screen.getByLabelText('App DID') as HTMLInputElement).value).toBe(selector.appDid);
+    expect((screen.getByLabelText('Upstream ID') as HTMLInputElement).value).toBe(selector.upstreamId);
+  });
   it('supports app-supplied deep links containing only the app and upstream selectors', async () => {
     globalThis.history.replaceState({}, '', `/connections/upstreams?${query}`);
     render(<Page />);
