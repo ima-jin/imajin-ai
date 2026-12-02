@@ -178,6 +178,7 @@ describe('front matter editing', () => {
     expect(screen.queryByLabelText('Front matter (YAML)')).toBeNull();
     fireEvent.click(toggle);
     expect(screen.getByLabelText('Front matter (YAML)')).toHaveProperty('value', header);
+    expect(screen.getByText('Front matter (YAML)').tagName).toBe('SPAN');
     const edited = header.replace('recipients: []', 'recipients: [reader@example.test]');
     fireEvent.change(screen.getByLabelText('Front matter (YAML)'), { target: { value: edited } });
     fireEvent.click(toggle);
@@ -329,7 +330,9 @@ describe('save feedback', () => {
     const { container } = render(<FileEditor asset={makeAsset()} isOwner />);
     await findEditorTextarea(container);
     await save();
-    expect(screen.getByRole('status').textContent).toBe(expected);
+    const status = screen.getByRole('status');
+    expect(status.tagName).toBe('OUTPUT');
+    expect(status.textContent).toBe(expected);
   });
 
   it('surfaces a network error without discarding edits', async () => {

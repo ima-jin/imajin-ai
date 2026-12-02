@@ -7,11 +7,6 @@ on:
     branches: [main]
   merge_group:
   workflow_dispatch:
-    inputs:
-      pull_request:
-        description: 'Optional same-repository PR number for exact-head Sonar analysis'
-        required: false
-        type: string
 
 # Merge-group contract (#2928): recheck affected packages against the queue's
 # base SHA, while retaining migration/schema and CI guards for cross-PR
@@ -688,46 +683,9 @@ jobs:
           echo "::error::SONAR_TOKEN is not set on a same-repo run — the quality gate would pass having scanned nothing."
           exit 1
 
-      # App-originated pushes may not emit a pull_request workflow event.
-      # A manual fallback must scan the PR, not an unrelated short branch.
-      - name: Authenticate manually requested PR analysis
-        id: manual-pr
-        if: github.event_name == 'workflow_dispatch' && inputs.pull_request != ''
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
-        env:
-          REQUESTED_PR: ${{ inputs.pull_request }}
-        with:
-          script: |
-            const requested = process.env.REQUESTED_PR;
-            if (!/^[1-9]\d*$/.test(requested) || !Number.isSafeInteger(Number(requested))) {
-              throw new Error('Expected a positive PR number');
-            }
-            const { data: pr } = await github.rest.pulls.get({
-              ...context.repo, pull_number: Number(requested),
-            });
-            const repository = `${context.repo.owner}/${context.repo.repo}`;
-            if (pr.state !== 'open' || pr.head.repo?.full_name !== repository ||
-                pr.base.repo?.full_name !== repository || pr.base.ref !== 'main' ||
-                pr.head.sha !== context.sha || context.ref !== `refs/heads/${pr.head.ref}`) {
-              throw new Error('PR must be open, same-repository, target main, and match the exact dispatch head');
-            }
-            if (!/^[a-f0-9]{40}$/.test(pr.head.sha) ||
-                !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(pr.head.ref)) {
-              throw new Error('Unsafe PR scan identifiers');
-            }
-            core.setOutput('args', [
-              `-Dsonar.pullrequest.key=${Number(requested)}`,
-              `-Dsonar.pullrequest.branch=${pr.head.ref}`,
-              '-Dsonar.pullrequest.base=main',
-              `-Dsonar.scm.revision=${pr.head.sha}`,
-              '-Dsonar.qualitygate.wait=true',
-            ].join(' '));
-
       - name: SonarCloud Scan
         if: ${{ env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
-        with:
-          args: ${{ steps.manual-pr.outputs.args }}
 
       - name: NOT SCANNED on fork — see sonarcloud/trusted
         if: ${{ env.SONAR_TOKEN == '' }}
