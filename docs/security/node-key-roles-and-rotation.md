@@ -466,6 +466,8 @@ exactly one boot. Confirm a corpus read succeeds.
 
 ### Step 8. Re-announce: node identity row and DFOS chain
 
+Database credentials must stay in-process; never paste them into a SQL client.
+
 - [ ] Update the node identity row so node-issued signatures resolve to the new key
       (S3/S4). `NODE_DID` is the one step 1 printed with `source: relay_config`. Never
       use `RELAY_DID` (§2.5):
