@@ -1,6 +1,6 @@
 {
   "name": "@imajin/tokens",
-  "version": "0.8.38",
+  "version": "0.8.39",
   "private": true,
   "description": "identity and authority for AI agents. Design tokens for Imajin (alpha).",
   "license": "MIT",
