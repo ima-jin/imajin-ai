@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { db, assets, attestations, identities } from '@/src/db';
+import { db, assets, assetFolders, attestations, identities } from '@/src/db';
 import { createAsset } from '@/src/lib/media/create-asset';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import { browserTestingFlag, isBriefStorage, type BriefStorage, type WarpBrief } from './brief';
 import { assertWarpBriefSize } from './brief-limit';
 import { WarpApiError } from './errors';
+import { briefFilename, briefNamingContext, getBriefFolder, type BriefNamingContext } from './brief-filing';
 
 const PREFERENCE = 'warpBriefStorage';
 type Reader = Pick<typeof db, 'select'>;
@@ -64,7 +65,7 @@ export function writeBriefStorage(did: string, actingHumanDid: string, storage: 
 }
 
 /** Called after authority checks, before the provider sees any prompt bytes. */
-export async function recordWarpBrief(did: string, text: string): Promise<WarpBrief> {
+export async function recordWarpBrief(did: string, text: string, context: BriefNamingContext = {}): Promise<WarpBrief> {
   assertWarpBriefSize(text);
   const storage = await readBriefStorage(did);
   const buffer = Buffer.from(text, 'utf8');
@@ -74,13 +75,16 @@ export async function recordWarpBrief(did: string, text: string): Promise<WarpBr
   };
   return db.transaction(async tx => {
     if (storage === 'full-text') {
+      const naming = briefNamingContext(text, context);
+      const folderId = await getBriefFolder(did, naming, tx);
       const { asset } = await createAsset({
-        ownerDid: did, buffer, filename: 'warp-brief.txt', mimeType: 'text/plain',
+        ownerDid: did, buffer, filename: briefFilename(brief.hash, new Date(), naming), mimeType: 'text/plain',
         access: 'private', dedup: false, classify: false, immutable: true,
         status: 'processing', tx,
       });
       brief.assetId = asset.id;
-      await tx.update(assets).set({ status: 'active' }).where(eq(assets.id, asset.id));
+      await tx.insert(assetFolders).values({ assetId: asset.id, folderId }).onConflictDoNothing();
+      await tx.update(assets).set({ status: 'active', folderId }).where(eq(assets.id, asset.id));
     }
     const audit = await prepareMechanicalAttestation({
       subjectDid: did, type: 'warp.brief.recorded', contextId: brief.assetId,
