@@ -26,7 +26,7 @@ function installFetch() {
     if (url.endsWith('/auth/api/agents') && init?.method === 'POST') {
       return res({
         did: 'did:imajin:new-agent',
-        handle: 'veteze-jin-travel',
+        handle: 'veteze-travel-jin',
         displayName: 'Travel',
         keypair: { publicKey: 'pub', privateKey: 'priv' },
       });
@@ -52,7 +52,7 @@ async function createAgentAndShowCopyButton() {
   render(<AgentsPage />);
   await waitFor(() => expect(screen.queryByText('Loading agents…')).toBeNull());
   fireEvent.click(screen.getByText('+ Create Agent'));
-  fireEvent.change(screen.getByLabelText('Suffix (optional)'), { target: { value: 'travel' } });
+  fireEvent.change(screen.getByLabelText('Handle'), { target: { value: 'veteze-travel-jin' } });
   fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
   return screen.findByText('Copy OpenClaw Config');
 }
@@ -73,7 +73,7 @@ describe('AgentsPage copy OpenClaw config', () => {
     expect(writeText).toHaveBeenCalledTimes(1);
     const snippet = String((writeText.mock.calls[0] as unknown[])[0]);
     expect(snippet).toContain('did:imajin:new-agent');
-    expect(snippet).toContain('.agent-veteze-jin-travel.json');
+    expect(snippet).toContain('.agent-veteze-travel-jin.json');
   });
 
   it('logs a clipboard rejection through console.error without unhandled rejection', async () => {

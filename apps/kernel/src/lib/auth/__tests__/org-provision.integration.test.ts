@@ -177,15 +177,15 @@ afterAll(async () => {
   await pg.close();
 });
 
-describe('direct agent handle enforcement (#3399)', () => {
-  it('creates the base and suffixed Jin, with readable duplicate errors and unchanged historical handles', async () => {
+describe('direct agent handle enforcement (#3421)', () => {
+  it('creates exact freely chosen Jin handles, with readable duplicate errors and unchanged historical handles', async () => {
     await database.update(schema.identities).set({ handle: 'ryan' }).where(eq(schema.identities.id, HUMAN));
     const historical = 'ryan-jin-ryan-jin';
     await database.insert(schema.identities).values({
       id: 'did:imajin:historical-doubled', scope: 'actor', subtype: 'agent',
       publicKey: crypto.generateKeypair().publicKey, handle: historical,
     });
-    for (const handle of ['ryan-jin', 'ryan-jin-travel']) {
+    for (const handle of ['ryan-jin', 'ryan-artifact-jin']) {
       const response = await createAgent(request('agents', { body: { handle } }));
       expect(response.status).toBe(201);
       expect(await response.json()).toMatchObject({ handle });
@@ -200,14 +200,14 @@ describe('direct agent handle enforcement (#3399)', () => {
   it('rejects API bypasses and retains the org provision boundary using the acting handle', async () => {
     await database.update(schema.identities).set({ handle: 'ryan' }).where(eq(schema.identities.id, HUMAN));
     await database.update(schema.identities).set({ handle: 'artifact' }).where(eq(schema.identities.id, ORG));
-    for (const handle of ['travel', 'artifact-jin', 'ryan-jin-', 'ryan-jinx']) {
+    for (const handle of ['travel', 'ryan-artifact', 'ryan-jin-', 'ryan-jinx']) {
       const response = await createAgent(request('agents', { body: { handle, provisionId: 'untrusted' } }));
       expect(response.status).toBe(400);
-      expect((await response.json()).error).toContain('@ryan-jin');
+      expect((await response.json()).error).toBe('Agent handle must end with -jin');
     }
-    const wrongOwner = await createAgent(request('agents', { actingAs: ORG, body: { handle: 'ryan-jin' } }));
-    expect(wrongOwner.status).toBe(400);
-    expect((await wrongOwner.json()).error).toContain('@artifact-jin');
+    const freeName = await createAgent(request('agents', { actingAs: ORG, body: { handle: 'ryan-jin' } }));
+    expect(freeName.status).toBe(403);
+    expect((await freeName.json()).error).toContain('Provision agent');
     const orgCreate = await createAgent(request('agents', { actingAs: ORG, body: { handle: 'artifact-jin' } }));
     expect(orgCreate.status).toBe(403);
     expect((await orgCreate.json()).error).toContain('Provision agent');
@@ -215,16 +215,15 @@ describe('direct agent handle enforcement (#3399)', () => {
   });
 });
 
-describe('provision agent handle enforcement (#3399 send-back)', () => {
+describe('provision agent handle enforcement (#3421)', () => {
   beforeEach(async () => {
     await database.update(schema.identities).set({ handle: 'ryan' }).where(eq(schema.identities.id, HUMAN));
     await database.update(schema.identities).set({ handle: 'artifact' }).where(eq(schema.identities.id, ORG));
   });
 
   it.each([
-    { org: false, handle: undefined }, { org: false, handle: '' },
-    { org: true, handle: undefined }, { org: true, handle: '' },
-  ])('uses the base serving-owner handle for an empty suffix: %j', async ({ org, handle }) => {
+    { org: false, handle: undefined }, { org: true, handle: undefined },
+  ])('uses the serving-owner default when no handle was supplied: %j', async ({ org, handle }) => {
     const servingDid = org ? ORG : HUMAN;
     const expected = org ? 'artifact-jin' : 'ryan-jin';
     const response = await provision(request('agents/provision', {
@@ -239,9 +238,9 @@ describe('provision agent handle enforcement (#3399 send-back)', () => {
     expect(agent).toMatchObject({ name: 'Free display name !!!', subtype: 'agent' });
   });
 
-  it.each([false, true])('rejects wrong-owner, doubled, malformed and overlong handles before minting (org=%s)', async org => {
+  it.each([false, true])('rejects empty, missing-ending, malformed and overlong handles before minting (org=%s)', async org => {
     const prefix = org ? 'artifact-jin' : 'ryan-jin';
-    const invalid = ['unrelated', org ? 'ryan-jin' : 'artifact-jin', `${prefix}-${prefix}`,
+    const invalid = ['', 'ryan-artifact', 'unrelated',
       `${prefix}-${prefix}-x`, `${prefix}-`, `${prefix}x`, `${prefix}-!`, `${prefix}-${'x'.repeat(64)}`];
     for (const handle of invalid) {
       const response = await provision(request('agents/provision', {
@@ -264,11 +263,11 @@ describe('provision agent handle enforcement (#3399 send-back)', () => {
     const conflict = await post({ name: 'Entirely different name' });
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toEqual({ error: 'handle taken, add a suffix' });
-    const suffixed = await post({ handle: `${prefix}-travel`, name: body.name });
+    const suffixed = await post({ handle: 'ryan-artifact-jin', name: body.name });
     expect(suffixed.status).toBe(201);
-    expect((await suffixed.json()).provision).toMatchObject({ handle: `${prefix}-travel`, displayName: body.name });
+    expect((await suffixed.json()).provision).toMatchObject({ handle: 'ryan-artifact-jin', displayName: body.name });
     const rows = await database.select().from(schema.agentProvisions);
-    expect(rows.map(row => row.handle).sort()).toEqual([prefix, `${prefix}-travel`].sort());
+    expect(rows.map(row => row.handle).sort()).toEqual([prefix, 'ryan-artifact-jin'].sort());
     expect(rows.every(row => row.displayName === body.name)).toBe(true);
   });
 });
@@ -276,7 +275,7 @@ describe('provision agent handle enforcement (#3399 send-back)', () => {
 async function mintProvision(scopes = ['evidence:publish']) {
   const response = await provision(request('agents/provision', {
     actingAs: ORG,
-    body: { servingDid: ORG, name: 'Org assistant', handle: 'org-agent', harness: 'nanoclaw', placement: 'local', scopes },
+    body: { servingDid: ORG, name: 'Org assistant', handle: 'org-agent-jin', harness: 'nanoclaw', placement: 'local', scopes },
   }));
   expect(response.status).toBe(201);
   const { provision: row } = await response.json();
@@ -417,16 +416,16 @@ describe('real organization provisioning (#3001 ruling a)', () => {
 
   it('refuses direct org minting using stored org scope, ignoring a client personal-scope flag', async () => {
     const response = await createAgent(request('agents', {
-      actingAs: ORG, body: { handle: 'direct-org-agent', scope: 'actor', isOrganization: false },
+      actingAs: ORG, body: { handle: 'direct-org-agent-jin', scope: 'actor', isOrganization: false },
     }));
     expect(response.status).toBe(403);
     expect((await response.json()).error).toContain('Provision agent');
-    expect(await database.select().from(schema.identities).where(eq(schema.identities.handle, 'direct-org-agent'))).toEqual([]);
+    expect(await database.select().from(schema.identities).where(eq(schema.identities.handle, 'direct-org-agent-jin'))).toEqual([]);
   });
 
   it('preserves both legacy personal-agent rows through the real provision POST', async () => {
     const response = await provision(request('agents/provision', {
-      body: { servingDid: HUMAN, name: 'Personal assistant', handle: 'personal-agent', harness: 'nanoclaw', placement: 'local', scopes: [] },
+      body: { servingDid: HUMAN, name: 'Personal assistant', handle: 'personal-agent-jin', harness: 'nanoclaw', placement: 'local', scopes: [] },
     }));
     expect(response.status).toBe(201);
     const { provision: row } = await response.json();
@@ -452,16 +451,16 @@ async function appToken(agent: { did: string; keypair: { privateKey: string } },
 
 async function mintRegisteredAgent(org = false) {
   if (!org) {
-    const response = await createAgent(request('agents', { body: { handle: 'personal-token-agent' } }));
+    const response = await createAgent(request('agents', { body: { handle: 'personal-token-agent-jin' } }));
     expect(response.status).toBe(201);
     return response.json();
   }
   await database.insert(schema.agentProvisions).values({
     id: 'app-test-provision', servingDid: ORG, delegatorDid: ORG,
-    handle: 'org-token-agent', displayName: 'Org token agent', harness: 'openclaw',
+    handle: 'org-token-agent-jin', displayName: 'Org token agent', harness: 'openclaw',
     placement: 'local', scopes: [], model: {},
   });
-  return mintAgentIdentity({ handle: 'org-token-agent', actingDid: ORG, provisionId: 'app-test-provision' });
+  return mintAgentIdentity({ handle: 'org-token-agent-jin', actingDid: ORG, provisionId: 'app-test-provision' });
 }
 
 describe('agent app registration and token mint (#3294)', () => {
@@ -526,12 +525,12 @@ describe('agent app registration and token mint (#3294)', () => {
   it('rolls back identity, app, grant, and projection when self-grant persistence fails', async () => {
     await pg.exec("ALTER TABLE auth.attestations ADD CONSTRAINT injected_app_failure CHECK (type <> 'app.authorized')");
     try {
-      const response = await createAgent(request('agents', { body: { handle: 'rollback-agent' } }));
+      const response = await createAgent(request('agents', { body: { handle: 'rollback-agent-jin' } }));
       expect(response.status).toBe(500);
       expect(await database.select().from(registrySchema.registryApps)).toEqual([]);
       expect(await database.select().from(schema.attestations)).toEqual([]);
       expect(await database.select().from(schema.channelLinks)).toEqual([]);
-      expect(await database.select().from(schema.identities).where(eq(schema.identities.handle, 'rollback-agent'))).toEqual([]);
+      expect(await database.select().from(schema.identities).where(eq(schema.identities.handle, 'rollback-agent-jin'))).toEqual([]);
     } finally {
       await pg.exec('ALTER TABLE auth.attestations DROP CONSTRAINT injected_app_failure');
     }

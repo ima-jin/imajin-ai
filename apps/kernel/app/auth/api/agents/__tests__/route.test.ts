@@ -191,7 +191,7 @@ beforeEach(() => {
 });
 
 describe('POST /auth/api/agents (#1717)', () => {
-  it.each(['ryan-jin', 'ryan-jin-travel', `ryan-jin-${'x'.repeat(55)}`])('accepts the full owner handle %s', async handle => {
+  it.each(['veteze-jin', 'ryan-artifact-jin', 'veteze-jin-veteze-jin', `${'x'.repeat(60)}-jin`])('accepts the exact full handle %s', async handle => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'actor', handle: 'ryan' }]);
     const response = await POST(makePostRequest({ handle }));
@@ -200,24 +200,25 @@ describe('POST /auth/api/agents (#1717)', () => {
     expect(JSON.stringify(mockSelectWhere.mock.calls)).toContain(PERSONAL_DID);
   });
 
-  it.each(['travel', 'artifact-jin', 'ryan-jin-', 'ryan-jinx'])('rejects an API bypass with handle %s', async handle => {
+  it.each(['travel', 'ryan-artifact', 'ryan-jin-travel', 'ryan-jin-', 'ryan-jinx'])('rejects an API bypass with handle %s', async handle => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'actor', handle: 'ryan' }]);
     const response = await POST(makePostRequest({ handle, actingDid: BUSINESS_DID, provisionId: 'untrusted' }));
     expect(response.status).toBe(400);
-    expect((await response.json()).error).toContain('Handle must be @ryan-jin or @ryan-jin-<suffix>');
+    expect((await response.json()).error).toBe('Agent handle must end with -jin');
+    expect(mockDbSelect).not.toHaveBeenCalled();
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
-  it.each(['ryan-jin', 'artifact-jin', 'artifact-jin-travel'])('uses the acting org handle, retaining its provision boundary: %s', async handle => {
+  it.each(['ryan-jin', 'artifact-jin', 'ryan-artifact-jin'])('retains the acting org provision boundary regardless of handle: %s', async handle => {
     mockRequireAuth.mockResolvedValue({
       identity: { id: PERSONAL_DID, handle: 'ryan', actingAs: BUSINESS_DID, actingAsRole: 'admin' },
     });
     pushSelectResult([]);
     pushSelectResult([{ scope: 'business', handle: 'artifact' }]);
     const response = await POST(makePostRequest({ handle }));
-    expect(response.status).toBe(handle === 'ryan-jin' ? 400 : 403);
-    expect((await response.json()).error).toContain(handle === 'ryan-jin' ? '@artifact-jin' : 'Provision agent');
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toContain('Provision agent');
     expect(JSON.stringify(mockSelectWhere.mock.calls)).toContain(BUSINESS_DID);
     expect(mockTransaction).not.toHaveBeenCalled();
   });
@@ -244,7 +245,7 @@ describe('POST /auth/api/agents (#1717)', () => {
   it('owns the new agent under the raw session DID when not acting for anyone', async () => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'actor' }]);
-    const res = await POST(makePostRequest({ handle: 'my-bot' }));
+    const res = await POST(makePostRequest({ handle: 'my-bot-jin' }));
 
     expect(res.status).toBe(201);
     expect(mockTransaction).toHaveBeenCalledOnce();
@@ -260,7 +261,7 @@ describe('POST /auth/api/agents (#1717)', () => {
     pushSelectResult([]);
     pushSelectResult([{ scope: 'business' }]);
 
-    const res = await POST(makePostRequest({ handle: 'business-bot' }));
+    const res = await POST(makePostRequest({ handle: 'business-bot-jin' }));
 
     expect(res.status).toBe(403);
     expect((await res.json()).error).toContain('Provision agent');
@@ -274,7 +275,7 @@ describe('POST /auth/api/agents (#1717)', () => {
     { id: LOCAL_AGENT_DID, subtype: 'agent' },
   ])('refuses delegated/non-admin creation before accessing storage: %j', async identity => {
     mockRequireAuth.mockResolvedValue({ identity });
-    expect((await POST(makePostRequest({ handle: 'business-bot' }))).status).toBe(403);
+    expect((await POST(makePostRequest({ handle: 'business-bot-jin' }))).status).toBe(403);
     expect(mockDbSelect).not.toHaveBeenCalled();
   });
 
@@ -289,7 +290,7 @@ describe('POST /auth/api/agents (#1717)', () => {
       return fn(tx);
     });
 
-    const res = await POST(makePostRequest({ handle: 'flaky-bot' }));
+    const res = await POST(makePostRequest({ handle: 'flaky-bot-jin' }));
 
     expect(res.status).toBe(500);
   });
