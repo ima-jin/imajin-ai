@@ -78,6 +78,20 @@ close them as the work lands. As of this writing:
 - **Soft DIDs are low-assurance.** Email-backed soft identities exist for low-friction onboarding.
   They are rate-limited and require email verification before a session is issued, but they are not
   a substitute for key-based (hard) DIDs for high-value actions.
+  Media invites require a canonical authenticated recipient: a sessionless click
+  or email-only stub session cannot accept or read protected assets. First-time
+  registration claims the existing stub DID with signed key/profile proof.
+  Acceptance rechecks the live grant under the verified effective recipient;
+  protected asset responses use private/no-store caching.
+- **Local agent keys are a one-time handoff.** Fresh Local provisioning returns
+  the agent keypair only in the no-store creation response, including later
+  grant/render partial failures. It is absent from stored provisions, bundles,
+  steps and events, and cannot be recovered by read or idempotent replay.
+  Save the download immediately in protected mode-0600 storage. Hosted custody
+  is separate. Revocation frees the handle through a reserved tombstone while
+  retaining DID, key and signed history; permanent deletion is limited to
+  bootstrap identities without authentication or signed history beyond genesis.
+  Registration/consent history makes even an unbooted agent ineligible.
 - **`.fair` manifests are machine-readable commercial instructions, not legal instruments.** They
   do not by themselves establish copyright ownership, resolve disputes, or carry tax/jurisdiction
   semantics.
@@ -105,6 +119,11 @@ close them as the work lands. As of this writing:
   personal-connector fallback exists. The private kernel-to-corpus credential
   transport must remain on a trusted network or TLS. See the
   [owner migration and credential runbook](apps/corpus/README.md).
+  Background sync uses corpus's registered bootstrap DID and the source owner's
+  live write/connector grants, never a human session. GitHub deliveries require
+  raw-body HMAC-SHA256 verification before parsing, with a 2 MiB cap and a
+  purpose-bound vault secret; missing/revoked secret grants fail closed.
+  Run one daemon writer per store, not a multi-process scheduler.
 - **GitHub proxy authority is PAT-bound.** Agents can clone, fetch, push and call GitHub REST/GraphQL through the loopback passthrough using their own Imajin JWT. A live `github:read` or `github:write` grant binds exactly one labelled PAT in the granting owner's vault; unbound grants never borrow primary or OAuth credentials. GitHub enforces the PAT's repository and operation permissions, including its own 403 responses. `X-Imajin-Grant-Id` selects among bindings and `X-Acting-For` narrows the owner; neither creates authority.
   A directly authenticated human seals the fine-grained PAT under the verified
   personal or acting-as-org owner DID via `POST /github/api/pats`, completing
@@ -137,7 +156,8 @@ close them as the work lands. As of this writing:
   #1979. Role inventory and the key rotation runbook:
   [`docs/security/node-key-roles-and-rotation.md`](docs/security/node-key-roles-and-rotation.md).
 - **Rate limiting is per-process.** In multi-worker deployments, in-memory limits apply per worker.
-  A shared backing store is planned.
+  Route/limiter namespaces separate quotas for the same IP; existing windows
+  and limits are unchanged. A shared backing store is planned.
 
 ## Supported Versions
 

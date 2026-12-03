@@ -20,7 +20,7 @@ For a human acting as a business or organization, preserve the selected `x-actin
 
 An agent authenticates with its own identity and credentials. Assignment establishes whom it serves; capability grants and live checks establish authority. Personal create, org provisioning and orphan adoption have distinct proof requirements. See the [auth spec](https://jin.imajin.ai/auth/api/spec).
 
-Agent Create and Provision use the acting owner's stored `@<owner>-jin` prefix with an optional suffix. Leave the UI suffix blank for the base; APIs take the full handle. Invalid or doubled prefixes are refused, and collisions return 409 rather than auto-renaming. An owner without a handle supplies an explicit full handle. Existing agents keep their handles. See the [provisioner guide](agents/envelope-provisioner.md#choose-the-handle).
+Agent Create and Provision use the acting owner's stored `@<owner>-jin` prefix with an optional suffix. Leave the UI suffix blank for the base; APIs take the full handle. Invalid or doubled prefixes are refused, and collisions return 409 rather than auto-renaming. An owner without a handle supplies an explicit full handle. Revocation releases the handle through a reserved tombstone rename while retaining the DID, key and signed history; hard deletion is restricted to zero-history bootstrap identities. Provision creates selected grants and a bundle, while personal Create makes a bare identity and key. Download a fresh Local provision's separate keypair immediately: it is returned once, not stored in the bundle or retrievable on retry. See the [provisioner guide](agents/envelope-provisioner.md#choose-the-handle).
 
 ## Register an app and sign in
 
@@ -84,6 +84,8 @@ Incurred usage is the kernel's meter, not a complete provider invoice. Provider-
 
 Signed records prove their documented assertion and signer, not every claim an application attaches to them. Node-witnessed actions are not actor-key signatures. Preserve the proof model, current disclosure policy and revocation state.
 
+Media-share invite acceptance requires sign-in or completed sign-up, not a sessionless click or email-only stub session. First-time registration claims the existing stub DID, preserving its shares; acceptance rechecks the live grant under the verified effective recipient. Protected asset responses are private/no-store. Recognized invite email links last 24 hours, ordinary sign-in links 15 minutes. Confirmed mail with a pending audit is not a failed delivery: the outbox retries chaining only, never automatic redelivery.
+
 Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current stored messages. No forward-secrecy or post-compromise guarantee is made. Read the [chat spec](https://jin.imajin.ai/chat/api/spec) and [security disclosures](../SECURITY.md).
 
 Legal-entity fields use independent release policy and dedicated consumer reads. Financial identifiers are individually sealed, with non-secret references in private documents. Generic media or vault permission does not reveal them. Human-session and service-scoped organization authorization still apply. See the [auth spec](https://jin.imajin.ai/auth/api/spec).
@@ -93,6 +95,8 @@ Legal-entity fields use independent release policy and dedicated consumer reads.
 The repository is source-available under the [Imajin Network License](../LICENSE.md). Run the kernel locally using [contributor setup](DEVELOPER.md). Independently owned apps use their own repositories, build commands and deployment procedures.
 
 Kernel registration uses a signed node attestation and approved build, not an arbitrary caller-supplied DID/hostname pair. Consult the [registry spec](https://jin.imajin.ai/registry/api/spec). Internal corpus sources require registry-resolved ownership, explicit grants and that owner's OAuth connector; see the [corpus runbook](../apps/corpus/README.md).
+
+Corpus supports signed per-source sync intervals, vault-authenticated GitHub webhooks and decision-filtered retrieval with verbatim evidence/permalinks. These reuse live owner-issued grants; historical decisions require a full crawl or thread re-ingestion, and signed history stays retained.
 
 For operational setup, use [environment configuration](ENVIRONMENTS.md), [deployment](../deploy/README.md), [deploy posture](ops/DEPLOY-POSTURE.md) and the [SSH deploy contract](deploy/vault-ssh-deploy.md). Source code and fixture tests do not establish production rollout or host trust.
 
