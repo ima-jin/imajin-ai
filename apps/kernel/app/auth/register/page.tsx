@@ -291,6 +291,7 @@ function RegisterPage() {
   const inviterDisplay = inviteInfo?.fromHandle ? `@${inviteInfo.fromHandle}` : inviteInfo?.fromDid.slice(0, 20) + '...';
   const redirectParam = redirectUrl ? `&redirect=${encodeURIComponent(redirectUrl)}` : '';
   const loginQuery = inviteCode ? `?invite=${inviteCode}${redirectParam}` : '';
+  const submitLabel = mediaShare ? 'Create Identity & Open Share' : 'Create Identity & Connect';
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-orange-50 to-orange-100 dark:from-gray-900 dark:to-gray-800 p-4">
@@ -402,7 +403,7 @@ function RegisterPage() {
             disabled={loading}
             className="w-full py-3 bg-orange-500 hover:bg-orange-600 disabled:bg-orange-300 text-white font-medium rounded-lg transition"
           >
-            {loading ? 'Creating...' : mediaShare ? 'Create Identity & Open Share' : 'Create Identity & Connect'}
+            {loading ? 'Creating...' : submitLabel}
           </button>
         </form>
         

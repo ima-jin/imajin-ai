@@ -40,7 +40,7 @@ export async function registerMediaClaim(request: Request, input: ClaimInput): P
   }, { status: 201 }), token, getSessionCookieOptions());
 }
 
-async function persistClaim(original: typeof invites.$inferSelect, input: ClaimInput) {
+function persistClaim(original: typeof invites.$inferSelect, input: ClaimInput) {
   return db.transaction(async tx => {
     // Match media grant/revoke lock ordering. Recheck the invitation after auth.
     await tx.select({ id: assets.id }).from(assets).where(eq(assets.id, original.reasonContextId!)).for('update');

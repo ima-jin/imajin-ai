@@ -29,6 +29,10 @@ async function registeringApp(request: NextRequest) {
     : { appDid: null };
 }
 
+function normalizedSignupEmail(email: unknown): string | null {
+  return typeof email === 'string' && email.trim() ? email.toLowerCase().trim() : null;
+}
+
 /**
  * POST /api/register
  * Register a new identity with a public key.
@@ -69,9 +73,7 @@ export async function POST(request: NextRequest) {
     } = body;
     const scope = rawScope || 'actor';
     const subtype = rawSubtype || (scope === 'actor' ? 'human' : null);
-    const normalizedEmail = typeof email === 'string' && email.trim()
-      ? email.toLowerCase().trim()
-      : null;
+    const normalizedEmail = normalizedSignupEmail(email);
 
     const fieldsResult = validateRegistrationFields({ publicKey, scope, handle, signature });
     if (!fieldsResult.ok) {
