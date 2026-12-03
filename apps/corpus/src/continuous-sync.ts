@@ -73,11 +73,10 @@ export class ContinuousSync {
       if (webhook) this.again.add(key);
       return current;
     }
-    const run = async () => {
-      do {
-        this.again.delete(key);
-        await this.engine.runSourceSync(source.ownerDid, source.source, () => this.sync(source));
-      } while (this.again.has(key));
+    const run = (): Promise<void> => {
+      this.again.delete(key);
+      return this.engine.runSourceSync(source.ownerDid, source.source, () => this.sync(source))
+        .then(() => this.again.has(key) ? run() : undefined);
     };
     const promise = run().catch(() => {
       log.warn({}, 'Corpus automatic sync unavailable');

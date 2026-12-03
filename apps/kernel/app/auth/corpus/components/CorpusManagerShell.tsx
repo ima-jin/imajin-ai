@@ -65,7 +65,7 @@ function SyncInterval({ source, onChange }: Readonly<{
       void onChange(source.source, minutes).finally(() => setSaving(false));
     }}>
       <label className="text-xs text-gray-400">
-        Sync interval (minutes)
+        <span>Sync interval (minutes)</span>
         <input aria-label={`Sync interval for ${source.source}`} type="number" min={1} max={10080} step={1} required
           value={minutes} onChange={event => setMinutes(Number(event.target.value))}
           className="ml-2 w-20 bg-gray-950 text-white border border-gray-700 rounded px-2 py-1" />
