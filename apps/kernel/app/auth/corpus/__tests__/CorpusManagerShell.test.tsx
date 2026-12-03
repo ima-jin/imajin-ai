@@ -16,6 +16,35 @@ afterEach(() => {
 });
 
 describe('CorpusManagerShell — sources list', () => {
+  it.each([DID, 'did:imajin:business'])('shows and persists interval, last sync and last error for %s', async did => {
+    let interval = 15;
+    const stamp = new Date().toISOString();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/sync-config')) {
+        const input = JSON.parse(init?.body as string);
+        expect(input.source).toBe('github:ima-jin/imajin-ai');
+        interval = input.syncIntervalMinutes;
+        return jsonResponse({ updated: true });
+      }
+      return jsonResponse({ sources: [{
+        source: 'github:ima-jin/imajin-ai', ownerDid: did, syncIntervalMinutes: interval,
+        lastSync: stamp, error: 'Connector unavailable', threadCount: 1,
+      }], threadCount: 1 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const view = render(<CorpusManagerShell did={did} />);
+    const input = await screen.findByLabelText('Sync interval for github:ima-jin/imajin-ai');
+    expect((input as HTMLInputElement).value).toBe('15');
+    expect(screen.getByText('Last error: Connector unavailable')).toBeDefined();
+    expect(view.container.querySelector('time')?.dateTime).toBe(stamp);
+    fireEvent.change(input, { target: { value: '1' } });
+    fireEvent.click(screen.getByText('Save interval'));
+    await screen.findByText('Sync interval updated.');
+    await waitFor(() => expect((screen.getByLabelText('Sync interval for github:ima-jin/imajin-ai') as HTMLInputElement).value).toBe('1'));
+    view.unmount();
+    render(<CorpusManagerShell did={did} />);
+    expect((await screen.findByLabelText('Sync interval for github:ima-jin/imajin-ai') as HTMLInputElement).value).toBe('1');
+  });
   it('renders loaded sources with thread counts and a fresh indicator', async () => {
     const recentSync = new Date().toISOString();
     vi.stubGlobal(
@@ -188,7 +217,7 @@ describe('CorpusManagerShell — sync and remove actions', () => {
     const first = render(<CorpusManagerShell did={DID} />);
     await screen.findByText('github:ima-jin/imajin-ai');
     fireEvent.click(screen.getByText('Sync'));
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', error);
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', `Last error: ${error}`);
     // Re-selecting a restored connector clears both persisted and local errors.
     revoked = false;
     fireEvent.click(screen.getByText('Load new source'));
@@ -199,10 +228,10 @@ describe('CorpusManagerShell — sync and remove actions', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     await screen.findByText('github:ima-jin/imajin-ai');
     fireEvent.click(screen.getByText('Sync'));
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', error);
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', `Last error: ${error}`);
     first.unmount();
     render(<CorpusManagerShell did={DID} />);
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', error);
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', `Last error: ${error}`);
     expect(screen.getByText('Connector: github:work')).toBeDefined();
   });
   it('triggers a sync request for the clicked source', async () => {

@@ -22,6 +22,7 @@ interface CorpusSourceFreshness {
   warning?: string;
   credentialRef?: string;
   error?: string;
+  syncIntervalMinutes?: number;
 }
 
 interface CorpusStatus {
@@ -51,18 +52,45 @@ function FreshnessBadge({ lastSync }: Readonly<{ lastSync: string }>) {
   );
 }
 
+function SyncInterval({ source, onChange }: Readonly<{
+  source: CorpusSourceFreshness;
+  onChange: (source: string, minutes: number) => Promise<void>;
+}>) {
+  const [minutes, setMinutes] = useState(source.syncIntervalMinutes ?? 15);
+  const [saving, setSaving] = useState(false);
+  return (
+    <form className="flex flex-wrap gap-2 items-center mt-2" onSubmit={event => {
+      event.preventDefault();
+      setSaving(true);
+      void onChange(source.source, minutes).finally(() => setSaving(false));
+    }}>
+      <label className="text-xs text-gray-400">
+        Sync interval (minutes)
+        <input aria-label={`Sync interval for ${source.source}`} type="number" min={1} max={10080} step={1} required
+          value={minutes} onChange={event => setMinutes(Number(event.target.value))}
+          className="ml-2 w-20 bg-gray-950 text-white border border-gray-700 rounded px-2 py-1" />
+      </label>
+      <button type="submit" disabled={saving} className="text-xs text-amber-400 disabled:opacity-40">
+        {saving ? 'Saving…' : 'Save interval'}
+      </button>
+    </form>
+  );
+}
+
 function SourceRow({
   source,
   onSync,
   onRemove,
   syncing,
   removing,
+  onInterval,
 }: Readonly<{
   source: CorpusSourceFreshness;
   onSync: (source: string) => void;
   onRemove: (source: string) => void;
   syncing: boolean;
   removing: boolean;
+  onInterval: (source: string, minutes: number) => Promise<void>;
 }>) {
   const [confirmingRemove, setConfirmingRemove] = useState(false);
 
@@ -81,7 +109,11 @@ function SourceRow({
             <FreshnessBadge lastSync={source.lastSync} />
           </div>
           {source.credentialRef && <p className="text-xs text-gray-400 mt-1">Connector: {source.credentialRef}</p>}
-          {source.error && <p role="alert" className="text-sm text-red-400 mt-1 break-words">{source.error}</p>}
+          <p className="text-xs text-gray-400 mt-1">Last sync: {source.lastSync ? <time dateTime={source.lastSync}>{new Date(source.lastSync).toLocaleString()}</time> : 'Never'}</p>
+          {source.error
+            ? <p role="alert" className="text-sm text-red-400 mt-1 break-words">Last error: {source.error}</p>
+            : <p className="text-xs text-gray-400 mt-1">Last error: None</p>}
+          <SyncInterval source={source} onChange={onInterval} />
         </div>
       </div>
       <div className="flex items-center gap-2 flex-shrink-0 sm:ml-3">
@@ -250,6 +282,23 @@ export default function CorpusManagerShell({ did }: Readonly<{ did: string }>) {
     setTimeout(() => setMessage(null), 5000);
   }
 
+  async function handleInterval(source: string, syncIntervalMinutes: number) {
+    try {
+      const response = await fetch('/auth/corpus/api/sync-config', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source, syncIntervalMinutes }),
+      });
+      if (!response.ok) {
+        showMessage('error', 'Could not update sync interval.');
+        return;
+      }
+      showMessage('success', 'Sync interval updated.');
+      await fetchStatus();
+    } catch {
+      showMessage('error', 'Network error. Please try again.');
+    }
+  }
+
   async function fetchStatus() {
     setLoading(true);
     setLoadError(null);
@@ -368,6 +417,7 @@ export default function CorpusManagerShell({ did }: Readonly<{ did: string }>) {
             onRemove={handleRemove}
             syncing={syncingSource === source.source}
             removing={removingSource === source.source}
+            onInterval={handleInterval}
           />
         ))}
       </div>

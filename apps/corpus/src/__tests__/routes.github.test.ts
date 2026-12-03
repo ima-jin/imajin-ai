@@ -11,6 +11,8 @@ import { createCorpusApp, createCorpusRouter, listRoutes, toOpenApiPath } from '
 import { CorpusEngine } from '../engine';
 import { mintTestClaimHeader } from './support/mint-test-claim';
 import { resolveCorpusDid } from '../lib/source-owner';
+import { ContinuousSync } from '../continuous-sync';
+import { githubWebhookRouter } from '../github-webhook';
 vi.mock('../lib/source-owner', () => ({ resolveCorpusDid: vi.fn(async (_source: string, did: string) => did) }));
 
 const did = 'did:example:alice';
@@ -336,7 +338,8 @@ describe('GET /spec', () => {
     );
 
     const router = createCorpusRouter(engine);
-    const liveEntries = new Set(listRoutes(router).map(({ method, path }) => `${method} ${path}`));
+    const webhook = githubWebhookRouter(engine, new ContinuousSync(engine));
+    const liveEntries = new Set([...listRoutes(router), ...listRoutes(webhook)].map(({ method, path }) => `${method} ${path}`));
 
     expect(liveEntries.size).toBeGreaterThan(0);
     expect(specEntries).toEqual(liveEntries);

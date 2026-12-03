@@ -49,6 +49,7 @@ export class CorpusEngine {
   private readonly now: () => Date;
   private readonly pgxClient: PgxClient;
   private readonly semanticCandidates: number;
+  private readonly syncFlights = new Map<string, Promise<unknown>>();
 
   constructor(options: CorpusEngineOptions = {}) {
     this.store = new CorpusStore(options);
@@ -59,6 +60,38 @@ export class CorpusEngine {
 
   close(): void {
     this.store.close();
+  }
+
+  /** Single-process daemon, as with the access-claim replay guard. */
+  runSourceSync<T>(did: string, source: string, sync: () => Promise<T>): Promise<T> {
+    const key = JSON.stringify([did, source]);
+    const current = this.syncFlights.get(key);
+    if (current) return current.then(
+      () => this.runSourceSync(did, source, sync),
+      () => this.runSourceSync(did, source, sync),
+    );
+    const flight = Promise.resolve().then(sync).finally(() => { this.syncFlights.delete(key); });
+    this.syncFlights.set(key, flight);
+    return flight;
+  }
+
+  listSources() {
+    return this.store.listSources();
+  }
+
+  recordSyncState(
+    did: string, source: string,
+    change: { syncIntervalMinutes?: number; lastAttempt?: string; syncCursor?: string | null },
+    actorDid: string,
+  ): void {
+    if (change.syncIntervalMinutes !== undefined &&
+      (!Number.isInteger(change.syncIntervalMinutes) || change.syncIntervalMinutes < 1 || change.syncIntervalMinutes > 10080)) {
+      throw new Error('syncIntervalMinutes must be an integer from 1 to 10080');
+    }
+    const identity = loadCorpusIdentity();
+    if (!identity) throw new Error('Corpus signing identity unavailable');
+    this.store.recordSyncState(did, source, change, identity, actorDid);
+    markCorpusIdentityUsedForSigning();
   }
 
   recordSourceState(did: string, source: string, credentialRef: string | undefined, error: string | undefined, ingesterDid: string, synced = false): void {

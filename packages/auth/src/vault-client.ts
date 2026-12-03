@@ -262,7 +262,7 @@ async function exchangeChallengeForToken(
 }
 
 /** Full challenge-response dance: `identity` -> a bearer token usable against `requireAuth()`-gated routes. */
-async function authenticateBootstrapIdentity(
+export async function authenticateBootstrapIdentity(
   authServiceUrl: string,
   identity: VaultBootstrapIdentity,
 ): Promise<string> {

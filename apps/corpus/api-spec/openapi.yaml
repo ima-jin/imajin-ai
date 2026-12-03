@@ -47,6 +47,66 @@ components:
       description: Resolved source-owner DID's GitHub OAuth connector slot, selected on /auth/corpus. Identifier only; never a token or arbitrary vault field.
 
 paths:
+  /corpus/webhooks/github:
+    post:
+      tags: [corpus]
+      operationId: corpusGitHubWebhook
+      summary: Verify a GitHub delivery and enqueue matching active sources.
+      description: |
+        HMAC-SHA256 over exact raw request bytes. Secret is read from a purpose-bound
+        corpus.github-webhook vault grant at runtime, never environment or files.
+        Handles issues, issue_comment, pull_request, pull_request_review and push.
+        Independent of human sessions; background work requires the daemon DID's live
+        owner-issued corpus:write grant plus the owner's GitHub connector authority.
+      security: []
+      parameters:
+        - in: header
+          name: X-Hub-Signature-256
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-GitHub-Event
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "202": { description: "Accepted; matched reports the number of active sources enqueued" }
+        "400": { description: Invalid JSON or repository.full_name }
+        "401": { description: Invalid signature; metadata-only rejection logged }
+        "413": { description: Delivery exceeds 2 MiB }
+        "503": { description: Vault grant or scheduler unavailable }
+  /corpus/{did}/sync-config:
+    post:
+      tags: [corpus]
+      operationId: corpusConfigureSync
+      summary: Set a source's scheduled sync interval with signed retained history.
+      security: [{ ImajinClaim: [] }]
+      parameters:
+        - in: path
+          name: did
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, syncIntervalMinutes]
+              properties:
+                source: { type: string }
+                syncIntervalMinutes: { type: integer, minimum: 1, maximum: 10080, default: 15 }
+      responses:
+        "200": { description: "Interval updated; response {updated: true}" }
+        "400": { description: Invalid interval, unknown source or signing unavailable }
+        "401": { description: Missing or invalid claim }
+        "403": { description: Read-only claim or wrong owner }
+        "410": { description: Source removed }
   /health:
     get:
       tags: [corpus]
@@ -111,6 +171,8 @@ paths:
                         threadCount: { type: integer }
                         credentialRef: { $ref: "#/components/schemas/GitHubCredentialRef" }
                         error: { type: string, description: "Safe persisted sync failure; never provider exception details or credentials." }
+                        syncIntervalMinutes: { type: integer, default: 15, minimum: 1, maximum: 10080 }
+                        lastAttempt: { type: string, format: date-time }
                   threadCount: { type: integer }
                   pendingEmbeddings: { type: integer, description: "Embedding chunks awaiting (or re-awaiting, after a failed PGX attempt) an embed pass (#1599, #1601)." }
                   attestations:

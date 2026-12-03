@@ -166,6 +166,9 @@ export interface CorpusSourceFreshness {
   warning?: string;
   credentialRef?: string;
   error?: string;
+  syncIntervalMinutes?: number;
+  lastAttempt?: string;
+  syncCursor?: string | null;
 }
 
 /** Provenance of a ref-pinned search result, for reproducibility audits (#1921). */
