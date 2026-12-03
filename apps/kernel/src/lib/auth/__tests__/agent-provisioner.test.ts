@@ -9,6 +9,7 @@
  * themselves.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as clawEnvelope from '@imajin/claw-envelope';
 type Row = Record<string, unknown>;
 type Predicate = (row: Row) => boolean;
 
@@ -105,7 +106,8 @@ vi.mock('@/src/lib/kernel/id', () => {
   return { generateId: (prefix: string) => `${prefix}_${++counter}` };
 });
 
-vi.mock('@imajin/logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
+const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
+vi.mock('@imajin/logger', () => ({ createLogger: () => logger }));
 
 vi.mock('@/src/lib/auth/agent-identity', async importOriginal => ({
   ...await importOriginal<typeof import('../agent-identity')>(),
@@ -162,6 +164,7 @@ describe('response-only local key handoff', () => {
     for (const value of [
       [...store.values()], await getProvision(first.provision.id), await listProvisions(SERVING_DID),
       renderEnvelopeForRow(first.provision), publishMock.mock.calls,
+      logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls,
     ]) {
       expect(JSON.stringify(value).includes(minted.keypair.privateKey)).toBe(false);
       expect(JSON.stringify(value)).not.toContain('"keypair"');
@@ -195,6 +198,23 @@ describe('response-only local key handoff', () => {
     });
     expect(result).not.toHaveProperty('keypair');
     expect(result.provision.status).toBe('failed');
+  });
+
+  it('hands off a minted local key even when rendering fails, without persisting it', async () => {
+    const render = vi.spyOn(clawEnvelope, 'renderOpenClaw').mockImplementationOnce(() => { throw new Error('Render unavailable'); });
+    try {
+      const input: CreateProvisionInput = {
+        servingDid: SERVING_DID, name: 'Render failure', harness: 'openclaw', placement: 'local',
+        scopes: [], idempotencyKey: 'render-failure',
+      };
+      const first = await createProvisionResult(input);
+      expect(first.provision.status).toBe('failed');
+      expect(first.keypair).toEqual((await mintAgentIdentityMock.mock.results[0].value).keypair);
+      expect(await createProvisionResult(input)).toEqual({ provision: first.provision });
+      expect(JSON.stringify([...store.values()]).includes(first.keypair!.privateKey)).toBe(false);
+    } finally {
+      render.mockRestore();
+    }
   });
 });
 

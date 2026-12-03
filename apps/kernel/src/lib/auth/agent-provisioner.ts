@@ -65,6 +65,10 @@ export interface CreateProvisionResult {
   keypair?: MintAgentIdentityResult['keypair'];
 }
 
+function provisionResult(provision: AgentProvisionRow, keypair?: MintAgentIdentityResult['keypair']): CreateProvisionResult {
+  return { provision, ...(keypair ? { keypair } : {}) };
+}
+
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -209,10 +213,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
   let localKeypair: MintAgentIdentityResult['keypair'] | undefined;
   // Even a partial failure must hand a successfully minted local identity's
   // key to its owner now: reads and idempotent retries cannot recover it.
-  const result = async (): Promise<CreateProvisionResult> => ({
-    provision: (await getProvision(id))!,
-    ...(localKeypair ? { keypair: localKeypair } : {}),
-  });
+  const result = async (): Promise<CreateProvisionResult> => provisionResult((await getProvision(id))!, localKeypair);
 
   // Step 1: identity mint.
   let agentDid: string;
@@ -222,7 +223,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
     if (input.placement === 'local') localKeypair = agent.keypair;
     steps = await appendStep(id, steps, { step: 'mint_identity', status: 'ok', at: nowIso() }, { agentDid, status: 'identity_minted' });
   } catch (err) {
-    return { provision: await recordMintFailure(id, steps, err), ...(localKeypair ? { keypair: localKeypair } : {}) };
+    return provisionResult(await recordMintFailure(id, steps, err), localKeypair);
   }
 
   // Step 2: issue minimal grants (skipped, not failed, when zero scopes were requested).
