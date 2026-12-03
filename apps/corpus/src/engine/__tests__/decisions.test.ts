@@ -16,7 +16,7 @@ import { mintTestClaimHeader } from '../../__tests__/support/mint-test-claim';
 const owner = 'did:imajin:org';
 const source = 'github:ima-jin/imajin-ai';
 const issueUrl = 'https://github.com/ima-jin/imajin-ai/issues/1726';
-const rulingUrl = `${issueUrl}#issuecomment-1`;
+const rulingUrl = `${issueUrl}#issuecomment-6374011762`;
 const ruling = "DECISION ruled · corpus owner (#1726/#1175) · c — a repo/org group DID keyed by source owns the index; agent DID (Jin) and Ryan's DID call it via corpus:read/corpus:write grants onBehalfOf — Ryan 2026-10-23";
 const card = 'DECISION · corpus owner · Who owns the index? · options a) agent b) principal c) source org · rec: c · age: 0d';
 const identity = { did: 'did:imajin:corpus', privateKey: crypto.generateKeypair().privateKey };

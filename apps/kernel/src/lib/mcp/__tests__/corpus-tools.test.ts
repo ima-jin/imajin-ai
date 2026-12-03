@@ -88,8 +88,8 @@ describe('target-DID delegation (#3086)', () => {
     const hit = {
       id: 'decision:1726:C1:0', kind: 'decision', subject: 'corpus owner', status: 'ruled',
       date: '2026-10-23', author: 'Ryan', quote: 'DECISION ruled c', sourceDid: target,
-      permalink: 'https://github.com/ima-jin/imajin-ai/issues/1726#issuecomment-1',
-      evidence: ['DECISION ruled c'], url: 'https://github.com/ima-jin/imajin-ai/issues/1726#issuecomment-1',
+      permalink: 'https://github.com/ima-jin/imajin-ai/issues/1726#issuecomment-6374011762',
+      evidence: ['DECISION ruled c'], url: 'https://github.com/ima-jin/imajin-ai/issues/1726#issuecomment-6374011762',
     };
     fetchMock.mockResolvedValue(jsonResponse(200, { results: [hit], totalHits: 1, tokensUsed: 4 }));
     expect(parseResult(await call('corpus_search', { query: 'corpus owner', kind: 'decision', onBehalfOf: target }, ctxFor(caller, ['corpus:read']))).results).toEqual([hit]);
