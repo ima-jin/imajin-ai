@@ -218,6 +218,13 @@ describe('direct agent handle enforcement (#3421)', () => {
   });
 });
 
+function expectNoPrivateKey(content: string, privateKey: string) {
+  // A failing isolation assertion must not print the generated private key.
+  const redacted = content.replaceAll(privateKey, '[unexpected private key]');
+  expect(redacted).not.toContain('[unexpected private key]');
+  expect(redacted).not.toContain('"privateKey"');
+}
+
 describe('one-time provision key handoff', () => {
   it.each([false, true])('hands a real local signing key to the verified owner, not storage or replay (org=%s)', async org => {
     const servingDid = org ? ORG : HUMAN;
@@ -243,13 +250,11 @@ describe('one-time provision key handoff', () => {
     for (const read of reads) {
       expect(read.status).toBe(200);
       const content = await read.text();
-      expect(content.includes(fresh.keypair.privateKey)).toBe(false);
-      expect(content.includes('"privateKey"')).toBe(false);
+      expectNoPrivateKey(content, fresh.keypair.privateKey);
     }
     for (const table of authTables) {
       const content = JSON.stringify(await database.select().from(table));
-      expect(content.includes(fresh.keypair.privateKey)).toBe(false);
-      expect(content.includes('"privateKey"')).toBe(false);
+      expectNoPrivateKey(content, fresh.keypair.privateKey);
     }
   });
 
