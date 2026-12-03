@@ -2,7 +2,7 @@ import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import {
   db, identities, identityMembers, agentProvisions, attestations, identityChains,
-  tokens, registryApps, oauthRefreshTokens, delegationGrants,
+  tokens, registryApps, oauthRefreshTokens, delegationGrants, challenges,
 } from '@/src/db';
 import { prepareMechanicalAttestation } from './emit-mechanical-attestation';
 import { revokeGrant } from './grants';
@@ -32,7 +32,7 @@ async function ownedAgent(tx: Transaction, did: string, ownerDid: string) {
       eq(identityMembers.identityDid, did), eq(identityMembers.role, 'owner'),
     ));
     // Retained ownership still permits inspection/retry after revocation.
-    if (!memberships.some(row => row.memberDid === ownerDid)) {
+    if (!memberships.some(row => row.memberDid === ownerDid && (!row.removedAt || agent.suspendedAt))) {
       throw new AgentLifecycleError('Agent not found or not owned by you', 404);
     }
     if (memberships.some(row => row.memberDid !== ownerDid && !row.removedAt)) {
@@ -50,6 +50,7 @@ export const AGENT_HISTORY_REASON = 'Delete unavailable: this agent has authenti
  * Genesis alone is removable; no other signed record is ever deleted.
  */
 async function hasAgentHistory(tx: Transaction, did: string): Promise<boolean> {
+  const aliases = sql`SELECT ${did} UNION SELECT dfos_did FROM auth.identity_chains WHERE did = ${did}`;
   const rows = await tx.select({ used: sql<boolean>`(
       EXISTS (SELECT 1 FROM auth.tokens WHERE identity_id = ${did})
       OR EXISTS (SELECT 1 FROM auth.devices WHERE did = ${did})
@@ -70,6 +71,12 @@ async function hasAgentHistory(tx: Transaction, did: string): Promise<boolean> {
       OR EXISTS (SELECT 1 FROM kernel.surface_lease WHERE issuer = ${did} OR principal = ${did})
       OR EXISTS (SELECT 1 FROM inference.attestations WHERE owner_did = ${did})
       OR EXISTS (SELECT 1 FROM usage.incurred WHERE agent_did = ${did} OR principal_did = ${did})
+      OR EXISTS (SELECT 1 FROM relay.relay_identity_chains
+        WHERE did IN (${aliases}) AND jsonb_array_length(log) > 1)
+      OR EXISTS (SELECT 1 FROM relay.relay_documents WHERE signer_did IN (${aliases}))
+      OR EXISTS (SELECT 1 FROM relay.relay_public_credentials WHERE issuer_did IN (${aliases}))
+      OR EXISTS (SELECT 1 FROM relay.relay_revocations WHERE issuer_did IN (${aliases}))
+      OR EXISTS (SELECT 1 FROM relay.relay_countersignatures WHERE witness_did IN (${aliases}))
     )` }).from(sql`(SELECT 1) AS lifecycle_check`);
   return rows[0]?.used !== false;
 }
@@ -79,7 +86,7 @@ export async function agentDeletionStatus(did: string, ownerDid: string) {
     const agent = await ownedAgent(tx, did, ownerDid);
     const used = await hasAgentHistory(tx, did);
     return {
-      did, handle: agent.handle, revoked: Boolean(agent.suspendedAt),
+      did, handle: agent.handle, revoked: Boolean(agent.suspendedAt && agent.handle === revokedAgentHandle(did)),
       hardDeleteAllowed: !used, deleteUnavailableReason: used ? AGENT_HISTORY_REASON : null,
     };
   });
@@ -121,6 +128,8 @@ export async function revokeAgent(did: string, ownerDid: string, actorDid = owne
 }
 
 export async function hardDeleteAgent(did: string, ownerDid: string, actorDid = ownerDid) {
+  // Reject unrelated callers before acquiring the history-admission locks.
+  await db.transaction(tx => ownedAgent(tx, did, ownerDid));
   return db.transaction(async tx => {
     // Rare destructive operator action. Serialize admission with evidence inserts,
     // including tables without an identity FK; row locking alone cannot protect absence.
@@ -128,7 +137,9 @@ export async function hardDeleteAgent(did: string, ownerDid: string, actorDid = 
       auth.tokens, auth.attestations, auth.attestation_signatures, auth.identity_chains,
       auth.delegation_grants, auth.oauth_refresh_tokens, registry.apps,
       auth.devices, auth.challenges, chat.messages_v2, chat.public_keys,
-      kernel.loop_events, kernel.surface_lease, inference.attestations, usage.incurred
+      kernel.loop_events, kernel.surface_lease, inference.attestations, usage.incurred,
+      relay.relay_identity_chains, relay.relay_documents, relay.relay_public_credentials,
+      relay.relay_revocations, relay.relay_countersignatures
       IN SHARE ROW EXCLUSIVE MODE`);
     await ownedAgent(tx, did, ownerDid);
     if (await hasAgentHistory(tx, did)) throw new AgentLifecycleError(AGENT_HISTORY_REASON, 409);
@@ -137,6 +148,7 @@ export async function hardDeleteAgent(did: string, ownerDid: string, actorDid = 
       payload: { ownerDid, actorDid, reason: 'zero-signed-history' },
     });
     // #3472's sole hard-delete exception: bootstrap identity, genesis and links.
+    await tx.delete(challenges).where(eq(challenges.identityId, did));
     await tx.delete(identityChains).where(eq(identityChains.did, did));
     await tx.delete(identityMembers).where(or(eq(identityMembers.identityDid, did), eq(identityMembers.memberDid, did)));
     // Retain provisioning attempt/history without a dangling live identity binding.

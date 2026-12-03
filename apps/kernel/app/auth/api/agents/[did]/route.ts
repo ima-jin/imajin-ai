@@ -18,8 +18,9 @@ async function manage(request: NextRequest, { params }: RouteParams, readOnly: b
   }
   try {
     const ownerDid = resolveActingDid(auth.identity);
+    const action = mode === 'hard' ? hardDeleteAgent : revokeAgent;
     const result = readOnly ? await agentDeletionStatus(did, ownerDid)
-      : await (mode === 'hard' ? hardDeleteAgent : revokeAgent)(did, ownerDid, auth.identity.id);
+      : await action(did, ownerDid, auth.identity.id);
     return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     if (error instanceof AgentLifecycleError) {

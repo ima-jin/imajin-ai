@@ -62,6 +62,7 @@ export async function GET(
         subtype: identities.subtype,
         tier: identities.tier,
         suspendedAt: identities.suspendedAt,
+        handle: identities.handle,
       })
       .from(identities)
       .where(eq(identities.id, decodedDid))
@@ -85,7 +86,7 @@ export async function GET(
         scope: identity.scope,
         subtype: identity.subtype,
         tier: identity.tier,
-        ...(isAgent ? { revoked: Boolean(identity.suspendedAt) } : {}),
+        ...(isAgent ? { revoked: Boolean(identity.suspendedAt && identity.handle?.startsWith('~revoked-')) } : {}),
         ...(chain ? { dfosDid: chain.dfosDid } : {}),
         ...(serviceOf ? { serviceOf } : {}),
       },

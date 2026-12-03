@@ -12,6 +12,7 @@ import { publicKeys } from '@/src/db/schemas/chat';
 import { loopEvents, surfaceLease } from '@/src/db/schemas/loops';
 import { inferenceAttestations } from '@/src/db/schemas/inference';
 import { usageIncurred } from '@/src/db/schemas/usage';
+import { relayIdentityChains, relayDocuments, relayPublicCredentials, relayRevocations, relayCountersignatures } from '@/src/db/schemas/relay';
 
 const fixture = vi.hoisted(() => ({ db: null as unknown, revokeGrant: vi.fn() }));
 vi.mock('@/src/db', async () => ({
@@ -36,6 +37,7 @@ const tables = [
   auth.identityChains, auth.tokens, auth.delegationGrants, oauth.oauthRefreshTokens,
   oauth.appAuthorizationUsage, auth.channelLinks, registryApps, messagesV2, loopEvents,
   auth.devices, auth.challenges, publicKeys, surfaceLease, inferenceAttestations, usageIncurred,
+  relayIdentityChains, relayDocuments, relayPublicCredentials, relayRevocations, relayCountersignatures,
 ];
 function createTable(table: PgTable) {
   const config = getTableConfig(table);
@@ -54,7 +56,7 @@ function createTable(table: PgTable) {
 beforeAll(async () => {
   await pg.waitReady;
   fixture.db = database;
-  await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA registry; CREATE SCHEMA chat; CREATE SCHEMA kernel; CREATE SCHEMA inference; CREATE SCHEMA usage;');
+  await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA registry; CREATE SCHEMA chat; CREATE SCHEMA kernel; CREATE SCHEMA inference; CREATE SCHEMA usage; CREATE SCHEMA relay;');
   for (const table of tables) await pg.exec(createTable(table));
   await pg.exec('CREATE UNIQUE INDEX uniq_channel_links_pair ON auth.channel_links (channel, channel_uid, app_did)');
   vi.stubEnv('AUTH_PRIVATE_KEY', crypto.generateKeypair().privateKey);
@@ -105,10 +107,13 @@ describe('agent lifecycle', () => {
     if (owner === ORG) await orgProvision();
     const original = await identity();
     await seedAttestation();
+    await database.insert(auth.identityChains).values({ did: DID, dfosDid: 'did:dfos:retained', log: ['genesis', 'rotation'], headCid: 'rotation' });
+    const chain = await database.select().from(auth.identityChains);
     const evidence = await database.select().from(auth.attestations);
     await revokeAgent(DID, owner, HUMAN);
     expect(await identity()).toMatchObject({ id: DID, publicKey: original.publicKey, handle: revokedAgentHandle(DID) });
     expect((await identity()).suspendedAt).toBeInstanceOf(Date);
+    expect(await database.select().from(auth.identityChains)).toEqual(chain);
     expect(await database.select().from(auth.attestations).where(eq(auth.attestations.id, 'history'))).toEqual(evidence);
     const replacement = await mintAgentIdentity({ actingDid: HUMAN, handle: 'test-jin' });
     expect(replacement.handle).toBe('test-jin');
@@ -122,10 +127,12 @@ describe('agent lifecycle', () => {
   it.each([HUMAN, ORG])('hard deletes only a history-free bootstrap identity and signs the outcome (%s)', async owner => {
     if (owner === ORG) await orgProvision();
     await database.insert(auth.identityChains).values({ did: DID, dfosDid: 'did:dfos:genesis', log: ['genesis'], headCid: 'genesis' });
+    await database.insert(auth.challenges).values({ id: 'pending', identityId: DID, challenge: 'public-challenge', expiresAt: new Date() });
     expect(await agentDeletionStatus(DID, owner)).toMatchObject({ hardDeleteAllowed: true, deleteUnavailableReason: null });
     expect(await hardDeleteAgent(DID, owner, HUMAN)).toEqual({ deleted: true, did: DID });
     expect(await identity()).toBeUndefined();
     expect(await database.select().from(auth.identityChains)).toHaveLength(0);
+    expect(await database.select().from(auth.challenges)).toHaveLength(0);
     expect(await database.select().from(auth.identityMembers)).toHaveLength(0);
     expect(await database.select().from(auth.attestations)).toEqual([expect.objectContaining({
       type: 'agent.deleted', subjectDid: DID, payload: { ownerDid: owner, actorDid: HUMAN, reason: 'zero-signed-history' },
@@ -135,6 +142,11 @@ describe('agent lifecycle', () => {
     }
   });
   const historyCases: Array<[string, () => PromiseLike<unknown>]> = [
+    ['relay identity update', () => database.insert(relayIdentityChains).values({ did: DID, log: ['genesis', 'update'], state: {} })],
+    ['relay document signature', () => database.insert(relayDocuments).values({ contentId: 'content', operationCid: 'op', signerDid: DID })],
+    ['relay credential', () => database.insert(relayPublicCredentials).values({ cid: 'credential', issuerDid: DID })],
+    ['relay revocation', () => database.insert(relayRevocations).values({ cid: 'revocation', issuerDid: DID, credentialCid: 'credential', jwsToken: 'proof' })],
+    ['relay countersignature', () => database.insert(relayCountersignatures).values({ operationCid: 'op', witnessDid: DID, jwsToken: 'proof' })],
     ['device (even revoked)', () => database.insert(auth.devices).values({ id: 'device', did: DID, fingerprint: 'fingerprint', name: 'Device', revoked: true })],
     ['used challenge', () => database.insert(auth.challenges).values({ id: 'challenge', identityId: DID, challenge: 'public-challenge', expiresAt: new Date(0), usedAt: new Date() })],
     ['signed E2EE prekey', () => database.insert(publicKeys).values({ did: DID, identityKey: 'public', signedPreKey: 'public', signature: 'proof' })],
@@ -167,6 +179,23 @@ describe('agent lifecycle', () => {
     expect((await agentDeletionStatus(DID, HUMAN)).hardDeleteAllowed).toBe(true);
     await seedAttestation();
     await expect(hardDeleteAgent(DID, HUMAN)).rejects.toMatchObject({ status: 409 });
+  });
+  it('also refuses signed history recorded under the DFOS alias', async () => {
+    await database.insert(auth.identityChains).values({ did: DID, dfosDid: 'did:dfos:alias', log: ['genesis'], headCid: 'genesis' });
+    await database.insert(relayDocuments).values({ contentId: 'content', operationCid: 'op', signerDid: 'did:dfos:alias' });
+    await expect(hardDeleteAgent(DID, HUMAN)).rejects.toMatchObject({ status: 409 });
+    expect(await identity()).toBeDefined();
+  });
+  it('does not treat removed ownership as authority over an active agent', async () => {
+    await database.update(auth.identityMembers).set({ removedAt: new Date() }).where(eq(auth.identityMembers.identityDid, DID));
+    await expect(hardDeleteAgent(DID, HUMAN)).rejects.toMatchObject({ status: 404 });
+    await expect(revokeAgent(DID, HUMAN)).rejects.toMatchObject({ status: 404 });
+  });
+  it('still offers revocation/handle release for a suspended but not tombstoned agent', async () => {
+    await database.update(auth.identities).set({ suspendedAt: new Date() }).where(eq(auth.identities.id, DID));
+    expect(await agentDeletionStatus(DID, HUMAN)).toMatchObject({ revoked: false });
+    await revokeAgent(DID, HUMAN);
+    expect(await agentDeletionStatus(DID, HUMAN)).toMatchObject({ revoked: true });
   });
   it.each([agentDeletionStatus, hardDeleteAgent, revokeAgent])('refuses nonowners and provision-owner mismatch before mutations', async operation => {
     await expect(operation(DID, ORG)).rejects.toMatchObject({ status: 404 });

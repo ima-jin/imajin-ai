@@ -711,7 +711,6 @@ export default function AgentsPage() {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createdAgent, setCreatedAgent] = useState<CreatedAgent | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [revokeConfirm, setRevokeConfirm] = useState<string | null>(null);
   // First-grant issuance affordance (#1894): a knock-accepted agent can sit
   // at zero grants indefinitely with no other UI path to issue one, so the
   // agent card itself carries a minimal capabilities input per agent DID.
@@ -855,29 +854,6 @@ export default function AgentsPage() {
       } else {
         const body = await res.json().catch(() => ({}));
         showStatus('error', body.error || `Failed to ${action} the request`);
-      }
-    } catch {
-      showStatus('error', 'Network error. Please try again.');
-    } finally {
-      setActionLoading('');
-    }
-  }
-
-  async function handleRevokeMembership(agentDid: string) {
-    setActionLoading(`revoke-${agentDid}`);
-    try {
-      const res = await fetch(`/auth/api/agents/${encodeURIComponent(agentDid)}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      });
-
-      if (res.ok) {
-        showStatus('success', 'Agent revoked. Its handle is available for reuse.');
-        setRevokeConfirm(null);
-        await loadData();
-      } else {
-        const body = await res.json().catch(() => ({}));
-        showStatus('error', body.error || 'Failed to revoke agent');
       }
     } catch {
       showStatus('error', 'Network error. Please try again.');
@@ -1475,37 +1451,6 @@ export default function AgentsPage() {
                       )}
                     </div>
 
-                    {agent.hasLegacyMembership && (
-                      <div className="ml-3 flex-shrink-0">
-                        {revokeConfirm === agent.did ? (
-                          <div className="flex flex-col items-end gap-2">
-                            <p className="text-xs text-red-400">Revoke agent and release its handle?</p>
-                            <div className="flex gap-2">
-                              <button type="button"
-                                onClick={() => handleRevokeMembership(agent.did)}
-                                disabled={actionLoading === `revoke-${agent.did}`}
-                                className="text-xs px-3 py-1 bg-red-700 hover:bg-red-600 text-white rounded transition disabled:opacity-50"
-                              >
-                                {actionLoading === `revoke-${agent.did}` ? '…' : 'Confirm'}
-                              </button>
-                              <button type="button"
-                                onClick={() => setRevokeConfirm(null)}
-                                className="text-xs px-3 py-1 border border-gray-700 text-gray-400 rounded hover:text-white transition"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <button type="button"
-                            onClick={() => setRevokeConfirm(agent.did)}
-                            className="text-xs px-3 py-1 border border-red-800 text-red-400 rounded hover:bg-red-900/20 transition"
-                          >
-                            Revoke and release handle
-                          </button>
-                        )}
-                      </div>
-                    )}
                   </div>
 
                   {agent.grants.length === 0 ? (
