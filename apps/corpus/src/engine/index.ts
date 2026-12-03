@@ -184,6 +184,8 @@ export class CorpusEngine {
   }
 
   private shouldAttemptSemantic(request: CorpusSearchRequest): boolean {
+    // Decision projections have their own lexical evidence and no embedding chunks.
+    if (request.kind === 'decision') return false;
     if (request.mode === 'bm25') return false;
     if (!request.mode && !this.pgxClient.isConfigured()) return false;
     return true;
@@ -321,6 +323,11 @@ export class CorpusEngine {
         updated: scoredRow.row.updated,
         contentHash: scoredRow.row.contentHash,
         attestationId: scoredRow.row.attestationId,
+        ...scoredRow.row.decision,
+        ...(scoredRow.row.decision ? { sourceDid: did } : {}),
+        ...(scoredRow.row.decision?.status === 'open' ? {
+          ageDays: Math.max(0, Math.floor((this.now().getTime() - Date.parse(scoredRow.row.decision.date)) / 86_400_000)),
+        } : {}),
       });
     }
 
@@ -377,6 +384,9 @@ function validateDid(did: string): void {
 }
 
 function validateSearchRequest(request: CorpusSearchRequest): void {
+  if (request.kind !== undefined && request.kind !== 'decision') {
+    throw new Error('kind must be decision');
+  }
   if (!request.query || typeof request.query !== 'string') {
     throw new Error('query is required');
   }

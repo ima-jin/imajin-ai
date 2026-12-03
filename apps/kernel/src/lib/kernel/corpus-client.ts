@@ -35,6 +35,7 @@ export interface CorpusStatus {
 /** Request body for `POST /corpus/:did/search` — mirrors `CorpusSearchRequest` (apps/corpus/src/engine/types.ts). */
 export interface CorpusSearchParams {
   query: string;
+  kind?: 'decision';
   source?: string;
   /** Pin the query to a previously-ingested git sha for `source` (#1921). Requires `source`. */
   ref?: string;
@@ -49,6 +50,19 @@ export interface CorpusSearchParams {
 
 /** One scored evidence hit — mirrors `CorpusSearchHit` (apps/corpus/src/engine/types.ts). */
 export interface CorpusSearchHit {
+  kind?: 'decision';
+  subject?: string;
+  question?: string;
+  choice?: string;
+  status?: 'open' | 'ruled';
+  date?: string;
+  author?: string;
+  quote?: string;
+  permalink?: string;
+  sourceDid?: string;
+  ageDays?: number;
+  cardId?: string;
+  cardPermalink?: string;
   source: string;
   id: string;
   type: string;

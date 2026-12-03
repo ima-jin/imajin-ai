@@ -44,6 +44,22 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('kernel corpus routes', () => {
+  it.each([{}, { actingAs: target }])('searches decisions as the verified identity: %j', async overlay => {
+    identity(overlay);
+    const did = 'actingAs' in overlay ? target : caller;
+    const body = { kind: 'decision', query: 'corpus owner' };
+    const response = await POST(request('POST', 'search', body), context('search'));
+    expect(response.status).toBe(200);
+    expect(corpusAccessClaimHeader).toHaveBeenCalledWith(did, 'corpus:read', did);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(body);
+  });
+
+  it.each([null, '', 'thread', 1, []])('refuses invalid decision kind %j', async kind => {
+    const response = await POST(request('POST', 'search', { query: 'corpus owner', kind }), context('search'));
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('requires authentication before invoking a corpus operation', async () => {
     vi.mocked(requireAuth).mockResolvedValue({ error: 'Unauthorized', status: 401 });
     expect((await POST(request('POST', 'search', { query: 'ruling' }), context('search'))).status).toBe(401);

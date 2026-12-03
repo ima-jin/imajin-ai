@@ -55,6 +55,7 @@ interface RawActor {
 
 interface RawComment {
   id: string;
+  url?: string;
   author: RawActor | null;
   body: string;
   createdAt: string;
@@ -66,6 +67,7 @@ interface RawLabel {
 
 interface RawReview {
   id: string;
+  url?: string;
   state: string;
   body: string;
   author: RawActor | null;
@@ -152,7 +154,7 @@ const ISSUES_QUERY = /* GraphQL */ `
           labels(first: 50) { nodes { name } }
           comments(first: ${COMMENT_PAGE_SIZE}) {
             pageInfo { hasNextPage endCursor }
-            nodes { id author { login } body createdAt }
+            nodes { id url author { login } body createdAt }
           }
           timelineItems(first: 50, itemTypes: [CLOSED_EVENT, CROSS_REFERENCED_EVENT]) {
             nodes {
@@ -199,19 +201,20 @@ const PULL_REQUESTS_QUERY = /* GraphQL */ `
           labels(first: 50) { nodes { name } }
           comments(first: ${COMMENT_PAGE_SIZE}) {
             pageInfo { hasNextPage endCursor }
-            nodes { id author { login } body createdAt }
+            nodes { id url author { login } body createdAt }
           }
           reviews(first: ${REVIEW_PAGE_SIZE}) {
             pageInfo { hasNextPage endCursor }
             nodes {
               id
+              url
               state
               body
               author { login }
               submittedAt
               comments(first: ${REVIEW_PAGE_SIZE}) {
                 pageInfo { hasNextPage endCursor }
-                nodes { id author { login } body createdAt }
+                nodes { id url author { login } body createdAt }
               }
             }
           }
@@ -230,13 +233,13 @@ const NODE_COMMENTS_QUERY = /* GraphQL */ `
       ... on Issue {
         comments(first: ${COMMENT_PAGE_SIZE}, after: $after) {
           pageInfo { hasNextPage endCursor }
-          nodes { id author { login } body createdAt }
+          nodes { id url author { login } body createdAt }
         }
       }
       ... on PullRequest {
         comments(first: ${COMMENT_PAGE_SIZE}, after: $after) {
           pageInfo { hasNextPage endCursor }
-          nodes { id author { login } body createdAt }
+          nodes { id url author { login } body createdAt }
         }
       }
     }
@@ -251,13 +254,14 @@ const PULL_REQUEST_REVIEWS_QUERY = /* GraphQL */ `
           pageInfo { hasNextPage endCursor }
           nodes {
             id
+            url
             state
             body
             author { login }
             submittedAt
             comments(first: ${REVIEW_PAGE_SIZE}) {
               pageInfo { hasNextPage endCursor }
-              nodes { id author { login } body createdAt }
+              nodes { id url author { login } body createdAt }
             }
           }
         }
@@ -435,6 +439,8 @@ function buildPullRequestResolution(node: RawPullRequestNode, labels: string[]):
 function flattenIssueComments(comments: RawComment[]): ThreadComment[] {
   return comments
     .map((comment): ThreadComment => ({
+      id: comment.id,
+      url: comment.url,
       author: authorLogin(comment.author),
       body: comment.body,
       created: comment.createdAt,
@@ -445,6 +451,8 @@ function flattenIssueComments(comments: RawComment[]): ThreadComment[] {
 
 function flattenPullRequestComments(comments: RawComment[], reviews: RawReview[]): ThreadComment[] {
   const flattened: ThreadComment[] = comments.map((comment): ThreadComment => ({
+    id: comment.id,
+    url: comment.url,
     author: authorLogin(comment.author),
     body: comment.body,
     created: comment.createdAt,
@@ -457,6 +465,8 @@ function flattenPullRequestComments(comments: RawComment[], reviews: RawReview[]
     const hasBody = Boolean(review.body?.trim());
     if (created && (isMeaningfulAction || hasBody)) {
       flattened.push({
+        id: review.id,
+        url: review.url,
         author: authorLogin(review.author),
         body: review.body ?? '',
         created,
@@ -465,6 +475,8 @@ function flattenPullRequestComments(comments: RawComment[], reviews: RawReview[]
     }
     for (const reviewComment of review.comments.nodes) {
       flattened.push({
+        id: reviewComment.id,
+        url: reviewComment.url,
         author: authorLogin(reviewComment.author),
         body: reviewComment.body,
         created: reviewComment.createdAt,

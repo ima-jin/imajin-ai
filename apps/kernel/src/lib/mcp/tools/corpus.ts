@@ -99,6 +99,7 @@ const searchTool: McpTool = {
     properties: {
       onBehalfOf: targetSchema,
       query: { type: 'string', description: 'Search query text.' },
+      kind: { type: 'string', enum: ['decision'], description: 'Return projected DECISION cards and rulings with verbatim evidence and provenance.' },
       sourceType: { type: 'string', description: 'Filter by source type, e.g. "github" or "discord".' },
       source: { type: 'string', description: 'Filter by a specific source, e.g. "github:ima-jin/imajin-ai".' },
       state: {
@@ -125,6 +126,9 @@ const searchTool: McpTool = {
   async handler(args, ctx) {
     const query = str(args, 'query');
     if (query === undefined) throw new CorpusServiceError(400, 'query is required');
+    if (args.kind !== undefined && args.kind !== 'decision') {
+      throw new CorpusServiceError(400, 'kind must be decision');
+    }
 
     const sourceType = str(args, 'sourceType');
     const source = str(args, 'source');
@@ -138,6 +142,7 @@ const searchTool: McpTool = {
 
     const result = await corpusRequest('POST', ctx.did, 'corpus:read', '/search', {
       query,
+      ...(args.kind === 'decision' ? { kind: 'decision' } : {}),
       ...(sourceType === undefined ? {} : { sourceType }),
       ...(source === undefined ? {} : { source }),
       ...(state === undefined ? {} : { state }),
