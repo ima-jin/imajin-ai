@@ -94,10 +94,11 @@ interface StoredKeypair {
 }
 
 function approvalStatusBadge(approval: OperatorApprovalCard): ReactNode {
-  const expiry = approval.outcome?.approvalExpiry as { reason?: string; previousStatus?: string } | undefined;
+  const expiry = approval.outcome?.approvalExpiry as { reason?: string; previousStatus?: string; state?: string } | undefined;
   if (approval.status === 'expired' && expiry) {
+    const state = expiry.state === 'superseded' ? 'superseded' : 'expired';
     return <span className="text-xs text-gray-400">
-      {expiry.previousStatus === 'approved' ? 'expired (not applied)' : 'expired'} — {expiry.reason}
+      {state}{expiry.previousStatus === 'approved' ? ' (not applied)' : ''} — {expiry.reason}
     </span>;
   }
   if (approval.sessionOutcome) {

@@ -17,10 +17,11 @@ import {
   operatorIdentity,
 } from '@/src/lib/notify/__tests__/operator-approvals-test-helpers';
 
-const { mockRequireAuth, mockLimit, mockUpdateSet, mockPublish, nodeKeys } = vi.hoisted(() => ({
+const { mockRequireAuth, mockLimit, mockUpdateSet, mockReturning, mockPublish, nodeKeys } = vi.hoisted(() => ({
   mockRequireAuth: vi.fn(),
   mockLimit: vi.fn(),
   mockUpdateSet: vi.fn(),
+  mockReturning: vi.fn(),
   mockPublish: vi.fn().mockResolvedValue(undefined),
   nodeKeys: { privateKeyHex: '', senderPubkey: '' },
 }));
@@ -33,7 +34,7 @@ vi.mock('@imajin/auth', async () => {
 vi.mock('@/src/db', () => ({
   db: {
     select: vi.fn(() => ({ from: () => ({ where: () => ({ limit: mockLimit }) }) })),
-    update: vi.fn(() => ({ set: (values: unknown) => { mockUpdateSet(values); return { where: vi.fn().mockResolvedValue(undefined) }; } })),
+    update: vi.fn(() => ({ set: mockUpdateSet })),
   },
   operatorApprovals: { proposalId: 'proposal_id', operatorDid: 'operator_did', source: 'source', status: 'status', createdAt: 'created_at' },
   identities: { id: 'id', publicKey: 'public_key', scope: 'scope', tier: 'tier' },
@@ -159,11 +160,23 @@ function persistedPayload() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockLimit.mockReset();
+  mockUpdateSet.mockImplementation(() => ({ where: () => ({ returning: mockReturning }) }));
+  mockReturning.mockResolvedValue([{ proposalId: PROPOSAL_ID }]);
   mockRequireAuth.mockResolvedValue({ identity: operatorIdentity() });
   mockPublish.mockResolvedValue(undefined);
 });
 
 describe('round trip — the operator signature covers the chosen mode, per kind (#2693)', () => {
+  it('refuses a genuinely countersigned late approval when signer retirement wins the update', async () => {
+    const r = genericRow();
+    queueReads(r);
+    mockReturning.mockResolvedValueOnce([]);
+    const { status, body } = await post(signedBody(r, { decision: 'approve' }, { decision: 'approve' }));
+    expect(status).toBe(409);
+    expect(body.error).toBe('Proposal changed before this decision could be committed');
+    expect(mockUpdateSet).toHaveBeenCalledOnce();
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
   it.each([
     { name: 'decision:card letter b', row: cardRow, mode: 'b' },
     { name: 'exec allow-once', row: execRow, mode: 'allow-once' },

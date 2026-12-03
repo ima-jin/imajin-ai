@@ -393,7 +393,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockSelectLimit.mockResolvedValue([]);
   mockInsertValues.mockResolvedValue(undefined);
-  mockUpdateWhere.mockResolvedValue(undefined);
+  mockUpdateWhere.mockImplementation(() => Object.assign(Promise.resolve(undefined), { returning: native.returning }));
   mockPublish.mockResolvedValue(undefined);
   native.binding.mockResolvedValue(null);
   native.outcome.mockResolvedValue(null);
@@ -406,6 +406,18 @@ beforeEach(() => {
 });
 
 describe('app-secret terminal cleanup', () => {
+  it('does not publish a cryptographically valid late approval when retirement wins the compare-and-set', async () => {
+    mockSelectLimit.mockResolvedValueOnce([row()]);
+    mockVerifyOperatorCountersignature.mockResolvedValueOnce({ ok: true });
+    native.returning.mockResolvedValueOnce([]);
+    expect(await decideOperatorApproval({
+      proposalId: PROPOSAL_ID, operatorDid: OPERATOR_DID, decision: 'approve',
+      decidedAt: new Date().toISOString(),
+      operatorSignature: { keyId: 'a'.repeat(64), alg: 'ed25519', sig: 'b'.repeat(128) },
+    })).toMatchObject({ ok: false, status: 409 });
+    expect(mockVerifyOperatorCountersignature).toHaveBeenCalledOnce();
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
   const appRow = (status: string) => row({
     source: 'apps', kind: 'apps:secrets-set', status,
     detail: { appDid: 'did:imajin:fake-app', name: 'DATABASE_URL', stagingRef: 'fake-ref' },

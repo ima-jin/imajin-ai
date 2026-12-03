@@ -4,18 +4,19 @@ import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-att
 import { approvalExpiryDays, approvalExpiryReason } from './approval-attention';
 import { resolveApprovalAddressee } from './approval-addressing';
 import { forEachSequential } from '../async/sequential';
+import type { ApprovalRetirementReport } from './approval-retirement';
 
 export type ApprovalSourceState = 'gone' | 'superseded';
 
 /** Compare-and-set plus attestation are one transaction: no unsigned terminal state. */
-export async function expireApproval(row: OperatorApprovalRow, reason: string): Promise<boolean> {
+export async function expireApproval(row: OperatorApprovalRow, reason: string, report?: ApprovalRetirementReport): Promise<boolean> {
   if (!['pending', 'approved'].includes(row.status) || row.appliedAt) return false;
   const event = await prepareMechanicalAttestation({
     subjectDid: resolveApprovalAddressee(row, row.operatorDid),
     type: 'operator.approval.expired',
     contextId: row.proposalId,
     contextType: 'operator.approval',
-    payload: { proposalId: row.proposalId, previousStatus: row.status, reason },
+    payload: { proposalId: row.proposalId, previousStatus: row.status, reason, ...(report ? { report } : {}) },
   });
   return db.transaction(async tx => {
     const won = await tx.update(operatorApprovals).set({
@@ -23,7 +24,10 @@ export async function expireApproval(row: OperatorApprovalRow, reason: string): 
       updatedAt: event.issuedAt,
       // Merge against the live JSONB: preserve archive preferences and outcomes.
       outcome: sql`coalesce(${operatorApprovals.outcome}, '{}'::jsonb)
-        || jsonb_build_object('approvalExpiry', ${JSON.stringify({ attestationId: event.id, reason, previousStatus: row.status })}::jsonb)`,
+        || jsonb_build_object('approvalExpiry', ${JSON.stringify({
+          attestationId: event.id, reason, previousStatus: row.status,
+          ...(report ? { state: report.payload.state, report } : {}),
+        })}::jsonb)`,
     }).where(and(
       eq(operatorApprovals.proposalId, row.proposalId),
       eq(operatorApprovals.status, row.status),

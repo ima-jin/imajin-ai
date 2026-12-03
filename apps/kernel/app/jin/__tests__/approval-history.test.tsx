@@ -18,6 +18,18 @@ function rows(cards: OperatorApprovalCard[]) {
     onDecide={vi.fn()} onArchive={vi.fn()} busy={false} highlighted={false} decisionsLocked={false} />);
 }
 describe('Inbox history and actionable cards', () => {
+  it.each(['expired', 'superseded'])('shows honest %s source outcome after refresh with no decision controls', state => {
+    const current = card('approved');
+    const props = { onDecide: vi.fn(), onArchive: vi.fn(), busy: false, highlighted: false, decisionsLocked: false };
+    const { rerender } = render(<ApprovalCardRow approval={current} {...props} />);
+    expect(screen.getByRole('button', { name: 'Withdraw' })).toBeDefined();
+    rerender(<ApprovalCardRow approval={{ ...current, status: 'expired', actionable: false,
+      outcome: { approvalExpiry: { state, previousStatus: 'approved', reason: 'source no longer lists proposal' } },
+    }} {...props} />);
+    expect(screen.getByText(`${state} (not applied) — source no longer lists proposal`)).toBeDefined();
+    for (const name of ['Approve', 'Deny', 'Withdraw']) expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(props.onDecide).not.toHaveBeenCalled();
+  });
   it('hides all terminal states and archives by default, then toggles them without modifying records', () => {
     const cards = ['pending', 'approved', 'denied', 'withdrawn', 'applied', 'expired'].map(status => card(status));
     cards.push(card('approved', { proposalId: 'archived', summary: 'Archived card', archivedAt: new Date().toISOString() }));

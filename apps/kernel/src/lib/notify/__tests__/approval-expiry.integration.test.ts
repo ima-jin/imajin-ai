@@ -4,11 +4,161 @@ import { canonicalize, crypto, ATTESTATION_TYPES, MECHANICAL_ATTESTATION_TYPES }
 import { installConnectorInboxHarness, seedApproval, forwardingDb } from './pglite-connector-inbox-harness';
 import { OPERATOR_DID, CONNECTOR_OWNER_DID, githubProposalDetail } from './operator-approvals-test-helpers';
 
-const state = vi.hoisted(() => ({ db: null as unknown }));
+const state = vi.hoisted(() => ({ db: null as unknown, publicKeys: new Map<string, string>() }));
+vi.mock('@imajin/auth/resolve-db', () => ({
+  createDbResolver: () => async (did: string) => {
+    const publicKey = state.publicKeys.get(did);
+    return publicKey ? { publicKey } : null;
+  },
+}));
 vi.mock('@/src/db', async () => {
   const { operatorApprovals } = await import('@/src/db/schemas/operator-approvals');
   const { attestations } = await import('@/src/db/schemas/auth');
-  return { db: forwardingDb(() => state.db), operatorApprovals, attestations, identities: {} };
+  const { notifications } = await import('@/src/db/schemas/notify');
+  return { db: forwardingDb(() => state.db), operatorApprovals, attestations, notifications, identities: {} };
+});
+
+const signerDid = 'did:imajin:requesting-agent';
+const signerKeys = crypto.generateKeypair();
+async function signedProposal(id: string, changes: Partial<typeof operatorApprovals.$inferInsert> = {}, requester = { did: signerDid, keys: signerKeys }) {
+  const fields = { proposalId: id, source: 'system-agent', kind: 'system-agent:restart', summary: 'Restart gateway', keysTouched: [], detail: null };
+  const contentHash = computeApprovalContentHash(fields);
+  const data = { ...fields, contentHash, signerDid: requester.did, signature: crypto.signSync(canonicalize(fields), requester.keys.privateKey) };
+  await harness.db.execute(sql`insert into notify.notifications (id, data) values (${id}, ${JSON.stringify(data)}::jsonb)`);
+  await seed(id, { ...fields, signerDid: requester.did, contentHash, notificationId: id, createdAt: new Date(), ...changes });
+  return contentHash;
+}
+function report(id: string, hash: string, changes: Partial<ApprovalRetirementReport['payload']> = {}, from = signerDid, timestamp = Date.now(), signingKey = signerKeys.privateKey): ApprovalRetirementReport {
+  const fields = {
+    from, type: 'agent' as const, timestamp,
+    payload: { action: 'operator.approval.retire' as const, proposalId: id, contentHash: `sha256:${hash}`, state: 'expired' as const, reason: 'source no longer lists proposal', ...changes },
+  };
+  return { ...fields, signature: crypto.signSync(canonicalize(fields), signingKey) };
+}
+async function postReport(body: unknown, headers: Record<string, string> = {}) {
+  return POST(new NextRequest('http://localhost/notify/api/operator-approvals/retire', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+  }));
+}
+
+describe('requesting signer retirement (#3019)', () => {
+  beforeEach(() => {
+    state.publicKeys.clear();
+    state.publicKeys.set(signerDid, signerKeys.publicKey);
+    vi.mocked(publish).mockClear();
+  });
+  it.each(['expired', 'superseded'] as const)('retires pending and approved-not-applied as %s with both signatures and no operator decision or execution', async terminal => {
+    for (const status of ['pending', 'approved']) {
+      const id = `${terminal}-${status}`;
+      const decision = status === 'approved' ? { payload: { decision: 'approve' }, signature: 'retained' } : null;
+      const hash = await signedProposal(id, { status, decision, outcome: { retained: true } });
+      const signed = report(id, hash, { state: terminal, reason: '  source no longer lists proposal  ' });
+      const response = await postReport(signed);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, status: 'expired', state: terminal });
+      expect((await row(id))).toMatchObject({
+        status: 'expired', decision, appliedAt: null,
+        outcome: { retained: true, approvalExpiry: { state: terminal, previousStatus: status, report: signed } },
+      });
+      const witness = (await evidence()).rows.find(event => event.payload.proposalId === id)!;
+      expect(witness.payload.report).toEqual(signed);
+      expect(crypto.verifySync(witness.signature, canonicalize({
+        subject_did: witness.subject_did, type: 'operator.approval.expired',
+        context_id: id, context_type: 'operator.approval', payload: witness.payload,
+        issued_at: new Date(witness.issued_at).getTime(),
+      }), keys.publicKey)).toBe(true);
+      expect((await listApprovalsForOperator(OPERATOR_DID)).find(card => card.proposalId === id)?.actionable).toBe(false);
+      expect(await postReport(signed).then(res => res.status)).toBe(200);
+      expect(await decideOperatorApproval({ proposalId: id, operatorDid: OPERATOR_DID, decision: 'approve' })).toMatchObject({ ok: false, status: 409 });
+      expect(await markApplied(id)).toEqual({ ok: false });
+      expect((await row(id)).status).toBe('expired');
+    }
+    expect((await evidence()).rows).toHaveLength(2);
+    expect(publish).not.toHaveBeenCalled();
+  });
+  it('rejects spoofed ownership, missing original evidence, mismatched hash and conflicting terminal reports', async () => {
+    const hash = await signedProposal('bound');
+    state.publicKeys.set('did:imajin:other-signer', signerKeys.publicKey);
+    expect((await postReport(report('bound', hash, {}, 'did:imajin:other-signer'))).status).toBe(403);
+    expect((await postReport(report('bound', '0'.repeat(64)))).status).toBe(409);
+    await harness.db.execute(sql`update notify.notifications set data = data || '{"signature":"invalid"}'::jsonb where id = 'bound'`);
+    expect((await postReport(report('bound', hash))).status).toBe(403);
+    const validHash = await signedProposal('valid');
+    expect((await postReport(report('valid', validHash))).status).toBe(200);
+    expect((await postReport(report('valid', validHash, { state: 'superseded' }))).status).toBe(409);
+    expect((await row('bound')).status).toBe('pending');
+    expect((await evidence()).rows).toHaveLength(1);
+  });
+  it('authenticates the signature only: cookies, bearer credentials and acting-as cannot borrow signer authority', async () => {
+    const hash = await signedProposal('identity');
+    const signed = report('identity', hash);
+    for (const headers of [{}, { 'x-acting-as': 'did:imajin:org', cookie: 'imajin_session=not-authority' }]) {
+      expect((await postReport({ ...signed, from: OPERATOR_DID }, headers)).status).toBe(401);
+    }
+    // The org is a signer only when its own current registered key signed the original request.
+    state.publicKeys.set('did:imajin:org', crypto.generateKeypair().publicKey);
+    expect((await postReport(report('identity', hash, {}, 'did:imajin:org'), { 'x-acting-as': 'did:imajin:org' })).status).toBe(401);
+    expect((await postReport(signed, { 'x-acting-as': 'did:imajin:org' })).status).toBe(200);
+  });
+  it.each(['did:imajin:personal-signer', 'did:imajin:org-signer'])('accepts only %s own signed request, independent of the session selector', async did => {
+    const ownKeys = crypto.generateKeypair();
+    state.publicKeys.set(did, ownKeys.publicKey);
+    const hash = await signedProposal(did, {}, { did, keys: ownKeys });
+    expect((await postReport(report(did, hash, {}, did))).status).toBe(401);
+    const signed = report(did, hash, {}, did, Date.now(), ownKeys.privateKey);
+    expect((await postReport(signed, { 'x-acting-as': 'did:imajin:org-signer' })).status).toBe(200);
+  });
+  it.each(['applied', 'denied', 'withdrawn', 'expired'])('does not rewrite %s history', async status => {
+    const hash = await signedProposal(status, { status, ...(status === 'applied' ? { appliedAt: new Date() } : {}) });
+    expect((await postReport(report(status, hash))).status).toBe(409);
+    expect((await evidence()).rows).toHaveLength(0);
+  });
+  it('rejects unknown proposals, unknown/currently rotated keys, stale/future signatures and tampered reports', async () => {
+    const hash = await signedProposal('fresh');
+    expect((await postReport(report('missing', hash))).status).toBe(404);
+    for (const timestamp of [Date.now() - 600_000, Date.now() + 60_000]) {
+      expect((await postReport(report('fresh', hash, {}, signerDid, timestamp))).status).toBe(401);
+    }
+    const signed = report('fresh', hash);
+    expect((await postReport({ ...signed, payload: { ...signed.payload, reason: 'tampered' } })).status).toBe(401);
+    state.publicKeys.set(signerDid, crypto.generateKeypair().publicKey);
+    expect((await postReport(signed)).status).toBe(401);
+    state.publicKeys.clear();
+    expect((await postReport(signed)).status).toBe(401);
+    expect((await row('fresh')).status).toBe('pending');
+    expect((await evidence()).rows).toHaveLength(0);
+  });
+  it('rolls retirement back if witness signing fails', async () => {
+    const hash = await signedProposal('unavailable');
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    expect((await postReport(report('unavailable', hash))).status).toBe(503);
+    expect((await row('unavailable')).status).toBe('pending');
+  });
+  it.each([
+    { action: 'approve' }, { proposalId: '' }, { proposalId: 'p'.repeat(201) },
+    { contentHash: 'a'.repeat(64) }, { contentHash: `sha256:${'A'.repeat(64)}` },
+    { state: 'gone' }, { reason: '' }, { reason: '  ' }, { reason: 'x'.repeat(2001) }, { unknown: true },
+  ])('rejects invalid signed payload %j before reading or mutating proposals', async change => {
+    const signed = report('unknown', 'a'.repeat(64));
+    expect((await postReport({ ...signed, payload: { ...signed.payload, ...change } })).status).toBe(400);
+    expect((await evidence()).rows).toHaveLength(0);
+  });
+  it.each([
+    { from: '' }, { from: 'd'.repeat(201) }, { type: 'org' }, { timestamp: null },
+    { signature: 'bad' }, { unknown: true }, { payload: null },
+  ])('rejects invalid signed envelope %j', async change => {
+    expect((await postReport({ ...report('unknown', 'a'.repeat(64)), ...change })).status).toBe(400);
+  });
+  it('rejects malformed JSON and execution outcomes after signer retirement', async () => {
+    expect((await POST(new NextRequest('http://localhost/notify/api/operator-approvals/retire', { method: 'POST', body: '{' }))).status).toBe(400);
+    const hash = await signedProposal('exec-retired');
+    expect((await postReport(report('exec-retired', hash))).status).toBe(200);
+    // The legacy exec callback must not overwrite retirement evidence, even with a correct internal caller.
+    await harness.db.update(operatorApprovals).set({ kind: 'gateway-exec:command', source: 'gateway-exec' })
+      .where(eq(operatorApprovals.proposalId, 'exec-retired'));
+    expect(await attachApprovalOutcome('exec-retired', { exitCode: 0, durationMs: 1, outputHash: 'test-hash' })).toMatchObject({ ok: false });
+    expect((await row('exec-retired')).status).toBe('expired');
+  });
 });
 vi.mock('@/src/lib/kernel/node-identity', () => ({
   getNodeDid: async () => 'did:imajin:test-node',
@@ -22,6 +172,11 @@ import { operatorApprovals } from '@/src/db/schemas/operator-approvals';
 import { expireApprovals, expireApproval, reportApprovalSourceState } from '../approval-expiry';
 import { countInboxApprovals } from '../approval-inbox-count';
 import { listApprovalsForOperator, markApplied, decideOperatorApproval, archiveOperatorApproval, attachApprovalOutcome } from '../operator-approvals-service';
+import { computeApprovalContentHash } from '../operator-approvals';
+import type { ApprovalRetirementReport } from '../approval-retirement';
+import { POST } from '@/app/notify/api/operator-approvals/retire/route';
+import { NextRequest } from 'next/server';
+import { publish } from '@imajin/bus';
 
 const harness = installConnectorInboxHarness(state);
 const keys = crypto.generateKeypair();
@@ -30,6 +185,8 @@ const old = new Date(now - 8 * 86_400_000);
 
 beforeAll(async () => {
   await harness.db.execute(sql.raw('CREATE SCHEMA auth'));
+  await harness.db.execute(sql.raw('CREATE SCHEMA notify'));
+  await harness.db.execute(sql.raw('CREATE TABLE notify.notifications (id text PRIMARY KEY, data jsonb)'));
   await harness.db.execute(sql.raw(`CREATE TABLE auth.attestations (
     id text PRIMARY KEY, issuer_did text, subject_did text, type text, context_id text, context_type text,
     payload jsonb, signature text NOT NULL, cid text, attestation_status text, issued_at timestamptz,
@@ -42,7 +199,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.stubEnv('AUTH_PRIVATE_KEY', keys.privateKey);
   vi.stubEnv('OPERATOR_APPROVAL_EXPIRY_DAYS', '7');
-  await harness.db.execute(sql.raw('TRUNCATE operator.approvals, auth.attestations'));
+  await harness.db.execute(sql.raw('TRUNCATE operator.approvals, auth.attestations, notify.notifications'));
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 

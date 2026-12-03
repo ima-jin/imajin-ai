@@ -622,9 +622,11 @@ async function persistAndPublishDecision(
     await deliverSessionCommand(command.binding.loopId, command.frame);
     return true;
   }
-  await db.update(operatorApprovals)
+  const won = await db.update(operatorApprovals)
     .set({ status, decision: signedDecision, updatedAt: new Date() })
-    .where(and(eq(operatorApprovals.proposalId, row.proposalId), eq(operatorApprovals.status, requiredStatusFor(params.decision))));
+    .where(and(eq(operatorApprovals.proposalId, row.proposalId), eq(operatorApprovals.status, requiredStatusFor(params.decision))))
+    .returning({ proposalId: operatorApprovals.proposalId });
+  if (!won.length) return false;
   await publishApprovalDecided(row.proposalId, params.operatorDid, row.signerDid, signedDecision.payload);
   return true;
 }
@@ -796,13 +798,19 @@ export async function markApplied(proposalId: string): Promise<{ ok: boolean }> 
   if (!row) return { ok: false };
   if (await usesNativeRail(row)) return { ok: false };
   if (row.status === 'applied') return { ok: true };
-  const expiry = row.outcome?.approvalExpiry as { previousStatus?: string } | undefined;
+  const expiry = row.outcome?.approvalExpiry as { previousStatus?: string; report?: unknown } | undefined;
+  if (row.status === 'expired' && expiry?.report) return { ok: false };
   if (row.status !== 'approved' && !(row.status === 'expired' && expiry?.previousStatus === 'approved')) return { ok: false };
 
-  await db
+  const won = await db
     .update(operatorApprovals)
     .set({ status: 'applied', appliedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(operatorApprovals.proposalId, proposalId), inArray(operatorApprovals.status, ['approved', 'expired'])));
+    .where(and(
+      eq(operatorApprovals.proposalId, proposalId),
+      eq(operatorApprovals.status, row.status),
+      sql`${operatorApprovals.outcome}->'approvalExpiry'->'report' is null`,
+    )).returning({ proposalId: operatorApprovals.proposalId });
+  if (!won.length) return { ok: false };
 
   log.info({ proposalId }, 'operator approval applied');
   return { ok: true };
@@ -828,6 +836,9 @@ export async function attachApprovalOutcome(
     return { ok: false, error: 'Outcome attachment is only supported for exec.command approvals' };
   }
   if (await usesNativeRail(row)) return { ok: false, error: 'Native command outcomes require a correlated signed agent attestation' };
+  if (row.status === 'expired' && (row.outcome?.approvalExpiry as { report?: unknown } | undefined)?.report) {
+    return { ok: false, error: 'Signer-retired proposals cannot receive execution outcomes' };
+  }
 
   await db
     .update(operatorApprovals)
