@@ -67,7 +67,7 @@ function RegisterPage() {
       return;
     }
 
-    fetch(`${CONNECTIONS_URL}/api/invites/${inviteCode}`, { credentials: 'include' })
+    fetch(`/connections/api/invites/${encodeURIComponent(inviteCode)}`, { credentials: 'include' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && (data.mediaShare ? data.mediaShare.available : !data.used)) {

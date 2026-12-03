@@ -114,7 +114,7 @@ import type { Asset, invites } from '@/src/db';
 import { NextRequest } from 'next/server';
 import { handleSettlement } from '../settle';
 import { registerMediaClaim } from '../../auth/register-media-claim';
-import { checkAssetReadAccess } from '../serve-asset';
+import { checkAssetReadAccess, serveAssetResponse } from '../serve-asset';
 import { GET as readAsset } from '../../../../app/media/api/assets/[id]/route';
 import { signReceipt, loadSigningKey, type FairManifestV11 } from '@imajin/fair';
 import { POST as initiateSettlement } from '../../../../app/media/api/assets/[id]/settle/route';
@@ -176,6 +176,30 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('email media grant lifecycle', () => {
+  it.each(['text/markdown', 'audio/mpeg', 'application/pdf'])('does not cache authenticated %s bytes for a later sessionless visit', async mimeType => {
+    const response = await serveAssetResponse(
+      new NextRequest('https://node.example/media/api/assets/asset_letter'),
+      { ...getAsset(), mimeType }, Buffer.from('---\ntitle: Private letter\n---\nPrivate body'),
+      'trust-graph', {},
+    );
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('keeps public media cacheable', async () => {
+    const response = await serveAssetResponse(
+      new NextRequest('https://node.example/media/api/assets/asset_letter'),
+      { ...getAsset(), mimeType: 'audio/mpeg' }, Buffer.from('Public fixture'), 'public', {},
+    );
+    expect(response.headers.get('cache-control')).toContain('public, max-age=');
+  });
+  it('rolls back key/profile binding if the claim attestation cannot be signed', async () => {
+    await share();
+    await verifyClaimantEmail(email);
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: getInvite().toDid } } as never);
+    const before = structuredClone(memory.rows);
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    await expect(registerMediaClaim(request(), signupInput())).rejects.toThrow('AUTH_PRIVATE_KEY not set');
+    expect(memory.rows).toEqual(before);
+  });
   it('sessionless clicks cannot accept, disclose, activate or read as the unclaimed stub', async () => {
     await share();
     const before = structuredClone(memory.rows);

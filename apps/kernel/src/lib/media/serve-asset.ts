@@ -87,10 +87,11 @@ export async function handleVideoQuality(
   request: NextRequest,
   asset: Asset,
   quality: VideoQuality,
+  accessType: AssetAccessType = "private",
 ): Promise<NextResponse> {
   if (await variantExists(asset.storagePath, quality)) {
     return serveFileWithRange(request, getVariantPath(asset.storagePath, quality), "video/mp4", {
-      "Cache-Control": "public, max-age=31536000, immutable",
+      "Cache-Control": accessType === "public" ? "public, max-age=31536000, immutable" : "private, no-store",
     });
   }
 
@@ -251,7 +252,7 @@ export async function serveMarkdown(
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set(
     "Cache-Control",
-    accessType === "public" ? "public, max-age=3600" : "private, max-age=3600",
+    accessType === "public" ? "public, max-age=3600" : "private, no-store",
   );
   for (const [k, v] of Object.entries(fairHeaders)) headers.set(k, v);
   return new NextResponse(html, { status: 200, headers });
@@ -307,7 +308,7 @@ export async function checkAssetReadAccess(
 // ---------------------------------------------------------------------------
 
 function resolveCacheControl(accessType: AssetAccessType, isResized: boolean): string {
-  if (accessType !== "public") return "private, max-age=3600";
+  if (accessType !== "public") return "private, no-store";
   // Resized variants: 1 hour (sellers may update images)
   // Originals: 24 hours (raw file doesn't change)
   return isResized ? "public, max-age=3600" : "public, max-age=86400";
@@ -349,7 +350,7 @@ export async function serveAssetResponse(
     asset.mimeType.startsWith("video/") &&
     (VIDEO_QUALITIES as readonly string[]).includes(qualityParam);
   if (isVideoQualityRequest) {
-    return handleVideoQuality(request, asset, qualityParam as VideoQuality);
+    return handleVideoQuality(request, asset, qualityParam as VideoQuality, accessType);
   }
 
   // 2. Markdown article HTML for browsers
