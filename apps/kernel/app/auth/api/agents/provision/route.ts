@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const provision = await createProvision({
+    const result = await createProvision({
       servingDid,
       actorDid: identity.id,
       name: name ?? '',
@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
       model,
       idempotencyKey,
     });
-    return NextResponse.json({ provision }, { status: 201 });
+    return NextResponse.json(result, { status: 201, headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     if (error instanceof ProvisionError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
