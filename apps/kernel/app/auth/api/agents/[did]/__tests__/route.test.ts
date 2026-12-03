@@ -1,121 +1,84 @@
-/**
- * Tests for DELETE /auth/api/agents/:did — agent revocation.
- */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
 
-vi.mock('next/server', () => ({
-  NextResponse: {
-    json: (body: unknown, init?: { status?: number }) =>
-      new Response(JSON.stringify(body), {
-        status: init?.status ?? 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-  },
+const fixture = vi.hoisted(() => ({
+  auth: vi.fn(), status: vi.fn(), revoke: vi.fn(), hardDelete: vi.fn(),
 }));
-
-const { mockSelectWhere, mockDbSelect, mockDbUpdate, mockRequireAuth } = vi.hoisted(() => {
-  const mockSelectWhere = vi.fn();
-  const where = vi.fn(() => ({ limit: mockSelectWhere }));
-  const innerJoin = vi.fn(() => ({ where }));
-  const from = vi.fn(() => ({ innerJoin }));
-  const mockDbSelect = vi.fn(() => ({
-    from,
-  }));
-  const mockDbUpdate = vi.fn(() => ({
-    set: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
-  }));
-  const mockRequireAuth = vi.fn();
-  return { mockSelectWhere, mockDbSelect, mockDbUpdate, mockRequireAuth };
-});
-
-vi.mock('@/src/db', () => ({
-  db: { select: mockDbSelect, update: mockDbUpdate },
-  identities: { id: 'identities.id', scope: 'identities.scope', subtype: 'identities.subtype' },
-  identityMembers: {
-    identityDid: 'identityMembers.identityDid',
-    memberDid: 'identityMembers.memberDid',
-    role: 'identityMembers.role',
-    removedAt: 'identityMembers.removedAt',
-  },
+vi.mock('@/src/db', () => ({ db: {} }));
+vi.mock('@/src/lib/auth/grants', () => ({ revokeGrant: vi.fn() }));
+vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: vi.fn() }));
+vi.mock('@imajin/auth', async original => ({
+  ...await original<typeof import('@imajin/auth')>(),
+  requireAuth: fixture.auth,
 }));
-
-vi.mock('drizzle-orm', () => ({
-  and: (...args: unknown[]) => ({ and: args }),
-  eq: (...args: unknown[]) => ({ eq: args }),
-  isNull: (...args: unknown[]) => ({ isNull: args }),
+vi.mock('@/src/lib/auth/agent-lifecycle', async original => ({
+  ...await original<typeof import('@/src/lib/auth/agent-lifecycle')>(),
+  agentDeletionStatus: fixture.status, revokeAgent: fixture.revoke, hardDeleteAgent: fixture.hardDelete,
 }));
+import { GET, DELETE } from '../route';
+import { AgentLifecycleError } from '@/src/lib/auth/agent-lifecycle';
 
-vi.mock('@imajin/auth', () => ({
-  requireAuth: mockRequireAuth,
-  authErrorResponse: (authError: { error: string; status: number }) =>
-    new Response(JSON.stringify({ error: authError.error, onboarding: 'https://imajin.ai/.well-known/agent.json' }), {
-      status: authError.status,
-      headers: { 'Content-Type': 'application/json' },
-    }),
-}));
-
-vi.mock('@imajin/logger', () => ({
-  createLogger: () => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }),
-}));
-
-import { DELETE } from '../route';
-
-const CALLER_DID = 'did:imajin:ryan';
-const AGENT_DID = 'did:imajin:jin';
-
-function makeRequest(): Request {
-  return new Request(`https://test.imajin.ai/auth/api/agents/${AGENT_DID}`, { method: 'DELETE' });
-}
-
-function params(did: string) {
-  return { params: Promise.resolve({ did }) };
-}
+const HUMAN = 'did:imajin:human';
+const ORG = 'did:imajin:org';
+const AGENT = 'did:imajin:agent';
+const params = (did = AGENT) => ({ params: Promise.resolve({ did }) });
+const request = (suffix = '') => new NextRequest(`https://kernel.test/auth/api/agents/${AGENT}${suffix}`);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockRequireAuth.mockResolvedValue({ identity: { id: CALLER_DID } });
+  fixture.auth.mockResolvedValue({ identity: { id: HUMAN, subtype: 'human' } });
+  fixture.status.mockResolvedValue({ hardDeleteAllowed: true });
+  fixture.revoke.mockResolvedValue({ revoked: true });
+  fixture.hardDelete.mockResolvedValue({ deleted: true });
 });
 
-describe('DELETE /auth/api/agents/:did', () => {
-  it('propagates an unauthenticated caller', async () => {
-    mockRequireAuth.mockResolvedValue({ error: 'Not authenticated', status: 401 });
-
-    const res = await DELETE(makeRequest(), params(AGENT_DID));
-
-    expect(res.status).toBe(401);
-    expect(mockDbSelect).not.toHaveBeenCalled();
+describe('agent lifecycle HTTP contract', () => {
+  it.each([GET, DELETE])('requires authentication', async handler => {
+    fixture.auth.mockResolvedValue({ error: 'Not authenticated', status: 401 });
+    expect((await handler(request(), params())).status).toBe(401);
+    expect(fixture.status).not.toHaveBeenCalled();
+    expect(fixture.revoke).not.toHaveBeenCalled();
   });
-
-  it('rejects a DID that is not a did:imajin address', async () => {
-    const res = await DELETE(makeRequest(), params('not-a-did'));
-
-    expect(res.status).toBe(400);
-    expect(mockDbSelect).not.toHaveBeenCalled();
+  it.each([
+    { subtype: 'agent' },
+    { actingFor: ORG },
+    { actingAs: ORG, actingAsRole: 'member' },
+    { actingAs: ORG, actingAsRole: 'agent' },
+  ])('refuses delegated/non-admin management: %j', async identity => {
+    fixture.auth.mockResolvedValue({ identity: { id: HUMAN, ...identity } });
+    expect((await DELETE(request('?mode=hard'), params())).status).toBe(403);
+    expect(fixture.hardDelete).not.toHaveBeenCalled();
   });
-
-  it('returns 404 when the caller has no membership on the agent', async () => {
-    mockSelectWhere.mockResolvedValue([]);
-
-    const res = await DELETE(makeRequest(), params(AGENT_DID));
-
-    expect(res.status).toBe(404);
+  it.each([401, 403])('propagates denied acting context (%s), never personal fallback', async status => {
+    fixture.auth.mockResolvedValue({ error: 'Acting context denied', status });
+    expect((await DELETE(request(), params())).status).toBe(status);
+    expect(fixture.revoke).not.toHaveBeenCalled();
   });
-
-  it('returns 403 when the caller is not the owner', async () => {
-    mockSelectWhere.mockResolvedValue([{ role: 'agent' }]);
-
-    const res = await DELETE(makeRequest(), params(AGENT_DID));
-
-    expect(res.status).toBe(403);
+  it('rejects malformed DIDs and unknown modes', async () => {
+    expect((await DELETE(request(), params('bad'))).status).toBe(400);
+    expect((await DELETE(request('?mode=anything'), params())).status).toBe(400);
+    expect(fixture.revoke).not.toHaveBeenCalled();
   });
-
-  it('revokes the agent when the caller is the owner', async () => {
-    mockSelectWhere.mockResolvedValue([{ role: 'owner' }]);
-
-    const res = await DELETE(makeRequest(), params(AGENT_DID));
-
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ revoked: true });
-    expect(mockDbUpdate).toHaveBeenCalledOnce();
+  it.each([undefined, ORG])('uses the effective owner and retains human audit actor (%s)', async actingAs => {
+    fixture.auth.mockResolvedValue({ identity: { id: HUMAN, actingAs, actingAsRole: 'owner' } });
+    expect((await DELETE(request(), params())).status).toBe(200);
+    expect(fixture.revoke).toHaveBeenCalledWith(AGENT, actingAs ?? HUMAN, HUMAN);
+    expect((await DELETE(request('?mode=hard'), params())).status).toBe(200);
+    expect(fixture.hardDelete).toHaveBeenCalledWith(AGENT, actingAs ?? HUMAN, HUMAN);
+    const response = await GET(request(), params());
+    expect(fixture.status).toHaveBeenCalledWith(AGENT, actingAs ?? HUMAN);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  });
+  it.each([403, 404, 409, 503])('returns lifecycle refusal status %s', async status => {
+    fixture.hardDelete.mockRejectedValue(new AgentLifecycleError('Refused', status));
+    const response = await DELETE(request('?mode=hard'), params());
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: 'Refused' });
+  });
+  it('does not expose internal failures', async () => {
+    fixture.revoke.mockRejectedValue(new Error('database details'));
+    const response = await DELETE(request(), params());
+    expect(response.status).toBe(500);
+    expect(JSON.stringify(await response.json())).not.toContain('database details');
   });
 });

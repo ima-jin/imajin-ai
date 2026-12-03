@@ -46,6 +46,8 @@ const { issueGrantMock, revokeGrantMock } = vi.hoisted(() => ({
 }));
 
 const { publishMock } = vi.hoisted(() => ({ publishMock: vi.fn().mockResolvedValue(undefined) }));
+const { revokeAgentMock } = vi.hoisted(() => ({ revokeAgentMock: vi.fn() }));
+vi.mock('../agent-lifecycle', () => ({ revokeAgent: revokeAgentMock }));
 
 vi.mock('drizzle-orm', async (importOriginal) => {
   const actual = await importOriginal<typeof import('drizzle-orm')>();
@@ -401,19 +403,16 @@ describe('createProvision — partial-failure legibility', () => {
 });
 
 describe('revokeProvision', () => {
-  it('revokes the issued grant and marks the provision revoked', async () => {
+  it('routes identity-backed revocation through the shared lifecycle with the human actor', async () => {
     const provision = await createProvision({
       servingDid: SERVING_DID, name: 'To Revoke', harness: 'nanoclaw', placement: 'hosted', scopes: ['messages:write'],
     });
     revokeGrantMock.mockResolvedValue({ revoked: true });
 
-    const result = await revokeProvision(provision.id, SERVING_DID);
+    const result = await revokeProvision(provision.id, SERVING_DID, 'did:imajin:operator');
     expect(result).toEqual({ revoked: true });
-    expect(revokeGrantMock).toHaveBeenCalledWith({ grantId: 'grant_1', requestedBy: SERVING_DID });
-
-    const reloaded = await getProvision(provision.id);
-    expect(reloaded?.status).toBe('revoked');
-    expect(reloaded?.revokedAt).toBeTruthy();
+    expect(revokeAgentMock).toHaveBeenCalledWith(AGENT_DID, SERVING_DID, 'did:imajin:operator');
+    expect(revokeGrantMock).not.toHaveBeenCalled();
   });
 
   it('returns 403 when the requester is not the owning DID', async () => {
@@ -423,6 +422,7 @@ describe('revokeProvision', () => {
 
     const result = await revokeProvision(provision.id, 'did:imajin:someone-else');
     expect(result).toEqual({ error: 'Only the owning DID may revoke this provision', status: 403 });
+    expect(revokeAgentMock).not.toHaveBeenCalled();
   });
 
   it('returns 404 for an unknown provision id', async () => {
@@ -430,42 +430,42 @@ describe('revokeProvision', () => {
     expect(result).toEqual({ error: 'Provision not found', status: 404 });
   });
 
-  it('short-circuits with revoked: true when the provision is already revoked, without re-revoking the grant', async () => {
+  it('reconciles already-revoked legacy provisions through the shared idempotent lifecycle', async () => {
     const provision = await createProvision({
       servingDid: SERVING_DID, name: 'Already Revoked', harness: 'nanoclaw', placement: 'hosted', scopes: ['messages:write'],
     });
     revokeGrantMock.mockResolvedValue({ revoked: true });
-    await revokeProvision(provision.id, SERVING_DID);
-    revokeGrantMock.mockClear();
+    store.set(provision.id, { ...store.get(provision.id), status: 'revoked' });
 
     const result = await revokeProvision(provision.id, SERVING_DID);
 
     expect(result).toEqual({ revoked: true });
+    expect(revokeAgentMock).toHaveBeenCalledWith(AGENT_DID, SERVING_DID, undefined);
     expect(revokeGrantMock).not.toHaveBeenCalled();
   });
 
-  it('still marks the provision revoked (and logs) when the underlying grant revoke itself fails', async () => {
+  it('propagates lifecycle failure rather than reporting successful revocation', async () => {
     const provision = await createProvision({
       servingDid: SERVING_DID, name: 'Grant Revoke Fails', harness: 'nanoclaw', placement: 'hosted', scopes: ['messages:write'],
     });
-    revokeGrantMock.mockResolvedValue({ error: 'Grant already revoked', status: 409 });
-
-    const result = await revokeProvision(provision.id, SERVING_DID);
-
-    expect(result).toEqual({ revoked: true });
+    revokeAgentMock.mockRejectedValueOnce(new Error('Lifecycle unavailable'));
+    await expect(revokeProvision(provision.id, SERVING_DID)).rejects.toThrow('Lifecycle unavailable');
     const reloaded = await getProvision(provision.id);
-    expect(reloaded?.status).toBe('revoked');
+    expect(reloaded?.status).toBe('awaiting_boot');
   });
 
-  it('revokes a provision that never had a grant issued (zero scopes) without calling revokeGrant', async () => {
+  it('revokes a provision that never minted an identity without calling the identity lifecycle', async () => {
     const provision = await createProvision({
       servingDid: SERVING_DID, name: 'No Grant', harness: 'nanoclaw', placement: 'local', scopes: [],
     });
 
+    store.set(provision.id, { ...store.get(provision.id), agentDid: null });
     const result = await revokeProvision(provision.id, SERVING_DID);
 
     expect(result).toEqual({ revoked: true });
     expect(revokeGrantMock).not.toHaveBeenCalled();
+    expect(revokeAgentMock).not.toHaveBeenCalled();
+    expect((await getProvision(provision.id))?.status).toBe('revoked');
   });
 });
 

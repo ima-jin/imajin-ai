@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getProvision, revokeProvision } from '@/src/lib/auth/agent-provisioner';
 import { resolveCallerIdentity, isCallerIdentityError } from '@/src/lib/auth/require-caller-did';
 import { createLogger } from '@imajin/logger';
+import { AgentLifecycleError } from '@/src/lib/auth/agent-lifecycle-error';
 
 const log = createLogger('kernel');
 
@@ -57,6 +58,9 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     }
     return NextResponse.json(result);
   } catch (error) {
+    if (error instanceof AgentLifecycleError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     log.error({ err: String(error) }, '[agents/provision/id] Revoke error');
     return NextResponse.json({ error: 'Failed to revoke provision' }, { status: 500 });
   }

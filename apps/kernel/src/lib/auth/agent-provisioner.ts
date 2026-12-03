@@ -27,6 +27,7 @@ import { generateEnvelope, renderNanoClaw, renderOpenClaw, validateIntentScopes,
 import { publish } from '@imajin/bus';
 import { createLogger } from '@imajin/logger';
 import { nodeUrl } from '@/src/lib/http/node-url';
+import { revokeAgent } from './agent-lifecycle';
 
 const log = createLogger('kernel');
 
@@ -259,6 +260,10 @@ export async function revokeProvision(id: string, requestedBy: string, actorDid?
   if (!row) return { error: 'Provision not found', status: 404 };
   if (row.servingDid !== requestedBy) {
     return { error: 'Only the owning DID may revoke this provision', status: 403 };
+  }
+  if (row.agentDid) {
+    await revokeAgent(row.agentDid, requestedBy, actorDid);
+    return { revoked: true };
   }
   if (row.status === 'revoked') {
     return { revoked: true };
