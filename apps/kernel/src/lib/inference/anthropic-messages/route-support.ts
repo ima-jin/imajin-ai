@@ -40,7 +40,7 @@ export async function guardAnthropicAuth(request: NextRequest): Promise<GuardRes
   const cors = corsHeaders(request);
 
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 30, 60_000);
+  const rl = rateLimit(`infer-anthropic:${ip}`, 30, 60_000);
   if (rl.limited) {
     return {
       ok: false,

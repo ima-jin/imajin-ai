@@ -179,7 +179,7 @@ export const POST = withLogger('kernel', async (request, { log }) => {
   }
 
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 30, 60 * 60 * 1000); // 30 per hour per IP
+  const rl = rateLimit(`media-api-transcribe:${ip}`, 30, 60 * 60 * 1000); // 30 per hour per IP
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Rate limit exceeded', retryAfter: rl.retryAfter },

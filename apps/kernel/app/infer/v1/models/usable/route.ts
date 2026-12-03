@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
   const cors = corsHeaders(request);
 
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 30, 60_000);
+  const rl = rateLimit(`infer-v1-models-usable:${ip}`, 30, 60_000);
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: rl.retryAfter },

@@ -29,7 +29,7 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
   const cors = corsHeaders(request);
 
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 10, 60_000);
+  const rl = rateLimit(`pay-api-topup-stripe:${ip}`, 10, 60_000);
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: rl.retryAfter },

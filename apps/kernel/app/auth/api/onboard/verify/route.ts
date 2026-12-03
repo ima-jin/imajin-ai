@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
     // Generous rate limit — token TTL + single-use enforces correctness.
     // A user clicking once should never hit this.
     const ip = getClientIP(request);
-    const rl = rateLimit(ip, 60, 60_000);
+    const rl = rateLimit(`auth-api-onboard-verify:${ip}`, 60, 60_000);
     if (rl.limited) {
       return failure(
         'Too Many Requests',

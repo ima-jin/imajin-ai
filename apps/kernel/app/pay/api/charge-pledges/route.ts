@@ -53,7 +53,7 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
 
   // Heavy rate limit — this triggers real charges
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 5, 60_000);
+  const rl = rateLimit(`pay-api-charge-pledges:${ip}`, 5, 60_000);
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: rl.retryAfter },

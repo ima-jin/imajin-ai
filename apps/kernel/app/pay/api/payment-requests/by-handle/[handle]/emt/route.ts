@@ -72,7 +72,7 @@ async function readPayerChoice(request: NextRequest, cors: Record<string, string
 
 /** The shared IP rate limit; a 429 response when exceeded, else `null`. */
 function rateLimited(request: NextRequest, cors: Record<string, string>): NextResponse | null {
-  const rl = rateLimit(getClientIP(request), RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
+  const rl = rateLimit(`pay-api-payment-requests-by-handle-handle-emt:${getClientIP(request)}`, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
   if (!rl.limited) return null;
   return NextResponse.json(
     { error: 'Too many requests', retryAfter: rl.retryAfter },

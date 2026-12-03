@@ -24,7 +24,7 @@ export const GET = withLogger('kernel', async (request: NextRequest, { log }) =>
   const cors = corsHeaders(request);
 
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 60, 60_000);
+  const rl = rateLimit(`pay-api-card-rail-check:${ip}`, 60, 60_000);
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: rl.retryAfter },
