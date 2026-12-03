@@ -86,6 +86,17 @@ afterEach(() => {
 });
 
 describe('continuous sync', () => {
+  it('discovers unsigned legacy workspace partitions without a prior status request', () => {
+    const workspaceOwner = 'did:imajin:workspace-user';
+    vi.mocked(loadCorpusIdentity).mockReturnValueOnce(null);
+    engine.ingest(workspaceOwner, [thread({ source: 'local:workspace', sourceType: 'local' })]);
+    engine.close();
+    const db = new Database(join(dataDir, createHash('sha256').update(workspaceOwner).digest('hex'), 'index.db'));
+    db.exec('ALTER TABLE corpus_partition RENAME TO retained_partition_fixture');
+    db.close();
+    engine = new CorpusEngine({ dataDir });
+    expect(engine.listSources().some(item => item.ownerDid === workspaceOwner && item.source === 'local:workspace')).toBe(true);
+  });
   it('starts one timer, performs startup and periodic ticks, and stops', async () => {
     vi.useFakeTimers();
     const tick = vi.spyOn(scheduler, 'tick').mockResolvedValue();

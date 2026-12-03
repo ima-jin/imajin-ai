@@ -161,11 +161,14 @@ export class CorpusStore {
       const db = new Database(path, { readonly: true });
       try {
         const hasMetadata = db.prepare("SELECT name FROM sqlite_master WHERE name = 'corpus_partition'").get();
-        const owner = hasMetadata
-          ? db.prepare('SELECT did FROM corpus_partition LIMIT 1').get() as { did: string } | undefined
+        const candidates = hasMetadata
+          ? db.prepare('SELECT did FROM corpus_partition').all() as { did: string }[]
           : db.prepare(`SELECT owner_did AS did FROM ingestion_attestations
-              UNION SELECT json_extract(payload, '$.did') AS did FROM corpus_source_events LIMIT 1`).get() as { did: string } | undefined;
-        if (owner && createHash('sha256').update(owner.did).digest('hex') === directory.name) owners.add(owner.did);
+              UNION SELECT json_extract(payload, '$.did') AS did FROM corpus_source_events
+              UNION SELECT owner_did AS did FROM embedding_chunks`).all() as { did: string }[];
+        const owner = candidates.find(item => typeof item.did === 'string'
+          && createHash('sha256').update(item.did).digest('hex') === directory.name);
+        if (owner) owners.add(owner.did);
       } finally {
         db.close();
       }
