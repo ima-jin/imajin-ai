@@ -177,3 +177,4 @@ Inspect the proof model and current security limits rather than treating an acco
 ## License
 
 [Imajin Network License](LICENSE.md), **not MIT**. Source-available, with notice requirements and network-participation conditions for covered commercial organizations above CAD $1 million annual revenue. The license defines conditions and exemptions; this summary does not replace it.
+
