@@ -87,6 +87,84 @@ components:
         error: { type: string }
 
 paths:
+  /api/operator-approvals/retire:
+    post:
+      tags: [notify]
+      operationId: retireSignerApproval
+      summary: Requesting signer reports an expired or superseded proposal
+      security: []
+      description: |
+        Authentication is the Ed25519 SignedMessage in the body, not a session,
+        app token, internal credential, x-acting-as or x-acting-for. Resolve
+        `from` to its current registered key and verify canonical JSON of
+        {from,type,timestamp,payload}; timestamp is milliseconds since epoch,
+        at most five minutes old and at most thirty seconds in the future.
+        The same DID must have signed the original six-field approval request
+        retained in its notification. A legacy signerDid routing hint alone
+        grants nothing. Missing original signature evidence fails closed.
+        Org selectors never substitute for the original signer's key.
+
+        contentHash must exactly match the original sha256:-prefixed digest.
+        Only pending or approved-not-applied proposals may retire. The durable
+        status is expired; outcome.approvalExpiry.state distinguishes expired
+        from superseded. The original decision is retained unchanged.
+        outcome.approvalExpiry includes reason, previousStatus, the complete
+        signed report and attestationId. A node-signed operator.approval.expired
+        witness binds the report atomically with the state change. This is
+        source testimony, never an operator decision or an execution claim.
+        Late operator approvals, applied hooks and execution outcome callbacks
+        cannot revive a signer-retired action. Identical state/reason/hash
+        retries are idempotent; a conflicting terminal report is refused.
+
+        Boot/reconnect reconciliation uses locally persisted proposalId and
+        contentHash, and calls this route once an authoritative, successful
+        source inventory no longer lists that exact proposal. Use expired
+        with reason "source no longer lists proposal", or superseded with the
+        source's replacement reason. Never infer absence from timeout, partial
+        inventory or unavailable/untracked local metadata; never resolve or
+        execute absent proposals. No bulk omission or operator impersonation
+        endpoint is provided. Existing internal state reports remain a
+        distinct trusted-kernel lane, not signer authentication.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [from, type, timestamp, payload, signature]
+              properties:
+                from: { type: string, minLength: 1, maxLength: 200 }
+                type: { type: string, enum: [human, agent] }
+                timestamp: { type: number, description: Milliseconds since epoch }
+                signature: { type: string, pattern: "^[a-fA-F0-9]{128}$" }
+                payload:
+                  type: object
+                  additionalProperties: false
+                  required: [action, proposalId, contentHash, state, reason]
+                  properties:
+                    action: { const: operator.approval.retire }
+                    proposalId: { type: string, minLength: 1, maxLength: 200 }
+                    contentHash: { type: string, pattern: "^sha256:[a-f0-9]{64}$" }
+                    state: { type: string, enum: [expired, superseded] }
+                    reason: { type: string, minLength: 1, maxLength: 2000, description: "Nonblank source testimony; signed verbatim. Never include secrets." }
+      responses:
+        "200":
+          description: Retired or identical retry
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { const: true }
+                  status: { const: expired }
+                  state: { type: string, enum: [expired, superseded] }
+        "400": { description: Invalid JSON or signed report shape }
+        "401": { description: Unknown/currently rotated key, invalid signature or timestamp }
+        "403": { description: Not the verified original requesting signer }
+        "404": { description: Proposal not found }
+        "409": { description: Hash mismatch, conflicting outcome, terminal/applied proposal or concurrent state change }
+        "503": { description: Signature verification or atomic signed retirement unavailable }
   /api/internal/operator-approvals/state:
     post:
       tags: [notify]

@@ -54,7 +54,10 @@ vi.mock('@/src/db', () => ({
   db: {
     select: vi.fn(() => ({ from: () => ({ where: () => ({ limit: mockSelectLimit }) }) })),
     insert: vi.fn(() => ({ values: mockInsertValues })),
-    update: vi.fn(() => ({ set: vi.fn(() => ({ where: mockUpdateWhere })) })),
+    update: vi.fn(() => ({ set: vi.fn(() => ({ where: (...args: unknown[]) => {
+      const result = mockUpdateWhere(...args);
+      return Object.assign(result, { returning: async () => { await result; return native.returning(); } });
+    } })) })),
     transaction: (...args: unknown[]) => native.transaction(...args),
   },
   operatorApprovals: {
@@ -406,6 +409,18 @@ beforeEach(() => {
 });
 
 describe('app-secret terminal cleanup', () => {
+  it('does not publish a cryptographically valid late approval when retirement wins the compare-and-set', async () => {
+    mockSelectLimit.mockResolvedValueOnce([row()]);
+    mockVerifyOperatorCountersignature.mockResolvedValueOnce({ ok: true });
+    native.returning.mockResolvedValueOnce([]);
+    expect(await decideOperatorApproval({
+      proposalId: PROPOSAL_ID, operatorDid: OPERATOR_DID, decision: 'approve',
+      decidedAt: new Date().toISOString(),
+      operatorSignature: { keyId: 'a'.repeat(64), alg: 'ed25519', sig: 'b'.repeat(128) },
+    })).toMatchObject({ ok: false, status: 409 });
+    expect(mockVerifyOperatorCountersignature).toHaveBeenCalledOnce();
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
   const appRow = (status: string) => row({
     source: 'apps', kind: 'apps:secrets-set', status,
     detail: { appDid: 'did:imajin:fake-app', name: 'DATABASE_URL', stagingRef: 'fake-ref' },

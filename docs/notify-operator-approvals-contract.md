@@ -77,6 +77,28 @@ the `sha256:` prefix. Card labels are source-specific; an unregistered renderer
 falls back to the summary/keys card rather than interpreting arbitrary detail.
 
 ## Human addressee and acting identity
+### Signer-reported retirement
+The requesting signer can call `POST /notify/api/operator-approvals/retire`
+with a fresh Ed25519 `SignedMessage` over its own DID, timestamp and
+`{action: "operator.approval.retire", proposalId, contentHash, state, reason}`.
+`state` is `expired` or `superseded`. The notify spec defines the exact wire
+shape, bounds and error responses. This route authenticates the signature
+itself: cookies, app/internal credentials and acting identity selectors do
+not grant authority. The kernel also verifies the original signed request;
+a legacy `signerDid` hint is not proof of authorship.
+
+Boot/reconnect adapters retain proposal metadata locally and reconcile only
+after a complete, successful authoritative source listing. For a tracked
+proposal no longer present, sign its original hash and an explicit absence
+reason; never turn a timeout, partial list or lost metadata into absence.
+Retirement does not resolve or execute a proposal, nor mint an operator decision.
+Pending and approved-not-applied cards become terminal `expired` rows with
+the precise expired/superseded outcome in `outcome.approvalExpiry.state`,
+the signer's full report, reason and atomic node witness reference. The
+original human decision remains intact. Late decisions and execution callbacks
+cannot revive signer-retired actions. Retries preserve the first evidence.
+
+### Human decisions
 
 `operator.approvals.operator_did` stores the Inbox addressee, not necessarily the
 node operator. Connector append/mutate/write proposals with owner metadata go to
