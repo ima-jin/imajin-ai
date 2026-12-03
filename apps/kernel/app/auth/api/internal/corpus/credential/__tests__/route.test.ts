@@ -16,7 +16,10 @@ vi.mock('@/src/lib/kernel/corpus-owner', () => ({ resolveCorpusDid: owner, autho
 vi.mock('@/src/lib/github/corpus-credential', () => ({ resolveCorpusGitHubCredential: credential }));
 const body = { source: 'github:ima-jin/imajin-ai', ownerDid: 'did:imajin:org', credentialRef: 'github:work' };
 const req = (value: unknown = body) => new NextRequest('http://localhost/auth/api/internal/corpus/credential', {
-  method: 'POST', body: JSON.stringify(value), headers: { 'X-Corpus-Service-Token': `Bearer ${randomBytes(24).toString('hex')}` },
+  method: 'POST', body: JSON.stringify(value), headers: {
+    'X-Corpus-Service-Token': `Bearer ${randomBytes(24).toString('hex')}`,
+    Cookie: 'must-not-forward', 'X-Acting-As': body.ownerDid, 'X-Acting-For': body.ownerDid,
+  },
 });
 beforeEach(() => {
   vi.clearAllMocks();
@@ -44,6 +47,16 @@ describe('background credential bridge', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(grant).toHaveBeenCalledWith('did:imajin:corpus', body.ownerDid, 'corpus:write');
     expect(credential).toHaveBeenCalledWith(body.ownerDid, body.source, body.credentialRef);
+    const authenticatedRequest = auth.mock.calls[0][0] as NextRequest;
+    expect(authenticatedRequest.headers.get('cookie')).toBeNull();
+    expect(authenticatedRequest.headers.get('x-acting-as')).toBeNull();
+    expect(authenticatedRequest.headers.get('x-acting-for')).toBeNull();
+  });
+  it('authorizes a jailed workspace without fetching any GitHub credential', async () => {
+    const response = await POST(req({ source: 'local:workspace', ownerDid: body.ownerDid }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({});
+    expect(credential).not.toHaveBeenCalled();
   });
   it.each(['mismatch', 'revoked'])('refuses %s authority', async failure => {
     if (failure === 'mismatch') owner.mockResolvedValue('did:imajin:other');

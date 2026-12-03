@@ -45,6 +45,7 @@ beforeEach(() => {
     documents: [thread({ comments: [{ author: 'operator', body: 'continuousneedle', created: now.toISOString() }] })],
     cursor: now.toISOString(), hasMore: false,
   });
+
 });
 
 describe('runtime service credential authorization', () => {
@@ -237,6 +238,14 @@ describe('GitHub HMAC ingress', () => {
   const body = JSON.stringify({ repository: { full_name: 'ima-jin/imajin-ai' } });
   const sign = (value: string, key = secret) => `sha256=${createHmac('sha256', key).update(value).digest('hex')}`;
   const app = (load = async () => ({ value: secret })) => express().use(githubWebhookRouter(engine, scheduler, load));
+
+  it('rejects oversized raw deliveries before reading a vault grant', async () => {
+    const load = vi.fn(async () => ({ value: secret }));
+    await request(app(load)).post('/corpus/webhooks/github').type('json')
+      .send(' '.repeat(2 * 1024 * 1024 + 1)).expect(413);
+    expect(load).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
+  });
 
   it.each([undefined, '', 'sha1=abc', 'sha256=abc', `sha256=${'z'.repeat(64)}`])('rejects malformed signature %s', signature => {
     expect(verifyGitHubSignature(Buffer.from(body), signature, secret)).toBe(false);
