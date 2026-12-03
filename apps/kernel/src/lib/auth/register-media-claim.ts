@@ -21,7 +21,8 @@ export async function registerMediaClaim(request: Request, input: ClaimInput): P
   if (original?.reasonContextType !== 'media_asset') return null;
   const auth = await requireAuth(request, { sessionOnly: true, service: 'auth' });
   if ('error' in auth) return NextResponse.json({ error: 'Verify your invitation email before signing up' }, { status: auth.status });
-  if (resolveActingDid(auth.identity) !== original.toDid || auth.identity.actingFor) {
+  // Binding a human's login key is self-only, never an organization act-as operation.
+  if (resolveActingDid(auth.identity) !== original.toDid || auth.identity.actingFor || auth.identity.actingAs) {
     return NextResponse.json({ error: 'This invite is not for you' }, { status: 403 });
   }
   if (input.scope !== 'actor' || input.subtype !== 'human' || !input.handle

@@ -19,6 +19,15 @@ describe('media share landing', () => {
     expect(screen.queryByRole('button')).toBe(available ? screen.getByRole('button') : null);
     expect(screen.queryByText('Invite Already Used')).toBeNull();
   });
+  it('routes a sessionless 401 to signup, never to the asset, with sign-in available', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false, status: 401, json: async () => ({ redirectUrl: '/auth/onboard?invite=abc&mediaShare=true' }),
+    }));
+    render(<MediaShareSection code="abc" loginUrl="/auth/login?next=invite" />);
+    expect(screen.getByText('Already have an account? Login').getAttribute('href')).toBe('/auth/login?next=invite');
+    fireEvent.click(screen.getByRole('button'));
+    await waitFor(() => expect(window.location.href).toBe('/auth/onboard?invite=abc&mediaShare=true'));
+  });
   it('continues only after successful server authorization', async () => {
     let finish!: (value: unknown) => void;
     const fetcher = vi.fn(() => new Promise(resolve => { finish = resolve; }));
@@ -27,8 +36,8 @@ describe('media share landing', () => {
     expect(screen.getByText('The sender will see when you open this.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button'));
     expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
-    finish({ ok: true, json: async () => ({ redirectUrl: '/auth/onboard?invite=abc&emailOnly=true' }) });
-    await waitFor(() => expect(window.location.href).toContain('emailOnly=true'));
+    finish({ ok: true, json: async () => ({ redirectUrl: '/media/api/assets/letter' }) });
+    await waitFor(() => expect(window.location.href).toBe('/media/api/assets/letter'));
     expect(fetcher).toHaveBeenCalledWith('/connections/api/invites/abc/accept', {
       method: 'POST', credentials: 'include', headers: { 'x-media-open-disclosure': 'v1' },
     });

@@ -276,7 +276,7 @@ export async function checkAssetReadAccess(
   asset: Asset,
   access: FairManifest["access"],
 ): Promise<NextResponse | null> {
-  const authResult = await requireAuth(request);
+  const authResult = await requireAuth(request, { service: "media" });
   if ("error" in authResult) {
     return respondUnauthorized(request, request.nextUrl.pathname);
   }

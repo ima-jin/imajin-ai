@@ -217,7 +217,7 @@ describe('email media grant lifecycle', () => {
     expect((await registerMediaClaim(request(), { ...signupInput(), ...fields }))?.status).toBe(400);
     expect(memory.rows).toEqual(before);
   });
-  it.each(['sessionless', 'unverified', 'wrong-person', 'acting-org', 'delegated', 'expired-stub', 'expired-invite', 'revoked', 'handle-taken', 'key-taken', 'email-conflict', 'registered'] as const)(
+  it.each(['sessionless', 'unverified', 'wrong-person', 'acting-org', 'acting-stub', 'delegated', 'expired-stub', 'expired-invite', 'revoked', 'handle-taken', 'key-taken', 'email-conflict', 'registered'] as const)(
     'refuses signup at the %s boundary without minting an identity', async boundary => {
       await share();
       const did = getInvite().toDid!;
@@ -225,7 +225,7 @@ describe('email media grant lifecycle', () => {
       if (boundary !== 'unverified') await verifyClaimantEmail(email);
       vi.mocked(requireAuth).mockResolvedValue({ identity: {
         id: boundary === 'wrong-person' ? 'wrong' : did,
-        actingAs: boundary === 'acting-org' ? 'org' : undefined,
+        actingAs: boundary === 'acting-org' ? 'org' : boundary === 'acting-stub' ? did : undefined,
         actingFor: boundary === 'delegated' ? did : undefined,
       } } as never);
       if (boundary === 'sessionless') vi.mocked(requireAuth).mockResolvedValue({ error: 'Not authenticated', status: 401 } as never);
