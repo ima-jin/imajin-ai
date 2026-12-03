@@ -8,7 +8,7 @@ const { mockDbSelect, mockDbInsert, mockDbInsertValues, mockSendEmail, mockRateL
     mockDbSelect: vi.fn(),
     mockDbInsertValues: mockDbInsertValuesInner,
     mockDbInsert: vi.fn(() => ({ values: (...args: unknown[]) => mockDbInsertValuesInner(...args) })),
-    mockSendEmail: vi.fn(async () => ({ success: true } as { success: boolean; error?: string; messageId?: string })),
+    mockSendEmail: vi.fn(async () => ({ success: true } as { success: boolean; error?: string; messageId?: string; audit?: string })),
     mockRateLimit: vi.fn(() => ({ limited: false, retryAfter: 0 })),
     mockGetClient: vi.fn(),
   };
@@ -29,8 +29,8 @@ describe('host-only email login destinations (#1069)', () => {
 
 vi.mock('@imajin/logger', () => ({
   withLogger:
-    (_service: string, handler: (req: unknown, ctx: { log: unknown }) => unknown) =>
-    (req: unknown) => handler(req, { log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } }),
+    (_service: string, handler: (req: unknown, ctx: { log: unknown; correlationId: string }) => unknown) =>
+    (req: unknown) => handler(req, { log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() }, correlationId: 'cor_route_test' }),
   createLogger: () => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }),
 }));
 
@@ -90,13 +90,27 @@ beforeEach(() => {
 
 describe('POST /api/onboard — invite context threading (#1834 Phase 2)', () => {
   const SCOPE_DID = 'did:imajin:scope-org';
+  it.each([
+    [undefined, undefined, 900, '15 minutes'],
+    ['invite-test', SCOPE_DID, 86400, '24 hours'],
+    ['invite-personal', null, 86400, '24 hours'],
+  ])('uses source lifetime for invite %s and scope %s', async (inviteCode, scopeDid, seconds, label) => {
+    if (inviteCode) mockDbSelect.mockReturnValueOnce(selectChain([{ code: inviteCode, scopeDid }]));
+    const start = Date.now();
+    const res = await POST(makeReq({ email: 'ttl@example.com', inviteCode }));
+    expect((await res.json()).expiresInSeconds).toBe(seconds);
+    const row = mockDbInsertValues.mock.calls[0][0] as { expiresAt: Date };
+    expect(row.expiresAt.getTime() - start).toBeGreaterThanOrEqual(Number(seconds) * 1000);
+    expect(row.expiresAt.getTime() - start).toBeLessThan(Number(seconds) * 1000 + 1000);
+    expect(mockSendEmail).toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining(String(label)) }));
+  });
   it('preserves named, contextual polling delivery without returning the verification token', async () => {
     const res = await POST(makeReq({
       email: ' Buyer@example.com ', name: ' Buyer ', context: 'access tickets',
       wantPolling: true, redirectUrl: 'https://events.example/tickets',
     }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ sent: true, pollHandle: expect.any(String) });
+    expect(await res.json()).toEqual({ sent: true, expiresInSeconds: 900, pollHandle: expect.any(String) });
     expect(mockDbInsertValues).toHaveBeenCalledWith(expect.objectContaining({
       email: 'buyer@example.com', name: 'Buyer', context: 'access tickets',
       redirectUrl: 'https://events.example/tickets', pollHandle: expect.any(String),
@@ -154,14 +168,32 @@ describe('POST /api/onboard — invite context threading (#1834 Phase 2)', () =>
 });
 
 describe('POST /api/onboard — post-delivery audit safety', () => {
-  it('returns a safe nonretryable 502 without leaking token, polling handle, or provider ID', async () => {
+  it.each([null, 42, '', 'invalid'])('rejects invalid email %s before persistence or delivery', async email => {
+    const res = await POST(makeReq({ email }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: 'Valid email required', code: 'ONBOARD_INVALID_EMAIL', correlationId: 'cor_route_test',
+    });
+    expect(mockDbInsertValues).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+  it.each([1, 2])('rejects rate limit boundary %s before persistence or delivery', async call => {
+    if (call === 2) mockRateLimit.mockReturnValueOnce({ limited: false, retryAfter: 0 });
+    mockRateLimit.mockReturnValueOnce({ limited: true, retryAfter: 60 });
+    const res = await POST(makeReq({ email: 'rate@example.test' }));
+    expect(res.status).toBe(429);
+    expect(await res.json()).toMatchObject({ code: 'ONBOARD_RATE_LIMITED', correlationId: 'cor_route_test' });
+    expect(mockDbInsertValues).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+  it('returns check-your-email success with a pending marker without leaking token or provider ID', async () => {
     mockSendEmail.mockResolvedValueOnce({
-      success: false, error: 'mail_audit_failed_after_delivery_do_not_retry', messageId: 'provider-private-fixture',
+      success: true, audit: 'pending', messageId: 'provider-private-fixture',
     });
     const res = await POST(makeReq({ email: 'plain@example.com', wantPolling: true }));
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      error: 'mail_audit_failed_after_delivery_do_not_retry', retryable: false, deliveredMayHaveOccurred: true,
+      sent: true, audit: 'pending', expiresInSeconds: 900, pollHandle: expect.any(String),
     });
     expect(mockSendEmail).toHaveBeenCalledOnce();
   });
@@ -169,7 +201,7 @@ describe('POST /api/onboard — post-delivery audit safety', () => {
     mockSendEmail.mockResolvedValueOnce({ success: false, error: 'provider-private-fixture' });
     const res = await POST(makeReq({ email: 'plain@example.com' }));
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ error: 'Failed to send verification email' });
+    expect(await res.json()).toEqual({ error: 'Failed to send verification email', code: 'ONBOARD_EMAIL_DELIVERY_FAILED', correlationId: 'cor_route_test' });
   });
 });
 

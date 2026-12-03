@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { buildPublicUrl, APP_DISPLAY_NAME } from '@imajin/config';
 import * as ed from '@noble/ed25519';
+import { formatOnboardError } from '@/src/lib/auth/onboard-error';
 
 // Bytes → hex
 function bytesToHex(bytes: Uint8Array): string {
@@ -49,6 +50,7 @@ function OnboardContent() {
   const [name, setName] = useState('');
   const [emailError, setEmailError] = useState('');
   const [emailLoading, setEmailLoading] = useState(false);
+  const [expiresInSeconds, setExpiresInSeconds] = useState(15 * 60);
 
   // Keypair flow
   const [keypair, setKeypair] = useState<{ privateKey: string; publicKey: string } | null>(null);
@@ -122,10 +124,12 @@ function OnboardContent() {
         }),
       });
       if (res.ok) {
+        const body = await res.json();
+        setExpiresInSeconds(body.expiresInSeconds ?? 15 * 60);
         setFlow('email-sent');
       } else {
         const body = await res.json().catch(() => ({}));
-        setEmailError(body.error || 'Something went wrong. Please try again.');
+        setEmailError(formatOnboardError(body, res));
       }
     } catch {
       setEmailError('Network error. Please try again.');
@@ -184,7 +188,7 @@ function OnboardContent() {
         globalThis.location.href = data.redirectUrl || effectiveRedirect || '/';
       } else {
         const body = await res.json().catch(() => ({}));
-        setKeypairError(body.error || 'Something went wrong. Please try again.');
+        setKeypairError(formatOnboardError(body, res));
         setFlow('keypair-confirm');
       }
     } catch {
@@ -207,7 +211,7 @@ function OnboardContent() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setJoinError(data.error || 'Failed to join');
+        setJoinError(formatOnboardError(data, res));
         setFlow('join');
         return;
       }
@@ -360,7 +364,7 @@ function OnboardContent() {
               ref={emailAutoFocusRef}
               className="w-full px-4 py-3 bg-gray-900 border border-gray-700 focus:border-amber-500 rounded-xl text-white placeholder-gray-600 outline-none transition"
             />
-            {emailError && <p className="text-red-400 text-sm">{emailError}</p>}
+            {emailError && <p role="alert" className="text-red-400 text-sm">{emailError}</p>}
             <button
               type="submit"
               disabled={emailLoading}
@@ -386,7 +390,7 @@ function OnboardContent() {
               We sent a verification link to <strong className="text-white">{email}</strong>.
               Click it to continue.
             </p>
-            <p className="text-gray-600 text-xs">Link expires in 15 minutes.</p>
+            <p className="text-gray-600 text-xs">Link expires in {expiresInSeconds === 86400 ? '24 hours' : '15 minutes'}.</p>
           </div>
         )}
 

@@ -17,7 +17,7 @@ vi.mock('@imajin/config', () => ({
 }));
 vi.mock('@imajin/logger', () => ({
   withLogger: (_service: string, handler: (request: unknown, ctx: unknown) => unknown) =>
-    (request: unknown) => handler(request, { log: { error: mocks.error, info: mocks.info } }),
+    (request: unknown) => handler(request, { log: { error: mocks.error, info: mocks.info }, correlationId: 'cor_logging_test' }),
 }));
 
 import { POST } from '../route';
@@ -57,7 +57,7 @@ describe('onboarding safe logging', () => {
     mocks.deliver.mockResolvedValue({ success: false, error: 'buyer@example.test Bearer fixture https://private.test' });
     const response = await POST(request());
     expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ error: 'Failed to send verification email' });
+    expect(await response.json()).toEqual({ error: 'Failed to send verification email', code: 'ONBOARD_EMAIL_DELIVERY_FAILED', correlationId: 'cor_logging_test' });
     expect(mocks.error.mock.calls).toEqual([
       [{ status: 502, code: 'ONBOARD_EMAIL_DELIVERY_FAILED' }, 'Failed to send onboard email'],
     ]);
@@ -70,7 +70,7 @@ describe('onboarding safe logging', () => {
     mocks.deliver.mockRejectedValue(failure);
     const response = await POST(request());
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: 'Failed to initiate onboarding' });
+    expect(await response.json()).toEqual({ error: 'Failed to initiate onboarding', code: 'ONBOARD_START_FAILED', correlationId: 'cor_logging_test' });
     expect(mocks.error.mock.calls).toEqual([
       [{ status: 500, code: 'ONBOARD_START_FAILED' }, 'Onboard start error'],
     ]);

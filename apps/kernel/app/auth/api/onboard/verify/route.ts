@@ -7,6 +7,8 @@ export const dynamic = "force-dynamic";
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
+import { formatOnboardError } from '@/src/lib/auth/onboard-error';
 import { db, onboardTokens } from '@/src/db';
 import { createSessionToken, getSessionCookieOptions, verifySessionToken } from '@/src/lib/auth/jwt';
 import { emitSessionAttestation } from '@/src/lib/auth/emit-session-attestation';
@@ -28,23 +30,26 @@ import {
 const log = createLogger('kernel');
 
 export async function GET(request: NextRequest) {
+  const correlationId = `cor_${randomUUID()}`;
+  const failure = (title: string, message: string, code: string, status = 400) =>
+    errorPage(title, `${message}<br><br>${formatOnboardError({ code, correlationId })}`, status, correlationId);
   try {
     // Generous rate limit — token TTL + single-use enforces correctness.
     // A user clicking once should never hit this.
     const ip = getClientIP(request);
     const rl = rateLimit(ip, 60, 60_000);
     if (rl.limited) {
-      return errorPage(
+      return failure(
         'Too Many Requests',
         'You\'ve made too many requests. Please wait a moment and try again.',
-        429
+        'ONBOARD_RATE_LIMITED', 429
       );
     }
 
     const token = request.nextUrl.searchParams.get('token');
 
     if (!token) {
-      return errorPage('Invalid Link', 'This link is missing a verification token.');
+      return failure('Invalid Link', 'Please use the full link from your email.', 'ONBOARD_TOKEN_MISSING');
     }
 
     // Check if user already has a valid session — if so, skip token validation
@@ -85,13 +90,14 @@ export async function GET(request: NextRequest) {
 
       if (usedRecord?.usedAt) {
         const redirectUrl = usedRecord.redirectUrl ?? DEFAULT_REDIRECT;
-        return errorPage(
+        return failure(
           'Already Verified',
           `This link was already used. You're probably already logged in — <a href="${redirectUrl}" style="color:#60a5fa;text-decoration:underline;">click here to continue</a>.<br><br>If that doesn't work, your browser may be blocking cookies. Try disabling your ad blocker or using a different browser, then request a new link.`,
+          'ONBOARD_TOKEN_USED',
         );
       }
 
-      return errorPage('Link Expired', 'This verification link has expired. Please go back and request a new one.', 410);
+      return failure('Link Expired', 'Please go back to onboarding.', 'ONBOARD_TOKEN_EXPIRED', 410);
     }
 
     // Mark token as used
@@ -189,13 +195,13 @@ export async function GET(request: NextRequest) {
     }
     return withSessionCookie(response, sessionToken, cookieOptions);
 
-  } catch (error) {
-    log.error({ err: String(error) }, 'Onboard verify error');
-    return errorPage('Verification Error', 'Something went wrong verifying your email. Please try again.');
+  } catch {
+    log.error({ code: 'ONBOARD_VERIFY_FAILED', correlationId }, 'Onboard verify error');
+    return failure('Verification Error', 'Email verification could not finish.', 'ONBOARD_VERIFY_FAILED', 500);
   }
 }
 
-function errorPage(title: string, message: string, status = 400): NextResponse {
+function errorPage(title: string, message: string, status: number, correlationId: string): NextResponse {
   return new NextResponse(
     `<!DOCTYPE html>
 <html>
@@ -204,7 +210,7 @@ function errorPage(title: string, message: string, status = 400): NextResponse {
 </head>
 <body><h1>${title}</h1><p>${message}</p></body>
 </html>`,
-    { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+    { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'x-correlation-id': correlationId } }
   );
 }
 

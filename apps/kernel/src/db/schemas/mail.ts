@@ -2,6 +2,21 @@ import { sql } from 'drizzle-orm';
 import { boolean, check, index, integer, jsonb, pgSchema, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
 import type { MailPurpose } from '@/src/lib/mail/types';
 import type { MailDnsRecord, MailDomainStatus } from '@/src/lib/mail/postal-contract';
+import type { PreparedMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
+
+/** Signed intent is durable before transport; only confirmed deliveries may chain. */
+export const mailAuditOutbox = pgSchema('kernel').table('mail_audit_outbox', {
+  id: text('id').primaryKey(),
+  attestation: jsonb('attestation').$type<PreparedMechanicalAttestation>().notNull(),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+  chainedAt: timestamp('chained_at', { withTimezone: true }),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+  attempts: integer('attempts').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => ({
+  pendingIdx: index('idx_mail_audit_pending').on(table.nextAttemptAt)
+    .where(sql`${table.deliveredAt} IS NOT NULL AND ${table.chainedAt} IS NULL`),
+}));
 
 export const mailSenders = pgSchema('kernel').table('mail_senders', {
   ownerDid: text('owner_did').notNull(),

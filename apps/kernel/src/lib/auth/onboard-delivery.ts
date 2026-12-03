@@ -18,9 +18,12 @@ export async function deliverOnboardEmail(input: DeliveryInput): Promise<{
   success: boolean;
   pollHandle?: string;
   error?: unknown;
+  audit?: 'pending' | 'chained';
+  expiresInSeconds?: number;
 }> {
   const token = nanoid(48);
   const pollHandle = input.wantPolling ? nanoid(24) : null;
+  const expiresInSeconds = input.inviteCode ? 24 * 60 * 60 : 15 * 60;
   await db.insert(onboardTokens).values({
     id: `obt_${nanoid(16)}`,
     email: input.email,
@@ -31,7 +34,7 @@ export async function deliverOnboardEmail(input: DeliveryInput): Promise<{
     scopeDid: input.scopeDid ?? null,
     inviteCode: input.inviteCode ?? null,
     pollHandle,
-    expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+    expiresAt: new Date(Date.now() + expiresInSeconds * 1000),
   });
   const verifyUrl = `${input.authUrl ?? buildPublicUrlAbsolute('auth')}/api/onboard/verify?token=${token}`;
   const contextText = input.context ? ` to ${input.context}` : '';
@@ -45,10 +48,13 @@ export async function deliverOnboardEmail(input: DeliveryInput): Promise<{
     html: onboardEmail({
       verifyUrl, context: input.context ?? undefined, name: input.name ?? undefined,
       onBehalfOf: input.onBehalfOf,
+      invite: !!input.inviteCode,
     }),
   });
   return {
     success: result.success,
+    ...(result.audit ? { audit: result.audit } : {}),
+    expiresInSeconds,
     ...(!result.success ? { error: result.error } : {}),
     ...(pollHandle ? { pollHandle } : {}),
   };
