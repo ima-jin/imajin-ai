@@ -124,6 +124,8 @@ export const ATTESTATION_TYPES = [
   // challenge-response); this is provenance only.
   'agent.external_identity',
   'agent.adopted',
+  'agent.revoked',
+  'agent.deleted',
 
   // Off-platform value-realization fact (#1886) — the intro-attribution
   // .fair template's second trigger class. One party claims value was
@@ -392,6 +394,8 @@ export const MECHANICAL_ATTESTATION_TYPES = [
   'media.access.opened',
   'agent.external_identity',
   'agent.adopted',
+  'agent.revoked',
+  'agent.deleted',
   // #1147/#1148 attestationClass: 'system' facts — see ATTESTATION_TYPES above.
   'usage.incurred',
   'usage.rollup',

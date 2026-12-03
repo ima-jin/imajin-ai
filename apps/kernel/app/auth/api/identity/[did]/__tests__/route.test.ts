@@ -65,6 +65,12 @@ beforeEach(() => {
 });
 
 describe('GET /auth/api/identity/:did — actor/agent resolution', () => {
+  it('still resolves a revoked agent with its original key and explicit revoked state', async () => {
+    mockSelectLimit.mockResolvedValue([{ ...AGENT_ROW, suspendedAt: new Date() }]);
+    const response = await call(JIN);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ did: JIN, publicKey: AGENT_ROW.publicKey, revoked: true });
+  });
   it('resolves the agent DID as actor/agent with its public fields', async () => {
     mockOptionalAuth.mockResolvedValue({ id: STRANGER });
 
