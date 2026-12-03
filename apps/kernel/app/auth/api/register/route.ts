@@ -7,6 +7,7 @@ import { createSessionToken, getSessionCookieOptions } from '@/src/lib/auth/jwt'
 import { rateLimit, getClientIP } from '@imajin/config';
 import { getNodeDid } from '@/src/lib/kernel/node-identity';
 import { authenticatePayApp } from '@/src/lib/kernel/app-service-auth';
+import { registerMediaClaim } from '@/src/lib/auth/register-media-claim';
 import { createLogger } from '@imajin/logger';
 import * as bus from '@imajin/bus';
 import {
@@ -26,6 +27,10 @@ async function registeringApp(request: NextRequest) {
   return request.headers.has('authorization')
     ? authenticatePayApp(request, 'identity:write')
     : { appDid: null };
+}
+
+function normalizedSignupEmail(email: unknown): string | null {
+  return typeof email === 'string' && email.trim() ? email.toLowerCase().trim() : null;
 }
 
 /**
@@ -68,9 +73,7 @@ export async function POST(request: NextRequest) {
     } = body;
     const scope = rawScope || 'actor';
     const subtype = rawSubtype || (scope === 'actor' ? 'human' : null);
-    const normalizedEmail = typeof email === 'string' && email.trim()
-      ? email.toLowerCase().trim()
-      : null;
+    const normalizedEmail = normalizedSignupEmail(email);
 
     const fieldsResult = validateRegistrationFields({ publicKey, scope, handle, signature });
     if (!fieldsResult.ok) {
@@ -83,6 +86,9 @@ export async function POST(request: NextRequest) {
     if (!isValid) {
       return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
     }
+
+    const mediaClaim = await registerMediaClaim(request, { inviteCode, publicKey, handle, name, scope, subtype });
+    if (mediaClaim) return mediaClaim;
 
     // Check if publicKey or handle already registered
     const conditions = [eq(identities.publicKey, publicKey)];

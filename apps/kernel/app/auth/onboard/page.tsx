@@ -38,8 +38,9 @@ function OnboardContent() {
   const inviteCode = params.get('invite') || '';
   // Email-addressed deliveries must claim the existing stub, not mint a new keypair DID.
   const emailOnly = params.get('emailOnly') === 'true';
+  const mediaShare = params.get('mediaShare') === 'true';
 
-  const [flow, setFlow] = useState<Flow>(emailOnly ? 'email' : 'choose');
+  const [flow, setFlow] = useState<Flow>(emailOnly || mediaShare ? 'email' : 'choose');
   const [scopeProfile, setScopeProfile] = useState<ScopeProfile | null>(null);
   const [scopeLoading, setScopeLoading] = useState(!!scope);
   const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null);
@@ -118,7 +119,9 @@ function OnboardContent() {
           email,
           name: name.trim() || undefined,
           scopeDid: scope || undefined,
-          redirectUrl: effectiveRedirect || undefined,
+          redirectUrl: mediaShare
+            ? `${globalThis.location.origin}/auth/register?invite=${encodeURIComponent(inviteCode)}&redirect=${encodeURIComponent(effectiveRedirect)}`
+            : effectiveRedirect || undefined,
           context: scopeName ? `Join ${scopeName}` : undefined,
           inviteCode: inviteCode || undefined,
         }),
@@ -330,7 +333,7 @@ function OnboardContent() {
               <span className="text-lg">📧</span>
               <span className="font-medium">Continue with email</span>
             </button>
-            {!emailOnly && <button type="button"
+            {!emailOnly && !mediaShare && <button type="button"
               onClick={handleGenerateKeypair}
               className="w-full flex items-center gap-3 px-4 py-3 bg-amber-500 hover:bg-amber-400 rounded-xl text-gray-950 transition text-left font-semibold"
             >
@@ -348,6 +351,8 @@ function OnboardContent() {
 
         {flow === 'email' && (
           <form onSubmit={handleEmailSubmit} className="space-y-3">
+            {mediaShare && <p className="text-gray-400 text-sm">Sign up to open your shared asset. First verify your email; next, create your keypair and profile.</p>}
+            {mediaShare && <a href={`/auth/login?next=${encodeURIComponent(redirect)}`} className="block text-amber-400 text-sm">Already have an account? Sign in</a>}
             <input
               type="text"
               placeholder="Your name (optional)"

@@ -56,11 +56,11 @@ async function loginWithKeypair(privateKeyHex: string): Promise<LoginResult> {
   const challengeRes = await fetch('/auth/api/login/challenge', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ did: derivedDid }),
+    body: JSON.stringify({ publicKey: publicKeyHex }),
   });
 
   if (challengeRes.ok) {
-    const { challengeId, challenge } = await challengeRes.json();
+    const { challengeId, challenge, did } = await challengeRes.json();
     // Sign the challenge hex string as UTF-8 bytes (matches verifySignature in lib/crypto.ts)
     const challengeBytes = new TextEncoder().encode(challenge);
     const signatureBytes = await ed.signAsync(challengeBytes, privateKeyBytes);
@@ -75,11 +75,11 @@ async function loginWithKeypair(privateKeyHex: string): Promise<LoginResult> {
     if (verifyRes.ok) {
       const data = await verifyRes.json();
       if (data.mfaRequired) {
-        return { success: true, did: derivedDid, mfaRequired: true, methods: data.methods, challengeToken: data.challengeToken };
+        return { success: true, did, mfaRequired: true, methods: data.methods, challengeToken: data.challengeToken };
       }
       localStorage.setItem('imajin_keypair', JSON.stringify({ privateKey: privateKeyHex, publicKey: publicKeyHex }));
-      localStorage.setItem('imajin_did', derivedDid);
-      return { success: true, did: derivedDid };
+      localStorage.setItem('imajin_did', data.did);
+      return { success: true, did: data.did };
     }
   }
 
@@ -109,8 +109,9 @@ async function loginWithKeypair(privateKeyHex: string): Promise<LoginResult> {
   }
 
   localStorage.setItem('imajin_keypair', JSON.stringify({ privateKey: privateKeyHex, publicKey: publicKeyHex }));
-  localStorage.setItem('imajin_did', derivedDid);
-  return { success: true, did: derivedDid };
+  const data = await authResponse.json();
+  localStorage.setItem('imajin_did', data.did || derivedDid);
+  return { success: true, did: data.did || derivedDid };
 }
 
 type ImportMethod = 'file' | 'paste';

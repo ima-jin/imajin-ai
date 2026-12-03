@@ -14,6 +14,10 @@ export function MediaShareSection({ code, loginUrl }: Readonly<{ code: string; l
         headers: { 'x-media-open-disclosure': 'v1' },
       });
       const data = await response.json();
+      if (response.status === 401 && data.redirectUrl) {
+        globalThis.location.href = data.redirectUrl;
+        return;
+      }
       if (!response.ok) {
         setError(data.error || 'Unable to open this share');
         return;
@@ -33,7 +37,7 @@ export function MediaShareSection({ code, loginUrl }: Readonly<{ code: string; l
         {busy ? 'Continuing…' : 'Open shared asset'}
       </button>
       <a href={loginUrl} className="block text-gray-300 text-sm">Already have an account? Login</a>
-      <p className="text-gray-400 text-sm">Verify your email to claim this delivery. Priced assets require settlement before playback.</p>
+      <p className="text-gray-400 text-sm">Sign in or sign up to open this delivery. New here? Verify your email, then create your keypair and profile. Priced assets require settlement before playback.</p>
       <p className="text-gray-400 text-sm">The sender will see when you open this.</p>
     </div>
   );

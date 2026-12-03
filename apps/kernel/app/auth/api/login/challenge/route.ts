@@ -34,9 +34,9 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
 
   try {
     const body = await request.json();
-    const { handle, did } = body;
+    const { handle, did, publicKey } = body;
 
-    if (!handle && !did) {
+    if (!handle && !did && !publicKey) {
       return NextResponse.json(
         { error: 'handle or did required' },
         { status: 400 }
@@ -45,7 +45,13 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
 
     // Find identity
     let identity;
-    if (did) {
+    if (publicKey) {
+      if (typeof publicKey !== 'string' || !/^[a-f0-9]{64}$/i.test(publicKey)) {
+        return NextResponse.json({ error: 'Invalid public key' }, { status: 400 });
+      }
+      const results = await db.select().from(identities).where(eq(identities.publicKey, publicKey)).limit(1);
+      identity = results[0];
+    } else if (did) {
       const results = await db
         .select()
         .from(identities)
@@ -86,6 +92,7 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
     const hasChain = await hasDfosChain(identity.id);
 
     return NextResponse.json({
+      did: identity.id,
       challengeId,
       challenge,
       expiresAt: expiresAt.toISOString(),

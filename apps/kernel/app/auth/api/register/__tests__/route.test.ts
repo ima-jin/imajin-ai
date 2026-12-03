@@ -40,6 +40,8 @@ const {
   mockVerifyAppToken: vi.fn(),
 }));
 
+vi.mock('@/src/lib/auth/register-media-claim', () => ({ registerMediaClaim: vi.fn().mockResolvedValue(null) }));
+
 vi.mock('@imajin/config', () => ({
   rateLimit: mockRateLimit,
   getClientIP: () => '127.0.0.1',
@@ -130,6 +132,7 @@ vi.mock('drizzle-orm', () => ({
 // ─── Subject ─────────────────────────────────────────────────────────────────
 
 import { POST } from '../route';
+import { registerMediaClaim } from '@/src/lib/auth/register-media-claim';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -162,6 +165,7 @@ const IDENTITY = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(registerMediaClaim).mockResolvedValue(null);
   mockRateLimit.mockReturnValue({ limited: false, retryAfter: 0 });
   mockVerifyRegistrationSignature.mockResolvedValue(true);
   mockResolveInviteCode.mockResolvedValue({ ok: true, inviteData: null });
@@ -175,6 +179,20 @@ beforeEach(() => {
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe('POST /api/register — auth.credentials email row (#1855)', () => {
+  it('forwards a media stub claim without minting a second identity or auto-connecting', async () => {
+    const response = new Response(JSON.stringify({ did: 'original-stub', claimed: true }), { status: 201 });
+    vi.mocked(registerMediaClaim).mockResolvedValueOnce(response as never);
+    expect(await POST(makeRequest(VALID_BODY))).toBe(response);
+    expect(mockVerifyRegistrationSignature).toHaveBeenCalled();
+    expect(mockDidFromPublicKey).not.toHaveBeenCalled();
+    expect(mockAutoAcceptInvite).not.toHaveBeenCalled();
+  });
+  it('never attempts a stub claim without key-possession proof', async () => {
+    mockVerifyRegistrationSignature.mockResolvedValueOnce(false);
+    expect((await POST(makeRequest(VALID_BODY))).status).toBe(401);
+    expect(registerMediaClaim).not.toHaveBeenCalled();
+    expect(mockDbInsert).not.toHaveBeenCalled();
+  });
   it('records verified app provenance for key-backed identities, ignoring body claims', async () => {
     const chain = insertChain([IDENTITY]);
     mockDbInsert.mockImplementationOnce(() => chain);

@@ -23,6 +23,7 @@ import {
 } from "@/src/lib/http/route-response";
 
 const log = createLogger("kernel");
+const PRIVATE_ASSET_CACHE_CONTROL = "private, no-store";
 
 // ---------------------------------------------------------------------------
 // Range-aware file serving
@@ -87,10 +88,11 @@ export async function handleVideoQuality(
   request: NextRequest,
   asset: Asset,
   quality: VideoQuality,
+  accessType: AssetAccessType = "private",
 ): Promise<NextResponse> {
   if (await variantExists(asset.storagePath, quality)) {
     return serveFileWithRange(request, getVariantPath(asset.storagePath, quality), "video/mp4", {
-      "Cache-Control": "public, max-age=31536000, immutable",
+      "Cache-Control": accessType === "public" ? "public, max-age=31536000, immutable" : PRIVATE_ASSET_CACHE_CONTROL,
     });
   }
 
@@ -251,7 +253,7 @@ export async function serveMarkdown(
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set(
     "Cache-Control",
-    accessType === "public" ? "public, max-age=3600" : "private, max-age=3600",
+    accessType === "public" ? "public, max-age=3600" : PRIVATE_ASSET_CACHE_CONTROL,
   );
   for (const [k, v] of Object.entries(fairHeaders)) headers.set(k, v);
   return new NextResponse(html, { status: 200, headers });
@@ -276,7 +278,7 @@ export async function checkAssetReadAccess(
   asset: Asset,
   access: FairManifest["access"],
 ): Promise<NextResponse | null> {
-  const authResult = await requireAuth(request);
+  const authResult = await requireAuth(request, { service: "media" });
   if ("error" in authResult) {
     return respondUnauthorized(request, request.nextUrl.pathname);
   }
@@ -288,6 +290,7 @@ export async function checkAssetReadAccess(
   );
 
   if (!decision.allowed) {
+    if (decision.authRequired) return respondUnauthorized(request, request.nextUrl.pathname);
     const [title, message] =
       decision.accessType === "trust-graph"
         ? [
@@ -306,7 +309,7 @@ export async function checkAssetReadAccess(
 // ---------------------------------------------------------------------------
 
 function resolveCacheControl(accessType: AssetAccessType, isResized: boolean): string {
-  if (accessType !== "public") return "private, max-age=3600";
+  if (accessType !== "public") return PRIVATE_ASSET_CACHE_CONTROL;
   // Resized variants: 1 hour (sellers may update images)
   // Originals: 24 hours (raw file doesn't change)
   return isResized ? "public, max-age=3600" : "public, max-age=86400";
@@ -348,7 +351,7 @@ export async function serveAssetResponse(
     asset.mimeType.startsWith("video/") &&
     (VIDEO_QUALITIES as readonly string[]).includes(qualityParam);
   if (isVideoQualityRequest) {
-    return handleVideoQuality(request, asset, qualityParam as VideoQuality);
+    return handleVideoQuality(request, asset, qualityParam as VideoQuality, accessType);
   }
 
   // 2. Markdown article HTML for browsers

@@ -3,9 +3,9 @@ import { NextResponse } from 'next/server';
 import type { FairManifest } from '@imajin/fair';
 import { buildPublicUrlAbsolute } from '@imajin/config';
 import { db, assets, invites, attestations } from '@/src/db';
-import { isUnclaimedStub, tryActivateClaim } from '@/src/lib/auth/claimable-stub';
+import { isClaimPending, tryActivateClaim } from '@/src/lib/auth/claimable-stub';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
-import { getSessionFromCookies } from '@/src/lib/kernel/session';
+import { requireAuth, resolveActingDid } from '@imajin/auth';
 import { getAllowedDids } from './read-access';
 import { recordShareDisclosure } from './share-receipts';
 import { createLogger } from '@imajin/logger';
@@ -26,13 +26,14 @@ export async function mediaShareAvailable(invite: Invite, executor: Executor = d
 
 export function mediaShareUrls(invite: Invite) {
   const assetUrl = `${buildPublicUrlAbsolute('kernel')}/media/api/assets/${encodeURIComponent(invite.reasonContextId!)}`;
-  const onboardUrl = `${buildPublicUrlAbsolute('auth')}/onboard?invite=${encodeURIComponent(invite.code)}&emailOnly=true&redirect=${encodeURIComponent(assetUrl)}`;
-  return { assetUrl, onboardUrl };
+  const inviteUrl = `${buildPublicUrlAbsolute('connections')}/invite/${encodeURIComponent(invite.fromDid)}/${encodeURIComponent(invite.code)}`;
+  const onboardUrl = `${buildPublicUrlAbsolute('auth')}/onboard?invite=${encodeURIComponent(invite.code)}&mediaShare=true&redirect=${encodeURIComponent(inviteUrl)}`;
+  return { assetUrl, onboardUrl, inviteUrl };
 }
 
 /** Attach-in-place only. A media delivery is not a social connection or a vouch. */
 export async function acceptMediaShare(request: Request, original: Invite): Promise<NextResponse> {
-  const session = await getSessionFromCookies(request.headers.get('cookie'));
+  const auth = await requireAuth(request, { sessionOnly: true, service: 'media' });
   try {
     const response = await db.transaction(async tx => {
       // Same lock order as revoke: asset first, then invite.
@@ -41,11 +42,16 @@ export async function acceptMediaShare(request: Request, original: Invite): Prom
       if (!invite || !await mediaShareAvailable(invite, tx)) {
         return NextResponse.json({ error: 'This asset is no longer shared' }, { status: 410 });
       }
-      if (session?.did && session.did !== invite.toDid) {
+      const urls = mediaShareUrls(invite);
+      if ('error' in auth) {
+        return NextResponse.json({ error: auth.error, redirectUrl: urls.onboardUrl }, { status: auth.status });
+      }
+      const did = resolveActingDid(auth.identity);
+      if (did !== invite.toDid) {
         return NextResponse.json({ error: 'This invite is not for you' }, { status: 403 });
       }
-      if (!session?.did && !await isUnclaimedStub(invite.toDid!)) {
-        return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+      if (await isClaimPending(did)) {
+        return NextResponse.json({ error: 'Sign up before opening this delivery', redirectUrl: urls.onboardUrl }, { status: 401 });
       }
       if (invite.status === 'pending') {
         const proof = await prepareMechanicalAttestation({
@@ -61,8 +67,7 @@ export async function acceptMediaShare(request: Request, original: Invite): Prom
       if (request.headers.get('x-media-open-disclosure') === 'v1') {
         await recordShareDisclosure(tx, invite);
       }
-      const urls = mediaShareUrls(invite);
-      return NextResponse.json({ ok: true, redirectUrl: session?.did ? urls.assetUrl : urls.onboardUrl });
+      return NextResponse.json({ ok: true, redirectUrl: urls.assetUrl });
     });
     if (response.ok && original.toDid) {
       await tryActivateClaim(original.toDid);

@@ -18,6 +18,7 @@ const writers = [
   'app/connections/api/auth/logout/route.ts',
   'app/profile/api/auth/logout/route.ts',
   'src/lib/auth/onboard.ts',
+  'src/lib/auth/register-media-claim.ts',
 ];
 
 function sourceFiles(directory: string): string[] {

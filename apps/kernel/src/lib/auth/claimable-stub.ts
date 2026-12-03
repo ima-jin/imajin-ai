@@ -54,6 +54,13 @@ function minResolveLatencyMs(): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_MIN_RESOLVE_LATENCY_MS;
 }
 
+/** Only the verified live stub can supply the signup email; never trust form email. */
+export async function verifiedClaimEmail(did: string, executor: Pick<typeof db, 'select'> = db): Promise<string | null> {
+  const [stub] = await executor.select().from(claimStubIndex).where(eq(claimStubIndex.did, did)).limit(1);
+  if (stub?.stubStatus !== 'active' || !stub.claimantVerifiedAt) return null;
+  return decryptEmail(stub.emailEncrypted);
+}
+
 async function reconcileMediaClaims(did: string): Promise<void> {
   try {
     const { reconcileClaimedRecipients } = await import('@/src/lib/media/claim-recipients');
@@ -313,9 +320,11 @@ export async function isClaimPending(did: string): Promise<boolean> {
   }).from(claimStubIndex).where(eq(claimStubIndex.did, did)).limit(1);
   if (!stub) return false; // An ordinary DID grant keeps its existing semantics.
   if (stub.stubStatus !== 'active' || !stub.claimantVerifiedAt) return true;
-  const [identity] = await db.select({ tier: identities.tier }).from(identities)
+  const [identity] = await db.select({ tier: identities.tier, publicKey: identities.publicKey }).from(identities)
     .where(eq(identities.id, did)).limit(1);
-  return !identity || identity.tier === 'soft';
+  // Legacy email-only claims could already have upgraded the tier. Email proof
+  // alone is not a registered account with a usable authentication key.
+  return !identity || identity.tier === 'soft' || identity.publicKey.startsWith('stub_');
 }
 
 /**

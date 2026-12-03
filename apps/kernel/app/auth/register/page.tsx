@@ -48,12 +48,14 @@ function RegisterPage() {
   const [checking, setChecking] = useState(true);
   const [registeredKeypair, setRegisteredKeypair] = useState<{ publicKey: string; privateKey: string; did: string; handle: string } | null>(null);
   const [keyBackedUp, setKeyBackedUp] = useState(false);
+  const [claimRedirect, setClaimRedirect] = useState<string | null>(null);
+  const [mediaShare, setMediaShare] = useState(false);
 
   // Validate invite code on mount (skip in dev with NEXT_PUBLIC_DISABLE_INVITE_GATE=true)
   const inviteGateDisabled = process.env.NEXT_PUBLIC_DISABLE_INVITE_GATE === 'true';
 
   useEffect(() => {
-    if (inviteGateDisabled) {
+    if (inviteGateDisabled && !inviteCode) {
       setChecking(false);
       setInviteValid(true);
       return;
@@ -65,11 +67,12 @@ function RegisterPage() {
       return;
     }
 
-    fetch(`${CONNECTIONS_URL}/api/invites/${inviteCode}`, { credentials: 'include' })
+    fetch(`/connections/api/invites/${encodeURIComponent(inviteCode)}`, { credentials: 'include' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data && !data.used) {
+        if (data && (data.mediaShare ? data.mediaShare.available : !data.used)) {
           setInviteValid(true);
+          setMediaShare(!!data.mediaShare);
           setInviteInfo({
             fromHandle: data.fromHandle,
             fromDid: data.fromDid,
@@ -140,6 +143,7 @@ function RegisterPage() {
       };
       localStorage.setItem('imajin_keypair', JSON.stringify(keypairData));
       localStorage.setItem('imajin_did', data.did);
+      setClaimRedirect(data.claimed ? data.redirectUrl : null);
 
       // Show key backup screen before redirecting
       setRegisteredKeypair(keypairData);
@@ -219,7 +223,9 @@ function RegisterPage() {
     };
 
     const continueAfterBackup = () => {
-      if (inviteCode) {
+      if (claimRedirect) {
+        globalThis.location.href = claimRedirect;
+      } else if (inviteCode) {
         globalThis.location.href = CONNECTIONS_URL;
       } else if (redirectUrl) {
         globalThis.location.href = redirectUrl;
@@ -285,6 +291,7 @@ function RegisterPage() {
   const inviterDisplay = inviteInfo?.fromHandle ? `@${inviteInfo.fromHandle}` : inviteInfo?.fromDid.slice(0, 20) + '...';
   const redirectParam = redirectUrl ? `&redirect=${encodeURIComponent(redirectUrl)}` : '';
   const loginQuery = inviteCode ? `?invite=${inviteCode}${redirectParam}` : '';
+  const submitLabel = mediaShare ? 'Create Identity & Open Share' : 'Create Identity & Connect';
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-orange-50 to-orange-100 dark:from-gray-900 dark:to-gray-800 p-4">
@@ -396,7 +403,7 @@ function RegisterPage() {
             disabled={loading}
             className="w-full py-3 bg-orange-500 hover:bg-orange-600 disabled:bg-orange-300 text-white font-medium rounded-lg transition"
           >
-            {loading ? 'Creating...' : 'Create Identity & Connect'}
+            {loading ? 'Creating...' : submitLabel}
           </button>
         </form>
         

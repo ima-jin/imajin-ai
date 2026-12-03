@@ -2022,8 +2022,8 @@ paths:
     post:
       tags: [auth]
       operationId: createLoginChallenge
-      summary: Create a login challenge by handle or DID (session cookie flow)
-      description: Request a challenge for the cookie-based login flow. Rate-limited to 10 req/min per IP.
+      summary: Create a login challenge by key, handle or DID (session cookie flow)
+      description: Request a challenge for the cookie-based login flow. Public-key lookup returns the stored DID, including a claimed email stub whose DID is retained rather than derived from its new key. Rate-limited to 10 req/min per IP.
       requestBody:
         required: true
         content:
@@ -2033,14 +2033,16 @@ paths:
               properties:
                 handle: { type: string }
                 did: { type: string }
+                publicKey: { type: string, pattern: "^[a-fA-F0-9]{64}$", description: "Ed25519 public key; takes precedence over handle/did" }
       responses:
         "200":
-          description: Challenge created
+          description: Challenge created for the stored identity
           content:
             application/json:
               schema:
                 type: object
                 properties:
+                  did: { type: string, description: "Stored DID; do not derive a replacement DID from the key" }
                   challengeId: { type: string }
                   challenge: { type: string }
                   expiresAt: { type: string, format: date-time }

@@ -7,7 +7,7 @@ const memory = vi.hoisted(() => {
   const table = (name: string) => new Proxy({ name }, {
     get: (target, key) => key === 'name' ? target.name : `${name}.${String(key)}`,
   });
-  const tables = Object.fromEntries(['assets', 'invites', 'identities', 'attestations', 'credentials', 'claimStubIndex', 'settlements', 'accessLog']
+  const tables = Object.fromEntries(['assets', 'invites', 'identities', 'attestations', 'credentials', 'claimStubIndex', 'settlements', 'accessLog', 'profiles']
     .map(name => [name, table(name)]));
   const matches = (condition: any, row: Row): boolean => !condition || condition(row);
   function queryRows(target: any, condition: any) {
@@ -26,6 +26,7 @@ const memory = vi.hoisted(() => {
     return {
       returning: async () => structuredClone(values),
       onConflictDoNothing: async () => undefined,
+      onConflictDoUpdate: async () => undefined,
       then: (fn: any) => Promise.resolve(undefined).then(fn),
     };
   }
@@ -80,6 +81,10 @@ vi.mock('@imajin/auth', async importOriginal => ({
   emitAttestation: vi.fn().mockResolvedValue({}),
 }));
 vi.mock('@imajin/bus', () => ({ publish: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@/src/lib/auth/jwt', async original => ({
+  ...await original<typeof import('@/src/lib/auth/jwt')>(),
+  createSessionToken: vi.fn().mockResolvedValue('test-session'),
+}));
 vi.mock('@/src/lib/mail/send', () => ({ sendKernelEmail: vi.fn().mockResolvedValue({ success: true }) }));
 vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: vi.fn().mockResolvedValue('did:imajin:node') }));
 vi.mock('@/src/lib/kernel/session', () => ({ getSessionFromCookies: vi.fn().mockResolvedValue(null) }));
@@ -108,6 +113,9 @@ import { sendKernelEmail } from '../../mail/send';
 import type { Asset, invites } from '@/src/db';
 import { NextRequest } from 'next/server';
 import { handleSettlement } from '../settle';
+import { registerMediaClaim } from '../../auth/register-media-claim';
+import { checkAssetReadAccess, serveAssetResponse } from '../serve-asset';
+import { GET as readAsset } from '../../../../app/media/api/assets/[id]/route';
 import { signReceipt, loadSigningKey, type FairManifestV11 } from '@imajin/fair';
 import { POST as initiateSettlement } from '../../../../app/media/api/assets/[id]/settle/route';
 
@@ -119,6 +127,20 @@ const share = (add: Parameters<typeof applyGrants>[2] = [{ email }], remove: Par
 const getInvite = () => memory.rows.invites[0] as typeof invites.$inferSelect;
 const getAsset = () => memory.rows.assets[0] as Asset;
 const access = () => ({ ownerDid: owner, access: getAsset().fairManifest!.access as any });
+const signupInput = () => ({
+  inviteCode: getInvite().code, publicKey: randomBytes(32).toString('hex'),
+  handle: 'recipient', name: 'Recipient', scope: 'actor', subtype: 'human',
+});
+async function registerRecipient() {
+  await verifyClaimantEmail(email);
+  vi.mocked(requireAuth).mockResolvedValue({ identity: { id: getInvite().toDid } } as never);
+  const response = await registerMediaClaim(request(), signupInput());
+  expect(response?.status).toBe(201);
+}
+async function claimRecipient(headers?: HeadersInit) {
+  await registerRecipient();
+  expect((await acceptMediaShare(new Request(request(), { headers }), getInvite())).status).toBe(200);
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -136,6 +158,7 @@ beforeEach(() => {
   });
   memory.rows.identities.push({ id: owner, name: 'Sender organization', handle: 'sender-org' });
   vi.mocked(getSessionFromCookies).mockResolvedValue(null);
+  vi.mocked(requireAuth).mockResolvedValue({ error: 'Authentication required', status: 401 } as never);
   vi.mocked(sendKernelEmail).mockResolvedValue({ success: true } as never);
   document.content = '';
   document.save.mockImplementation(async input => {
@@ -153,6 +176,96 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('email media grant lifecycle', () => {
+  it.each(['text/markdown', 'audio/mpeg', 'application/pdf'])('does not cache authenticated %s bytes for a later sessionless visit', async mimeType => {
+    const response = await serveAssetResponse(
+      new NextRequest('https://node.example/media/api/assets/asset_letter'),
+      { ...getAsset(), mimeType }, Buffer.from('---\ntitle: Private letter\n---\nPrivate body'),
+      'trust-graph', {},
+    );
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('keeps public media cacheable', async () => {
+    const response = await serveAssetResponse(
+      new NextRequest('https://node.example/media/api/assets/asset_letter'),
+      { ...getAsset(), mimeType: 'audio/mpeg' }, Buffer.from('Public fixture'), 'public', {},
+    );
+    expect(response.headers.get('cache-control')).toContain('public, max-age=');
+  });
+  it('rolls back key/profile binding if the claim attestation cannot be signed', async () => {
+    await share();
+    await verifyClaimantEmail(email);
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: getInvite().toDid } } as never);
+    const before = structuredClone(memory.rows);
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    await expect(registerMediaClaim(request(), signupInput())).rejects.toThrow('AUTH_PRIVATE_KEY not set');
+    expect(memory.rows).toEqual(before);
+  });
+  it('sessionless clicks cannot accept, disclose, activate or read as the unclaimed stub', async () => {
+    await share();
+    const before = structuredClone(memory.rows);
+    const response = await acceptMediaShare(new Request(request(), { headers: { 'x-media-open-disclosure': 'v1' } }), getInvite());
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ redirectUrl: expect.stringContaining('mediaShare=true') });
+    expect(memory.rows).toEqual(before);
+    const denied = await readAsset(new NextRequest('https://node.example/media/api/assets/asset_letter'), {
+      params: Promise.resolve({ id: 'asset_letter' }),
+    });
+    expect(denied.status).toBe(401);
+    expect(await denied.json()).toMatchObject({ error: 'Authentication required' });
+  });
+  it.each([false, true])('existing accounts accept as the verified effective recipient (org=%s)', async org => {
+    const did = 'did:imajin:existing';
+    memory.rows.credentials.push({ did, type: 'email', value: email });
+    await share();
+    expect((await acceptMediaShare(request(), getInvite())).status).toBe(401);
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: org ? 'controller' : did, actingAs: org ? did : undefined } } as never);
+    expect((await acceptMediaShare(request(), getInvite())).status).toBe(200);
+    expect(requireAuth).toHaveBeenLastCalledWith(expect.any(Request), { sessionOnly: true, service: 'media' });
+    expect(getInvite()).toMatchObject({ toDid: did, consumedBy: did });
+    expect(memory.rows.claimStubIndex).toHaveLength(0);
+    expect(await checkAssetReadAccess(new NextRequest('https://node.example/media/api/assets/asset_letter'), getAsset(), access().access)).toBeNull();
+  });
+  it.each([401, 403])('does not fall back to personal authority after canonical auth refusal (%s)', async status => {
+    await share();
+    vi.mocked(requireAuth).mockResolvedValue({ error: 'Denied', status } as never);
+    expect((await acceptMediaShare(request(), getInvite())).status).toBe(status);
+    expect(getInvite().status).toBe('pending');
+  });
+  it.each([
+    { scope: 'business' }, { subtype: 'agent' }, { handle: '' }, { name: '' }, { publicKey: 'invalid' },
+  ])('refuses incomplete signup fields: %j', async fields => {
+    await share();
+    await verifyClaimantEmail(email);
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: getInvite().toDid } } as never);
+    const before = structuredClone(memory.rows);
+    expect((await registerMediaClaim(request(), { ...signupInput(), ...fields }))?.status).toBe(400);
+    expect(memory.rows).toEqual(before);
+  });
+  it.each(['sessionless', 'unverified', 'wrong-person', 'acting-org', 'acting-stub', 'delegated', 'expired-stub', 'expired-invite', 'revoked', 'handle-taken', 'key-taken', 'email-conflict', 'registered'] as const)(
+    'refuses signup at the %s boundary without minting an identity', async boundary => {
+      await share();
+      const did = getInvite().toDid!;
+      const input = signupInput();
+      if (boundary !== 'unverified') await verifyClaimantEmail(email);
+      vi.mocked(requireAuth).mockResolvedValue({ identity: {
+        id: boundary === 'wrong-person' ? 'wrong' : did,
+        actingAs: boundary === 'acting-org' ? 'org' : boundary === 'acting-stub' ? did : undefined,
+        actingFor: boundary === 'delegated' ? did : undefined,
+      } } as never);
+      if (boundary === 'sessionless') vi.mocked(requireAuth).mockResolvedValue({ error: 'Not authenticated', status: 401 } as never);
+      if (boundary === 'expired-stub') memory.rows.claimStubIndex[0].stubStatus = 'expired';
+      if (boundary === 'expired-invite') memory.rows.invites[0].expiresAt = '2000-01-01';
+      if (boundary === 'revoked') await share([], [{ email }]);
+      if (boundary === 'handle-taken') memory.rows.identities.push({ id: 'other', handle: input.handle });
+      if (boundary === 'key-taken') memory.rows.identities.push({ id: 'other', publicKey: input.publicKey });
+      if (boundary === 'email-conflict') memory.rows.credentials.push({ did: 'other', type: 'email', value: email });
+      if (boundary === 'registered') memory.rows.identities.find(row => row.id === did)!.publicKey = randomBytes(32).toString('hex');
+      const before = structuredClone(memory.rows);
+      const response = await registerMediaClaim(request(), input);
+      expect(response?.status).toBeGreaterThanOrEqual(400);
+      expect(memory.rows).toEqual(before);
+    },
+  );
   const accessRequest = (body: Record<string, unknown>) => new NextRequest('https://node.example/media/api/assets/asset_letter/grants', {
     method: 'PATCH', body: JSON.stringify({ source: 'recipients', ...body }),
   });
@@ -166,10 +279,10 @@ describe('email media grant lifecycle', () => {
       recipients: { invited: [{ delivery: 'link', url: expect.stringContaining('/invite/') }] },
     });
     expect(recipientsFromContent(document.content, 'text/markdown')).toEqual([email]);
-    await acceptMediaShare(request(), getInvite());
-    await verifyClaimantEmail(email);
+    await claimRecipient();
     const did = getInvite().toDid!;
     expect(recipientsFromContent(document.content, 'text/markdown')).toEqual([did]);
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: org ? 'personal' : owner, actingAs: org ? owner : undefined } } as never);
     const removed = await patchGrants(accessRequest({ recipient: did, revoke: true }), 'asset_letter');
     expect(removed.status).toBe(200);
     expect(await removed.json()).toMatchObject({ rows: [], recipients: { revoked: [did] } });
@@ -217,7 +330,7 @@ describe('email media grant lifecycle', () => {
     await acceptMediaShare(new Request(request(), { headers: { 'x-media-open-disclosure': 'v1' } }), getInvite());
     await recordDisclosedOpen('asset_letter', did);
     expect(memory.rows.attestations.some(row => row.type === 'media.access.opened')).toBe(false);
-    await verifyClaimantEmail(email);
+    await claimRecipient({ 'x-media-open-disclosure': 'v1' });
     Object.assign(memory.rows.identities.find(row => row.id === did)!, { name: 'Recipient' });
     expect(await listAccessRecipients(getAsset())).toEqual([{ value: did, did, name: 'Recipient', status: 'claimed' }]);
     await recordDisclosedOpen('asset_letter', did);
@@ -228,8 +341,7 @@ describe('email media grant lifecycle', () => {
   it('never records opened without disclosure, for a wrong DID, or after revoke', async () => {
     memory.rows.assets[0].mimeType = 'audio/mpeg';
     await share();
-    await acceptMediaShare(request(), getInvite());
-    await verifyClaimantEmail(email);
+    await claimRecipient();
     const did = getInvite().toDid!;
     await recordDisclosedOpen('asset_letter', did);
     expect(memory.rows.attestations.some(row => row.type === 'media.access.opened')).toBe(false);
@@ -245,11 +357,10 @@ describe('email media grant lifecycle', () => {
     const friend = 'did:imajin:friend';
     memory.rows.identities.push({ id: friend, name: 'Friend' });
     await share([{ email }, friend, { email: 'second@example.org' }]);
-    await acceptMediaShare(request(), getInvite());
-    await verifyClaimantEmail(email);
+    await claimRecipient();
     const did = getInvite().toDid!;
     expect(await listAccessRecipients(getAsset())).toEqual([
-      { value: did, did, name: 'Shared recipient', status: 'claimed' },
+      { value: did, did, name: 'Recipient', status: 'claimed' },
       { value: friend, did: friend, name: 'Friend', status: 'granted' },
       { value: 'second@example.org', name: 'second@example.org', status: 'pending' },
     ]);
@@ -257,8 +368,7 @@ describe('email media grant lifecycle', () => {
   it('batches only disclosed unopened shares and remains idempotent', async () => {
     memory.rows.assets[0].mimeType = 'audio/mpeg';
     await share();
-    await acceptMediaShare(new Request(request(), { headers: { 'x-media-open-disclosure': 'v1' } }), getInvite());
-    await verifyClaimantEmail(email);
+    await claimRecipient({ 'x-media-open-disclosure': 'v1' });
     const did = getInvite().toDid!;
     const disclosure = memory.rows.attestations.find(row => row.type === 'media.access.disclosed')!;
     memory.rows.invites.push(
@@ -287,7 +397,7 @@ describe('email media grant lifecycle', () => {
     await share();
     await acceptMediaShare(request(), getInvite());
     expect(document.save).not.toHaveBeenCalled();
-    await verifyClaimantEmail(email);
+    await claimRecipient();
     const did = getInvite().toDid!;
     expect(document.save).toHaveBeenCalledOnce();
     expect(document.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -358,8 +468,7 @@ describe('email media grant lifecycle', () => {
     };
     Object.assign(memory.rows.assets[0], { mimeType: 'audio/mpeg', filename: 'song.mp3', fairManifest: manifest });
     await share();
-    await acceptMediaShare(request(), getInvite());
-    await verifyClaimantEmail(email);
+    await claimRecipient();
     const buyer = getInvite().toDid!;
     expect(getAsset().fairManifest).toMatchObject({ attribution: manifest.attribution, distribution: manifest.distribution });
     const url = 'https://node.example/media/api/assets/asset_letter';
@@ -434,39 +543,51 @@ describe('email media grant lifecycle', () => {
     expect((await acceptMediaShare(request(), stale)).status).toBe(410);
     expect(canReadAsset(access(), stale.toDid).allowed).toBe(false);
   });
-  it('claims in place after email verification, opens as that DID, and loses access after revoke', async () => {
+  it('requires signup after email verification, preserves the stub DID and prior grants, then rechecks revocation', async () => {
     await share();
     const invite = getInvite();
     const did = invite.toDid!;
-    expect(canReadAsset(access(), null).allowed).toBe(false);
-    expect(canReadAsset(access(), 'did:imajin:wrong').allowed).toBe(false);
-    expect(await verifyClaimantEmail(email)).toBe(false);
+    const identitiesBefore = memory.rows.identities.length;
+    expect((await acceptMediaShare(request(), invite)).status).toBe(401);
+    expect(getInvite().status).toBe('pending');
+    await verifyClaimantEmail(email);
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: did } } as never);
+    expect((await acceptMediaShare(request(), invite)).status).toBe(401);
     expect((await authorizeAssetRead(access(), did)).allowed).toBe(false);
-    const claimed = await acceptMediaShare(request(), invite);
-    expect(claimed.status).toBe(200);
-    expect((await claimed.json()).redirectUrl).toContain('/onboard?invite=');
-    expect(memory.rows.identities.find(row => row.id === did)?.tier).toBe('preliminary');
+    await claimRecipient();
+    expect(memory.rows.identities).toHaveLength(identitiesBefore);
     expect(memory.rows.claimStubIndex).toHaveLength(1);
-    vi.mocked(getSessionFromCookies).mockResolvedValue({ did } as never);
+    expect(memory.rows.profiles[0]).toMatchObject({ did, displayName: 'Recipient' });
+    expect(memory.rows.credentials.every(row => row.did === did)).toBe(true);
+    expect(getAsset().fairManifest).toMatchObject({ access: { allowedDids: [did] } });
     expect((await (await acceptMediaShare(request(), getInvite())).json()).redirectUrl)
       .toBe('https://node.example/media/api/assets/asset_letter');
-    expect(canReadAsset(access(), did).allowed).toBe(true);
     expect((await authorizeAssetRead(access(), did)).allowed).toBe(true);
-    expect((await share([], [{ email }])).ok).toBe(true);
-    expect(canReadAsset(access(), did).allowed).toBe(false);
+    await share([], [{ email }]);
+    expect((await authorizeAssetRead(access(), did)).allowed).toBe(false);
     expect((await acceptMediaShare(request(), getInvite())).status).toBe(410);
-    expect(memory.rows.attestations.map(row => row.type)).toContain('media.access.revoked');
+    expect(memory.rows.attestations.map(row => row.type)).toContain('key.rotated');
   });
-  it('also activates the same DID when email verification follows acceptance', async () => {
+  it('denies legacy email-only sessions even after their old acceptance upgraded the tier', async () => {
     await share();
-    await acceptMediaShare(request(), getInvite());
-    expect(await verifyClaimantEmail(email)).toBe(true);
-    expect(memory.rows.credentials[0].did).toBe(getInvite().toDid);
+    memory.rows.invites[0].status = 'accepted';
+    await verifyClaimantEmail(email);
+    const did = getInvite().toDid!;
+    expect(memory.rows.identities.find(row => row.id === did)?.tier).toBe('preliminary');
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: did } } as never);
+    expect((await acceptMediaShare(request(), getInvite())).status).toBe(401);
+    const denied = await readAsset(new NextRequest('https://node.example/media/api/assets/asset_letter'), {
+      params: Promise.resolve({ id: 'asset_letter' }),
+    });
+    expect(denied.status).toBe(401);
+    expect(await denied.json()).toMatchObject({ error: 'Authentication required' });
+    await claimRecipient();
+    expect((await authorizeAssetRead(access(), did)).allowed).toBe(true);
   });
   it('rejects the wrong authenticated DID without rebinding the invite', async () => {
     await share();
     const originalDid = getInvite().toDid;
-    vi.mocked(getSessionFromCookies).mockResolvedValue({ did: 'did:imajin:wrong' } as never);
+    vi.mocked(requireAuth).mockResolvedValue({ identity: { id: 'did:imajin:wrong' } } as never);
     expect((await acceptMediaShare(request(), getInvite())).status).toBe(403);
     expect(getInvite().toDid).toBe(originalDid);
     expect(getInvite().status).toBe('pending');
