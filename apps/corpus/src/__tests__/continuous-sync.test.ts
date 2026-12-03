@@ -115,11 +115,14 @@ describe('continuous sync', () => {
     engine.recordSourceState(owner, 'local:workspace', undefined, undefined, owner);
     const local = vi.spyOn(LocalAdapter.prototype, 'sync').mockResolvedValue({
       documents: [thread({ source: 'local:temporary', sourceType: 'local', body: 'workspaceneedle' })],
-      cursor: now.toISOString(), hasMore: false,
+      cursor: 'opaque-workspace-cursor', hasMore: false,
     });
     scheduler = new ContinuousSync(engine, { workspacesDir: join(dataDir, 'workspaces') }, async () => undefined, () => now);
     await scheduler.enqueue(engine.listSources().find(item => item.source === 'local:workspace')!);
     expect(local).toHaveBeenCalledOnce();
+    await scheduler.enqueue(engine.listSources().find(item => item.source === 'local:workspace')!);
+    expect(local).toHaveBeenLastCalledWith(expect.any(String), 'opaque-workspace-cursor');
+    expect(engine.status(owner).sources.find(item => item.source === 'local:workspace')?.error).toBeUndefined();
     expect((await engine.search(owner, { query: 'workspaceneedle' })).results[0].source).toBe('local:workspace');
   });
 
@@ -148,6 +151,14 @@ describe('continuous sync', () => {
     expect(adapter).toHaveBeenCalledOnce();
     expect((await engine.search(owner, { query: 'continuousneedle' })).totalHits).toBe(1);
     expect(engine.status(owner).sources[0]).toMatchObject({ syncIntervalMinutes: 1, syncCursor: expect.any(String) });
+  });
+
+  it('overlaps persisted GitHub cursors so equal-timestamp comment/review changes are not skipped', async () => {
+    const cursor = now.toISOString();
+    engine.recordSyncState(owner, source, { syncCursor: cursor }, owner);
+    await scheduler.enqueue(engine.listSources()[0]);
+    expect(adapter).toHaveBeenCalledWith(source, new Date(Date.parse(cursor) - 60_000).toISOString(), expect.any(Object));
+    expect((await engine.search(owner, { query: 'continuousneedle' })).totalHits).toBe(1);
   });
 
   it('single-flights simultaneous ticks and queues one trailing webhook pass', async () => {

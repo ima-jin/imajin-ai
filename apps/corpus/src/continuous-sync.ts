@@ -99,8 +99,9 @@ export class ContinuousSync {
       this.engine.assertSourceAvailable(did, source.source);
       // Existing sources have already been crawled. Do not recrawl years of
       // history on the first delivery; overlap covers in-flight provider updates.
-      const cursor = source.syncCursor ?? (source.lastSync
-        ? new Date(Date.parse(source.lastSync) - 60_000).toISOString() : null);
+      const watermark = source.syncCursor ?? source.lastSync;
+      const cursor = source.source.startsWith('github:') && watermark
+        ? new Date(Date.parse(watermark) - 60_000).toISOString() : null;
       const result = source.source.startsWith('github:')
         ? await new GitHubAdapter(credential).sync(source.source, cursor, { limit: Number.MAX_SAFE_INTEGER, signal: AbortSignal.timeout(45_000) })
         : await this.syncWorkspace(source);
