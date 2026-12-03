@@ -35,6 +35,9 @@ vi.mock('@/src/lib/inference/brain', () => ({ listUsableModels: fixture.models }
 // Provisioning, minting, controller membership queries, grant signing, authority
 // resolution and even the controller route's vault-backed internal key are real.
 import { POST as provision } from '@/app/auth/api/agents/provision/route';
+import { GET as listProvisions } from '@/app/auth/api/agents/provision/route';
+import { GET as getProvision } from '@/app/auth/api/agents/provision/[id]/route';
+import { GET as getBundle } from '@/app/auth/api/agents/provision/[id]/bundle/route';
 import { POST as createAgent, GET as listAgents } from '@/app/auth/api/agents/route';
 import { POST as adoption } from '@/app/auth/api/agents/adopt/route';
 import { GET as controller } from '@/app/auth/api/groups/[groupDid]/controllers/[controllerDid]/route';
@@ -211,6 +214,67 @@ describe('direct agent handle enforcement (#3421)', () => {
     const orgCreate = await createAgent(request('agents', { actingAs: ORG, body: { handle: 'artifact-jin' } }));
     expect(orgCreate.status).toBe(403);
     expect((await orgCreate.json()).error).toContain('Provision agent');
+    expect(await database.select().from(schema.identities).where(eq(schema.identities.subtype, 'agent'))).toEqual([]);
+  });
+});
+
+describe('one-time provision key handoff', () => {
+  it.each([false, true])('hands a real local signing key to the verified owner, not storage or replay (org=%s)', async org => {
+    const servingDid = org ? ORG : HUMAN;
+    const actingAs = org ? ORG : undefined;
+    const body = { servingDid, handle: 'local-handoff-jin', name: 'Local', harness: 'nanoclaw', placement: 'local',
+      scopes: ['messages:write'], idempotencyKey: 'one-time-local' };
+    const response = await provision(request('agents/provision', { actingAs, body }));
+    expect(response.status).toBe(201);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const fresh = await response.json();
+    expect(fresh.keypair).toEqual({ privateKey: expect.any(String), publicKey: expect.any(String) });
+    expect(didFromPublicKey(fresh.keypair.publicKey)).toBe(fresh.provision.agentDid);
+    const challenge = crypto.generateKeypair().publicKey;
+    expect(crypto.verifySync(crypto.signSync(challenge, fresh.keypair.privateKey), challenge, fresh.keypair.publicKey)).toBe(true);
+    const replay = await provision(request('agents/provision', { actingAs, body }));
+    expect(await replay.json()).toEqual({ provision: fresh.provision });
+    const params = { params: Promise.resolve({ id: fresh.provision.id }) };
+    const reads = [
+      await listProvisions(request('agents/provision', { method: 'GET', actingAs })),
+      await getProvision(request(`agents/provision/${fresh.provision.id}`, { method: 'GET', actingAs }), params),
+      await getBundle(request(`agents/provision/${fresh.provision.id}/bundle`, { method: 'GET', actingAs }), params),
+    ];
+    for (const read of reads) {
+      expect(read.status).toBe(200);
+      const content = await read.text();
+      expect(content.includes(fresh.keypair.privateKey)).toBe(false);
+      expect(content.includes('"privateKey"')).toBe(false);
+    }
+    for (const table of authTables) {
+      const content = JSON.stringify(await database.select().from(table));
+      expect(content.includes(fresh.keypair.privateKey)).toBe(false);
+      expect(content.includes('"privateKey"')).toBe(false);
+    }
+  });
+
+  it.each([false, true])('keeps hosted keys out of the response (org=%s)', async org => {
+    const response = await provision(request('agents/provision', { actingAs: org ? ORG : undefined,
+      body: { servingDid: org ? ORG : HUMAN, handle: 'hosted-handoff-jin', name: 'Hosted',
+        harness: 'openclaw', placement: 'hosted', scopes: [] },
+    }));
+    expect(response.status).toBe(201);
+    const result = await response.json();
+    expect(result).not.toHaveProperty('keypair');
+    expect(result.provision.status).toBe('awaiting_boot');
+  });
+
+  it.each(['member', 'auth-excluded', 'removed'])('refuses local key creation for an unauthorized %s controller', async boundary => {
+    await database.update(schema.identityMembers).set({
+      ...(boundary === 'member' ? { role: 'member' } : {}),
+      ...(boundary === 'auth-excluded' ? { allowedServices: ['pay'] } : {}),
+      ...(boundary === 'removed' ? { removedAt: new Date() } : {}),
+    }).where(eq(schema.identityMembers.memberDid, HUMAN));
+    const response = await provision(request('agents/provision', { actingAs: ORG,
+      body: { servingDid: ORG, handle: 'forbidden-jin', name: 'Forbidden', harness: 'openclaw', placement: 'local', scopes: [] },
+    }));
+    expect(response.status).toBe(403);
+    expect(await database.select().from(schema.agentProvisions)).toEqual([]);
     expect(await database.select().from(schema.identities).where(eq(schema.identities.subtype, 'agent'))).toEqual([]);
   });
 });

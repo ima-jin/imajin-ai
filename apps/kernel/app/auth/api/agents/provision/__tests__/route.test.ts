@@ -66,6 +66,20 @@ describe('POST /auth/api/agents/provision', () => {
     expect(await response.json()).toEqual({ error: 'handle taken, add a suffix' });
   });
 
+  it('returns the fresh local key separately from the provision with no-store', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER } });
+    const keypair = { privateKey: crypto.randomUUID(), publicKey: crypto.randomUUID() };
+    const provision = { id: 'prov_local', placement: 'local', agentDid: 'did:imajin:local' };
+    createProvisionMock.mockResolvedValueOnce({ provision, keypair }).mockResolvedValueOnce({ provision });
+    const body = { servingDid: OWNER, name: 'Local', harness: 'openclaw', placement: 'local', scopes: [], idempotencyKey: 'once' };
+    const fresh = await POST(makeRequest('POST', body));
+    expect(fresh.status).toBe(201);
+    expect(fresh.headers.get('cache-control')).toBe('no-store');
+    expect(await fresh.json()).toEqual({ provision, keypair });
+    const replay = await POST(makeRequest('POST', body));
+    expect(await replay.json()).toEqual({ provision });
+  });
+
   it('rejects a caller acting under X-Acting-For agent delegation', async () => {
     requireAuthMock.mockResolvedValue({ identity: { id: 'did:imajin:agent', actingFor: OWNER } });
 
@@ -113,13 +127,14 @@ describe('POST /auth/api/agents/provision', () => {
 
   it('creates a provision for the directly authenticated owner', async () => {
     requireAuthMock.mockResolvedValue({ identity: { id: OWNER } });
-    createProvisionMock.mockResolvedValue({ id: 'prov_1', status: 'awaiting_boot' });
+    createProvisionMock.mockResolvedValue({ provision: { id: 'prov_1', status: 'awaiting_boot' } });
 
     const res = await POST(makeRequest('POST', { servingDid: OWNER, name: 'Travel', harness: 'nanoclaw', placement: 'hosted', scopes: ['messages:write'] }));
 
     expect(res.status).toBe(201);
     expect(createProvisionMock).toHaveBeenCalledWith(expect.objectContaining({ servingDid: OWNER, name: 'Travel', harness: 'nanoclaw', placement: 'hosted', scopes: ['messages:write'] }));
     expect(await res.json()).toEqual({ provision: { id: 'prov_1', status: 'awaiting_boot' } });
+    expect(res.headers.get('cache-control')).toBe('no-store');
   });
 
   it('surfaces a lib-level ProvisionError with its own status code', async () => {

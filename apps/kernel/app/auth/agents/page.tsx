@@ -71,6 +71,7 @@ interface CreatedAgent {
   handle: string;
   owner: Delegator;
   displayName: string | null;
+  provisionId?: string;
   keypair: {
     privateKey: string;
     publicKey: string;
@@ -593,7 +594,7 @@ function ProvisionWizard({
     <div className="bg-[#0a0a0a] border border-gray-800 rounded-2xl p-8 space-y-5">
       <h2 className="text-lg font-semibold text-white">Provision new agent</h2>
       <p className="text-gray-400 text-sm">
-        Mints an agent DID, issues minimal grants, and assembles an RFC-31 envelope.
+        Creates an agent identity, selected grants and a runtime bundle. Local placement also downloads a one-time keypair.
       </p>
       {owner ? <AgentOwner owner={owner} /> : (
         <p role="alert" className="text-sm text-red-400">Agent owner unavailable. Reload before provisioning an agent.</p>
@@ -1048,6 +1049,16 @@ export default function AgentsPage() {
       });
       if (res.ok) {
         const data = await res.json();
+        if (data.provision?.placement === 'local' && data.provision.agentDid && data.keypair) {
+          setCreatedAgent({
+            did: data.provision.agentDid,
+            handle: data.provision.handle,
+            displayName: data.provision.displayName,
+            owner: delegator,
+            provisionId: data.provision.id,
+            keypair: data.keypair,
+          });
+        }
         showStatus(
           data.provision?.status === 'failed' ? 'error' : 'success',
           data.provision?.status === 'failed' ? 'Provisioning failed — see step detail below.' : 'Agent provisioned.',
@@ -1172,19 +1183,25 @@ export default function AgentsPage() {
             <h1 className="text-2xl font-bold text-white mb-1">Agents</h1>
             <p className="text-gray-400 text-sm">Scoped delegation grants for agents that act on your behalf.</p>
           </div>
-          <div className="flex gap-2 flex-wrap">
+          <div className="flex gap-4 flex-wrap">
+            <div className="max-w-64 space-y-1">
             <button type="button"
               onClick={() => setShowProvisionWizard(true)}
               className="px-4 py-2 border border-amber-600 text-amber-400 hover:bg-amber-900/20 text-sm font-semibold rounded-lg transition-colors"
             >
               + Provision Agent
             </button>
+            <p className="text-xs text-gray-400">Identity, selected grants and a runtime bundle; Local includes a one-time keypair.</p>
+            </div>
+            <div className="max-w-64 space-y-1">
             <button type="button"
               onClick={() => { setShowCreateForm(true); resetForm(); }}
               className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black text-sm font-semibold rounded-lg transition-colors"
             >
               + Create Agent
             </button>
+            <p className="text-xs text-gray-400">Bare identity and a one-time keypair, without a bundle or delegation grants. Personal identities only.</p>
+            </div>
           </div>
         </div>
 
@@ -1291,11 +1308,12 @@ export default function AgentsPage() {
         {createdAgent && (
           <div className="bg-amber-900/10 border border-amber-700/50 rounded-2xl p-8 space-y-6">
             <div>
-              <h2 className="text-lg font-semibold text-white mb-1">Agent created!</h2>
+              <h2 className="text-lg font-semibold text-white mb-1">{createdAgent.provisionId ? 'Local agent keypair' : 'Agent created!'}</h2>
               <AgentOwner owner={createdAgent.owner} />
               <p className="text-sm text-gray-400">
                 <strong className="text-amber-400">Save this keypair now.</strong> It will never be shown again.
               </p>
+              {createdAgent.provisionId && <p className="text-sm text-gray-400">Save as <code>{`.agent-${createdAgent.handle}.json`}</code>, restrict file permissions to 0600, and point the bundle&apos;s keypairPath at it. The bundle contains no private key.</p>}
             </div>
 
             <div className="bg-black border border-gray-800 rounded-lg p-4">
@@ -1310,16 +1328,22 @@ export default function AgentsPage() {
                 >
                   Download Keypair JSON
                 </button>
-                <button type="button"
+                {createdAgent.provisionId ? <button type="button"
+                  onClick={() => handleDownloadBundle(createdAgent.provisionId!)}
+                  disabled={actionLoading === `bundle-${createdAgent.provisionId}`}
+                  className="flex-1 px-4 py-2 border border-amber-700 text-amber-400 hover:bg-amber-900/20 text-sm font-medium rounded-lg transition disabled:opacity-40"
+                >
+                  Download bundle
+                </button> : <button type="button"
                   onClick={copyConfigSnippet}
                   className="flex-1 px-4 py-2 border border-amber-700 text-amber-400 hover:bg-amber-900/20 text-sm font-medium rounded-lg transition"
                 >
                   Copy OpenClaw Config
-                </button>
+                </button>}
               </div>
             </div>
 
-            <div className="bg-black border border-gray-800 rounded-lg p-4">
+            {!createdAgent.provisionId && <div className="bg-black border border-gray-800 rounded-lg p-4">
               <p className="text-xs text-gray-500 mb-2">OpenClaw config snippet:</p>
               <pre className="text-xs text-gray-300 font-mono overflow-x-auto whitespace-pre">
 {JSON.stringify({
@@ -1336,7 +1360,7 @@ export default function AgentsPage() {
   },
 }, null, 2)}
               </pre>
-            </div>
+            </div>}
 
             <button type="button"
               onClick={() => { setCreatedAgent(null); setShowCreateForm(false); }}

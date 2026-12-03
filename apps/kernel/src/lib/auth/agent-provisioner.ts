@@ -20,7 +20,7 @@
 import { desc, eq, and } from 'drizzle-orm';
 import { db, identities, agentProvisions, type AgentProvisionRow, type AgentProvisionStep, type AgentProvisionEnvelopeManifest } from '@/src/db';
 import { generateId } from '@/src/lib/kernel/id';
-import { mintAgentIdentity, validateHandle, MintAgentIdentityError } from './agent-identity';
+import { mintAgentIdentity, validateHandle, MintAgentIdentityError, type MintAgentIdentityResult } from './agent-identity';
 import { defaultAgentHandle } from './agent-handle';
 import { issueGrant, revokeGrant } from './grants';
 import { generateEnvelope, renderNanoClaw, renderOpenClaw, validateIntentScopes, type ContextEnvelopeInput, type BrainVia, type RenderedTree } from '@imajin/claw-envelope';
@@ -57,6 +57,12 @@ export interface CreateProvisionInput {
   scopes: readonly string[];
   model?: { provider?: string; via?: BrainVia };
   idempotencyKey?: string;
+}
+
+export interface CreateProvisionResult {
+  provision: AgentProvisionRow;
+  /** Response-only: never attach this to a row, step, bundle or event. */
+  keypair?: MintAgentIdentityResult['keypair'];
 }
 
 function errorMessage(err: unknown): string {
@@ -159,7 +165,7 @@ async function resolveProvisionHandle(input: Pick<CreateProvisionInput, 'serving
  * envelope), persisting `status`/`steps` after every stage so a crash or a
  * thrown error mid-pipeline leaves a legible row rather than nothing at all.
  */
-export async function createProvision(input: CreateProvisionInput): Promise<AgentProvisionRow> {
+export async function createProvision(input: CreateProvisionInput): Promise<CreateProvisionResult> {
   validateHarness(input.harness);
   validatePlacement(input.placement);
   if (!input.name || typeof input.name !== 'string' || input.name.trim().length === 0) {
@@ -172,7 +178,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Agen
       .from(agentProvisions)
       .where(and(eq(agentProvisions.delegatorDid, input.servingDid), eq(agentProvisions.idempotencyKey, input.idempotencyKey)))
       .limit(1);
-    if (existing) return existing;
+    if (existing) return { provision: existing };
   }
 
   const { valid, invalid } = validateIntentScopes(input.scopes);
@@ -200,15 +206,23 @@ export async function createProvision(input: CreateProvisionInput): Promise<Agen
   });
 
   let steps: AgentProvisionStep[] = [];
+  let localKeypair: MintAgentIdentityResult['keypair'] | undefined;
+  // Even a partial failure must hand a successfully minted local identity's
+  // key to its owner now: reads and idempotent retries cannot recover it.
+  const result = async (): Promise<CreateProvisionResult> => ({
+    provision: (await getProvision(id))!,
+    ...(localKeypair ? { keypair: localKeypair } : {}),
+  });
 
   // Step 1: identity mint.
   let agentDid: string;
   try {
     const agent = await mintAgentIdentity({ handle, displayName: input.name, actingDid: input.servingDid, provisionId: id });
     agentDid = agent.did;
+    if (input.placement === 'local') localKeypair = agent.keypair;
     steps = await appendStep(id, steps, { step: 'mint_identity', status: 'ok', at: nowIso() }, { agentDid, status: 'identity_minted' });
   } catch (err) {
-    return recordMintFailure(id, steps, err);
+    return { provision: await recordMintFailure(id, steps, err), ...(localKeypair ? { keypair: localKeypair } : {}) };
   }
 
   // Step 2: issue minimal grants (skipped, not failed, when zero scopes were requested).
@@ -224,7 +238,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Agen
     }
   } catch (err) {
     await appendStep(id, steps, { step: 'issue_grants', status: 'error', at: nowIso(), error: errorMessage(err) }, { status: 'failed' });
-    return (await getProvision(id))!;
+    return result();
   }
 
   // Step 3: render the envelope.
@@ -240,7 +254,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Agen
     steps = await appendStep(id, steps, { step: 'render_envelope', status: 'ok', at: nowIso() }, { envelopeManifest: manifest, status: finalStatus });
   } catch (err) {
     await appendStep(id, steps, { step: 'render_envelope', status: 'error', at: nowIso(), error: errorMessage(err) }, { status: 'failed' });
-    return (await getProvision(id))!;
+    return result();
   }
 
   publish('agent.provisioned', {
@@ -250,7 +264,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Agen
     payload: { provisionId: id, agentDid, servingDid: input.servingDid, harness: input.harness, placement: input.placement, status: finalStatus },
   }).catch((err: unknown) => log.error({ err: String(err) }, '[agent-provisioner] bus publish failed (non-fatal)'));
 
-  return (await getProvision(id))!;
+  return result();
 }
 
 /** Revoke a provision: revokes its issued grant (if any) and marks the row 'revoked' — revocation is first-class, never a silent DB delete. */

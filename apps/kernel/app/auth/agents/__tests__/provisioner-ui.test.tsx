@@ -312,6 +312,70 @@ describe('downloading a local-placement bundle', () => {
 });
 
 describe('Provision agent wizard', () => {
+  it('explains both entry points before either is opened', async () => {
+    await renderAgentsPage([], []);
+    expect(screen.getByText('Identity, selected grants and a runtime bundle; Local includes a one-time keypair.')).toBeDefined();
+    expect(screen.getByText('Bare identity and a one-time keypair, without a bundle or delegation grants. Personal identities only.')).toBeDefined();
+  });
+
+  it.each([false, true])('offers a response-only local key download alongside the bundle (org=%s)', async org => {
+    const owner = { did: org ? 'did:imajin:artifact' : OWNER, name: org ? 'Artifact' : 'Ryan',
+      handle: org ? 'artifact' : 'ryan', isOrganization: org, actorDid: OWNER };
+    const row = provision({ placement: 'local', servingDid: owner.did, handle: `${owner.handle}-jin`, status: 'envelope_rendered' });
+    const keypair = { privateKey: crypto.randomUUID(), publicKey: crypto.randomUUID() };
+    const spy = await renderAgentsPage([], [], {
+      '/auth/api/agents': async (url, init) => {
+        if (url.endsWith('/bundle')) return Response.json({ files: [], manualSteps: [] });
+        if (url.endsWith('/provision')) return Response.json(init?.method === 'POST' ? { provision: row, keypair } : { provisions: [] });
+        return Response.json({ agents: [], delegator: owner });
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '+ Provision Agent' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Local Jin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Local (download bundle)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Provision' }));
+    expect(await screen.findByText('Local agent keypair')).toBeDefined();
+    expect(screen.getByText(`Owned by @${owner.handle} — ${owner.name}`)).toBeDefined();
+    expect(screen.getByText('Save this keypair now.')).toBeDefined();
+    expect(screen.getByText(/It will never be shown again/)).toBeDefined();
+    expect(screen.getByText(`.agent-${row.handle}.json`)).toBeDefined();
+    expect(screen.queryByText(keypair.privateKey)).toBeNull();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Download Keypair JSON' }));
+    expect(click.mock.instances[0]).toHaveProperty('download', `.agent-${row.handle}.json`);
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+    const content = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blob);
+    });
+    expect(JSON.parse(content)).toEqual({ did: AGENT_DID, handle: row.handle, ...keypair });
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+    fireEvent.click(screen.getByRole('button', { name: 'Download bundle' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(
+      '/auth/api/agents/provision/prov_1/bundle', expect.anything(),
+    ));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('button', { name: 'Download Keypair JSON' })).toBeNull();
+    cleanup();
+    render(<AgentsPage />);
+    await waitFor(() => expect(screen.queryByText('Loading agents…')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Download Keypair JSON' })).toBeNull();
+  });
+
+  it.each(['hosted', 'local'] as const)('does not invent a key download for a keyless %s response or stored row', async placement => {
+    await renderAgentsPage([agent()], [provision({ placement })], {
+      '/auth/api/agents/provision': async (_url, init) => Response.json(init?.method === 'POST'
+        ? { provision: provision({ placement }) } : { provisions: [provision({ placement })] }),
+    });
+    expect(screen.queryByRole('button', { name: 'Download Keypair JSON' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '+ Provision Agent' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Keyless response' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Provision' }));
+    await screen.findByText('Agent provisioned.');
+    expect(screen.queryByRole('button', { name: 'Download Keypair JSON' })).toBeNull();
+  });
+
   it.each(['ryan-jin', 'ryan-artifact-jin', 'ryan-jin-ryan-jin'])('uses an editable complete handle independently of the display name: %s', async handle => {
     const spy = await renderAgentsPage([], [], {
       '/auth/api/agents/provision': async (_url, init) => Response.json(init?.method === 'POST'

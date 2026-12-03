@@ -120,7 +120,13 @@ vi.mock('@/src/lib/auth/grants', () => ({
 
 vi.mock('@imajin/bus', () => ({ publish: (...args: unknown[]) => publishMock(...args) }));
 
-import { createProvision, getProvision, revokeProvision, listProvisions, recordBootStatus, renderEnvelopeForRow } from '../agent-provisioner';
+import { createProvision as createProvisionResult, getProvision, revokeProvision, listProvisions, recordBootStatus, renderEnvelopeForRow, type CreateProvisionInput } from '../agent-provisioner';
+
+// Existing pipeline assertions concern the persisted row; key handoff is
+// deliberately tested separately from that record below.
+async function createProvision(input: CreateProvisionInput) {
+  return (await createProvisionResult(input)).provision;
+}
 
 const SERVING_DID = 'did:imajin:ryan';
 const AGENT_DID = 'did:imajin:new-agent';
@@ -135,10 +141,61 @@ beforeEach(() => {
     did: AGENT_DID,
     handle: 'travel-agent-abc123',
     displayName: 'Travel Agent',
-    keypair: { privateKey: 'priv', publicKey: 'pub' },
+    keypair: { privateKey: crypto.randomUUID(), publicKey: crypto.randomUUID() },
     createdAt: new Date().toISOString(),
   });
   issueGrantMock.mockResolvedValue({ grant: { grantId: 'grant_1', agentDid: AGENT_DID, delegatorDid: SERVING_DID, capabilities: ['messages:write'], audience: { type: 'all' }, expiry: '', issuedAt: '', revokedAt: null, capabilityRevocations: [], onBehalfOf: [] } });
+});
+
+describe('response-only local key handoff', () => {
+  it.each(['nanoclaw', 'openclaw'] as const)('returns the %s key once, never through rows, bundles or events', async harness => {
+    const input: CreateProvisionInput = {
+      servingDid: SERVING_DID, name: 'Local', harness, placement: 'local',
+      scopes: ['messages:write'], idempotencyKey: 'one-time',
+    };
+    const first = await createProvisionResult(input);
+    const minted = await mintAgentIdentityMock.mock.results[0].value;
+    expect(first.keypair).toEqual(minted.keypair);
+    expect(first.provision).not.toHaveProperty('keypair');
+    expect(await createProvisionResult(input)).toEqual({ provision: first.provision });
+    expect(mintAgentIdentityMock).toHaveBeenCalledTimes(1);
+    for (const value of [
+      [...store.values()], await getProvision(first.provision.id), await listProvisions(SERVING_DID),
+      renderEnvelopeForRow(first.provision), publishMock.mock.calls,
+    ]) {
+      expect(JSON.stringify(value).includes(minted.keypair.privateKey)).toBe(false);
+      expect(JSON.stringify(value)).not.toContain('"keypair"');
+    }
+  });
+
+  it('never returns the hosted keypair', async () => {
+    const result = await createProvisionResult({
+      servingDid: SERVING_DID, name: 'Hosted', harness: 'openclaw', placement: 'hosted', scopes: [],
+    });
+    expect(result).not.toHaveProperty('keypair');
+    expect(result.provision.status).toBe('awaiting_boot');
+  });
+
+  it('returns a minted local key even when grants fail, but not on replay', async () => {
+    issueGrantMock.mockResolvedValueOnce({ error: 'Unavailable', status: 503 });
+    const input: CreateProvisionInput = {
+      servingDid: SERVING_DID, name: 'Partial', harness: 'openclaw', placement: 'local',
+      scopes: ['messages:write'], idempotencyKey: 'partial',
+    };
+    const first = await createProvisionResult(input);
+    expect(first.provision.status).toBe('failed');
+    expect(first.keypair).toEqual((await mintAgentIdentityMock.mock.results[0].value).keypair);
+    expect(await createProvisionResult(input)).toEqual({ provision: first.provision });
+  });
+
+  it('does not return a key when minting fails', async () => {
+    mintAgentIdentityMock.mockRejectedValueOnce(new Error('Unavailable'));
+    const result = await createProvisionResult({
+      servingDid: SERVING_DID, name: 'No identity', harness: 'openclaw', placement: 'local', scopes: [],
+    });
+    expect(result).not.toHaveProperty('keypair');
+    expect(result.provision.status).toBe('failed');
+  });
 });
 
 describe('createProvision — happy path', () => {
