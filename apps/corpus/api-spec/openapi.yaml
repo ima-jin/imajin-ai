@@ -45,6 +45,32 @@ components:
       type: string
       pattern: '^github:[a-z0-9][a-z0-9_-]{0,63}$'
       description: Resolved source-owner DID's GitHub OAuth connector slot, selected on /auth/corpus. Identifier only; never a token or arbitrary vault field.
+    SearchHit:
+      type: object
+      properties:
+        source: { type: string }
+        id: { type: string }
+        type: { type: string }
+        title: { type: string }
+        state: { type: string }
+        score: { type: number }
+        evidence: { type: array, items: { type: string } }
+        url: { type: string, format: uri }
+        updated: { type: string }
+        attestationId: { type: string }
+        kind: { type: string, enum: [decision] }
+        subject: { type: string }
+        question: { type: string }
+        choice: { type: string }
+        status: { type: string, enum: [open, ruled] }
+        date: { type: string, format: date }
+        author: { type: string }
+        quote: { type: string, description: "Verbatim source evidence, without truncation." }
+        permalink: { type: string, format: uri }
+        sourceDid: { type: string, description: Authorized source-owner corpus partition DID. }
+        ageDays: { type: integer, minimum: 0, description: Computed age in days; open cards only. }
+        cardId: { type: string }
+        cardPermalink: { type: string, format: uri }
 
 paths:
   /corpus/webhooks/github:
@@ -197,6 +223,9 @@ paths:
         Set `mode` (#1599, #1601) to force a retrieval strategy; defaults to `hybrid` when a PGX embedder is configured
         for this service, `bm25` otherwise. A `ref`-pinned query always runs `bm25`-only regardless of `mode`, since the
         vector index has no "as of this ref" notion.
+        Set `kind` to `decision` for projected GitHub DECISION cards and ruled lines.
+        Decision queries always use BM25, including when semantic/hybrid mode is requested.
+        Only the current parent revision is visible; historical decision evidence is retained.
       security:
         - ImajinClaim: []
       parameters:
@@ -213,6 +242,7 @@ paths:
               required: [query]
               properties:
                 query: { type: string }
+                kind: { type: string, enum: [decision] }
                 sourceType: { type: string }
                 source: { type: string, description: "Required when ref is set." }
                 state: { type: string }
@@ -231,7 +261,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  results: { type: array, items: { type: object } }
+                  results: { type: array, items: { $ref: "#/components/schemas/SearchHit" } }
                   totalHits: { type: integer }
                   freshness: { type: array, items: { type: object } }
                   tokensUsed: { type: integer }

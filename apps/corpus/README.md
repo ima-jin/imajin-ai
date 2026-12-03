@@ -15,6 +15,33 @@ pnpm --filter @imajin/corpus dev
 
 See the [root README](../../README.md) for the kernel/app boundary.
 
+## Decision records
+
+GitHub ingestion projects line-anchored `DECISION · subject · question` cards,
+`DECISION ruled · subject · choice` and `ruled c · subject · choice` lines.
+Fenced examples, blockquotes and ordinary prose are not decisions. Comment and
+review URLs come from GitHub, never synthesized from opaque GraphQL IDs.
+
+Search and `corpus_search` accept `kind: "decision"`. Hits include `subject`,
+`question` or `choice`, `status` (`open` / `ruled`), `date` (YYYY-MM-DD), `author`,
+verbatim `quote`, `permalink`, and the authorized partition's `sourceDid`.
+Open cards include a computed `ageDays`; a ruled line uses its stated date,
+falling back to its source creation date. A unique same-thread subject match
+(case/punctuation insensitive, ignoring parenthetical references; a multiword
+card subject may prefix an inline ruling's action text) adds `cardId`
+and `cardPermalink` to the ruling and marks the card ruled with the ruling date.
+Ambiguous subjects remain unlinked.
+
+Decision queries use BM25 even if semantic mode is requested; they never mix in
+unfiltered embedding candidates. Ref-pinned workspace searches have no GitHub
+decision records. Existing grants, source ownership and source-removal boundaries
+apply unchanged. Re-syncing updates the active projection atomically with its
+parent; old content-addressed revisions remain stored but hidden. Public decision
+IDs remain stable for the same card position in a comment. Ingestion attestations
+cover both parent threads and projected revisions; source thread counts continue
+to count original threads, not projections. Existing indexes acquire projections
+on their next full crawl or when a thread is re-ingested.
+
 ## Source ownership (#3089)
 
 `resolveCorpusDid(source)` keys GitHub repositories by their owner's group DID,

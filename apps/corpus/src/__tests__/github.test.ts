@@ -43,7 +43,7 @@ async function collect(iterable: AsyncIterable<ThreadDocument>): Promise<ThreadD
 // ─── Fixture builders ────────────────────────────────────────────────────────
 
 function comment(id: string, login: string, body: string, createdAt: string) {
-  return { id, author: { login }, body, createdAt };
+  return { id, url: `https://github.com/ima-jin/imajin-ai/issues/42#issuecomment-${id}`, author: { login }, body, createdAt };
 }
 
 function issueNode(overrides: Record<string, unknown> = {}) {
@@ -165,7 +165,10 @@ describe('GitHubAdapter#fetch — issues', () => {
     expect(doc.author).toBe('alice');
     expect(doc.linkedRefs).toContain('#10');
     expect(doc.url).toBe('https://github.com/ima-jin/imajin-ai/issues/42');
-    expect(doc.comments).toEqual([{ author: 'bob', body: 'Same here', created: '2024-01-15T00:00:00Z', type: 'comment' }]);
+    expect(doc.comments).toEqual([{
+      id: 'C1', url: 'https://github.com/ima-jin/imajin-ai/issues/42#issuecomment-C1',
+      author: 'bob', body: 'Same here', created: '2024-01-15T00:00:00Z', type: 'comment',
+    }]);
     expect(doc.resolution).toEqual({ kind: 'fixed', fixedBy: '#55' });
   });
 

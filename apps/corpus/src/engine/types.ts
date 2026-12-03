@@ -30,6 +30,8 @@ export type ThreadType = 'issue' | 'pr' | 'discussion' | 'doc' | 'thread' | 'ema
 
 /** A single comment/reply/review within a thread, in chronological order. */
 export interface ThreadComment {
+  id?: string;
+  url?: string;
   author: string;
   authorDid?: string;
   body: string;
@@ -38,6 +40,23 @@ export interface ThreadComment {
   type?: 'comment' | 'review' | 'system' | 'reaction' | (string & {});
   /** Id of the comment this one is replying to, if the source models that. */
   replyTo?: string;
+}
+
+/** Verbatim evidence and provenance of a decision in a GitHub thread. */
+export interface DecisionRecord {
+  id: string;
+  kind: 'decision';
+  subject: string;
+  question?: string;
+  choice?: string;
+  status: 'open' | 'ruled';
+  date: string;
+  author: string;
+  quote: string;
+  permalink: string;
+  sourceDid: string;
+  cardId?: string;
+  cardPermalink?: string;
 }
 
 /** How a thread was resolved, if it has been. */
@@ -111,6 +130,7 @@ export type CorpusSearchMode = 'bm25' | 'semantic' | 'hybrid';
 
 export interface CorpusSearchRequest {
   query: string;
+  kind?: 'decision';
   sourceType?: SourceType;
   source?: string;
   state?: ThreadState | ThreadState[];
@@ -137,6 +157,19 @@ export interface CorpusSearchRequest {
 }
 
 export interface CorpusSearchHit {
+  kind?: 'decision';
+  subject?: string;
+  question?: string;
+  choice?: string;
+  status?: 'open' | 'ruled';
+  date?: string;
+  author?: string;
+  quote?: string;
+  permalink?: string;
+  sourceDid?: string;
+  ageDays?: number;
+  cardId?: string;
+  cardPermalink?: string;
   source: string;
   id: string;
   type: ThreadType;

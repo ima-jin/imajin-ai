@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { canonicalize, crypto as authCrypto } from '@imajin/auth';
 import { buildIngestionAttestation } from './attestation';
 import { chunkThread, type ThreadChunk } from './chunker';
+import { ACTIVE_DECISION_SQL, projectDecisions } from './decisions';
 import { AttestationNotFoundError, UnknownRefError } from './errors';
 import type { CorpusIdentity } from '../lib/corpus-identity';
 import { migrateOwnerSchema, transferSource } from './owner-transfer';
 import type {
   CorpusAttestationStats,
+  DecisionRecord,
   CorpusSearchRequest,
   CorpusSourceFreshness,
   CorpusStatus,
@@ -46,6 +48,7 @@ export const DEFAULT_REF_RETENTION_DAYS = 30;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export interface StoredSearchRow {
+  decision?: DecisionRecord;
   source: string;
   docId: string;
   sourceType: string;
@@ -69,6 +72,7 @@ export interface StoredSearchRow {
 }
 
 interface ThreadRow {
+  meta_json: string | null;
   pk: number;
   source: string;
   doc_id: string;
@@ -263,6 +267,7 @@ export class CorpusStore {
     identity: CorpusIdentity | null = null,
     ingesterDid: string = did,
   ): IngestionAttestation[] {
+    documents = documents.flatMap(document => projectDecisions(document, did));
     const db = this.databaseForDid(did);
     for (const source of new Set(documents.map(document => document.source))) {
       this.assertSourceActive(db, source, did);
@@ -339,7 +344,7 @@ export class CorpusStore {
 
         deleteFts.run(row.pk);
         insertFts.run(row.pk, chunk.title, chunk.body, chunk.comments);
-        upsertPendingChunksForThread(db, row.pk, document, did, hashChunkText, syncedAt);
+        this.indexEmbeddingChunks(db, row.pk, document, did, syncedAt);
 
         if (ref) {
           this.recordBlobVersion(blobStatements, document, chunk, ref, syncedAt);
@@ -372,6 +377,12 @@ export class CorpusStore {
 
     transaction(documents);
     return createdAttestations;
+  }
+
+  private indexEmbeddingChunks(db: Database.Database, pk: number, document: ThreadDocument, did: string, syncedAt: string): void {
+    if (document.type !== 'decision') {
+      upsertPendingChunksForThread(db, pk, document, did, hashChunkText, syncedAt);
+    }
   }
 
   /** Builds, signs, and persists one `IngestionAttestation` for `source`'s slice of a batch; backfills `threads.attestation_id` for those rows. */
@@ -427,9 +438,10 @@ export class CorpusStore {
     }
 
     const where: string[] = ['thread_fts MATCH @matchQuery', 't.source NOT IN (SELECT source FROM corpus_owner_transfers WHERE from_did = @ownerDid)',
-      't.source NOT IN (SELECT source FROM corpus_source_removals)'];
+      't.source NOT IN (SELECT source FROM corpus_source_removals)', ACTIVE_DECISION_SQL];
     const params: Record<string, unknown> = { matchQuery, limit: request.limit, ownerDid: did };
 
+    if (request.kind) where.push("t.thread_type = 'decision'");
     if (request.sourceType) {
       where.push('t.source_type = @sourceType');
       params.sourceType = request.sourceType;
@@ -469,6 +481,7 @@ export class CorpusStore {
           t.url,
           t.updated,
           t.attestation_id,
+          t.meta_json,
           bm25(thread_fts, 2.0, 1.0, 1.0) AS rank
         FROM thread_fts
         JOIN threads t ON t.pk = thread_fts.rowid
@@ -495,6 +508,7 @@ export class CorpusStore {
       rank: row.rank,
       threadPk: row.pk,
       attestationId: row.attestation_id ?? undefined,
+      decision: parseDecision(row.meta_json),
     }));
   }
 
@@ -521,6 +535,8 @@ export class CorpusStore {
     }
 
     const where: string[] = ['blob_fts MATCH @matchQuery', 'tv.source = @source', 'tv.ref = @ref'];
+    // Decisions originate in GitHub, not git-ref snapshots.
+    if (request.kind) where.push('0 = 1');
     const params: Record<string, unknown> = { matchQuery, source, ref, limit: request.limit };
     appendArrayFilter(where, params, 'state', 'b.state', request.state);
     appendArrayFilter(where, params, 'type', 'b.thread_type', request.type);
@@ -733,10 +749,11 @@ export class CorpusStore {
     const placeholders = threadPks.map(() => '?').join(', ');
     const rows = db
       .prepare(`
-        SELECT pk, source, doc_id, source_type, thread_type, state, labels_json, author, title, body, comments_json, resolution_json, url, updated
-        FROM threads
-        WHERE pk IN (${placeholders}) AND source NOT IN (SELECT source FROM corpus_owner_transfers WHERE from_did = ?)
-          AND source NOT IN (SELECT source FROM corpus_source_removals)
+        SELECT t.pk, t.source, t.doc_id, t.source_type, t.thread_type, t.state, t.labels_json, t.author, t.title,
+          t.body, t.comments_json, t.resolution_json, t.url, t.updated, t.meta_json
+        FROM threads t
+        WHERE t.pk IN (${placeholders}) AND t.source NOT IN (SELECT source FROM corpus_owner_transfers WHERE from_did = ?)
+          AND t.source NOT IN (SELECT source FROM corpus_source_removals) AND ${ACTIVE_DECISION_SQL}
       `)
       .all(...threadPks, did) as ThreadByPkRow[];
 
@@ -929,7 +946,7 @@ export class CorpusStore {
   }
 
   private refreshSource(db: Database.Database, source: string, syncedAt: string): void {
-    const threadCount = (db.prepare('SELECT COUNT(*) AS count FROM threads WHERE source = ?').get(source) as { count: number }).count;
+    const threadCount = (db.prepare("SELECT COUNT(*) AS count FROM threads WHERE source = ? AND thread_type != 'decision'").get(source) as { count: number }).count;
     db.prepare(`
       INSERT INTO corpus_sources(source, last_sync, thread_count)
       VALUES (?, ?, ?)
@@ -1073,6 +1090,10 @@ function rowToStoredSearchRow(row: BlobSearchRow): StoredSearchRow {
   };
 }
 
+function parseDecision(meta: string | null): DecisionRecord | undefined {
+  return meta ? parseJson<{ decision?: DecisionRecord }>(meta, {}).decision : undefined;
+}
+
 function appendArrayFilter(
   where: string[],
   params: Record<string, unknown>,
@@ -1119,6 +1140,7 @@ function hashChunkText(text: string): string {
 }
 
 interface ThreadByPkRow {
+  meta_json: string | null;
   pk: number;
   source: string;
   doc_id: string;
@@ -1144,6 +1166,7 @@ interface ThreadByPkRow {
  */
 function threadRowToStoredSearchRow(row: ThreadByPkRow): StoredSearchRow {
   return {
+    decision: parseDecision(row.meta_json),
     source: row.source,
     docId: row.doc_id,
     sourceType: row.source_type,

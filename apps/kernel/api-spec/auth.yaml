@@ -82,6 +82,7 @@ components:
       properties:
         onBehalfOf: { $ref: "#/components/schemas/CorpusTarget" }
         query: { type: string }
+        kind: { type: string, enum: [decision], description: "Projected GitHub DECISION cards and rulings with date, author, verbatim quote, permalink, sourceDid and open-card ageDays." }
         source: { type: string }
         sourceType: { type: string }
         state: { oneOf: [{ type: string }, { type: array, items: { type: string } }] }

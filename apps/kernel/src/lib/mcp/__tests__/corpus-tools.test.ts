@@ -84,10 +84,23 @@ describe('target-DID delegation (#3086)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('preserves a known ruling and its evidence link', async () => {
-    const hit = { id: '1726', title: 'Corpus decision', evidence: ['DECISION ruled c'], url: 'https://github.com/ima-jin/imajin-ai/issues/1726' };
+  it('preserves decision fields and forwards kind with a known ruling', async () => {
+    const hit = {
+      id: 'decision:1726:C1:0', kind: 'decision', subject: 'corpus owner', status: 'ruled',
+      date: '2026-10-23', author: 'Ryan', quote: 'DECISION ruled c', sourceDid: target,
+      permalink: 'https://github.com/ima-jin/imajin-ai/issues/1726#issuecomment-6374011762',
+      evidence: ['DECISION ruled c'], url: 'https://github.com/ima-jin/imajin-ai/issues/1726#issuecomment-6374011762',
+    };
     fetchMock.mockResolvedValue(jsonResponse(200, { results: [hit], totalHits: 1, tokensUsed: 4 }));
-    expect(parseResult(await call('corpus_search', { query: 'DECISION ruled c', onBehalfOf: target }, ctxFor(caller, ['corpus:read']))).results).toEqual([hit]);
+    expect(parseResult(await call('corpus_search', { query: 'corpus owner', kind: 'decision', onBehalfOf: target }, ctxFor(caller, ['corpus:read']))).results).toEqual([hit]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ query: 'corpus owner', kind: 'decision' });
+    expect(tool('corpus_search').inputSchema.properties).toHaveProperty('kind', expect.objectContaining({ enum: ['decision'] }));
+  });
+
+  it.each([null, '', 'thread', 1, []])('rejects invalid decision kind %j before fetching', async kind => {
+    await expect(call('corpus_search', { query: 'corpus owner', kind }, ctxFor(caller, ['corpus:read'])))
+      .rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('retains explicit denial metadata through the MCP dispatch', async () => {
