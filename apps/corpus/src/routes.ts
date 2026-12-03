@@ -14,6 +14,8 @@ import { isWorkspaceSource, resolveWorkspacePath, validateSourcePath, workspaceR
 // plus the corpus identity + signing/forwarding wired through engine/index.ts.
 import { createAccessClaimMiddleware } from './middleware/access-claim';
 import { resolveCorpusDid } from './lib/source-owner';
+import { ContinuousSync } from './continuous-sync';
+import { githubWebhookRouter } from './github-webhook';
 
 export type CorpusRouterOptions = WorkspaceOptions;
 
@@ -49,7 +51,7 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
       response.status(403).json({ error: 'corpus:write permission required' });
       return;
     }
-    void handle(response, () => githubSourceOperation(engine, request));
+    void handle(response, () => engine.runSourceSync(String(request.params.did), request.body.source, () => githubSourceOperation(engine, request)));
   });
 
   router.post('/corpus/:did/ingest', (request, response) => {
@@ -59,7 +61,7 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
       const ingesterDid = ingesterDidFor(request);
 
       if (isSourceRequest(body)) {
-        const result = await crawlSource(engine, did, body.source, options, ingesterDid);
+        const result = await engine.runSourceSync(did, body.source, () => crawlSource(engine, did, body.source, options, ingesterDid));
         triggerEmbedSweep(engine, did);
         return result;
       }
@@ -80,7 +82,8 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
 
   router.post('/corpus/:did/sources', (request, response) => {
     void handle(response, async () => {
-      const result = await registerSource(engine, request.params.did, request.body as SourceRegistration, options, ingesterDidFor(request));
+      const result = await engine.runSourceSync(request.params.did, String(request.body?.source),
+        () => registerSource(engine, request.params.did, request.body as SourceRegistration, options, ingesterDidFor(request)));
       triggerEmbedSweep(engine, request.params.did);
       return result;
     });
@@ -94,7 +97,8 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
     }
 
     void handle(response, async () => {
-      const result = await syncSource(engine, request.params.did, body.source as string, body.cursor ?? null, options, ingesterDidFor(request));
+      const result = await engine.runSourceSync(request.params.did, body.source as string,
+        () => syncSource(engine, request.params.did, body.source as string, body.cursor ?? null, options, ingesterDidFor(request)));
       triggerEmbedSweep(engine, request.params.did);
       return result;
     });
@@ -107,9 +111,22 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
         throw new Error('source is required');
       }
 
-      const result = await crawlSource(engine, request.params.did, body.source, options, ingesterDidFor(request));
+      const result = await engine.runSourceSync(request.params.did, body.source,
+        () => crawlSource(engine, request.params.did, body.source as string, options, ingesterDidFor(request)));
       triggerEmbedSweep(engine, request.params.did);
       return result;
+    });
+  });
+
+  router.post('/corpus/:did/sync-config', (request, response) => {
+    void handle(response, () => {
+      const body = request.body as { source?: unknown; syncIntervalMinutes?: unknown };
+      if (!body || typeof body.source !== 'string' || typeof body.syncIntervalMinutes !== 'number'
+        || Object.keys(body).some(key => !['source', 'syncIntervalMinutes'].includes(key))) {
+        throw new Error('source and syncIntervalMinutes are required');
+      }
+      engine.recordSyncState(request.params.did, body.source, { syncIntervalMinutes: body.syncIntervalMinutes }, ingesterDidFor(request));
+      return { updated: true };
     });
   });
 
@@ -155,8 +172,10 @@ async function verifySourceOwner(request: Request): Promise<void> {
   }));
 }
 
-export function createCorpusApp(engine = new CorpusEngine(), options: CorpusRouterOptions = {}): express.Express {
+export function createCorpusApp(engine = new CorpusEngine(), options: CorpusRouterOptions = {}, scheduler = new ContinuousSync(engine, options)): express.Express {
   const app = express();
+  // Raw bytes and independent GitHub HMAC must run before JSON and :did auth.
+  app.use(githubWebhookRouter(engine, scheduler));
   app.use(express.json({ limit: '10mb' }));
   app.use(createCorpusRouter(engine, options));
   return app;

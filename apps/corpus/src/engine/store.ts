@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalize, crypto as authCrypto } from '@imajin/auth';
 import { buildIngestionAttestation } from './attestation';
@@ -148,6 +148,57 @@ export class CorpusStore {
     this.rootDir = options.dataDir ?? join(process.cwd(), 'data', 'corpus');
     this.maxRefsPerSource = options.maxRefsPerSource ?? DEFAULT_MAX_REFS_PER_SOURCE;
     this.refRetentionDays = options.refRetentionDays ?? DEFAULT_REF_RETENTION_DAYS;
+  }
+
+  /** Discover persisted partitions after restart, including empty sources. */
+  listSources(): CorpusSourceFreshness[] {
+    if (!existsSync(this.rootDir)) return [];
+    const owners = new Set<string>();
+    for (const directory of readdirSync(this.rootDir, { withFileTypes: true })) {
+      if (!directory.isDirectory() || !/^[a-f0-9]{64}$/.test(directory.name)) continue;
+      const path = join(this.rootDir, directory.name, 'index.db');
+      if (!existsSync(path)) continue;
+      const db = new Database(path, { readonly: true });
+      try {
+        const hasMetadata = db.prepare("SELECT name FROM sqlite_master WHERE name = 'corpus_partition'").get();
+        const candidates = hasMetadata
+          ? db.prepare('SELECT did FROM corpus_partition').all() as { did: string }[]
+          : db.prepare(`SELECT owner_did AS did FROM ingestion_attestations
+              UNION SELECT json_extract(payload, '$.did') AS did FROM corpus_source_events
+              UNION SELECT owner_did AS did FROM embedding_chunks`).all() as { did: string }[];
+        const owner = candidates.find(item => typeof item.did === 'string'
+          && createHash('sha256').update(item.did).digest('hex') === directory.name);
+        if (owner) owners.add(owner.did);
+      } finally {
+        db.close();
+      }
+    }
+    return [...owners].flatMap(did => this.freshness(did));
+  }
+
+  recordSyncState(
+    did: string, source: string,
+    change: { syncIntervalMinutes?: number; lastAttempt?: string; syncCursor?: string | null },
+    identity: CorpusIdentity, actorDid: string,
+  ): void {
+    const db = this.databaseForDid(did);
+    db.transaction(() => {
+      this.assertSourceActive(db, source, did);
+      const current = this.freshness(did).find(item => item.source === source);
+      if (!current) throw new Error('Unknown corpus source');
+      const state = {
+        syncIntervalMinutes: current.syncIntervalMinutes ?? 15,
+        lastAttempt: current.lastAttempt ?? null,
+        syncCursor: current.syncCursor ?? null,
+        ...change,
+      };
+      const payload = canonicalize({
+        type: 'corpus.sync.updated', did, source, actorDid, issuerDid: identity.did,
+        timestamp: new Date().toISOString(), ...state,
+      });
+      db.prepare(`INSERT INTO corpus_sync_events(source, payload, signature, public_key) VALUES (?, ?, ?, ?)`)
+        .run(source, payload, authCrypto.signSync(payload, identity.privateKey), authCrypto.getPublicKey(identity.privateKey));
+    })();
   }
 
   /** Append-only, signed source configuration/outcome history; no credential bytes. */
@@ -591,6 +642,7 @@ export class CorpusStore {
       ownerDid: did,
       lastSync: row.last_sync,
       threadCount: row.thread_count,
+      syncIntervalMinutes: 15,
     }));
     const states = db.prepare(`
       SELECT source, credential_ref, error FROM corpus_source_events
@@ -607,6 +659,16 @@ export class CorpusStore {
       }
       if (state.credential_ref) source.credentialRef = state.credential_ref;
       if (state.error) source.error = state.error;
+    }
+    const schedules = db.prepare(`SELECT source, payload FROM corpus_sync_events
+      WHERE id IN (SELECT MAX(id) FROM corpus_sync_events GROUP BY source)`).all() as { source: string; payload: string }[];
+    for (const schedule of schedules) {
+      const source = sources.find(item => item.source === schedule.source);
+      if (!source) continue;
+      const state = JSON.parse(schedule.payload) as CorpusSourceFreshness;
+      source.syncIntervalMinutes = state.syncIntervalMinutes;
+      source.lastAttempt = state.lastAttempt ?? undefined;
+      source.syncCursor = state.syncCursor;
     }
     return sources.sort((left, right) => left.source.localeCompare(right.source));
   }
@@ -695,6 +757,7 @@ export class CorpusStore {
     db.pragma('foreign_keys = ON');
     loadVectorExtension(db);
     this.migrate(db);
+    db.prepare('INSERT OR IGNORE INTO corpus_partition(did) VALUES (?)').run(did);
     migrateVectorSchema(db);
     migrateOwnerSchema(db);
     this.handles.set(didHash, db);
@@ -710,6 +773,14 @@ export class CorpusStore {
 
   private migrate(db: Database.Database): void {
     db.exec(`
+      CREATE TABLE IF NOT EXISTS corpus_partition (did TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS corpus_sync_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        signature TEXT NOT NULL,
+        public_key TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS threads (
         pk INTEGER PRIMARY KEY AUTOINCREMENT,
         source TEXT NOT NULL,

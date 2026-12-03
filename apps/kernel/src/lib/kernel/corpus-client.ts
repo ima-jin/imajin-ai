@@ -25,6 +25,8 @@ export interface CorpusSourceFreshness {
   warning?: string;
   credentialRef?: string;
   error?: string;
+  syncIntervalMinutes?: number;
+  lastAttempt?: string;
 }
 
 export interface CorpusStatus {
@@ -200,6 +202,10 @@ export function loadCorpusSource(did: string, body: unknown): Promise<unknown> {
 /** `POST /corpus/:did/sync` — trigger an incremental refresh of a source. */
 export function syncCorpusSource(did: string, body: unknown): Promise<unknown> {
   return corpusRequest('POST', did, 'corpus:write', '/sync', body);
+}
+
+export function configureCorpusSync(did: string, body: unknown): Promise<unknown> {
+  return corpusRequest('POST', did, 'corpus:write', '/sync-config', body);
 }
 
 /** `DELETE /corpus/:did/source` — remove a source from the corpus. */

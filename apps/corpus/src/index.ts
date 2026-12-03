@@ -2,6 +2,8 @@ import { createCorpusApp } from './routes';
 import { bootstrapKernelTrust } from './lib/kernel-trust';
 import { bootstrapCorpusIdentity } from './lib/corpus-identity';
 import { bootstrapAttestationInternalApiKey } from './lib/attestation-key';
+import { CorpusEngine } from './engine';
+import { ContinuousSync } from './continuous-sync';
 
 const port = Number.parseInt(process.env.PORT ?? '8003', 10);
 
@@ -20,8 +22,14 @@ await bootstrapCorpusIdentity();
 // bootstrapCorpusIdentity above (see attestation-key.ts).
 await bootstrapAttestationInternalApiKey();
 
-const app = createCorpusApp();
+const engine = new CorpusEngine();
+const scheduler = new ContinuousSync(engine);
+const app = createCorpusApp(engine, {}, scheduler);
 
 app.listen(port, () => {
   console.log(`Corpus service listening on :${port}`);
+  scheduler.start();
 });
+
+process.once('SIGTERM', () => scheduler.stop());
+process.once('SIGINT', () => scheduler.stop());

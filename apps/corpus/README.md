@@ -96,7 +96,49 @@ Before restarting writers, verify source search and status under the new
 owner-issued grants. Local fixture verification is not evidence that production
 data has been migrated.
 
-## GitHub credentials
+## Continuous sync
+`/auth/corpus` shows each active source's interval (default 15 minutes), exact
+last successful sync and last error. Save an integer interval from 1 through
+10080 minutes in the source row; changes require the acting identity's live
+`corpus:write` authority and append a signed `corpus.sync.updated` event.
+The daemon checks due sources every 10 seconds, including after restart.
+Failed attempts retain the last success and wait one interval before retrying.
+Removed/transferred sources remain hidden; configuration and outcomes are retained.
+One daemon process owns the scheduler and the shared manual/background per-source
+flight. Do not run multiple corpus writers against this store.
+
+Expose only the kernel's `POST /corpus/webhooks/github`, not the daemon port.
+The kernel relays exact bytes without cookies or user authorization headers,
+rate-limits admission, and the daemon caps the actual body at 2 MiB and verifies
+`X-Hub-Signature-256` with constant-time HMAC-SHA256 comparison before parsing JSON.
+Supported events are `issues`, `issue_comment`, `pull_request`,
+`pull_request_review` and `push`; only registered matching sources are queued.
+Repeated deliveries coalesce while a sync runs, with one trailing pass for changes
+arriving during that flight. Scheduler and webhook use the same incremental adapter.
+Existing successful source watermarks avoid a full historical crawl on first delivery.
+
+Before enabling the hook, read the kernel `/vault/api/spec` and use its existing
+vault import/provision approval rail to seal the GitHub-configured secret under
+purpose `corpus.github-webhook`, with the corpus bootstrap DID as consumer.
+The runtime key label `CORPUS_GITHUB_WEBHOOK_SECRET` is only an in-memory result
+label, **not** an environment setting. Use a reusable purpose-bound grant; runtime
+discovery/fetch uses `loadFromVault` on each verification and acknowledges verified
+use. Missing/revoked grants return 503; there is no env/file/CLI secret fallback.
+Do not paste a secret into commands or logs. If the provisioning tool is unavailable,
+leave webhook delivery disabled and report that gap rather than bypassing the vault.
+
+Background work authenticates as corpus's existing registered bootstrap service
+DID with the existing challenge-response helper (the vault-minted ingestion
+signing key is not a registered login identity). Each source owner must explicitly grant the bootstrap DID
+`corpus:write`; the existing vault-backed internal key is also required by the
+private `/auth/api/internal/corpus/credential` bridge. Every execution rechecks
+registry ownership, the live corpus grant, and the owner's connector grant,
+connection state and repository allowlist before any source fetch. It never borrows
+the operator's session or falls back to a personal/node GitHub credential.
+For workspace sources the same grant check precedes reading the owner's jailed
+workspace. Unavailable authority produces a safe persisted last error.
+
+## GitHub connector selection
 
 On `/auth/corpus`, choose an existing GitHub OAuth connector and enter
 `owner/repo`. Connector lifecycle stays on `/auth/connectors`; this form has no

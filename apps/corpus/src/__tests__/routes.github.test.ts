@@ -11,6 +11,8 @@ import { createCorpusApp, createCorpusRouter, listRoutes, toOpenApiPath } from '
 import { CorpusEngine } from '../engine';
 import { mintTestClaimHeader } from './support/mint-test-claim';
 import { resolveCorpusDid } from '../lib/source-owner';
+import { ContinuousSync } from '../continuous-sync';
+import { githubWebhookRouter } from '../github-webhook';
 vi.mock('../lib/source-owner', () => ({ resolveCorpusDid: vi.fn(async (_source: string, did: string) => did) }));
 
 const did = 'did:example:alice';
@@ -87,6 +89,22 @@ describe('github source routes', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ ingested: 0 });
     expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it('persists interval changes only with write authority and rejects invalid/unknown configuration', async () => {
+    const path = `/corpus/${did}/sync-config`;
+    const body = { source: 'github:ima-jin/imajin-ai', syncIntervalMinutes: 2 };
+    await request(app).post(path).send(body).expect(401);
+    await request(app).post(path).set('Authorization', authFor('corpus:read')).send(body).expect(403);
+    await request(app).post(path).set('Authorization', authFor()).send(body).expect(200, { updated: true });
+    expect(engine.status(did).sources[0].syncIntervalMinutes).toBe(2);
+    for (const value of [{}, { ...body, syncIntervalMinutes: 0 }, { ...body, syncIntervalMinutes: 10081 },
+      { ...body, syncIntervalMinutes: 1.5 }, { ...body, extra: true }, { ...body, source: 'github:ima-jin/unknown' }]) {
+      await request(app).post(path).set('Authorization', authFor()).send(value).expect(400);
+    }
+    engine.deleteSource(did, body.source);
+    await request(app).post(path).set('Authorization', authFor()).send(body).expect(410);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('keeps delegated GitHub sync in the owner partition and records the real principal', async () => {
@@ -336,7 +354,8 @@ describe('GET /spec', () => {
     );
 
     const router = createCorpusRouter(engine);
-    const liveEntries = new Set(listRoutes(router).map(({ method, path }) => `${method} ${path}`));
+    const webhook = githubWebhookRouter(engine, new ContinuousSync(engine));
+    const liveEntries = new Set([...listRoutes(router), ...listRoutes(webhook)].map(({ method, path }) => `${method} ${path}`));
 
     expect(liveEntries.size).toBeGreaterThan(0);
     expect(specEntries).toEqual(liveEntries);
