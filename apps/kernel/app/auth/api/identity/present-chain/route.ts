@@ -22,7 +22,7 @@ import { withLogger } from '@imajin/logger';
  */
 export const POST = withLogger('kernel', async (request: NextRequest, { log }) => {
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 10, 60_000);
+  const rl = rateLimit(`auth-api-identity-present-chain:${ip}`, 10, 60_000);
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: rl.retryAfter },

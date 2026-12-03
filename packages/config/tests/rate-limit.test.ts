@@ -12,6 +12,19 @@ beforeEach(async () => {
 afterEach(() => vi.useRealTimers());
 
 describe('rateLimit window retention', () => {
+  it.each(['192.0.2.1', '2001:db8::1'])('keeps route quotas independent for the same IP %s', (ip) => {
+    for (let i = 0; i < 20; i++) {
+      expect(rateLimit(`account-methods:${ip}`, 20, 60_000).limited).toBe(false);
+    }
+    expect(rateLimit(`account-methods:${ip}`, 20, 60_000).limited).toBe(true);
+    for (let i = 0; i < 10; i++) {
+      expect(rateLimit(`login-challenge:${ip}`, 10, 60_000).limited).toBe(false);
+    }
+    expect(rateLimit(`login-challenge:${ip}`, 10, 60_000)).toEqual({ limited: true, retryAfter: 60 });
+    vi.advanceTimersByTime(60_000);
+    expect(rateLimit(`login-challenge:${ip}`, 10, 60_000).limited).toBe(false);
+  });
+
   it('retains an hourly window across idle cleanup and allows exactly at expiry', () => {
     expect(rateLimit('hourly', 1, 3600000).limited).toBe(false);
     vi.advanceTimersByTime(180000);

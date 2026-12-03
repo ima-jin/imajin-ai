@@ -24,7 +24,7 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log, cor
   //   - new soft-DID onboarding (purchase / signup)
   //   - existing-account login (mode='login', replaces /api/magic/send)
   const ip = getClientIP(request);
-  const ipRl = rateLimit(ip, 20, 60_000);
+  const ipRl = rateLimit(`auth-api-onboard:${ip}`, 20, 60_000);
   if (ipRl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', code: 'ONBOARD_RATE_LIMITED', correlationId, retryAfter: ipRl.retryAfter },

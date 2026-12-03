@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
     ...corsHeaders(request), 'Cache-Control': 'private, no-store',
     Vary: 'Cookie, Authorization, x-api-key, x-acting-as, x-acting-for',
   };
-  const limit = rateLimit(getClientIP(request), 30, 60_000);
+  const limit = rateLimit(`infer-v1-self:${getClientIP(request)}`, 30, 60_000);
   if (limit.limited) return NextResponse.json(
     { error: 'Too many requests', retryAfter: limit.retryAfter },
     { status: 429, headers: { ...headers, 'Retry-After': String(limit.retryAfter) } },

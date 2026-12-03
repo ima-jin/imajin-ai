@@ -1,5 +1,6 @@
 /**
  * Simple sliding-window in-memory rate limiter.
+ * Callers must namespace keys per route or limiter, never use a bare client IP.
  * Safe for single-process Next.js. Per-worker in multi-worker setups (acceptable).
  */
 

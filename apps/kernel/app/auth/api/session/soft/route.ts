@@ -112,7 +112,7 @@ export async function POST(request: NextRequest) {
 
   // IP-level guard: 10 req/min
   const ip = getClientIP(request);
-  const ipRl = rateLimit(ip, 10, 60_000);
+  const ipRl = rateLimit(`auth-api-session-soft:${ip}`, 10, 60_000);
   if (ipRl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: ipRl.retryAfter },

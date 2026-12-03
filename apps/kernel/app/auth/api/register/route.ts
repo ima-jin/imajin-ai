@@ -45,7 +45,7 @@ async function registeringApp(request: NextRequest) {
  */
 export async function POST(request: NextRequest) {
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 5, 60_000);
+  const rl = rateLimit(`auth-api-register:${ip}`, 5, 60_000);
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: rl.retryAfter },

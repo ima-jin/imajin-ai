@@ -24,7 +24,7 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
   // previous 20/min locked active testers out when polling loops across
   // tabs/flows produced rapid claim attempts.
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 60, 60_000);
+  const rl = rateLimit(`auth-api-onboard-claim:${ip}`, 60, 60_000);
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: rl.retryAfter },

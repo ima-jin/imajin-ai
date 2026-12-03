@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
   const cors = corsHeaders(request);
 
   const ip = getClientIP(request);
-  const rl = rateLimit(ip, 10, 60_000);
+  const rl = rateLimit(`auth-api-onboard-generate:${ip}`, 10, 60_000);
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: rl.retryAfter },

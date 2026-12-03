@@ -85,7 +85,7 @@ describe('POST /pay/api/payment-requests/by-handle/:handle/emt (#2665)', () => {
     expect(res.status).toBe(429);
     expect(res.headers.get('Retry-After')).toBe('42');
     expect(mocks.requestEmtPayInstructions).not.toHaveBeenCalled();
-    expect(mocks.rateLimit).toHaveBeenCalledWith('203.0.113.7', 10, 60_000);
+    expect(mocks.rateLimit).toHaveBeenCalledWith('pay-api-payment-requests-by-handle-handle-emt:203.0.113.7', 10, 60_000);
   });
 
   it('answers 500 when the service throws', async () => {
@@ -201,7 +201,7 @@ describe('DELETE /pay/api/payment-requests/by-handle/:handle/emt — "Pay anothe
     expect(res.status).toBe(429);
     expect(res.headers.get('Retry-After')).toBe('17');
     expect(mocks.revertEmtPending).not.toHaveBeenCalled();
-    expect(mocks.rateLimit).toHaveBeenCalledWith('203.0.113.7', 10, 60_000);
+    expect(mocks.rateLimit).toHaveBeenCalledWith('pay-api-payment-requests-by-handle-handle-emt:203.0.113.7', 10, 60_000);
   });
 
   it('answers 500 when the service throws', async () => {

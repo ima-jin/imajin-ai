@@ -82,7 +82,7 @@ describe('seller routes', () => {
     m.rate.mockReturnValue({ limited: true, retryAfter: 30 });
     const response = await charge(req(chargeBody));
     expect(response.status).toBe(429); expect(response.headers.get('Retry-After')).toBe('30');
-    expect(m.rate).toHaveBeenCalledWith('127.0.0.1', 10, 60_000);
+    expect(m.rate).toHaveBeenCalledWith('pay-api-charge:127.0.0.1', 10, 60_000);
     expect(m.auth).not.toHaveBeenCalled(); expect(m.keys).not.toHaveBeenCalled();
     expect(m.prepareCharge).not.toHaveBeenCalled(); expect(m.charge).not.toHaveBeenCalled();
   });

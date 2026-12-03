@@ -91,7 +91,7 @@ async function startSellerCharge(sellerDid: string, request: ChargeRequest, appD
 
 export const POST = withLogger('kernel', async (request: NextRequest, { log }) => {
   const cors = corsHeaders(request);
-  const rl = rateLimit(getClientIP(request), 10, 60_000);
+  const rl = rateLimit(`pay-api-charge:${getClientIP(request)}`, 10, 60_000);
   if (rl.limited) {
     return NextResponse.json(
       { error: 'Too many requests', retryAfter: rl.retryAfter },
