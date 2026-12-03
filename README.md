@@ -43,18 +43,19 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 
 - Run a kernel and compose identity, profile, connection, messaging and media services.
 - Connect an agent through the [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [local bundle setup](docs/agents/openclaw-first-boot.md), or build a registered app with the published SDK.
-- Create an agent using the acting owner's base handle and optional suffix, with explicit collision handling; personal creation and organization provisioning have separate authority checks.
+- Create an agent using the acting owner's base handle and optional suffix, with explicit collision handling; personal creation and organization provisioning have separate authority checks. Save a fresh Local provision's separate one-time keypair immediately.
+- Revoke an agent to release its handle through a retained-DID tombstone; permanent deletion is limited to zero-history bootstrap identities.
 - Act as an organization under live role and allowed-service checks, keeping the human controller and acting DID separate.
 - Connect providers, discover usable models and authorize scoped operations without giving apps raw provider keys. Billing and inference use distinct credentials.
 - Manage org-held keys and member grants on `/auth/connectors`; owners/admins renew expiry from `/jin/vault/renew` through countersigned approval.
 - Discover an agent's own identity, models and read-only connector authority through `GET /infer/v1/self`; operators see serving-agent cards on `/jin`.
 - Clone, fetch, push and call GitHub REST/GraphQL through the agent-mode loopback proxy with a live grant bound to one owner-held PAT. GitHub enforces that PAT's permissions; [setup and limits](docs/agents/github-git-read-proxy.md) apply.
 - Review an app's declared upstreams, seal a personal key and disconnect from `/connections/upstreams`; signed intents bind calls to the member or their serving agent.
-- Share media with DIDs or email recipients, track disclosed first opens and revoke access; edit Markdown front matter without losing unknown keys.
+- Share media with DIDs or email recipients through sign-in or completed sign-up on the retained recipient DID, track disclosed first opens and revoke access; edit Markdown front matter without losing unknown keys.
 - Send mail as an org's verified custom domain through the node's Postal server, configured under Organization settings on `/jin` ([guide](docs/guide/domain-ownership.md#mail-domains)).
-- Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history.
+- Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history; requesting signers can retire their own unapplied proposals without forging a human decision.
 - Inspect an agent's own delegation grants through the [kernel's metadata-only projection](apps/kernel/README.md#identity-and-app-integration).
-- Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation; source removal hides content while retaining signed history.
+- Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation, with scheduled sync, verified GitHub webhooks and decision-filtered evidence; source removal hides content while retaining signed history.
 - Attribute content and settle supported payment flows through the owning service's contract.
 
 The [kernel guide](apps/kernel/README.md) explains current capabilities, limits and integration details. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md).
@@ -118,7 +119,7 @@ Rows are generated from workspace manifests, with source-grounded summaries wher
 | [`@imajin/media`](packages/media/package.json) | Media browser, asset display and reference resolution | [npm metadata](https://registry.npmjs.org/@ima-jin/media/latest) |
 | [`@imajin/money`](packages/money/package.json) | Currency-safe amounts, signed FX snapshots and rate caching | Workspace-only (not on public npm) |
 | [`@imajin/notify`](packages/notify/package.json) | Credential-provider-backed notification and broadcast client | Workspace-only (not on public npm) |
-| [`@imajin/onboard`](packages/onboard/package.json) | identity and authority for AI agents. React onboarding gate for handle and identity setup in Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/onboard/latest) |
+| [`@imajin/onboard`](packages/onboard/package.json) | React onboarding gate for handle and identity setup in Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/onboard/latest) |
 | [`@imajin/provision-bootstrap`](packages/provision-bootstrap/package.json) | Compiled service-bootstrap provisioning entrypoint | Workspace-only (not on public npm) |
 | [`@imajin/tokens`](packages/tokens/package.json) | Design tokens | [npm metadata](https://registry.npmjs.org/@ima-jin/tokens/latest) |
 | [`@imajin/trust-graph`](packages/trust-graph/package.json) | Pod membership traversal and trust-graph queries | Workspace-only (not on public npm) |
@@ -156,13 +157,15 @@ Read [AGENTS.md](AGENTS.md), [canonical patterns](docs/guide/canonical-patterns.
 
 Only the reviewed Release workflow changes manifest versions. Its repository-scoped GitHub App installation token pushes the release branch and opens its PR; CI starts on the native `pull_request` event. Ryan provisions Contents and Pull requests read/write permissions on this repo only, the Actions variable `RELEASE_APP_ID` and secret `RELEASE_APP_PRIVATE_KEY`. Keep the Actions PR-creation setting OFF; no PAT, manual release PR, hand tag or bypass actor. See [release setup](docs/npm-publishing.md#cutting-a-release).
 
+Full CI validates PRs into main and merge groups, not main pushes or release-target docs PRs. Dev deployment starts on the merged main push after verifying successful merge-group CI for that exact SHA; a separate main Sonar workflow reuses authenticated PR coverage. See [deploy posture](docs/ops/DEPLOY-POSTURE.md).
+
 ### SonarCloud on fork PRs
 
 The ordinary SonarCloud CI job on forks is a compatibility skip marked **NOT SCANNED**: forks do not receive its token. A separate trusted follow-up runs from reviewed main after qualifying CI, authenticates the run and unique open PR by exact head, and treats Git blobs and validated coverage as untrusted data. It never checks out, installs or executes PR code.
 
-Trusted settings come from the main base outside the source tree. Fork-side scanner, workflow and ignore changes cannot widen authority or narrow the trusted scan. Malformed data, ambiguous PRs, failed/cancelled CI and stale heads fail closed. Main and same-repo analyses use ordinary CI.
+Trusted settings come from the main base outside the source tree. Fork-side scanner, workflow and ignore changes cannot widen authority or narrow the trusted scan. Malformed data, ambiguous PRs, failed/cancelled CI and stale heads fail closed. Main source analysis uses the separate push workflow; same-repo PR analyses use ordinary CI.
 
-Check **`sonarcloud/trusted` on the exact head SHA**, its submitted analysis revision and quality gate OK, plus zero OPEN/CONFIRMED issues. No checks or a compatibility skip is not a scan. A privileged workflow change cannot prove its post-merge path before merge; verify it through an intended fork PR after review, never by exposing a token or pushing the fork branch to the org.
+Check **`sonarcloud/trusted` on the exact head SHA**, its submitted analysis revision and quality gate OK, plus zero OPEN/CONFIRMED issues. No checks or a compatibility skip is not a scan. Release-target documentation PRs defer CI/Sonar to the release PR into main; never start CI by hand. A privileged workflow change cannot prove its post-merge path before merge; verify it through an intended fork PR after review, never by exposing a token or pushing the fork branch to the org.
 
 ## Security
 
@@ -177,4 +180,3 @@ Inspect the proof model and current security limits rather than treating an acco
 ## License
 
 [Imajin Network License](LICENSE.md), **not MIT**. Source-available, with notice requirements and network-participation conditions for covered commercial organizations above CAD $1 million annual revenue. The license defines conditions and exemptions; this summary does not replace it.
-

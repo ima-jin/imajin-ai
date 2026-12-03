@@ -97,8 +97,11 @@ commands, transcripts or tickets.
   returns 200 without sending). Configure `DFOS_PROBE_EMAIL` as a controlled,
   deliverable operator mailbox before unattended execution; do not invent a
   production recipient. It sends real email and creates audited state. Do not
-  automatically retry a delivered-but-audit-failed response. Onboarding's
-  delivered-but-audit-pending behavior is tracked separately in issue #3462.
+  automatically resend a delivered message. Confirmed delivery with delayed
+  chaining returns `sent:true, audit:"pending"`; inspect the retained mail-audit
+  outbox and allow the minute cron to retry chaining only. Only `audit:"chained"`
+  confirms chaining. An intent without delivery confirmation is never
+  automatically redelivered.
 
 ## Failure alert
 

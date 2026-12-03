@@ -26,7 +26,7 @@
 
 - **[Canonical Patterns](./canonical-patterns.md)** — the one correct primitive for each seam (auth, settlement, .fair, checkout identity). Read before writing code at a primitive boundary; do not re-implement these inline.
 - **[Legal entity and sealed bank details](../../apps/kernel/README.md#attribution-payments-and-private-records)** — distinct private-record and per-field disclosure contracts; no generic media/vault shortcut.
-- **[Corpus ownership and credentials](../../apps/corpus/README.md)** — owner-DID partitions, live grants, OAuth connector selection and signed migration.
+- **[Corpus ownership and credentials](../../apps/corpus/README.md)** — owner-DID partitions, live grants, continuous sync, verified webhooks and decision evidence.
 - **[Kernel integration](../../apps/kernel/README.md#attribution-payments-and-private-records)** — recipient-organization payer control, private-record disclosure and current settlement boundaries.
 
 ## Security & Boundaries
@@ -39,8 +39,8 @@
 - **[Domain ownership](./domain-ownership.md#domain-scoped-credentials)** — verified bindings and grantee-visible Cloudflare zone grants.
 - **[Vault SSH deploy](../deploy/vault-ssh-deploy.md)** — purpose-scoped certificates, GitHub OIDC and host/runner requirements.
 - **[Inference release deployment](../../deploy/infer-passthrough/README.md)** — exact-SHA production evidence, mint-backed health and rollback.
-- **[Agent provisioning](../agents/envelope-provisioner.md#choose-the-handle)** — owner-prefixed handles, optional suffixes and explicit collision handling.
-- **[Agent GitHub checkouts](../agents/github-git-read-proxy.md)** — read-only clone/fetch under live owner grants, without a GitHub credential on the agent host.
+- **[Agent provisioning](../agents/envelope-provisioner.md#choose-the-handle)** — owner-prefixed handles, one-time Local key download, revocation and bootstrap-only deletion limits.
+- **[Agent GitHub access](../agents/github-git-read-proxy.md)** — clone/fetch/push and REST/GraphQL under an exact PAT-bound owner grant; GitHub enforces the PAT's permissions.
 
 ## Quick Links
 

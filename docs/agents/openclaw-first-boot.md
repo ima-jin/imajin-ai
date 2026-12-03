@@ -4,6 +4,10 @@
 
 Provision in `/auth/agents` with harness **OpenClaw** and placement
 **Local (download bundle)**, then extract the downloaded file tree.
+Download the separate one-time `.agent-<handle>.json` keypair immediately, before
+dismissing or reloading the result. Keep it mode 0600; it is not inside the
+bundle and cannot be retrieved from provision reads or an idempotent retry.
+The owner and defaults use the verified personal or organization acting identity.
 Install OpenClaw and the Imajin plugin using their supported installation paths.
 Place the bundle's `openclaw/AGENTS.md`, `SOUL.md`, `MEMORY.md`, `USER.md` and
 `memory/` in this agent's OpenClaw workspace. Merge its plugin block into the

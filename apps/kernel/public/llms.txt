@@ -20,7 +20,7 @@ Imajin records proof of history, not proof that a statement is true. Actor-key s
 
 - **Identity:** People, agents and groups have distinct DIDs. Key-backed identities use Ed25519; soft identities have no actor signing key. Standing tiers are soft, preliminary, established, steward and operator, not blanket permission.
 - **Acting identity:** Human `x-acting-as` organization context requires live membership, role and allowed services. A refusal never falls back to the personal DID. An agent proves its own identity; assignment does not itself grant a capability.
-- **Agent handles:** Create and Provision use the stored acting owner's `@<owner>-jin` prefix with an optional suffix. Leave the UI suffix blank for the base; APIs send the full handle. Collisions return 409 rather than random renaming; owners without handles supply an explicit full handle. Existing agents keep their handles.
+- **Agent handles:** Create and Provision use the stored acting owner's `@<owner>-jin` prefix with an optional suffix. Leave the UI suffix blank for the base; APIs send the full handle. Collisions return 409 rather than random renaming; owners without handles supply an explicit full handle. Revocation releases the handle through a reserved tombstone rename, retaining the DID, key and signed history.
 - **Attribution and settlement:** A .fair manifest describes credit and economic distribution, not proof of payment. Fees and signature verification depend on the flow. MJN is receipt-backed and withdrawable subject to rail rules; emitted MJNx is not withdrawable, and the ledger does not silently convert units.
 - **Connectors:** Vendor, purpose (`inference` or `billing`), holder DID and slot are independent. Provider spelling grants no authority. Human member grants and an agent's verified principal relationship are separate; apps receive authorized operations, not provider keys.
 - **Custody:** Node-sealed and delegation-grant entries coexist. Tier 0 remains node-controlled, not zero-custody. Organization keys are write-only, including for the loading admin; metadata is not credential release.
@@ -33,6 +33,8 @@ Imajin records proof of history, not proof that a statement is true. Actor-key s
 2. Connect through the kernel's [MCP server](https://mcp.imajin.ai/mcp) with OAuth discovery, PKCE and explicit consent. Keep each agent's client and refresh store separate. A header cannot switch a consent-bound principal.
 3. Use a person's node-served `/reach/<handle>/mcp` and `/reach/<handle>/openapi.json` for recipient-bound contact, not general kernel authority.
 
+Provision creates selected grants and a harness bundle; personal Create makes a bare identity and key. Download a fresh Local provision's separate keypair immediately: it is returned once, never in the bundle or on retry. Hosted custody is separate. See the [provisioner guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/envelope-provisioner.md).
+
 Inspect your own live delegation grants with `GET /auth/api/agents/me/grants` using your agent credential. Results include scope names, issuer, targets and expiry; no secrets. `?include=expired` explicitly adds flagged expired/revoked history. Human sessions cannot use this route. See the [auth spec](https://jin.imajin.ai/auth/api/spec) for the stable response contract.
 
 The [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [MCP runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/ops/openclaw-mcp.md) describe agent integration.
@@ -44,6 +46,8 @@ The [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [MC
 6. Agents can clone, fetch, push and call GitHub REST/GraphQL through the loopback passthrough using their own Imajin JWT. A live `github:read` or `github:write` grant binds exactly one labelled PAT in the granting owner's vault; unbound grants never borrow primary or OAuth credentials. GitHub enforces the PAT's repository and operation permissions, including its own 403 responses. `X-Imajin-Grant-Id` selects among bindings and `X-Acting-For` narrows the owner; neither creates authority. Only the kernel accesses the owner's GitHub credential. Signed records describe attempted operations, not completed writes. Follow the [GitHub runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/github-git-read-proxy.md) for agent-mode setup, process-only JWT injection and revocation limits.
 
 Manifest secrets require separate Generate/Set approval; never put keys in code or chat. User consent, app-service approval and agent delegation are separate.
+
+Media-share invites require sign-in or completed sign-up on the existing recipient DID; email verification alone cannot open protected assets. A requesting signer can retire its own unapplied approval only with verified original authorship and a fresh hash-bound signature; retained human decisions are not execution. See the [kernel guide](https://github.com/ima-jin/imajin-ai/blob/main/apps/kernel/README.md).
 
 Read [communication and security limits](https://imajin.ai/llms-full.txt#communication-and-security-limits) before handling private messages or notification previews.
 
@@ -70,7 +74,7 @@ These links derive from checked-in service definitions and their spec handlers, 
 - [Vault API](https://jin.imajin.ai/vault/api/spec): Service-owned schemas, authentication and errors.
 - [Warp API](https://jin.imajin.ai/warp/api/spec): Read-only environment discovery; requires the acting principal's `warp:dispatch` grant and sealed key. Secret values are not disclosed.
 
-Corpus has a [service-owned runbook and private spec source](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md); do not assume a public kernel path.
+Corpus has a [service-owned runbook and private spec source](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md), with signed per-source sync intervals, vault-authenticated GitHub webhooks and decision-filtered evidence retrieval under live owner grants. Its public webhook enters through the kernel relay; the daemon and spec remain private.
 
 ## Further reading
 
