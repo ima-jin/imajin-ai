@@ -20,20 +20,20 @@ vi.mock('@/src/db', async () => {
 
 const signerDid = 'did:imajin:requesting-agent';
 const signerKeys = crypto.generateKeypair();
-async function signedProposal(id: string, changes: Partial<typeof operatorApprovals.$inferInsert> = {}) {
+async function signedProposal(id: string, changes: Partial<typeof operatorApprovals.$inferInsert> = {}, requester = { did: signerDid, keys: signerKeys }) {
   const fields = { proposalId: id, source: 'system-agent', kind: 'system-agent:restart', summary: 'Restart gateway', keysTouched: [], detail: null };
   const contentHash = computeApprovalContentHash(fields);
-  const data = { ...fields, contentHash, signerDid, signature: crypto.signSync(canonicalize(fields), signerKeys.privateKey) };
+  const data = { ...fields, contentHash, signerDid: requester.did, signature: crypto.signSync(canonicalize(fields), requester.keys.privateKey) };
   await harness.db.execute(sql`insert into notify.notifications (id, data) values (${id}, ${JSON.stringify(data)}::jsonb)`);
-  await seed(id, { ...fields, signerDid, contentHash, notificationId: id, createdAt: new Date(), ...changes });
+  await seed(id, { ...fields, signerDid: requester.did, contentHash, notificationId: id, createdAt: new Date(), ...changes });
   return contentHash;
 }
-function report(id: string, hash: string, changes: Partial<ApprovalRetirementReport['payload']> = {}, from = signerDid, timestamp = Date.now()): ApprovalRetirementReport {
+function report(id: string, hash: string, changes: Partial<ApprovalRetirementReport['payload']> = {}, from = signerDid, timestamp = Date.now(), signingKey = signerKeys.privateKey): ApprovalRetirementReport {
   const fields = {
     from, type: 'agent' as const, timestamp,
     payload: { action: 'operator.approval.retire' as const, proposalId: id, contentHash: `sha256:${hash}`, state: 'expired' as const, reason: 'source no longer lists proposal', ...changes },
   };
-  return { ...fields, signature: crypto.signSync(canonicalize(fields), signerKeys.privateKey) };
+  return { ...fields, signature: crypto.signSync(canonicalize(fields), signingKey) };
 }
 async function postReport(body: unknown, headers: Record<string, string> = {}) {
   return POST(new NextRequest('http://localhost/notify/api/operator-approvals/retire', {
@@ -60,7 +60,13 @@ describe('requesting signer retirement (#3019)', () => {
         status: 'expired', decision, appliedAt: null,
         outcome: { retained: true, approvalExpiry: { state: terminal, previousStatus: status, report: signed } },
       });
-      expect((await evidence()).rows.find(event => event.payload.proposalId === id)?.payload.report).toEqual(signed);
+      const witness = (await evidence()).rows.find(event => event.payload.proposalId === id)!;
+      expect(witness.payload.report).toEqual(signed);
+      expect(crypto.verifySync(witness.signature, canonicalize({
+        subject_did: witness.subject_did, type: 'operator.approval.expired',
+        context_id: id, context_type: 'operator.approval', payload: witness.payload,
+        issued_at: new Date(witness.issued_at).getTime(),
+      }), keys.publicKey)).toBe(true);
       expect((await listApprovalsForOperator(OPERATOR_DID)).find(card => card.proposalId === id)?.actionable).toBe(false);
       expect(await postReport(signed).then(res => res.status)).toBe(200);
       expect(await decideOperatorApproval({ proposalId: id, operatorDid: OPERATOR_DID, decision: 'approve' })).toMatchObject({ ok: false, status: 409 });
@@ -93,6 +99,14 @@ describe('requesting signer retirement (#3019)', () => {
     state.publicKeys.set('did:imajin:org', crypto.generateKeypair().publicKey);
     expect((await postReport(report('identity', hash, {}, 'did:imajin:org'), { 'x-acting-as': 'did:imajin:org' })).status).toBe(401);
     expect((await postReport(signed, { 'x-acting-as': 'did:imajin:org' })).status).toBe(200);
+  });
+  it.each(['did:imajin:personal-signer', 'did:imajin:org-signer'])('accepts only %s own signed request, independent of the session selector', async did => {
+    const ownKeys = crypto.generateKeypair();
+    state.publicKeys.set(did, ownKeys.publicKey);
+    const hash = await signedProposal(did, {}, { did, keys: ownKeys });
+    expect((await postReport(report(did, hash, {}, did))).status).toBe(401);
+    const signed = report(did, hash, {}, did, Date.now(), ownKeys.privateKey);
+    expect((await postReport(signed, { 'x-acting-as': 'did:imajin:org-signer' })).status).toBe(200);
   });
   it.each(['applied', 'denied', 'withdrawn', 'expired'])('does not rewrite %s history', async status => {
     const hash = await signedProposal(status, { status, ...(status === 'applied' ? { appliedAt: new Date() } : {}) });
@@ -159,7 +173,7 @@ import { expireApprovals, expireApproval, reportApprovalSourceState } from '../a
 import { countInboxApprovals } from '../approval-inbox-count';
 import { listApprovalsForOperator, markApplied, decideOperatorApproval, archiveOperatorApproval, attachApprovalOutcome } from '../operator-approvals-service';
 import { computeApprovalContentHash } from '../operator-approvals';
-import { retireSignerApproval, type ApprovalRetirementReport } from '../approval-retirement';
+import type { ApprovalRetirementReport } from '../approval-retirement';
 import { POST } from '@/app/notify/api/operator-approvals/retire/route';
 import { NextRequest } from 'next/server';
 import { publish } from '@imajin/bus';

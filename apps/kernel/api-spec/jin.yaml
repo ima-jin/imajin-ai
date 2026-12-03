@@ -183,10 +183,9 @@ components:
           type: object
           nullable: true
           description: >-
-            Post-exec outcome follow-up (#2221, `gateway-exec:command` only)
-            — null until the bridge reports the gateway's exec-finished
-            event back via the internal `.../operator-approvals/outcome`
-            webhook.
+            Retained lifecycle evidence and optional exec outcome. A
+            signer-reported expiry/supersession is never an operator decision
+            or execution success; see POST /notify/api/operator-approvals/retire.
           properties:
             approvalExpiry:
               type: object
@@ -195,6 +194,8 @@ components:
                 attestationId: { type: string }
                 previousStatus: { type: string, enum: [pending, approved] }
                 reason: { type: string }
+                state: { type: string, enum: [expired, superseded], description: Present for signer-reported retirement; durable row status remains expired. }
+                report: { type: object, description: Complete original SignedMessage from the requesting signer, bound to proposalId and contentHash. }
             exitCode: { type: integer }
             durationMs: { type: integer }
             outputHash: { type: string }

@@ -798,9 +798,8 @@ export async function markApplied(proposalId: string): Promise<{ ok: boolean }> 
   if (!row) return { ok: false };
   if (await usesNativeRail(row)) return { ok: false };
   if (row.status === 'applied') return { ok: true };
-  const expiry = row.outcome?.approvalExpiry as { previousStatus?: string } | undefined;
-  if (row.status === 'expired' && row.outcome?.approvalExpiry
-    && Object.hasOwn(row.outcome.approvalExpiry as object, 'report')) return { ok: false };
+  const expiry = row.outcome?.approvalExpiry as { previousStatus?: string; report?: unknown } | undefined;
+  if (row.status === 'expired' && expiry?.report) return { ok: false };
   if (row.status !== 'approved' && !(row.status === 'expired' && expiry?.previousStatus === 'approved')) return { ok: false };
 
   const won = await db

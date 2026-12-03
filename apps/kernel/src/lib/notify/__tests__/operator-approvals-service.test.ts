@@ -54,10 +54,7 @@ vi.mock('@/src/db', () => ({
   db: {
     select: vi.fn(() => ({ from: () => ({ where: () => ({ limit: mockSelectLimit }) }) })),
     insert: vi.fn(() => ({ values: mockInsertValues })),
-    update: vi.fn(() => ({ set: vi.fn(() => ({ where: (...args: unknown[]) => {
-      const result = mockUpdateWhere(...args);
-      return Object.assign(result, { returning: async () => { await result; return native.returning(); } });
-    } })) })),
+    update: vi.fn(() => ({ set: vi.fn(() => ({ where: mockUpdateWhere })) })),
     transaction: (...args: unknown[]) => native.transaction(...args),
   },
   operatorApprovals: {
@@ -396,7 +393,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockSelectLimit.mockResolvedValue([]);
   mockInsertValues.mockResolvedValue(undefined);
-  mockUpdateWhere.mockResolvedValue(undefined);
+  mockUpdateWhere.mockImplementation(() => Object.assign(Promise.resolve(undefined), { returning: native.returning }));
   mockPublish.mockResolvedValue(undefined);
   native.binding.mockResolvedValue(null);
   native.outcome.mockResolvedValue(null);

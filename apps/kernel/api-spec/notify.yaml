@@ -177,7 +177,8 @@ paths:
         Retains decisions, outcomes and per-reader archive markers. Retries of
         expired cards are idempotent; applied or rejected cards cannot be expired.
         A late applied confirmation can transition a previously approved expired
-        card to applied while retaining the expiry evidence.
+        card to applied while retaining the expiry evidence, except a card
+        retired by its requesting signer: that terminal outcome cannot revive.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
