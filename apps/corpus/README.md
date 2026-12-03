@@ -27,7 +27,8 @@ Search and `corpus_search` accept `kind: "decision"`. Hits include `subject`,
 verbatim `quote`, `permalink`, and the authorized partition's `sourceDid`.
 Open cards include a computed `ageDays`; a ruled line uses its stated date,
 falling back to its source creation date. A unique same-thread subject match
-(case/punctuation insensitive, ignoring parenthetical references) adds `cardId`
+(case/punctuation insensitive, ignoring parenthetical references; a multiword
+card subject may prefix an inline ruling's action text) adds `cardId`
 and `cardPermalink` to the ruling and marks the card ruled with the ruling date.
 Ambiguous subjects remain unlinked.
 

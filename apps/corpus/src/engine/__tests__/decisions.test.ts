@@ -76,6 +76,28 @@ describe('decision parser', () => {
     expect(extractDecisions(thread({ body, comments: [] }), owner)[0].quote).toBe(body);
   });
 
+  it('preserves CRLF source evidence verbatim', () => {
+    const body = 'DECISION · storage · Which store?\r\noptions a) SQLite b) Postgres';
+    expect(extractDecisions(thread({ body, comments: [] }), owner)[0].quote).toBe(body);
+  });
+
+  it.each(['DECISION ruled', 'ruled'])('extracts %s inline rulings with parenthesized provenance', prefix => {
+    const body = `${prefix} a (Ryan 2026-10-27, via Jin's rec on #3059/#3055) — #2021 stands alone and is not a reason to hold the epic.`;
+    expect(extractDecisions(thread({ body, comments: [] }), owner)[0]).toMatchObject({
+      status: 'ruled', author: 'Ryan', date: '2026-10-27', quote: body,
+      subject: '#2021 stands alone and is not a reason to hold the epic.',
+      choice: expect.stringContaining('a — #2021'),
+    });
+  });
+
+  it('links the parent OUTCOME ruling that repeats its subject before its action', () => {
+    const body = 'DECISION · #1726 OUTCOME · Which line governs?';
+    const comment = { ...thread().comments[0], body: 'DECISION ruled a · #1726 OUTCOME replaced with the org-member line (the org case contains the solo case) · Ryan 2026-10-23 (Telegram)' };
+    const records = extractDecisions(thread({ body, comments: [comment] }), owner);
+    expect(records[1]).toMatchObject({ cardId: records[0].id, cardPermalink: issueUrl });
+    expect(records[0]).toMatchObject({ status: 'ruled', date: '2026-10-23' });
+  });
+
   it.each([
     'We ruled out a corpus owner change.',
     'The DECISION · corpus owner · is discussed later.',
@@ -191,6 +213,13 @@ describe('decision ingestion and search API', () => {
     engine.ingest(owner, [thread()]);
     engine.deleteSource(owner, source);
     expect((await engine.search(owner, { kind: 'decision', query: 'corpus owner' })).results).toEqual([]);
+  });
+
+  it('never returns ordinary ref-pinned workspace documents for a decision query', async () => {
+    engine.ingest(owner, [thread({ source: 'local:workspace', sourceType: 'local', type: 'doc', body: 'corpus owner', comments: [] })], 'sha1');
+    const response = await engine.search(owner, { kind: 'decision', query: 'corpus owner', source: 'local:workspace', ref: 'sha1' });
+    expect(response.results).toEqual([]);
+    expect(response.mode).toBe('bm25');
   });
 
   it('filters kind over HTTP while preserving signed access boundaries', async () => {

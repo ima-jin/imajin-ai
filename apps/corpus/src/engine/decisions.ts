@@ -10,11 +10,11 @@ interface EvidenceLocation {
 }
 
 function subjectKey(subject: string): string {
-  return subject.toLowerCase().replaceAll(/\([^)]*\)/g, '').replaceAll(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return subject.toLowerCase().replaceAll(/\([^()]*\)/g, '').replaceAll(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
 function validDate(text: string): string | undefined {
-  const date = /\b\d{4}-\d{2}-\d{2}\b/.exec(text)?.[0];
+  const date = [...text.matchAll(/\b\d{4}-\d{2}-\d{2}\b/g)].at(-1)?.[0];
   if (!date) return undefined;
   const parsed = new Date(date);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(date) ? date : undefined;
@@ -25,7 +25,7 @@ function decisionBlocks(body: string): string[] {
   const blocks: string[] = [];
   let fence: string | undefined;
   let current: string[] | undefined;
-  for (const line of body.split(/\r?\n/)) {
+  for (const line of body.split('\n')) {
     const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]?.[0];
     if (marker) {
       fence = fence === marker ? undefined : marker;
@@ -34,7 +34,7 @@ function decisionBlocks(body: string): string[] {
     }
     if (fence) continue;
     const content = line.replace(/^\s*(?:#{1,6}\s+|[-*]\s+)?(?:\*\*)?/, '').replace(/\*\*(?=\s|$)/g, '');
-    if (/^(?:DECISION(?:\s+ruled)?(?:\s|[·:])|ruled\s+(?:[·:]|[a-z]\s+·))/i.test(content)) {
+    if (/^(?:DECISION(?:\s+ruled)?(?:\s|[·:])|ruled\s+(?:[·:]|[a-z]\s+[·(]))/i.test(content)) {
       current = [line];
       blocks.push(line);
     } else if (current && line.trim() && !/^\s*(?:#|>|---)/.test(line)) {
@@ -47,30 +47,51 @@ function decisionBlocks(body: string): string[] {
   return blocks;
 }
 
+function decisionParts(rest: string, ruled: boolean): { subject: string; choice: string } | undefined {
+  const parts = rest.split('·').map(part => part.trim());
+  const inline = /^([a-z])\s+\([^)]+\)\s+[—–]\s+(.+)$/i.exec(rest);
+  if (ruled && inline) {
+    return { subject: inline[2], choice: `${inline[1]} — ${inline[2]}` };
+  }
+  // A card needs both a subject and a question, not a casual DECISION mention.
+  if (parts.length < 2 || !parts[0].trim() || !parts[1].trim()) return undefined;
+  // "DECISION ruled c · subject · choice" and "ruled · subject · c — choice".
+  if (ruled && /^[a-z]$/i.test(parts[0]) && parts.length > 2) {
+    return { subject: parts[1].trim(), choice: `${parts[0]} — ${parts.slice(2).join(' · ')}` };
+  }
+  return { subject: parts[0].trim(), choice: parts.slice(1).join(' · ').trim() };
+}
+
+function rulingAuthor(text: string): string | undefined {
+  const segments = text.split(/[—–·(\n]/).reverse();
+  for (const segment of segments) {
+    const dateIndex = segment.search(/\b\d{4}-\d{2}-\d{2}\b/);
+    if (dateIndex >= 0) return segment.slice(0, dateIndex).trim() || undefined;
+  }
+  return undefined;
+}
+
 function parseBlock(quote: string, location: EvidenceLocation, id: string, sourceDid: string): DecisionRecord | undefined {
   const text = quote.replace(/^\s*(?:#{1,6}\s+|[-*]\s+)?/, '').replaceAll('**', '').trim();
   const ruled = /^(?:DECISION\s+)?ruled\b/i.test(text);
   const prefix = ruled ? /^(?:DECISION\s+)?ruled\s*[·:]?\s*/i : /^DECISION\s*[·:]\s*/;
   if (!prefix.test(text)) return undefined;
-  const rest = text.replace(prefix, '');
-  const parts = rest.split(/\s+·\s+/);
-  // A card needs both a subject and a question, not a casual DECISION mention.
-  if (parts.length < 2 || !parts[0].trim() || !parts[1].trim()) return undefined;
-  let subject = parts[0].trim();
-  let choice = parts.slice(1).join(' · ').trim();
-  // "DECISION ruled c · subject · choice" and "ruled · subject · c — choice".
-  if (ruled && /^[a-z]$/i.test(subject) && parts.length > 2) {
-    choice = `${subject} — ${parts.slice(2).join(' · ')}`;
-    subject = parts[1].trim();
-  }
+  const parts = decisionParts(text.replace(prefix, ''), ruled);
+  if (!parts) return undefined;
   const date = ruled ? validDate(text) ?? location.created.slice(0, 10) : location.created.slice(0, 10);
-  const signature = /(?:—|–|·)\s*([^·—–\n]+?)\s+\d{4}-\d{2}-\d{2}\b/.exec(text)?.[1]?.trim();
   return {
-    id, kind: 'decision', subject, status: ruled ? 'ruled' : 'open', date,
-    author: ruled ? signature ?? location.author : location.author,
+    id, kind: 'decision', subject: parts.subject, status: ruled ? 'ruled' : 'open', date,
+    author: ruled ? rulingAuthor(text) ?? location.author : location.author,
     quote, permalink: location.permalink, sourceDid,
-    ...(ruled ? { choice } : { question: parts.slice(1).join(' · ').trim() }),
+    ...(ruled ? { choice: parts.choice } : { question: parts.choice }),
   };
+}
+
+function matchesSubject(card: DecisionRecord, ruling: DecisionRecord): boolean {
+  const cardKey = subjectKey(card.subject);
+  const rulingKey = subjectKey(ruling.subject);
+  // Inline rulings sometimes repeat the subject then describe the action.
+  return cardKey === rulingKey || (cardKey.includes(' ') && rulingKey.startsWith(`${cardKey} `));
 }
 
 /** Parse one issue/PR only: subject links can never cross its source or thread boundary. */
@@ -89,7 +110,7 @@ export function extractDecisions(document: ThreadDocument, sourceDid: string): D
   }));
   const cards = records.filter(record => record.status === 'open');
   for (const ruling of records.filter(record => record.status === 'ruled')) {
-    const matches = cards.filter(card => subjectKey(card.subject) === subjectKey(ruling.subject));
+    const matches = cards.filter(card => matchesSubject(card, ruling));
     // Ambiguous subjects must not silently link to the wrong card.
     if (matches.length !== 1) continue;
     const card = matches[0];
