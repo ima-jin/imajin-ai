@@ -37,12 +37,13 @@ describe('attested source-owner migration', () => {
     const { store, dataDir } = setup();
     store.ingest(from, [thread()]);
     store.recordSourceState(from, source, 'github:org', undefined, identity, from, true);
+    store.recordSyncState(from, source, { syncIntervalMinutes: 7, syncCursor: '2026-12-01T00:00:00Z' }, identity, from);
     const old = open(dataDir, from);
     const events = old.prepare('SELECT source, credential_ref, error, payload, signature, public_key FROM corpus_source_events').all();
     old.close();
     store.transferSource(from, to, source, identity);
     expect(store.status(from).sources).toEqual([]);
-    expect(store.status(to).sources[0]).toMatchObject({ ownerDid: to, credentialRef: 'github:org' });
+    expect(store.status(to).sources[0]).toMatchObject({ ownerDid: to, credentialRef: 'github:org', syncIntervalMinutes: 7, syncCursor: '2026-12-01T00:00:00Z' });
     const current = open(dataDir, to);
     try {
       expect(current.prepare('SELECT source, credential_ref, error, payload, signature, public_key FROM corpus_source_events').all()).toEqual(events);

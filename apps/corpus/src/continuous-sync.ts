@@ -13,11 +13,12 @@ const log = createLogger('corpus');
 const SYNC_ERROR = 'Automatic sync failed. Check corpus grants, connector authorization and source access.';
 
 export async function authorizeBackgroundSync(source: CorpusSourceFreshness): Promise<string | undefined> {
-  const identity = loadCorpusIdentity();
+  const did = process.env.CORPUS_VAULT_BOOTSTRAP_DID;
+  const privateKey = process.env.CORPUS_VAULT_BOOTSTRAP_PRIVATE_KEY;
   const key = getAttestationInternalApiKey();
   const url = process.env.AUTH_SERVICE_URL;
-  if (!identity || !key || !url) throw new Error(SYNC_ERROR);
-  const token = await authenticateBootstrapIdentity(url, identity);
+  if (!did || !privateKey || !key || !url) throw new Error(SYNC_ERROR);
+  const token = await authenticateBootstrapIdentity(url, { did, privateKey });
   const response = await fetch(`${url}/api/internal/corpus/credential`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'X-Corpus-Service-Token': `Bearer ${token}` },
@@ -90,14 +91,18 @@ export class ContinuousSync {
     const source = this.engine.status(did).sources.find(item => item.source === target.source);
     if (!source) return;
     const identity = loadCorpusIdentity();
-    if (!identity) return;
-    const actor = identity.did;
+    const actor = process.env.CORPUS_VAULT_BOOTSTRAP_DID;
+    if (!identity || !actor) return;
     this.engine.recordSyncState(did, source.source, { lastAttempt: this.now().toISOString() }, actor);
     try {
       const credential = await this.authorize(source);
       this.engine.assertSourceAvailable(did, source.source);
+      // Existing sources have already been crawled. Do not recrawl years of
+      // history on the first delivery; overlap covers in-flight provider updates.
+      const cursor = source.syncCursor ?? (source.lastSync
+        ? new Date(Date.parse(source.lastSync) - 60_000).toISOString() : null);
       const result = source.source.startsWith('github:')
-        ? await new GitHubAdapter(credential).sync(source.source, source.syncCursor ?? null, { limit: Number.MAX_SAFE_INTEGER })
+        ? await new GitHubAdapter(credential).sync(source.source, cursor, { limit: Number.MAX_SAFE_INTEGER, signal: AbortSignal.timeout(45_000) })
         : await this.syncWorkspace(source);
       this.engine.ingest(did, result.documents, 'ref' in result && typeof result.ref === 'string' ? result.ref : undefined, actor);
       this.engine.recordSourceState(did, source.source, source.credentialRef, undefined, actor, true);

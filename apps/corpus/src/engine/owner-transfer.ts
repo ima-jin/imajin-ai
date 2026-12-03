@@ -41,6 +41,8 @@ export function transferSource(
       copySourceRows(target, 'corpus_sources', source);
       const events = target.prepare('SELECT source, credential_ref, error, payload, signature, public_key FROM legacy.corpus_source_events WHERE source = ? ORDER BY id').all(source) as Row[];
       for (const event of events) insertRow(target, 'corpus_source_events', event);
+      const schedules = target.prepare('SELECT source, payload, signature, public_key FROM legacy.corpus_sync_events WHERE source = ? ORDER BY id').all(source) as Row[];
+      for (const event of schedules) insertRow(target, 'corpus_sync_events', event);
 
       const payload = canonicalize({
         type: 'corpus.owner.transferred', source, fromDid, toDid, threadCount: threads.length,

@@ -6,19 +6,28 @@ import Database from 'better-sqlite3';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { crypto } from '@imajin/auth';
+import { crypto, authenticateBootstrapIdentity } from '@imajin/auth';
 import { CorpusEngine } from '../engine';
 import { GitHubAdapter } from '../adapters/github';
-import { ContinuousSync } from '../continuous-sync';
+import { ContinuousSync, authorizeBackgroundSync } from '../continuous-sync';
 import { githubWebhookRouter, verifyGitHubSignature } from '../github-webhook';
 import { thread } from '../engine/__tests__/support/thread-fixture';
+import { LocalAdapter } from '../adapters/local';
+import { getAttestationInternalApiKey } from '../lib/attestation-key';
+import { loadCorpusIdentity } from '../lib/corpus-identity';
 
 const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock('@imajin/logger', () => ({ createLogger: () => ({ warn, info: vi.fn(), error: vi.fn() }) }));
+vi.mock('@imajin/auth', async original => ({
+  ...await original<typeof import('@imajin/auth')>(), authenticateBootstrapIdentity: vi.fn(),
+}));
+vi.mock('../lib/attestation-key', () => ({
+  getAttestationInternalApiKey: vi.fn(), markAttestationKeyUsedForForwarding: vi.fn(),
+}));
 const owner = 'did:imajin:org';
 const source = 'github:ima-jin/imajin-ai';
 const identity = { did: 'did:imajin:corpus', privateKey: crypto.generateKeypair().privateKey };
-vi.mock('../lib/corpus-identity', () => ({ loadCorpusIdentity: () => identity, markCorpusIdentityUsedForSigning: vi.fn() }));
+vi.mock('../lib/corpus-identity', () => ({ loadCorpusIdentity: vi.fn(() => identity), markCorpusIdentityUsedForSigning: vi.fn() }));
 let engine: CorpusEngine;
 let scheduler: ContinuousSync;
 let dataDir: string;
@@ -26,6 +35,7 @@ let now: Date;
 let adapter: MockInstance<GitHubAdapter['sync']>;
 const credential = randomBytes(32).toString('hex');
 beforeEach(() => {
+  vi.stubEnv('CORPUS_VAULT_BOOTSTRAP_DID', identity.did);
   now = new Date();
   dataDir = mkdtempSync(join(tmpdir(), 'continuous-sync-'));
   engine = new CorpusEngine({ dataDir });
@@ -36,14 +46,87 @@ beforeEach(() => {
     cursor: now.toISOString(), hasMore: false,
   });
 });
+
+describe('runtime service credential authorization', () => {
+  it('uses independent vault-backed internal and own-DID authentication, with no session headers', async () => {
+    vi.stubEnv('AUTH_SERVICE_URL', 'http://kernel/auth');
+    vi.stubEnv('CORPUS_VAULT_BOOTSTRAP_PRIVATE_KEY', crypto.generateKeypair().privateKey);
+    vi.mocked(getAttestationInternalApiKey).mockReturnValue(credential);
+    vi.mocked(authenticateBootstrapIdentity).mockResolvedValue(credential);
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ credential }), { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+    const target = engine.listSources()[0];
+    expect(await authorizeBackgroundSync(target)).toBe(credential);
+    expect(fetch).toHaveBeenCalledWith('http://kernel/auth/api/internal/corpus/credential', expect.objectContaining({
+      redirect: 'error', body: JSON.stringify({ source, ownerDid: owner, credentialRef: 'github:primary' }),
+    }));
+    expect(authenticateBootstrapIdentity).toHaveBeenCalledWith('http://kernel/auth', expect.objectContaining({ did: identity.did }));
+  });
+
+  it('refuses missing bootstrap, refused grants and transport failures', async () => {
+    vi.stubEnv('AUTH_SERVICE_URL', 'http://kernel/auth');
+    vi.stubEnv('CORPUS_VAULT_BOOTSTRAP_PRIVATE_KEY', '');
+    const target = engine.listSources()[0];
+    await expect(authorizeBackgroundSync(target)).rejects.toThrow('Automatic sync failed');
+    vi.stubEnv('CORPUS_VAULT_BOOTSTRAP_PRIVATE_KEY', crypto.generateKeypair().privateKey);
+    vi.mocked(getAttestationInternalApiKey).mockReturnValue(credential);
+    vi.mocked(authenticateBootstrapIdentity).mockResolvedValue(credential);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 403 })));
+    await expect(authorizeBackgroundSync(target)).rejects.toThrow('Automatic sync failed');
+  });
+});
 afterEach(() => {
   scheduler.stop();
   engine.close();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
 
 describe('continuous sync', () => {
+  it('starts one timer, performs startup and periodic ticks, and stops', async () => {
+    vi.useFakeTimers();
+    const tick = vi.spyOn(scheduler, 'tick').mockResolvedValue();
+    scheduler.start();
+    scheduler.start();
+    expect(tick).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(tick).toHaveBeenCalledTimes(2);
+    scheduler.stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(tick).toHaveBeenCalledTimes(2);
+  });
+
+  it('authorizes workspace reads and retains canonical source names', async () => {
+    engine.recordSourceState(owner, 'local:workspace', undefined, undefined, owner);
+    const local = vi.spyOn(LocalAdapter.prototype, 'sync').mockResolvedValue({
+      documents: [thread({ source: 'local:temporary', sourceType: 'local', body: 'workspaceneedle' })],
+      cursor: now.toISOString(), hasMore: false,
+    });
+    scheduler = new ContinuousSync(engine, { workspacesDir: join(dataDir, 'workspaces') }, async () => undefined, () => now);
+    await scheduler.enqueue(engine.listSources().find(item => item.source === 'local:workspace')!);
+    expect(local).toHaveBeenCalledOnce();
+    expect((await engine.search(owner, { query: 'workspaceneedle' })).results[0].source).toBe('local:workspace');
+  });
+
+  it('does not read a workspace escape or run a removed target', async () => {
+    engine.recordSourceState(owner, 'local:workspace/../escape', undefined, undefined, owner);
+    const local = vi.spyOn(LocalAdapter.prototype, 'sync');
+    await scheduler.enqueue(engine.listSources().find(item => item.source.includes('escape'))!);
+    expect(local).not.toHaveBeenCalled();
+    const target = engine.listSources().find(item => item.source === source)!;
+    engine.deleteSource(owner, source);
+    await scheduler.enqueue(target);
+    expect(adapter).not.toHaveBeenCalled();
+  });
+
+  it('fails configuration closed without a signing identity', () => {
+    vi.mocked(loadCorpusIdentity).mockReturnValueOnce(null);
+    expect(() => engine.recordSyncState(owner, source, { syncIntervalMinutes: 1 }, owner)).toThrow('signing identity');
+    expect(engine.status(owner).sources[0].syncIntervalMinutes).toBe(15);
+  });
   it('automatically indexes a comment after the configured due time without a webhook', async () => {
     engine.recordSyncState(owner, source, { syncIntervalMinutes: 1 }, owner);
     await scheduler.tick();

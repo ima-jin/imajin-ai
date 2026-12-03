@@ -706,6 +706,75 @@ components:
         error_description: { type: string, example: "This app is not registered with the kernel, or its registration has been revoked." }
 
 paths:
+  /corpus/api/sync-config:
+    post:
+      tags: [corpus]
+      operationId: corpusSyncInterval
+      summary: Change an active source's scheduled refresh interval from the dashboard.
+      description: |
+        Uses the verified personal or acting-as organization identity, never a
+        caller-selected owner. The transport resolves the source owner and requires
+        its live corpus:write grant. Configuration appends a corpus-signed event.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, syncIntervalMinutes]
+              properties:
+                source: { type: string }
+                syncIntervalMinutes: { type: integer, minimum: 1, maximum: 10080, default: 15 }
+      responses:
+        "200": { description: "Updated; response {updated: true}" }
+        "400": { description: Invalid interval or source }
+        "401": { description: Authentication required }
+        "403": { description: Acting identity or owner grant refused }
+        "410": { description: Source removed }
+        "502": { description: Corpus unavailable }
+  /api/internal/corpus/credential:
+    post:
+      tags: [corpus]
+      operationId: corpusBackgroundCredential
+      summary: Private service-only authorization and in-memory credential bridge.
+      description: |
+        Not a browser endpoint. Authorization carries the existing vault-sourced
+        internal Bearer key; X-Corpus-Service-Token separately carries the daemon's
+        own challenge-response Bearer token. No cookie or acting selector is
+        forwarded to identity verification. Resolves registry source ownership and
+        requires the authenticated daemon's live owner-issued corpus:write grant.
+        GitHub also checks the owner's selected connector, live github:read grant
+        and repository allowlist. Returns {credential} only over the private
+        kernel/daemon transport with no-store; workspace authorization returns {}.
+      parameters:
+        - in: header
+          name: Authorization
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Corpus-Service-Token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, ownerDid]
+              properties:
+                source: { type: string }
+                ownerDid: { type: string }
+                credentialRef: { type: string, description: Required for GitHub }
+      responses:
+        "200": { description: Authorized; private no-store response }
+        "400": { description: Malformed source or reference }
+        "401": { description: Both independent service credentials required }
+        "403": { description: Source owner or corpus grant refused }
+        "503": { description: Owner or connector unavailable; no fallback }
   /api/corpus/search:
     post:
       tags: [corpus]

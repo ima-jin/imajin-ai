@@ -91,6 +91,22 @@ describe('github source routes', () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
+  it('persists interval changes only with write authority and rejects invalid/unknown configuration', async () => {
+    const path = `/corpus/${did}/sync-config`;
+    const body = { source: 'github:ima-jin/imajin-ai', syncIntervalMinutes: 2 };
+    await request(app).post(path).send(body).expect(401);
+    await request(app).post(path).set('Authorization', authFor('corpus:read')).send(body).expect(403);
+    await request(app).post(path).set('Authorization', authFor()).send(body).expect(200, { updated: true });
+    expect(engine.status(did).sources[0].syncIntervalMinutes).toBe(2);
+    for (const value of [{}, { ...body, syncIntervalMinutes: 0 }, { ...body, syncIntervalMinutes: 10081 },
+      { ...body, syncIntervalMinutes: 1.5 }, { ...body, extra: true }, { ...body, source: 'github:ima-jin/unknown' }]) {
+      await request(app).post(path).set('Authorization', authFor()).send(value).expect(400);
+    }
+    engine.deleteSource(did, body.source);
+    await request(app).post(path).set('Authorization', authFor()).send(body).expect(410);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('keeps delegated GitHub sync in the owner partition and records the real principal', async () => {
     const principal = 'did:imajin:grantee';
     vi.mocked(resolveCorpusDid).mockResolvedValueOnce(did);

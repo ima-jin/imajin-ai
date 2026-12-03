@@ -61,7 +61,7 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
       const ingesterDid = ingesterDidFor(request);
 
       if (isSourceRequest(body)) {
-        const result = await crawlSource(engine, did, body.source, options, ingesterDid);
+        const result = await engine.runSourceSync(did, body.source, () => crawlSource(engine, did, body.source, options, ingesterDid));
         triggerEmbedSweep(engine, did);
         return result;
       }
@@ -82,7 +82,8 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
 
   router.post('/corpus/:did/sources', (request, response) => {
     void handle(response, async () => {
-      const result = await registerSource(engine, request.params.did, request.body as SourceRegistration, options, ingesterDidFor(request));
+      const result = await engine.runSourceSync(request.params.did, String(request.body?.source),
+        () => registerSource(engine, request.params.did, request.body as SourceRegistration, options, ingesterDidFor(request)));
       triggerEmbedSweep(engine, request.params.did);
       return result;
     });
@@ -110,7 +111,8 @@ export function createCorpusRouter(engine: CorpusEngine, options: CorpusRouterOp
         throw new Error('source is required');
       }
 
-      const result = await crawlSource(engine, request.params.did, body.source, options, ingesterDidFor(request));
+      const result = await engine.runSourceSync(request.params.did, body.source,
+        () => crawlSource(engine, request.params.did, body.source as string, options, ingesterDidFor(request)));
       triggerEmbedSweep(engine, request.params.did);
       return result;
     });
