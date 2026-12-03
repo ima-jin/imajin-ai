@@ -32,7 +32,7 @@ async function checkClaimedGrant(subject: AuthorizeSubject, requesterDid: string
   if (!base.allowed || base.accessType !== 'trust-graph' || !requesterDid || requesterDid === subject.ownerDid) return base;
   const pending = deps.isClaimPending ?? (await import('@/src/lib/auth/claimable-stub')).isClaimPending;
   return await pending(requesterDid)
-    ? { allowed: false, requiresAuth: true, accessType: 'trust-graph', reason: 'Claim this delivery before opening the asset' }
+    ? { allowed: false, requiresAuth: true, authRequired: true, accessType: 'trust-graph', reason: 'Sign up before opening this delivery' }
     : base;
 }
 type CheckAccessFn = (requesterDid: string, targetDid: string) => Promise<{ allowed: boolean }>;

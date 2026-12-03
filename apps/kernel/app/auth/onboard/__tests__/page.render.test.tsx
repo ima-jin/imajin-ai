@@ -28,6 +28,23 @@ afterEach(() => {
 });
 
 describe('OnboardPage', () => {
+  it('media signup keeps login available and verifies email before keypair/profile registration, never an asset redirect', async () => {
+    search.value = 'mediaShare=true&invite=media-share&redirect=%2Fconnections%2Finvite%2Fsender%2Fmedia-share';
+    const spy = installFetch();
+    spy.mockImplementation(async (...args: unknown[]) => new Response(JSON.stringify(args[0] === '/auth/api/onboard' ? { sent: true } : {})));
+    render(<OnboardPage />);
+    const login = screen.getByText('Already have an account? Sign in');
+    expect(login.getAttribute('href')).toContain('next=%2Fconnections%2Finvite');
+    expect(screen.queryByText('Create identity')).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('Email address'), { target: { value: 'invite@example.test' } });
+    fireEvent.click(screen.getByText('Send verification email'));
+    await screen.findByText('Check your email');
+    const call = spy.mock.calls.find(args => args[0] === '/auth/api/onboard')!;
+    const body = JSON.parse((call[1] as RequestInit).body as string);
+    expect(body.inviteCode).toBe('media-share');
+    expect(body.redirectUrl).toContain('/auth/register?invite=media-share');
+    expect(body.redirectUrl).not.toContain('/media/api/assets/');
+  });
   it('renders a human sentence, code and response correlation id after an invite onboard fails', async () => {
     search.value = 'emailOnly=true&invite=test-invite';
     const spy = installFetch();

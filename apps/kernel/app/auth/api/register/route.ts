@@ -7,6 +7,7 @@ import { createSessionToken, getSessionCookieOptions } from '@/src/lib/auth/jwt'
 import { rateLimit, getClientIP } from '@imajin/config';
 import { getNodeDid } from '@/src/lib/kernel/node-identity';
 import { authenticatePayApp } from '@/src/lib/kernel/app-service-auth';
+import { registerMediaClaim } from '@/src/lib/auth/register-media-claim';
 import { createLogger } from '@imajin/logger';
 import * as bus from '@imajin/bus';
 import {
@@ -83,6 +84,9 @@ export async function POST(request: NextRequest) {
     if (!isValid) {
       return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
     }
+
+    const mediaClaim = await registerMediaClaim(request, { inviteCode, publicKey, handle, name, scope, subtype });
+    if (mediaClaim) return mediaClaim;
 
     // Check if publicKey or handle already registered
     const conditions = [eq(identities.publicKey, publicKey)];

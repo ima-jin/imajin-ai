@@ -40,6 +40,8 @@ const {
   mockVerifyAppToken: vi.fn(),
 }));
 
+vi.mock('@/src/lib/auth/register-media-claim', () => ({ registerMediaClaim: vi.fn().mockResolvedValue(null) }));
+
 vi.mock('@imajin/config', () => ({
   rateLimit: mockRateLimit,
   getClientIP: () => '127.0.0.1',

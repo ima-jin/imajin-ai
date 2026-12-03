@@ -35,7 +35,7 @@ export interface AssetReadSubject {
 
 export type ReadDecision =
   | { allowed: true; requiresAuth: boolean; accessType: AssetAccessType }
-  | { allowed: false; requiresAuth: boolean; accessType: AssetAccessType; reason: string };
+  | { allowed: false; requiresAuth: boolean; accessType: AssetAccessType; reason: string; authRequired?: boolean };
 
 /**
  * Decide whether `requesterDid` (null = unauthenticated) may READ the asset.

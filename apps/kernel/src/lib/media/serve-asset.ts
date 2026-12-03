@@ -288,6 +288,7 @@ export async function checkAssetReadAccess(
   );
 
   if (!decision.allowed) {
+    if (decision.authRequired) return respondUnauthorized(request, request.nextUrl.pathname);
     const [title, message] =
       decision.accessType === "trust-graph"
         ? [
