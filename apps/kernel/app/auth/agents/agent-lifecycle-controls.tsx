@@ -43,8 +43,8 @@ export default function AgentLifecycleControls({ did, onChanged }: Readonly<{
       if (!response.ok) throw new Error(result.error || 'Agent operation failed');
       setConfirm(null);
       await onChanged();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Agent operation failed');
+    } catch (error_) {
+      setError(error_ instanceof Error ? error_.message : 'Agent operation failed');
     } finally {
       setBusy(false);
     }

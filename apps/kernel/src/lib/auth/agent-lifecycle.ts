@@ -7,6 +7,7 @@ import {
 import { prepareMechanicalAttestation } from './emit-mechanical-attestation';
 import { revokeGrant } from './grants';
 import { AgentLifecycleError } from './agent-lifecycle-error';
+import { forEachSequential } from '@/src/lib/async/sequential';
 export { AgentLifecycleError } from './agent-lifecycle-error';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -81,7 +82,7 @@ async function hasAgentHistory(tx: Transaction, did: string): Promise<boolean> {
   return rows[0]?.used !== false;
 }
 
-export async function agentDeletionStatus(did: string, ownerDid: string) {
+export function agentDeletionStatus(did: string, ownerDid: string) {
   return db.transaction(async tx => {
     const agent = await ownedAgent(tx, did, ownerDid);
     const used = await hasAgentHistory(tx, did);
@@ -97,10 +98,10 @@ export async function revokeAgent(did: string, ownerDid: string, actorDid = owne
   await db.transaction(tx => ownedAgent(tx, did, ownerDid));
   const grants = await db.select({ id: delegationGrants.id, delegatorDid: delegationGrants.delegatorDid })
     .from(delegationGrants).where(and(eq(delegationGrants.agentDid, did), eq(delegationGrants.status, 'active')));
-  for (const grant of grants) {
+  await forEachSequential(grants, async grant => {
     const result = await revokeGrant({ grantId: grant.id, requestedBy: grant.delegatorDid, actorDid });
     if ('error' in result) throw new AgentLifecycleError('Could not revoke agent grant; retry revocation', 503);
-  }
+  });
   return db.transaction(async tx => {
     const agent = await ownedAgent(tx, did, ownerDid);
     const handle = revokedAgentHandle(did);
