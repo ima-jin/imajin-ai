@@ -49,7 +49,7 @@ function decisionBlocks(body: string): string[] {
 
 function decisionParts(rest: string, ruled: boolean): { subject: string; choice: string } | undefined {
   const parts = rest.split('·').map(part => part.trim());
-  const inline = /^([a-z])\s+\([^)]+\)\s+[—–]\s+(.+)$/i.exec(rest);
+  const inline = /^([a-z])\s+\([^)]+\)\s+[—–]\s+(\S.*)$/i.exec(rest);
   if (ruled && inline) {
     return { subject: inline[2], choice: `${inline[1]} — ${inline[2]}` };
   }
