@@ -67,7 +67,7 @@ describe('current-state consumer documentation guard', () => {
   it.each([
     ['docs/REGISTRATION.md', 'auth.actingAs ?? auth.did', 'never fall back to that personal identity'],
     ['docs/DEVELOPER.md', 'resolveActingDid', 'raw personal DID'],
-    ['docs/notify-operator-approvals-contract.md', 'This confirm rail is self-only', 'act_as_not_permitted'],
+    ['docs/notify-operator-approvals-contract.md', 'Ordinary confirm kinds remain self-only', 'act_as_not_permitted'],
     ['docs/agents/nanoclaw-first-boot.md', 'proxy defaults to `agent`', 'rejects a'],
     ['docs/ENVIRONMENTS.md', 'vault.dev.json', 'vault.prod.json'],
     ['migrations/OWNERSHIP.md', 'Active root SQL belongs only to the kernel', 'absent `apps/events`'],
@@ -147,6 +147,15 @@ describe('current-state consumer documentation guard', () => {
     }
     expect(text).toContain('readable through the authenticated notifications API');
     expect(text).toContain('never summarized or truncated');
+  });
+
+  it('retains the explicit org reset grant, independent signatures and no principal fallback', () => {
+    const text = readFileSync(join(root, 'docs/notify-operator-approvals-contract.md'), 'utf8');
+    for (const fact of ['session-reset:once', 'session-reset:decide', 'operator.session-reset',
+      '`actorSignature`', '`actorDid`', '`operatorSignature`', 'current registered',
+      'personal-principal fallback', 'Personal cards cannot be decided']) {
+      expect(text).toContain(fact);
+    }
   });
 
   it.each([
