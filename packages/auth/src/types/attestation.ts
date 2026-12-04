@@ -5,6 +5,7 @@
  */
 
 export const ATTESTATION_TYPES = [
+  'public-form.triaged',
   'corpus.access',
   'github.git.fetch',
   'github.write',
@@ -344,6 +345,7 @@ export type AttestationType = typeof ATTESTATION_TYPES[number];
  * excluded from any "pending your countersignature" view or query.
  */
 export const MECHANICAL_ATTESTATION_TYPES = [
+  'public-form.triaged',
   'corpus.access',
   'github.git.fetch',
   'github.write',

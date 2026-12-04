@@ -1,6 +1,9 @@
 import type { Metadata } from 'next';
 import { AlphaForm } from './alpha-form';
 import { ALPHA_CONFIRMATION, initialAlphaIntent } from '@/src/lib/alpha/contract';
+import { renderFormToken } from '@/src/lib/public-form-guard';
+
+export const dynamic = 'force-dynamic';
 
 const description = 'Imajin is the trust layer for AI agents. Join the alpha as a tester, integrator or partner, or book a demo.';
 export const metadata: Metadata = {
@@ -35,7 +38,7 @@ export default async function AlphaPage({ searchParams }: Readonly<{
       {received === '1' ? <section className="rounded border border-orange-300 p-6">
         <h2 className="text-xl font-semibold">Request received</h2>
         <output className="mt-2 block">{ALPHA_CONFIRMATION}</output>
-      </section> : <AlphaForm key={initialAlphaIntent(intent)} initialIntent={initialAlphaIntent(intent)} />}
+      </section> : <AlphaForm key={initialAlphaIntent(intent)} initialIntent={initialAlphaIntent(intent)} token={await renderFormToken('alpha')} />}
     </main>
   );
 }

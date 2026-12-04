@@ -2,11 +2,12 @@
 
 import { useRef, useState, type FormEvent } from 'react';
 import { ALPHA_CHOICES, ALPHA_CONFIRMATION, ALPHA_LIMITS, type AlphaIntent } from '@/src/lib/alpha/contract';
+import { PublicFormFields } from '@/src/components/public-form-fields';
 
 const INPUT_CLASS = 'mt-1 min-h-11 w-full rounded border border-gray-300 bg-transparent px-3 py-2 dark:border-gray-600';
 const UNAVAILABLE = 'Could not save your request. Please try again later.';
 
-export function AlphaForm({ initialIntent }: Readonly<{ initialIntent: AlphaIntent }>) {
+export function AlphaForm({ initialIntent, token }: Readonly<{ initialIntent: AlphaIntent; token: string }>) {
   const [intent, setIntent] = useState<AlphaIntent>(initialIntent);
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [error, setError] = useState('');
@@ -71,10 +72,7 @@ export function AlphaForm({ initialIntent }: Readonly<{ initialIntent: AlphaInte
           aria-describedby="alpha-purpose-help" required />
       </label>
       <p id="alpha-purpose-help" className="text-xs text-gray-500">Up to 1000 characters. Please don&apos;t include secrets or sensitive customer data.</p>
-      <div className="hidden" aria-hidden="true">
-        <label htmlFor="alpha-website">Leave this empty</label>
-        <input id="alpha-website" name="website" autoComplete="off" tabIndex={-1} />
-      </div>
+      <PublicFormFields token={token} id="alpha" />
       <p className="text-xs text-gray-600 dark:text-gray-400">We&apos;ll use these details to respond to your request. They are not posted publicly.</p>
       {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       <button type="submit" disabled={status === 'sending'}

@@ -34,6 +34,8 @@ export {
 export { apiFetch, apiUrl } from "./base-path";
 
 export { rateLimit, getClientIP } from "./rate-limit";
+export { issueFormToken, verifyFormGuard, settleFormResponse, FORM_MIN_SUBMIT_MS, FORM_MAX_AGE_MS } from './form-guard';
+export type { FormEvidence, FormVerdict } from './form-guard';
 
 export { getNodeSelf } from "./node-self";
 export type { NodeSelfInfo } from "./node-self";

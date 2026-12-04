@@ -31,13 +31,15 @@ export const alphaSubmissionInput = z.object({
   company: boundedText(ALPHA_LIMITS.company),
   intent: z.enum(ALPHA_INTENTS),
   purpose: boundedText(ALPHA_LIMITS.purpose),
-  website: z.literal('').optional(),
+  website: z.unknown().optional(),
+  formToken: z.unknown().optional(),
 }).strict();
 
-export type AlphaSubmissionInput = Omit<z.infer<typeof alphaSubmissionInput>, 'website'>;
+export type AlphaSubmissionInput = Omit<z.infer<typeof alphaSubmissionInput>, 'website' | 'formToken'>;
 export interface AlphaSubmissionRow extends AlphaSubmissionInput {
   id: string;
   createdAt: string;
+  status: 'ok' | 'suspected_spam';
 }
 export interface AlphaSubmissionsPage {
   submissions: AlphaSubmissionRow[];
