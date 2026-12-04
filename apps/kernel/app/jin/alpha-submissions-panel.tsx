@@ -106,16 +106,16 @@ export function AlphaSubmissionsPanel() {
         onClick={() => setRevision(value => value + 1)}>Refresh alpha requests</button>
       <label className="text-xs text-gray-400 flex min-h-11 items-center gap-2">
         <input type="checkbox" checked={showSpam} onChange={event => { setShowSpam(event.target.checked); setOffset(0); }} />
-        Show suspected spam
+        <span>Show suspected spam</span>
       </label>
     </div>
     {error && <p role="alert" className="text-sm text-red-300">Alpha requests unavailable. Refresh to try again.</p>}
     {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
     {page && <>
       {page.submissions.length > 0 && <div className="flex flex-wrap min-h-11 items-center gap-4 text-sm">
-        <label><input type="checkbox" aria-label="Select all alpha requests" disabled={busy}
+        <label className="flex items-center gap-2"><input type="checkbox" aria-label="Select all alpha requests" disabled={busy}
           checked={selected.length === page.submissions.length}
-          onChange={event => setSelected(event.target.checked ? page.submissions.map(row => row.id) : [])} /> Select all</label>
+          onChange={event => setSelected(event.target.checked ? page.submissions.map(row => row.id) : [])} /><span>Select all</span></label>
         <span>{selected.length} selected</span>
         <button type="button" disabled={busy || !selected.length} onClick={() => void triage(selected, 'mark_spam')}>Mark selected spam</button>
         <button type="button" disabled={busy || !selected.length} onClick={() => void triage(selected, 'delete')}>Delete selected</button>

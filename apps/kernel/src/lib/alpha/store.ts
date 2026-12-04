@@ -26,7 +26,7 @@ export async function storeAlphaSubmission(input: AlphaSubmissionInput, status: 
 }
 
 /** Mutation and signed, PII-free audit either both commit or neither does. */
-export async function triageAlphaSubmissions(ids: string[], action: 'mark_spam' | 'delete', operatorDid: string): Promise<number> {
+export function triageAlphaSubmissions(ids: string[], action: 'mark_spam' | 'delete', operatorDid: string): Promise<number> {
   return db.transaction(async tx => {
     const affected = action === 'delete'
       ? await tx.delete(alphaSubmissions).where(inArray(alphaSubmissions.id, ids)).returning({ id: alphaSubmissions.id })

@@ -1,10 +1,9 @@
 import { NextRequest } from 'next/server';
 import { db, profiles, publicFormSubmissions } from '@/src/db';
 import { jsonResponse, errorResponse } from '@/src/lib/kernel/utils';
-import { isValidHandle, isReservedHandle, HANDLE_ERROR } from '@imajin/config';
+import { isValidHandle, isReservedHandle, HANDLE_ERROR, settleFormResponse } from '@imajin/config';
 import { createLogger } from '@imajin/logger';
 import { z } from 'zod';
-import { settleFormResponse } from '@imajin/config';
 import { guardPublicForm } from '@/src/lib/public-form-guard';
 import { readAlphaBody } from '@/src/lib/alpha/read-body';
 
@@ -103,7 +102,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Create profile
-    const result = await db.insert(profiles).values({
+    const [profile] = await db.insert(profiles).values({
       did,
       displayName,
       avatar: avatar || null,
@@ -111,8 +110,6 @@ export async function POST(request: NextRequest) {
       handle: handle || null,
       metadata: {},
     }).returning();
-
-    const profile = Array.isArray(result) ? result[0] : result;
 
     // Fire-and-forget presence seed (non-fatal)
     const mediaUrl = process.env.MEDIA_SERVICE_URL;
@@ -131,7 +128,8 @@ export async function POST(request: NextRequest) {
       handle: profile.handle,
       displayName: profile.displayName,
     }, 200);
-  } catch (error) {
+  } catch {
+    // Database/guard errors may contain submitted PII; deliberately log only a generic failure.
     log.error({}, 'Registration failed');
     return errorResponse('Registration failed', 500);
   }
