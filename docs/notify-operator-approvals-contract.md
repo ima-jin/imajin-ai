@@ -110,14 +110,13 @@ operator cannot read or decide another owner's connector proposal. The decision
 must come from the real authenticated addressee; an agent acting for them is
 not that human. A supplied owner DID is not authentication.
 
-**This confirm rail is self-only.** `actingFor` and `actingAs` are refused before
-proposal ownership lookup on decisions and vault-proposal creation, with
-`403 act_as_not_permitted`. This is an intentional exception to ordinary
-org-context writes: do not replace the human countersigner with
-`resolveActingDid`. Inbox reads can expose act-as metadata so the UI explains
-why controls are disabled; switch back to the human identity before deciding.
-Other rails that permit org ownership still use the verified acting DID and
-record the actual human signer separately. Never fall back silently between them.
+**Ordinary confirm kinds remain self-only.** `actingFor` is never human
+approval authority. `actingAs` is refused with `403 act_as_not_permitted`
+except for Reach/knock and the request-bound reset policy below. Reach/knock
+use a live Jin owner/admin check and the human's own countersignature.
+Vault-proposal creation stays self-only. Personal cards cannot be decided
+under an organization overlay; switching back is appropriate only for those
+personal cards, never as a fallback for an org-addressed reset.
 
 For pending connector rows stored under the wrong addressee,
 `scripts/readdress-connector-approvals.ts --dry-run` previews the repair.
@@ -207,6 +206,70 @@ Each distinct recipient receives the same signed bytes; matching human and
 signer DIDs are deduplicated. Independent publication failure is non-fatal.
 An offline adapter catches up through the auth event-subscription contract
 under its own subject, not another principal's Inbox.
+
+## `session-reset:once`
+
+The existing generic decision endpoint accepts `source: "session-reset"` and
+`kind: "session-reset:once"` only for the signed request pin used by the
+OpenClaw reset source. Its detail includes nonempty `commandId`, `agentDid`,
+`principal`, `loopId`, `expectedSessionId`, `method: "sessions.reset"`,
+`requiredScope: "operator.admin"`, a bare lowercase SHA-256 `targetHash` of
+the native session key, and a parseable `expiresAt`. The native session key
+itself is not sent. `principal` must equal the addressed `operatorDid` and
+`agentDid` must equal the original notification's verified `signerDid`.
+The stored six-field content hash must still cover the exact stored detail;
+the original requesting agent's signature must verify against its current key.
+Notify's configured-operator destination rule is unchanged.
+
+A personal human decides their own reset. An organization reset additionally
+requires a human acting as that exact org, live owner/admin membership with
+`jin` access, and a live org-issued `session-reset:decide` delegation grant to
+that human whose audience includes the org. Grant management uses the existing
+`POST /auth/api/grants` principal rail: select the org and submit
+`{agentDid: "<human DID>", capabilities: ["session-reset:decide"],
+audience: {type: "dids", values: ["<org DID>"]}}`.
+The grant table's `agentDid` is the grantee identifier here; this policy never
+permits an agent, `actingFor`, membership fallback, or `operator:approvals`
+subscription authority to decide. Revocation and expiry are checked per request.
+
+Personal reset decisions require `operatorSignature` and a fresh `decidedAt`,
+even when `OPERATOR_COUNTERSIGN_REQUIRED` is off. Org reset callers instead
+submit `actorSignature`, made with the authenticated human's current key, and
+the same fresh `decidedAt`. Both sign the unchanged canonical
+`{contentHash, decision, decidedAt}` with the **bare** staged digest; reset has
+no `mode` or `replyMessage`. A raw org signature cannot replace the human wish.
+The panel uses the human's browser key and retains the acting header. Only the
+exact reset kind gets this additional controller action; other personal and
+generic cards stay locked under act-as.
+
+For org resets, the kernel countersigns those same reviewed fields using only
+an explicit org-to-node vault signing custody grant for purpose
+`operator.session-reset`. Set it up through the existing self-only
+`POST /jin/api/vault-proposals` with
+`{kind: "custody-group-key", detail: {groupDid: "<org DID>", purpose:
+"operator.session-reset"}}`, then countersign that proposal as the node
+operator who also controls the org. This is the existing Tier-0 custody rail,
+not an automatic new grant. No custody, revoked/expired/ambiguous custody,
+unavailable Tier-1 signing, or a key not matching the org's current registered
+key fails closed. There is no stored-key decryption, node-key substitution,
+key export or personal-principal fallback in the reset path.
+
+The node-witnessed payload keeps `decidedBy` and the bus envelope's `issuer`
+equal to the org principal. `actorDid` separately records the authenticated
+human, and `actorSignature` preserves that human's verified wish, inside the
+node-signed payload; caller-supplied attribution is ignored.
+Personal decisions have no added actor fields. `contentHash` is the exact
+`sha256:<staged digest>` and `operatorSignature` is the org-key countersignature.
+This matches the plugin verifier: configured operator = reset command
+principal = issuer = decidedBy, with the countersignature verified under that
+operator's current key. The requesting agent receives the same decision bytes.
+
+Expired requests return 409 without a grant. Invalid/missing pin, original
+signature or countersignature returns 400; unauthorized identity/grant returns
+403. Replay and a lost compare-and-set return 409 without publishing another
+decision. No standing `operator.admin` grant is issued: the plugin consumes its
+exact local command/session pin once and independently checks expiry and target
+freshness before its single privileged RPC. Approval is not execution evidence.
 
 A source maps approve/reject into its underlying mechanism, checks its local
 content hash and treats already-applied/expired decisions as no-ops. A successful

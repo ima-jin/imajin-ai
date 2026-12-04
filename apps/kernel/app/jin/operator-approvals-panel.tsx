@@ -87,6 +87,7 @@ import type { SessionCommandFrame } from '@/src/lib/jin/session-command-contract
 import { getActingAsHeaders, setActingAs } from '@imajin/ui/server';
 import { PersonalApprovalsNotice, type PersonalInboxAttention } from './personal-approvals-notice';
 import { approvalAge, isApprovalActionable } from '@/src/lib/notify/approval-attention';
+import { isSessionResetApproval } from '@/src/lib/notify/session-reset-contract';
 
 interface StoredKeypair {
   privateKey: string;
@@ -230,6 +231,7 @@ async function signedDecisionBody(
   mode: string | undefined,
   replyMessage: string | undefined,
   prepareCommand: typeof prepareSignedSessionCommand,
+  actingAsOrg = false,
 ): Promise<Record<string, unknown>> {
   const decidedAt = new Date().toISOString();
   const choice = {
@@ -238,6 +240,10 @@ async function signedDecisionBody(
     ...(replyMessage === undefined ? {} : { replyMessage }),
   };
   const operatorSignature = await signOperatorDecision({ contentHash: approval.contentHash, decidedAt, ...choice });
+  if (isSessionResetApproval(approval)) {
+    if (!operatorSignature) throw new Error('Your own signing key is required for a session reset. Sign in with your key on this device.');
+    if (actingAsOrg) return { ...choice, decidedAt, actorSignature: operatorSignature };
+  }
   if (isReachApproval(approval) && !operatorSignature) {
     throw new Error('Your own signing key is required for Reach and knock actions. Sign in with your key on this device.');
   }
@@ -1301,7 +1307,7 @@ export function ApprovalCardRow({
       <BridgeNotice approval={approval} />
       {approval.sessionOutcome?.reason && <p className="text-xs text-red-300">{approval.sessionOutcome.reason}</p>}
       <CardActions approval={approval} onDecide={onDecide} busy={busy}
-        decisionsLocked={decisionsLocked && !(reachActAsAllowed && isReachApproval(approval))} />
+        decisionsLocked={decisionsLocked && !(reachActAsAllowed && (isReachApproval(approval) || isSessionResetApproval(approval)))} />
       {isDecidedCard(approval) && !approval.archivedAt && !decisionsLocked && (
         <button
           type="button"
@@ -1331,6 +1337,7 @@ function ActAsReadOnlyNotice({ actAs, reachActAsAllowed }: Readonly<{ actAs: Act
     >
       {reachActAsAllowed ? 'Reach/knock admin actions allowed while acting as ' : 'Read-only while acting as '}
       <span className="font-mono">{actAs.actingDid}</span>.
+      {reachActAsAllowed && ' Session reset additionally requires an explicit org reset-decision grant and scoped signing custody.'}
       {' '}Other approvals are self-only — drop act-as to decide as <span className="font-mono">{actAs.sessionDid}</span>.
     </div>
   );
@@ -1547,11 +1554,11 @@ export function useRunApprovals(
     try {
       let res: Response;
       try {
-        const body = await signedDecisionBody(approval, decision, mode, replyMessage, prepareCommand);
+        const body = await signedDecisionBody(approval, decision, mode, replyMessage, prepareCommand, actAs !== null);
         res = await fetch(`/jin/api/operator-approvals/${encodeURIComponent(proposalId)}/decision`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getActingAsHeaders() },
           body: JSON.stringify(body),
         });
       } catch (error) {
@@ -1597,7 +1604,7 @@ export function useRunApprovals(
     } finally {
       setBusyId('');
     }
-  }, [load, notify, applyReveals, prepareCommand]);
+  }, [load, notify, applyReveals, prepareCommand, actAs]);
 
   // #2707: one-click recovery from the "no claim code" notice — raises the existing
   // `reissueClaim: true` proposal; approving it shows the same amber box.

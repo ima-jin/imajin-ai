@@ -1,5 +1,8 @@
 /**
- * Shared Inbox decision rail. Ordinary kinds remain self-only. Reach/knock
+ * Shared Inbox decision rail. Ordinary kinds remain self-only. Org session-reset
+ * cards additionally require an explicit reset-decision grant and the org's
+ * countersignature; the witnessed decision records the human actor separately.
+ * Reach/knock
  * allow the principal or a live membership-verified act-as owner/admin;
  * the real human actor always signs and receives decidedBy attribution.
  * Reach decisions require approve + reply/accept/decline/block and a fresh
@@ -169,7 +172,8 @@ export async function POST(
   }
 
   // Ordinary borrowed sessions fail before proposal lookup. Only a verified
-  // human admin reaches the service, which limits the exception to Reach cards.
+  // human admin reaches the service, which limits exceptions to Reach and
+  // explicitly granted, principal-countersigned session-reset cards.
   const borrowedIdentityRefusal = actAsRefusal(authResult.identity, cors);
   if (borrowedIdentityRefusal && !await reachActAsPrincipal(authResult.identity)) return borrowedIdentityRefusal;
 
@@ -213,8 +217,12 @@ export async function POST(
   if (!operatorSignatureResult.ok) {
     return NextResponse.json({ error: operatorSignatureResult.error }, { status: 400, headers: cors });
   }
+  const actorSignatureResult = parseOperatorSignature(body.actorSignature);
+  if (!actorSignatureResult.ok) {
+    return NextResponse.json({ error: `actorSignature: ${actorSignatureResult.error}` }, { status: 400, headers: cors });
+  }
   const decidedAt = typeof body.decidedAt === 'string' ? body.decidedAt : undefined;
-  if (operatorSignatureResult.value && !decidedAt) {
+  if ((operatorSignatureResult.value || actorSignatureResult.value) && !decidedAt) {
     return NextResponse.json(
       { error: 'decidedAt is required when operatorSignature is present' },
       { status: 400, headers: cors },
@@ -231,6 +239,7 @@ export async function POST(
       mode,
       reason,
       operatorSignature: operatorSignatureResult.value,
+      actorSignature: actorSignatureResult.value,
       decidedAt,
       sessionCommand: body.sessionCommand,
     });

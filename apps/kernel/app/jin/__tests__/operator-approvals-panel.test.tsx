@@ -396,6 +396,7 @@ function installFetch(
     approvals: ApprovalFixture[];
     /** #2359 — non-null whenever the session is acting as another identity. */
     actAs?: { sessionDid: string; actingDid: string } | null;
+    reachActAsAllowed?: boolean;
   }>,
   decisionResponse: { ok: boolean; status?: number; body?: unknown } = { ok: true, body: { approval: approval({ status: 'approved' }) } },
 ) {
@@ -785,6 +786,48 @@ describe('refresh event (#2367)', () => {
     unmount();
     requestApprovalsRefresh();
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('org reset human wish', () => {
+  beforeEach(loadOperatorSigner);
+  const reset = () => ({ ...approval({ source: 'session-reset', kind: 'session-reset:once' }), contentHash: 'c'.repeat(64) });
+  const acting = { sessionDid: 'did:imajin:human', actingDid: 'did:imajin:org' };
+
+  it('enables only verified-controller reset cards and sends a real human signature with the acting header', async () => {
+    const pair = authCrypto.generateKeypair();
+    localStorage.setItem('imajin_keypair', JSON.stringify(pair));
+    localStorage.setItem('imajin:acting-as', acting.actingDid);
+    const spy = installFetch([{ isOperator: false, approvals: [reset(), approval()], actAs: acting, reachActAsAllowed: true }]);
+    render(<OperatorApprovalsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(spy.mock.calls.some(([url]) => url.includes('/decision'))).toBe(true));
+    const call = spy.mock.calls.find(([url]) => url.includes('/decision'))!;
+    const request = call[1] as RequestInit;
+    const sent = JSON.parse(request.body as string);
+    expect(sent.operatorSignature).toBeUndefined();
+    expect(sent.actorSignature.keyId).toBe(pair.publicKey);
+    expect(request.headers).toMatchObject({ 'X-Acting-As': acting.actingDid });
+    expect(authCrypto.verifySync(sent.actorSignature.sig, canonicalize({
+      contentHash: reset().contentHash, decision: 'approve', decidedAt: sent.decidedAt,
+    }), pair.publicKey)).toBe(true);
+    expect(screen.getByTestId('act-as-locked')).toBeDefined();
+    expect(screen.getByText(/Session reset additionally requires/)).toBeDefined();
+  });
+
+  it('keeps reset controls locked without a server-verified controller', async () => {
+    installFetch([{ isOperator: false, approvals: [reset()], actAs: acting }]);
+    render(<OperatorApprovalsPanel />);
+    expect(await screen.findByTestId('act-as-locked')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it.each([null, acting])('never sends an unsigned reset in context %j', async actAs => {
+    const spy = installFetch([{ isOperator: true, approvals: [reset()], actAs, reachActAsAllowed: true }]);
+    render(<OperatorApprovalsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText(/Your own signing key is required for a session reset/)).toBeDefined();
+    expect(spy.mock.calls.some(([url]) => url.includes('/decision'))).toBe(false);
   });
 });
 
