@@ -7,8 +7,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { db, contacts, subscriptions, mailingLists } from '@/src/db';
+import { db, contacts, subscriptions, mailingLists, publicFormSubmissions } from '@/src/db';
 import { eq, and } from 'drizzle-orm';
+import { z } from 'zod';
+import { settleFormResponse } from '@imajin/config';
+import { guardPublicForm } from '@/src/lib/public-form-guard';
+import { readAlphaBody } from '@/src/lib/alpha/read-body';
 
 export async function GET(request: NextRequest) {
   const email = request.nextUrl.searchParams.get('email');
@@ -42,15 +46,28 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const body = await request.json();
-  const { email: rawEmail, subscribed } = body;
-
-  if (!rawEmail || typeof rawEmail !== 'string') {
-    return NextResponse.json({ error: 'email required' }, { status: 400 });
+  const startedAt = Date.now();
+  let body: unknown;
+  try { body = await readAlphaBody(request); }
+  catch { return NextResponse.json({ error: 'Invalid subscription request' }, { status: 400 }); }
+  const parsed = z.object({
+    email: z.string().max(254).trim().pipe(z.email()).transform(value => value.toLowerCase()),
+    subscribed: z.boolean(), website: z.unknown().optional(), formToken: z.unknown().optional(),
+  }).safeParse(body);
+  if (!parsed.success) return NextResponse.json({ error: 'Invalid subscription request' }, { status: 400 });
+  const { email, subscribed } = parsed.data;
+  try {
+    const status = await guardPublicForm('subscribe', parsed.data, email);
+    await db.insert(publicFormSubmissions).values({ scope: 'subscribe-status', status, payload: { email, subscribed } });
+    if (status === 'ok') await setSubscription(email, subscribed);
+    await settleFormResponse(startedAt);
+    return NextResponse.json({ subscribed }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    return NextResponse.json({ error: 'Subscription update unavailable' }, { status: 503 });
   }
+}
 
-  const email = rawEmail.toLowerCase().trim();
-
+async function setSubscription(email: string, subscribed: boolean) {
   // Get or create the updates mailing list
   let list = await db.query.mailingLists.findFirst({
     where: eq(mailingLists.slug, 'updates'),
@@ -72,7 +89,7 @@ export async function PATCH(request: NextRequest) {
     const [newContact] = await db.insert(contacts).values({
       email,
       source: 'profile',
-      isVerified: true, // they're logged in and it's their profile email
+      isVerified: false, // An asserted email is not proof of mailbox ownership.
     }).returning();
     contact = newContact;
   }
@@ -102,5 +119,4 @@ export async function PATCH(request: NextRequest) {
       .where(eq(subscriptions.id, existingSub.id));
   }
 
-  return NextResponse.json({ subscribed: !!subscribed });
 }

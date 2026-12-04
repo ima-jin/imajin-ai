@@ -8,22 +8,26 @@ import PasswordAuthTab from './components/PasswordAuthTab';
 import MfaGate from './components/MfaGate';
 import { buildPublicUrl, APP_DISPLAY_NAME } from '@imajin/config';
 import { isSafeNext as safeNext } from '@/src/lib/auth/safe-next';
+import { PublicFormFields } from '@/src/components/public-form-fields';
+import { usePublicFormToken } from '@/src/hooks/use-public-form-token';
 
 const WWW_URL = buildPublicUrl('kernel');
 
 function NewsletterSignup() {
+  const token = usePublicFormToken('subscribe');
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const evidence = Object.fromEntries(new FormData(e.currentTarget as HTMLFormElement));
     setStatus('loading');
     try {
       const res = await fetch(`${WWW_URL}/api/subscribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, source: 'login-page' }),
+        body: JSON.stringify({ email, source: 'login-page', ...evidence }),
       });
       const data = await res.json();
       if (res.ok) {
@@ -45,6 +49,7 @@ function NewsletterSignup() {
 
   return (
     <form onSubmit={handleSubmit} className="mt-3 flex gap-2">
+      <PublicFormFields token={token} id="login-subscribe" />
       <input
         type="email"
         value={email}
@@ -55,7 +60,7 @@ function NewsletterSignup() {
       />
       <button
         type="submit"
-        disabled={status === 'loading'}
+        disabled={status === 'loading' || !token}
         className="px-3 py-1.5 text-sm bg-[#F59E0B] text-black rounded-lg hover:bg-[#D97706] transition font-medium disabled:opacity-50"
       >
         {status === 'loading' ? '...' : 'Subscribe'}

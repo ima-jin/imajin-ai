@@ -19,8 +19,10 @@ paths:
     post:
       summary: Request alpha access or a demo (no account created)
       description: >-
-        Public intake. Five attempts per IP per hour (per kernel worker).
-        Empty website honeypot required when supplied. Body limited to 16384 bytes.
+        Public intake. Signed scoped render token, two-second minimum submit time,
+        empty website honeypot and durable global/domain burst limits.
+        Body limited to 16384 bytes. Suspected spam is stored privately and
+        returns the identical success response without notifying anyone.
         Also accepts application/x-www-form-urlencoded native POST before
         hydration, redirecting on success with 303 to /alpha?received=1 without
         personal data in the URL.
@@ -41,12 +43,12 @@ paths:
                 company: { type: string, minLength: 1, maxLength: 200 }
                 intent: { type: string, enum: [tester, integrator, partner, demo] }
                 purpose: { type: string, minLength: 1, maxLength: 1000 }
-                website: { type: string, const: "" }
+                website: { type: string }
+                formToken: { type: string, description: Signed render token from the form }
       responses:
-        "201": { description: Stored; someone will reach out }
+        "200": { description: Request received (same envelope for suspected spam) }
         "303": { description: Native form stored; redirect to contact confirmation }
-        "400": { description: Invalid fields, bot guard or oversized body }
-        "429": { description: Rate limited; Retry-After header in seconds }
+        "400": { description: Invalid fields or oversized body }
         "503": { description: Storage temporarily unavailable }
   /api/health:
     get:
@@ -58,7 +60,7 @@ paths:
   /api/subscribe:
     post:
       summary: Email subscription
-      description: Subscribe to launch updates
+      description: Guarded anonymous intake; identical success envelope for spam; no submitter email. Uses the shared formToken and website fields.
       responses:
         "200":
           description: Subscribed

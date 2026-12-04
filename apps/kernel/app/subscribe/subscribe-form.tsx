@@ -29,11 +29,7 @@ function SubscribeContent({ token }: Readonly<{ token: string }>) {
 
       if (res.ok) {
         setStatus('success');
-        setMessage(
-          (() => {
-            return data.message || "You're on the list!";
-          })()
-        );
+        setMessage(data.message || 'Thank you — your request has been received.');
         setEmail('');
       } else {
         setStatus('error');

@@ -14,6 +14,7 @@ import { isAppEnabled } from '@/src/lib/profile/feature-toggles-compat';
 import { fireAndForget } from '@/src/lib/async/fire-and-forget';
 import { loadRegistryAppOptions } from '@/src/lib/profile/app-options';
 import type { LauncherEntry } from '@/src/lib/kernel/launcher';
+import { usePublicFormToken } from '@/src/hooks/use-public-form-token';
 
 interface Profile {
   did: string;
@@ -50,6 +51,7 @@ function detectAvatarMode(avatar?: string): AvatarMode {
 }
 
 function EditProfileContent() {
+  const subscriptionToken = usePublicFormToken('subscribe');
   const router = useRouter();
   const searchParams = useSearchParams();
   const { did: sessionDid, isLoggedIn, isLoading: identityLoading, refreshProfile } = useIdentity();
@@ -398,7 +400,7 @@ function EditProfileContent() {
                 </div>
                 <button
                   type="button"
-                  disabled={emailUpdatesLoading || !email}
+                  disabled={emailUpdatesLoading || !email || !subscriptionToken}
                   onClick={async () => {
                     if (!email) return;
                     setEmailUpdatesLoading(true);
@@ -406,7 +408,7 @@ function EditProfileContent() {
                       const res = await fetch('/api/subscribe/status', {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ email, subscribed: !emailUpdates }),
+                        body: JSON.stringify({ email, subscribed: !emailUpdates, formToken: subscriptionToken, website: '' }),
                       });
                       if (res.ok) {
                         const data = await res.json();
