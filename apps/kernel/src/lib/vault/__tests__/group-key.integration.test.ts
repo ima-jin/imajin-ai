@@ -64,6 +64,7 @@ import { fetchPurposeCredential } from '../purpose-credential';
 import { listOtherActiveGrantees, getRotateGranteeGuard } from '../grantees';
 import { domainSigningIdentity } from '@/src/lib/domains/signing';
 import { fetchGrantSecret, listGrantsForGrantee, sealAndGrantStaticSecret, vaultService } from '../index';
+import { countersignOrgReset } from '@/src/lib/notify/session-reset-approval';
 
 const HUMAN = 'did:imajin:human';
 const ORG = 'did:imajin:organization';
@@ -155,8 +156,8 @@ async function propose(kind = 'custody-group-key', detail: Record<string, unknow
   responses.push(body);
   return { status: response.status, body };
 }
-async function approval(kind = 'custody-group-key') {
-  const proposal = await propose(kind);
+async function approval(kind = 'custody-group-key', purpose = 'domain.issue') {
+  const proposal = await propose(kind, { groupDid: ORG, purpose });
   expect(proposal.status, JSON.stringify(proposal.body)).toBe(201);
   const [row] = await db.select().from(operatorApprovals).where(eq(operatorApprovals.proposalId, proposal.body.proposalId));
   const decidedAt = new Date().toISOString();
@@ -207,6 +208,33 @@ function verifyAudit(row: typeof attestations.$inferSelect) {
 }
 
 describe('group custody — real SQL, operator countersignatures, encryption and audit', () => {
+  it('signs a reset only through explicit purpose custody and stops after its signed revocation', async () => {
+    const fields = { contentHash: 'a'.repeat(64), decision: 'approve' as const, decidedAt: new Date().toISOString() };
+    expect(await countersignOrgReset(ORG, fields)).toBeNull();
+    expect(await execute(await approval('custody-group-key', 'operator.session-reset'))).toEqual({ ok: true });
+    const signature = await countersignOrgReset(ORG, fields);
+    expect(signature?.keyId).toBe(crypto.getPublicKey(seed));
+    expect(crypto.verifySync(signature!.sig, canonicalize(fields), crypto.getPublicKey(seed))).toBe(true);
+    expect(crypto.verifySync(signature!.sig, canonicalize({ ...fields, decision: 'reject' }), crypto.getPublicKey(seed))).toBe(false);
+    expect(await countersignOrgReset(HUMAN, fields)).toBeNull();
+    expect(await execute(await approval('revoke-group-key', 'operator.session-reset'))).toEqual({ ok: true });
+    expect(await countersignOrgReset(ORG, fields)).toBeNull();
+  });
+
+  it.each(['wrong purpose', 'wrong grantee', 'expired'])('refuses reset signing with %s custody', async scenario => {
+    const purpose = scenario === 'wrong purpose' ? 'domain.issue' : 'operator.session-reset';
+    expect(await execute(await approval('custody-group-key', purpose))).toEqual({ ok: true });
+    if (scenario === 'wrong grantee') {
+      await db.update(vaultDelegationGrants).set({ grantedTo: HUMAN });
+    }
+    if (scenario === 'expired') {
+      await db.update(vaultDelegationGrants).set({ expiresAt: new Date(Date.now() - 1_000) });
+    }
+    expect(await countersignOrgReset(ORG, {
+      contentHash: 'a'.repeat(64), decision: 'approve', decidedAt: new Date().toISOString(),
+    })).toBeNull();
+  });
+
   it('proposes without credential writes, then countersigns, executes, fetches and revokes with signed audit and key erasure', async () => {
     const card = await approval();
     expect(await db.select().from(vaultDelegationGrants)).toEqual([]);

@@ -45,7 +45,9 @@ Disable it only after verifying each existing consumer's token adoption, under
 Notify ingestion uses scope `operator.approval.requested`, addressed initially to
 the configured node operator. For connector proposals carrying a valid
 `detail.ownerDid`, the kernel resolves the actual addressee to that owner.
-Any initial `to` other than the configured operator DID is rejected with 400.
+Any initial `to` other than the configured operator DID is rejected with 400,
+except a verified request-bound `session-reset:once` addressed exactly to its
+signed `detail.principal`.
 
 A namespaced proposal supplies `proposalId`, `source`, `kind`, `summary`,
 `keysTouched`, optional bounded `detail`, and `contentHash`. Source and subkind
@@ -219,7 +221,10 @@ itself is not sent. `principal` must equal the addressed `operatorDid` and
 `agentDid` must equal the original notification's verified `signerDid`.
 The stored six-field content hash must still cover the exact stored detail;
 the original requesting agent's signature must verify against its current key.
-Notify's configured-operator destination rule is unchanged.
+Notify permits this exact verified reset kind to address its signed principal
+directly, so the node operator can remain a separate personal identity. The
+notification and lifecycle row both go to that principal's Inbox. Other kinds
+retain their existing configured-operator destination rule.
 
 A personal human decides their own reset. An organization reset additionally
 requires a human acting as that exact org, live owner/admin membership with

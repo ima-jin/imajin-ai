@@ -175,6 +175,11 @@ components:
           nullable: true
           properties:
             decidedBy: { type: string }
+            actorDid: { type: string, description: Authenticated human behind an org session-reset decision; decidedBy remains the org principal. }
+            actorSignature:
+              allOf: [{ $ref: "#/components/schemas/OperatorCountersignature" }]
+              description: Original human wish for an org session-reset decision, witnessed alongside the org countersignature.
+            contentHash: { type: string, description: "Exact sha256:<staged digest> echoed to the requesting source." }
             decidedAt: { type: string, format: date-time }
             reason: { type: string }
             operatorSignature:
@@ -286,7 +291,9 @@ components:
         login/registration. Verified by the kernel against the operator
         DID's current registered key before the decision is persisted;
         stored and republished alongside (never replacing) the kernel's own
-        node-key witness signature.
+        node-key witness signature. For org session-reset, actorSignature is
+        the client-made human wish and operatorSignature is the org-key
+        signature made only through explicit purpose-scoped custody.
       required: [keyId, alg, sig]
       properties:
         keyId: { type: string, description: "Hex-encoded Ed25519 public key that produced sig." }
@@ -304,9 +311,9 @@ components:
         Who is signed in vs. who this session is currently acting as
         (#2359). Non-null only while the acting DID (`X-Acting-For`, or the
         `x-acting-as` cookie the /jin IdentitySwitcher sets) differs from
-        the real authenticated session DID. The confirm rail is self-only,
-        so a non-null value means every decision control is read-only for
-        this session.
+        the real authenticated session DID. Ordinary confirm kinds are
+        self-only; verified-controller Reach/knock actions and explicitly
+        granted, countersigned org session-reset are narrow exceptions.
       required: [sessionDid, actingDid]
       properties:
         sessionDid: { type: string, description: "The real authenticated session DID — the only identity that may countersign." }

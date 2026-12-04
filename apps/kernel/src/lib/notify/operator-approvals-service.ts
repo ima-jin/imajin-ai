@@ -735,6 +735,9 @@ async function decideOrgReset(
     contentHash, decision: params.decision, decidedAt: time.decidedAt,
   });
   if (!operatorSignature) return { ok: false, status: 403, error: 'Explicit organization reset signing custody is unavailable' };
+  if (!await sessionResetPrincipal(identity, row.operatorDid)) {
+    return { ok: false, status: 403, error: 'Organization reset authority changed before the decision' };
+  }
   return decideLegacyApproval(row, { ...params, operatorDid: row.operatorDid, operatorSignature });
 }
 

@@ -108,6 +108,30 @@ describe('request-bound session reset: personal and organization route authoriza
     expectNoDecision();
   });
 
+  it('rejects authority revoked while custody was being accessed', async () => {
+    const r = requestRow();
+    reads(r);
+    resetAuthority.grant.mockResolvedValueOnce({ authorized: true }).mockResolvedValueOnce({ authorized: false });
+    expect((await post(sign(r))).status).toBe(403);
+    expectNoDecision();
+  });
+
+  it('rejects a personal reset using the org-only actorSignature field', async () => {
+    const r = requestRow(OPERATOR_DID);
+    reads(r, operator);
+    mockRequireAuth.mockResolvedValue({ identity: operatorIdentity() });
+    const { operatorSignature, ...body } = sign(r);
+    expect((await post({ ...body, actorSignature: operatorSignature })).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it('does not accept an actorSignature on a generic personal card', async () => {
+    mockLimit.mockResolvedValueOnce([genericRow()]);
+    mockRequireAuth.mockResolvedValue({ identity: operatorIdentity() });
+    expect((await post(sign(requestRow()))).status).toBe(400);
+    expectNoDecision();
+  });
+
   it('does not accept a raw org signature instead of the authenticated human wish', async () => {
     const r = requestRow();
     reads(r);

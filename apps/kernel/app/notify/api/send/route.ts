@@ -26,6 +26,24 @@ export function OPTIONS(request: NextRequest) {
   return corsOptions(request);
 }
 
+/** A signed reset may address its exact principal, never an arbitrary generic approval recipient. */
+async function validResetRecipient(
+  data: Record<string, unknown>, to: string,
+  validation: ReturnType<typeof validateApprovalRequestedPayload>,
+): Promise<boolean | null> {
+  if (validation.source !== 'session-reset' || validation.kind !== 'session-reset:once') return null;
+  const { validSessionResetRequest } = await import('@/src/lib/notify/session-reset-approval');
+  const { verifyApprovalRequestSignature } = await import('@/src/lib/notify/operator-approval-bridge');
+  const fields = {
+    proposalId: data.proposalId as string, source: validation.source, kind: validation.kind,
+    summary: data.summary as string, keysTouched: data.keysTouched as string[],
+    detail: validation.detail ?? null, contentHash: validation.contentHash ?? null,
+    operatorDid: to, signerDid: resolveSignerDid(data),
+  };
+  return validSessionResetRequest(fields) && to.startsWith('did:')
+    && await verifyApprovalRequestSignature(data, fields.contentHash!);
+}
+
 /**
  * Resolve the email address for a notification recipient.
  * Checks the request payload, then the profile table, then the identity
@@ -177,7 +195,8 @@ async function rejectInvalidOperatorApprovalRequest(
   }
 
   const operatorDid = await getOperatorDid();
-  if (!operatorDid || to !== operatorDid) {
+  const resetRecipient = await validResetRecipient(data, to, validation);
+  if (resetRecipient === false || (resetRecipient === null && (!operatorDid || to !== operatorDid))) {
     return {
       response: NextResponse.json(
         { error: 'operator.approval.requested must be addressed to the configured operator DID' },

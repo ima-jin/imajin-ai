@@ -54,6 +54,18 @@ interface ExecutionOutcome {
   data?: Record<string, unknown>;
 }
 
+function parseDecisionSignatures(body: Record<string, unknown>) {
+  const operator = parseOperatorSignature(body.operatorSignature);
+  if (!operator.ok) return operator;
+  const actor = parseOperatorSignature(body.actorSignature);
+  if (!actor.ok) return { ok: false as const, error: `actorSignature: ${actor.error}` };
+  const decidedAt = typeof body.decidedAt === 'string' ? body.decidedAt : undefined;
+  if ((operator.value || actor.value) && !decidedAt) {
+    return { ok: false as const, error: 'decidedAt is required when operatorSignature is present' };
+  }
+  return { ok: true as const, operatorSignature: operator.value, actorSignature: actor.value, decidedAt };
+}
+
 /**
  * `apps` source: `apps:service-scopes` (#2711) and `apps:provision` (#2375) share the source but run
  * different, each countersign-gated, executors. Extracted to keep the dispatcher's complexity down.
@@ -213,21 +225,8 @@ export async function POST(
 
   // #2082: shape-validate the optional operator countersignature here;
   // the service does the (async, DB-backed) cryptographic verification.
-  const operatorSignatureResult = parseOperatorSignature(body.operatorSignature);
-  if (!operatorSignatureResult.ok) {
-    return NextResponse.json({ error: operatorSignatureResult.error }, { status: 400, headers: cors });
-  }
-  const actorSignatureResult = parseOperatorSignature(body.actorSignature);
-  if (!actorSignatureResult.ok) {
-    return NextResponse.json({ error: `actorSignature: ${actorSignatureResult.error}` }, { status: 400, headers: cors });
-  }
-  const decidedAt = typeof body.decidedAt === 'string' ? body.decidedAt : undefined;
-  if ((operatorSignatureResult.value || actorSignatureResult.value) && !decidedAt) {
-    return NextResponse.json(
-      { error: 'decidedAt is required when operatorSignature is present' },
-      { status: 400, headers: cors },
-    );
-  }
+  const signatures = parseDecisionSignatures(body);
+  if (!signatures.ok) return NextResponse.json({ error: signatures.error }, { status: 400, headers: cors });
 
   try {
     const result = await decideOperatorApproval({
@@ -238,9 +237,9 @@ export async function POST(
       decision: decision as 'approve' | 'reject' | 'withdrawn',
       mode,
       reason,
-      operatorSignature: operatorSignatureResult.value,
-      actorSignature: actorSignatureResult.value,
-      decidedAt,
+      operatorSignature: signatures.operatorSignature,
+      actorSignature: signatures.actorSignature,
+      decidedAt: signatures.decidedAt,
       sessionCommand: body.sessionCommand,
     });
     if (!result.ok) {

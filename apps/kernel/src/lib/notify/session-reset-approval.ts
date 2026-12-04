@@ -7,7 +7,8 @@ import { SESSION_RESET_DECIDE, SESSION_RESET_CUSTODY_PURPOSE } from './session-r
 export { isSessionResetApproval } from './session-reset-contract';
 
 /** The plugin's request pin, never a session key or a standing admin grant. */
-export function validSessionResetRequest(row: OperatorApprovalRow): boolean {
+export function validSessionResetRequest(row: Pick<OperatorApprovalRow,
+  'proposalId' | 'source' | 'kind' | 'summary' | 'keysTouched' | 'detail' | 'operatorDid' | 'signerDid' | 'contentHash'>): boolean {
   const detail = row.detail;
   if (!detail || detail.principal !== row.operatorDid || detail.agentDid !== row.signerDid
     || detail.method !== 'sessions.reset' || detail.requiredScope !== 'operator.admin') return false;
