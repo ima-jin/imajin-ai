@@ -7,7 +7,7 @@
  * grants view.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
 vi.mock('@imajin/config', () => ({
   buildPublicUrlAbsolute: () => 'https://kernel.test',
@@ -127,6 +127,15 @@ async function renderAgentsPage(agents: AgentFixture[], provisions: ProvisionFix
 }
 
 beforeEach(() => {
+  // jsdom does not implement native dialog methods or top-layer behavior.
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true,
+    value: vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); }),
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+    configurable: true,
+    value: vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); }),
+  });
   // jsdom does not implement createObjectURL/revokeObjectURL — stub them for the bundle-download path.
   if (!('createObjectURL' in URL)) {
     Object.defineProperty(URL, 'createObjectURL', { value: vi.fn(), writable: true, configurable: true });
@@ -318,15 +327,20 @@ describe('Provision agent wizard', () => {
     expect(screen.getByText('Bare identity and a one-time keypair, without a bundle or delegation grants. Personal identities only.')).toBeDefined();
   });
 
-  it.each([false, true])('offers a response-only local key download alongside the bundle (org=%s)', async org => {
+  it.each([
+    [false, 'envelope_rendered'],
+    [true, 'envelope_rendered'],
+    [false, 'failed'],
+  ] as const)('blocks local wizard completion until key download and acknowledgment (org=%s, status=%s)', async (org, status) => {
     const owner = { did: org ? 'did:imajin:artifact' : OWNER, name: org ? 'Artifact' : 'Ryan',
       handle: org ? 'artifact' : 'ryan', isOrganization: org, actorDid: OWNER };
-    const row = provision({ placement: 'local', servingDid: owner.did, handle: `${owner.handle}-jin`, status: 'envelope_rendered' });
+    const row = provision({ placement: 'local', servingDid: owner.did, handle: `${owner.handle}-jin`, status });
     const keypair = { privateKey: crypto.randomUUID(), publicKey: crypto.randomUUID() };
+    const storage = vi.spyOn(Storage.prototype, 'setItem');
     const spy = await renderAgentsPage([], [], {
       '/auth/api/agents': async (url, init) => {
         if (url.endsWith('/bundle')) return Response.json({ files: [], manualSteps: [] });
-        if (url.endsWith('/provision')) return Response.json(init?.method === 'POST' ? { provision: row, keypair } : { provisions: [] });
+        if (url.endsWith('/provision')) return Response.json(init?.method === 'POST' ? { provision: row, keypair } : { provisions: [row] });
         return Response.json({ agents: [], delegator: owner });
       },
     });
@@ -334,14 +348,34 @@ describe('Provision agent wizard', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Local Jin' } });
     fireEvent.click(screen.getByRole('button', { name: 'Local (download bundle)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Provision' }));
-    expect(await screen.findByText('Local agent keypair')).toBeDefined();
-    expect(screen.getByText(`Owned by @${owner.handle} — ${owner.name}`)).toBeDefined();
-    expect(screen.getByText('Save this keypair now.')).toBeDefined();
-    expect(screen.getByText(/It will never be shown again/)).toBeDefined();
-    expect(screen.getByText(`.agent-${row.handle}.json`)).toBeDefined();
+    const dialog = await screen.findByRole('dialog', { name: "Save your agent's keys" });
+    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled();
+    expect(within(dialog).getByText(`Owned by @${owner.handle}`)).toBeDefined();
+    expect(within(dialog).getByText(/they won't be shown again/)).toBeDefined();
+    expect(within(dialog).getByText(`.agent-${row.handle}.json`)).toBeDefined();
+    // The wizard must not close or trigger loadData while it holds the only copy.
+    expect(screen.getByText('Provision new agent')).toBeDefined();
+    const reads = () => spy.mock.calls.filter(([url, init]) => url === '/auth/api/agents' && !init?.method).length;
+    expect(reads()).toBe(1);
+    const finish = within(dialog).getByRole('button', { name: 'Finish provisioning' });
+    const acknowledgment = within(dialog).getByRole('checkbox');
+    expect(finish).toHaveProperty('disabled', true);
+    expect(acknowledgment).toHaveProperty('disabled', true);
+    fireEvent.click(finish);
+    const cancel = new Event('cancel', { cancelable: true });
+    fireEvent(dialog, cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    fireEvent.click(dialog);
+    expect(dialog).toHaveProperty('open', true);
     expect(screen.queryByText(keypair.privateKey)).toBeNull();
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     fireEvent.click(screen.getByRole('button', { name: 'Download Keypair JSON' }));
+    expect(finish).toHaveProperty('disabled', true);
+    fireEvent.click(acknowledgment);
+    expect(finish).toHaveProperty('disabled', false);
+    fireEvent.click(acknowledgment);
+    expect(finish).toHaveProperty('disabled', true);
+    fireEvent.click(acknowledgment);
     expect(click.mock.instances[0]).toHaveProperty('download', `.agent-${row.handle}.json`);
     const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
     const content = await new Promise<string>((resolve) => {
@@ -351,15 +385,50 @@ describe('Provision agent wizard', () => {
     });
     expect(JSON.parse(content)).toEqual({ did: AGENT_DID, handle: row.handle, ...keypair });
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+    expect(storage).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledWith('/auth/api/agents/provision', expect.objectContaining({
+      method: 'POST', body: expect.stringContaining(`"servingDid":"${owner.did}"`),
+    }));
+    fireEvent.click(finish);
+    await waitFor(() => expect(screen.queryByText('Loading agents…')).toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Provision new agent')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Download Keypair JSON' })).toBeNull();
+    expect(reads()).toBe(2);
     fireEvent.click(screen.getByRole('button', { name: 'Download bundle' }));
     await waitFor(() => expect(spy).toHaveBeenCalledWith(
       '/auth/api/agents/provision/prov_1/bundle', expect.anything(),
     ));
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(screen.queryByRole('button', { name: 'Download Keypair JSON' })).toBeNull();
     cleanup();
     render(<AgentsPage />);
     await waitFor(() => expect(screen.queryByText('Loading agents…')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Download Keypair JSON' })).toBeNull();
+  });
+
+  it('retains the direct Create keypair download and clears it on Done', async () => {
+    const keypair = { privateKey: crypto.randomUUID(), publicKey: crypto.randomUUID() };
+    const storage = vi.spyOn(Storage.prototype, 'setItem');
+    await renderAgentsPage([], [], {
+      '/auth/api/agents': async (_url, init) => Response.json(init?.method === 'POST'
+        ? { did: AGENT_DID, handle: 'ryan-jin', displayName: 'Jin', keypair }
+        : { agents: [], delegator: { did: OWNER, handle: 'ryan', name: 'Ryan', actorDid: OWNER, isOrganization: false } }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: '+ Create Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+    await screen.findByText('Agent created!');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Download Keypair JSON' }));
+    expect(click.mock.instances[0]).toHaveProperty('download', '.agent-ryan-jin.json');
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+    const content = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blob);
+    });
+    expect(JSON.parse(content)).toEqual({ did: AGENT_DID, handle: 'ryan-jin', ...keypair });
+    expect(storage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('button', { name: 'Download Keypair JSON' })).toBeNull();
   });
 
