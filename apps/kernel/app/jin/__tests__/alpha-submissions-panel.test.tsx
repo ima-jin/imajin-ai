@@ -16,7 +16,7 @@ function install() {
   vi.stubGlobal('fetch', transport);
   return transport;
 }
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); acting.headers = {}; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); acting.headers = {}; });
 describe('/jin alpha operator list', () => {
   it('stays invisible until authorized; renders collapsed summaries and escaped private details', async () => {
     const transport = install();
@@ -133,5 +133,53 @@ describe('/jin alpha operator list', () => {
     expect(json).not.toHaveBeenCalled();
     expect(container.childElementCount).toBe(0);
     expect(transport).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('alpha spam triage controls', () => {
+  it('selects a batch, marks spam, shows the spam filter and really removes a deleted batch', async () => {
+    let spam = false;
+    let deleted = false;
+    const transport = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') { spam = true; return Response.json({ affected: 1 }); }
+      if (init?.method === 'DELETE') { deleted = true; return Response.json({ affected: 1 }); }
+      const showSpam = url.includes('showSpam=true');
+      return response(deleted || (spam && !showSpam) ? [] : [{ ...row, status: spam ? 'suspected_spam' : 'ok' }]);
+    });
+    vi.stubGlobal('fetch', transport);
+    vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
+    render(<AlphaSubmissionsPanel />);
+    await screen.findByText(row.email);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all alpha requests' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark selected spam' }));
+    await screen.findByText('No matching alpha requests.');
+    expect(transport).toHaveBeenCalledWith('/jin/api/alpha-submissions', expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ ids: [row.id] }), credentials: 'include',
+    }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show suspected spam' }));
+    await screen.findByText('Suspected spam');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all alpha requests' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }));
+    await screen.findByText('No matching alpha requests.');
+    expect(transport).toHaveBeenCalledWith('/jin/api/alpha-submissions', expect.objectContaining({ method: 'DELETE' }));
+  });
+  it('cancels deletion without sending and handles single-row errors safely', async () => {
+    const transport = install();
+    vi.spyOn(globalThis, 'confirm').mockReturnValue(false);
+    render(<AlphaSubmissionsPanel />);
+    await screen.findByText(row.email);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(transport).toHaveBeenCalledOnce();
+    transport.mockRejectedValueOnce(new Error('private detail'));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark spam' }));
+    expect((await screen.findByRole('alert')).textContent).not.toContain('private detail');
+  });
+  it.each([401, 403])('hides all rows when mutation authorization changes (%s)', async status => {
+    const transport = install();
+    render(<AlphaSubmissionsPanel />);
+    await screen.findByText(row.email);
+    transport.mockResolvedValueOnce(new Response(null, { status }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark spam' }));
+    await waitFor(() => expect(screen.queryByText(row.email)).toBeNull());
   });
 });

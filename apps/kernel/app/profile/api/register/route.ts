@@ -1,8 +1,11 @@
 import { NextRequest } from 'next/server';
-import { db, profiles } from '@/src/db';
+import { db, profiles, publicFormSubmissions } from '@/src/db';
 import { jsonResponse, errorResponse } from '@/src/lib/kernel/utils';
-import { isValidHandle, isReservedHandle, HANDLE_ERROR } from '@imajin/config';
+import { isValidHandle, isReservedHandle, HANDLE_ERROR, settleFormResponse } from '@imajin/config';
 import { createLogger } from '@imajin/logger';
+import { z } from 'zod';
+import { guardPublicForm } from '@/src/lib/public-form-guard';
+import { readAlphaBody } from '@/src/lib/alpha/read-body';
 
 const log = createLogger('kernel');
 
@@ -41,18 +44,20 @@ function hexToBytes(hex: string): Uint8Array {
  * Returns: { did, handle, displayName }
  */
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
+  let rawBody: unknown;
+  try { rawBody = await readAlphaBody(request); }
+  catch { return errorResponse('Invalid or oversized request'); }
   try {
-    const body = await request.json();
+    const parsed = z.object({
+      publicKey: z.string().regex(/^[a-fA-F0-9]{64}$/),
+      displayName: z.string().max(200).trim().min(1),
+      handle: z.string().max(63).optional(), bio: z.string().max(1000).optional(),
+      avatar: z.string().max(2048).optional(), website: z.unknown().optional(), formToken: z.unknown().optional(),
+    }).safeParse(rawBody);
+    if (!parsed.success) return errorResponse('Invalid profile registration');
+    const body = parsed.data;
     const { publicKey, handle, displayName, bio, avatar } = body;
-
-    // Validate required fields
-    if (!publicKey || typeof publicKey !== 'string') {
-      return errorResponse('publicKey (hex string) is required');
-    }
-
-    if (!displayName || typeof displayName !== 'string') {
-      return errorResponse('displayName is required');
-    }
 
     // Generate DID from public key
     const publicKeyBytes = hexToBytes(publicKey);
@@ -67,7 +72,16 @@ export async function POST(request: NextRequest) {
       if (isReservedHandle(handle)) {
         return errorResponse('That handle is reserved');
       }
-
+    }
+    const status = await guardPublicForm('profile-register', body);
+    if (status === 'suspected_spam') {
+      await db.insert(publicFormSubmissions).values({
+        scope: 'profile-register', status, payload: { publicKey, handle, displayName, bio, avatar },
+      });
+      await settleFormResponse(startedAt);
+      return jsonResponse({ did, handle: handle || null, displayName }, 200);
+    }
+    if (handle) {
       // Check handle uniqueness
       const handleTaken = await db.query.profiles.findFirst({
         where: (profiles, { eq }) => eq(profiles.handle, handle),
@@ -88,7 +102,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Create profile
-    const result = await db.insert(profiles).values({
+    const [profile] = await db.insert(profiles).values({
       did,
       displayName,
       avatar: avatar || null,
@@ -96,8 +110,6 @@ export async function POST(request: NextRequest) {
       handle: handle || null,
       metadata: {},
     }).returning();
-
-    const profile = Array.isArray(result) ? result[0] : result;
 
     // Fire-and-forget presence seed (non-fatal)
     const mediaUrl = process.env.MEDIA_SERVICE_URL;
@@ -110,13 +122,15 @@ export async function POST(request: NextRequest) {
       }).catch(err => log.error({ err: String(err) }, '[Presence] Seed failed (non-fatal)'));
     }
 
+    await settleFormResponse(startedAt);
     return jsonResponse({
       did: profile.did,
       handle: profile.handle,
       displayName: profile.displayName,
-    }, 201);
-  } catch (error) {
-    log.error({ err: String(error) }, 'Registration failed');
+    }, 200);
+  } catch {
+    // Database/guard errors may contain submitted PII; deliberately log only a generic failure.
+    log.error({}, 'Registration failed');
     return errorResponse('Registration failed', 500);
   }
 }

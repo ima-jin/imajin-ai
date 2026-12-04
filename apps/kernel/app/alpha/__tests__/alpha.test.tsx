@@ -9,6 +9,7 @@ import { ALPHA_CHOICES, ALPHA_INTENTS } from '@/src/lib/alpha/contract';
 import sitemap from '@/app/sitemap';
 import { GET as spec } from '@/app/api/spec/route';
 
+vi.mock('@/src/lib/public-form-guard', () => ({ renderFormToken: async () => 'signed-render-token' }));
 vi.mock('@/src/lib/www/articles', () => ({ getAllArticles: async () => [] }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 async function mount(intent?: string | string[]) {
@@ -45,7 +46,7 @@ describe('/alpha public page', () => {
     expect(screen.getByText('Thank you — someone from Imajin will reach out to you.')).toBeDefined();
     expect(send).toHaveBeenCalledWith('/api/alpha', expect.objectContaining({ method: 'POST' }));
     expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({
-      name: 'Example Person', email: 'person@example.com', company: 'Example', purpose: 'Book travel.', intent, website: '',
+      name: 'Example Person', email: 'person@example.com', company: 'Example', purpose: 'Book travel.', intent, website: '', formToken: 'signed-render-token',
     });
     expect(screen.queryByRole('button', { name: 'Send request' })).toBeNull();
   });
@@ -118,7 +119,7 @@ describe('/alpha public page', () => {
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(resolve('apps/kernel'));
     const publicSpec = parse(await spec().text());
     cwd.mockRestore();
-    expect(publicSpec.paths['/api/alpha'].post.responses['429']).toBeDefined();
+    expect(publicSpec.paths['/api/alpha'].post.responses['200']).toBeDefined();
     const jin = parse(readFileSync(resolve('apps/kernel/api-spec/jin.yaml'), 'utf8'));
     expect(jin.paths['/jin/api/alpha-submissions'].get.responses['403']).toBeDefined();
   });

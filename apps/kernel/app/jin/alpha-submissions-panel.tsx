@@ -16,6 +16,10 @@ function isPage(body: unknown): body is AlphaSubmissionsPage {
 
 export function AlphaSubmissionsPanel() {
   const [intent, setIntent] = useState('');
+  const [showSpam, setShowSpam] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState<AlphaSubmissionsPage | null>(null);
@@ -25,7 +29,7 @@ export function AlphaSubmissionsPanel() {
   useEffect(() => {
     const scopeChanged = () => {
       request.current?.abort();
-      setPage(null); setError(false); setOffset(0); setRevision(value => value + 1);
+      setPage(null); setError(false); setOffset(0); setSelected([]); setRevision(value => value + 1);
     };
     const storageChanged = (event: StorageEvent) => {
       if (event.key === null || event.key === 'imajin:acting-as') scopeChanged();
@@ -43,9 +47,10 @@ export function AlphaSubmissionsPanel() {
   useEffect(() => {
     const controller = new AbortController();
     request.current = controller;
-    setPage(null); setError(false);
+    setPage(null); setError(false); setSelected([]); setActionError('');
     const query = new URLSearchParams({ offset: String(offset) });
     if (intent) query.set('intent', intent);
+    if (showSpam) query.set('showSpam', 'true');
     async function load() {
       try {
         const response = await fetch(`/jin/api/alpha-submissions?${query}`, {
@@ -63,7 +68,27 @@ export function AlphaSubmissionsPanel() {
     }
     void load();
     return () => controller.abort();
-  }, [intent, offset, revision]);
+  }, [intent, offset, revision, showSpam]);
+
+  async function triage(ids: string[], action: 'mark_spam' | 'delete') {
+    if (busy || ids.length === 0) return;
+    if (action === 'delete' && !globalThis.confirm(`Permanently delete ${ids.length} alpha request(s)? This cannot be undone.`)) return;
+    const currentScope = request.current;
+    setBusy(true); setActionError('');
+    try {
+      const response = await fetch('/jin/api/alpha-submissions', {
+        method: action === 'delete' ? 'DELETE' : 'PATCH', credentials: 'include',
+        headers: { ...getActingAsHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }), signal: currentScope?.signal,
+      });
+      if (currentScope?.signal.aborted) return;
+      if (response.status === 401 || response.status === 403) { setPage(null); setSelected([]); return; }
+      if (!response.ok) throw new Error('Unavailable');
+      setSelected([]); setOffset(0); setRevision(value => value + 1);
+    } catch {
+      if (!currentScope?.signal.aborted) setActionError('Could not update alpha requests. Refresh and try again.');
+    } finally { setBusy(false); }
+  }
 
   if (!page && !error) return null;
   return <SummaryCard title="Alpha requests" count={page?.submissions.length} needsAction={error} id="alpha-submissions" aria-label="Alpha requests" className="min-w-0 space-y-3">
@@ -79,11 +104,31 @@ export function AlphaSubmissionsPanel() {
       </label>
       <button type="button" className="min-h-11 px-2 text-xs text-gray-400"
         onClick={() => setRevision(value => value + 1)}>Refresh alpha requests</button>
+      <label className="text-xs text-gray-400 flex min-h-11 items-center gap-2">
+        <input type="checkbox" checked={showSpam} onChange={event => { setShowSpam(event.target.checked); setOffset(0); }} />
+        <span>Show suspected spam</span>
+      </label>
     </div>
     {error && <p role="alert" className="text-sm text-red-300">Alpha requests unavailable. Refresh to try again.</p>}
+    {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
     {page && <>
+      {page.submissions.length > 0 && <div className="flex flex-wrap min-h-11 items-center gap-4 text-sm">
+        <label className="flex items-center gap-2"><input type="checkbox" aria-label="Select all alpha requests" disabled={busy}
+          checked={selected.length === page.submissions.length}
+          onChange={event => setSelected(event.target.checked ? page.submissions.map(row => row.id) : [])} /><span>Select all</span></label>
+        <span>{selected.length} selected</span>
+        <button type="button" disabled={busy || !selected.length} onClick={() => void triage(selected, 'mark_spam')}>Mark selected spam</button>
+        <button type="button" disabled={busy || !selected.length} onClick={() => void triage(selected, 'delete')}>Delete selected</button>
+      </div>}
       {page.submissions.length === 0 && <p className="text-sm text-gray-400">No matching alpha requests.</p>}
       <JinList>{page.submissions.map(row => <li key={row.id} className="min-w-0 rounded-lg border border-gray-800 p-3 [overflow-wrap:anywhere]">
+        <div className="flex min-h-11 items-center gap-4 text-sm">
+          <input type="checkbox" aria-label={`Select ${row.company}`} disabled={busy} checked={selected.includes(row.id)}
+            onChange={event => setSelected(ids => event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))} />
+          {row.status === 'suspected_spam' && <span className="text-amber-300">Suspected spam</span>}
+          <button type="button" disabled={busy || row.status === 'suspected_spam'} onClick={() => void triage([row.id], 'mark_spam')}>Mark spam</button>
+          <button type="button" disabled={busy} onClick={() => void triage([row.id], 'delete')}>Delete</button>
+        </div>
         <details>
           <summary className="min-h-11 cursor-pointer py-2 text-sm">
             {row.company} · {ALPHA_CHOICES.find(choice => choice.value === row.intent)?.label}

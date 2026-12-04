@@ -1,9 +1,9 @@
-import { uuid, text, timestamp, boolean, index, unique, pgSchema, varchar, check } from 'drizzle-orm/pg-core';
+import { uuid, text, timestamp, boolean, index, unique, pgSchema, varchar, check, integer, jsonb } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 export const wwwSchema = pgSchema('www');
 
-/** Public alpha requests; private operator read, append-only, no account creation. */
+/** Private alpha intake; operator triage/deletion retains a separate signed audit. */
 export const alphaSubmissions = wwwSchema.table('alpha_submissions', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: varchar('name', { length: 120 }).notNull(),
@@ -11,11 +11,30 @@ export const alphaSubmissions = wwwSchema.table('alpha_submissions', {
   company: varchar('company', { length: 200 }).notNull(),
   intent: varchar('intent', { length: 16 }).$type<'tester' | 'integrator' | 'partner' | 'demo'>().notNull(),
   purpose: varchar('purpose', { length: 1000 }).notNull(),
+  status: varchar('status', { length: 20 }).$type<'ok' | 'suspected_spam'>().notNull().default('ok'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, table => [
   check('alpha_submissions_intent_check', sql`${table.intent} IN ('tester', 'integrator', 'partner', 'demo')`),
+  check('alpha_submissions_status_check', sql`${table.status} IN ('ok', 'suspected_spam')`),
   index('idx_alpha_submissions_created').on(table.createdAt, table.id),
   index('idx_alpha_submissions_intent_created').on(table.intent, table.createdAt, table.id),
+  index('idx_alpha_submissions_status_created').on(table.status, table.createdAt, table.id),
+]);
+
+export const formBurstBuckets = wwwSchema.table('form_burst_buckets', {
+  key: varchar('key', { length: 80 }).primaryKey(),
+  attempts: integer('attempts').notNull().default(1),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const publicFormSubmissions = wwwSchema.table('public_form_submissions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  scope: varchar('scope', { length: 40 }).notNull(),
+  status: varchar('status', { length: 20 }).$type<'ok' | 'suspected_spam'>().notNull(),
+  payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  check('public_form_submissions_status_check', sql`${table.status} IN ('ok', 'suspected_spam')`),
 ]);
 
 /**

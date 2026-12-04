@@ -9,6 +9,8 @@ import * as ed from '@noble/ed25519';
 import { useIdentity } from '../context/IdentityContext';
 import { ImageUpload } from '../components/ImageUpload';
 import { fireAndForget } from '@/src/lib/async/fire-and-forget';
+import { PublicFormFields } from '@/src/components/public-form-fields';
+import { usePublicFormToken } from '@/src/hooks/use-public-form-token';
 
 // Base58 encoding for DIDs
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -76,6 +78,7 @@ export default function RegisterPageWrapper() {
 }
 
 function RegisterPage() {
+  const token = usePublicFormToken('profile-register');
   const router = useRouter();
   const searchParams = useSearchParams();
   const inviteCode = searchParams.get('invite');
@@ -231,6 +234,7 @@ function RegisterPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const evidence = Object.fromEntries(new FormData(e.currentTarget as HTMLFormElement));
     setStep('creating');
     setError('');
 
@@ -282,6 +286,7 @@ function RegisterPage() {
           publicKey: keypair.publicKey,
           handle: handle || undefined,
           displayName,
+          ...evidence,
           bio: bio || undefined,
           avatar: avatar || undefined,
         }),
@@ -472,6 +477,7 @@ function RegisterPage() {
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <PublicFormFields token={token} id="profile-register" />
           <div>
             <label htmlFor="profile-register-display-name" className="block text-sm font-medium mb-1 text-gray-300">Display Name *</label>
             <input
@@ -564,6 +570,7 @@ function RegisterPage() {
 
           <button
             type="submit"
+            disabled={!token}
             className="w-full px-6 py-3 bg-[#F59E0B] text-black rounded-lg hover:bg-[#D97706] transition font-semibold"
           >
             Create Identity

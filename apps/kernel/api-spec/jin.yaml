@@ -1073,11 +1073,14 @@ paths:
       summary: Private alpha requests, newest first
       description: >-
         Direct human node operator in personal context only; no delegated or
-        org acting-as access. Read-only, no deletion or account creation.
+        org acting-as access. Suspected spam is hidden unless showSpam=true.
         Returns up to 50 submissions and hasMore, ordered by createdAt and ID
         descending. No-store. Contact details and agent descriptions stay private.
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       parameters:
+        - in: query
+          name: showSpam
+          schema: { type: boolean, default: false }
         - in: query
           name: intent
           schema: { type: string, enum: [tester, integrator, partner, demo] }
@@ -1090,6 +1093,48 @@ paths:
         "401": { description: Sign-in required }
         "403": { description: Direct node operator in personal context required }
         "503": { description: Intake read unavailable }
+    patch:
+      tags: [jin]
+      summary: Mark one or up to 50 alpha requests as suspected spam
+      description: Direct personal node operator only; same-origin JSON. Mutation and signed public-form.triaged audit commit atomically. No notification is sent.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: { type: array, minItems: 1, maxItems: 50, items: { type: string, format: uuid } }
+      responses:
+        "200": { description: Number of affected rows as affected }
+        "400": { description: Invalid IDs or oversized body }
+        "401": { description: Sign-in required }
+        "403": { description: Direct personal operator and same-origin JSON required }
+        "503": { description: Mutation or signing unavailable; no changes committed }
+    delete:
+      tags: [jin]
+      summary: Permanently delete one or up to 50 alpha requests
+      description: Direct personal node operator only; same-origin JSON. Real deletion and retained signed audit commit atomically. Audit contains IDs and operator DID, never deleted submission content.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: { type: array, minItems: 1, maxItems: 50, items: { type: string, format: uuid } }
+      responses:
+        "200": { description: Number of affected rows as affected }
+        "400": { description: Invalid IDs or oversized body }
+        "401": { description: Sign-in required }
+        "403": { description: Direct personal operator and same-origin JSON required }
+        "503": { description: Mutation or signing unavailable; no changes committed }
   /api/brief-settings:
     get:
       tags: [jin]

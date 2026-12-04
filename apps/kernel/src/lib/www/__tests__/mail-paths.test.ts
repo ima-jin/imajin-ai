@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   mail: vi.fn(), sql: vi.fn(), admin: vi.fn(), contact: vi.fn(), list: vi.fn(),
   subscription: vi.fn(), insert: vi.fn(), audience: vi.fn(), testRecipient: vi.fn(),
 }));
+vi.mock('@/src/lib/public-form-guard', () => ({ guardPublicForm: async () => 'ok' }));
 vi.mock('@/src/lib/mail/send', () => ({ sendKernelEmail: mocks.mail }));
 vi.mock('@imajin/email', () => ({ renderBroadcastEmail: () => ({ html: '<p>Newsletter</p>', text: 'Newsletter' }) }));
 vi.mock('@imajin/db', () => ({ getClient: () => mocks.sql }));
@@ -25,15 +26,16 @@ vi.mock('@/src/lib/www/verify-email-template', () => ({
 vi.mock('@/src/lib/admin/newsletter-send', () => ({
   resolveNewsletterAudience: mocks.audience, resolveTestRecipient: mocks.testRecipient,
 }));
-vi.mock('@imajin/config', () => ({ buildPublicUrlAbsolute: () => 'https://kernel.test' }));
+vi.mock('@imajin/config', () => ({ buildPublicUrlAbsolute: () => 'https://kernel.test', settleFormResponse: async () => {} }));
 vi.mock('@imajin/logger', () => ({
   createLogger: () => ({ error: vi.fn() }),
   withLogger: (_name: string, handler: (req: unknown, ctx: unknown) => unknown) =>
     (req: unknown) => handler(req, { log: { error: vi.fn() } }),
 }));
 vi.mock('@/src/db', () => ({
-  mailingLists: { slug: 'slug' }, contacts: { email: 'email' }, subscriptions: { contactId: 'contactId' },
+  publicFormSubmissions: {}, mailingLists: { slug: 'slug' }, contacts: { email: 'email' }, subscriptions: { contactId: 'contactId' },
   db: {
+    transaction: async (fn: (tx: unknown) => unknown) => fn({ insert: () => ({ values: mocks.insert }) }),
     query: {
       mailingLists: { findFirst: mocks.list }, contacts: { findFirst: mocks.contact },
       subscriptions: { findFirst: mocks.subscription },
@@ -52,18 +54,15 @@ beforeEach(() => {
   mocks.contact.mockResolvedValue({ id: 'contact_fixture', isVerified: false });
   mocks.subscription.mockResolvedValue({ status: 'subscribed' });
   mocks.sql.mockResolvedValue([{ id: 'contact_fixture', email: 'contact@example.com', is_verified: false }]);
-  mocks.insert.mockResolvedValue(undefined);
+  mocks.insert.mockReturnValue({ onConflictDoUpdate: () => ({ returning: async () => [{ id: 'fixture' }] }) });
   mocks.audience.mockResolvedValue({ ok: true, emails: ['one@example.com', 'two@example.com'], listSlug: 'updates' });
   mocks.testRecipient.mockResolvedValue('test@example.com');
 });
 
 describe('mailing list transport paths', () => {
-  it('resends verification through contact purpose for a public subscriber', async () => {
+  it('never emails an address asserted by a public subscriber', async () => {
     expect((await subscribe(request({ email: 'Contact@Example.com', purpose: 'signin', ownerDid: 'did:imajin:spoof' }))).status).toBe(200);
-    expect(mocks.mail).toHaveBeenCalledWith({
-      purpose: 'contact', to: 'contact@example.com', subject: 'Confirm your email — Imajin',
-      html: expect.stringContaining('/api/subscribe/verify?'), text: expect.stringContaining('/api/subscribe/verify?'),
-    });
+    expect(mocks.mail).not.toHaveBeenCalled();
   });
   it('does not send to already verified subscribers', async () => {
     mocks.contact.mockResolvedValue({ id: 'contact_fixture', isVerified: true });

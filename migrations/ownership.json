@@ -28,7 +28,7 @@
       "owner": "kernel",
       "schema": "www",
       "firstMigration": "0238_alpha_submissions.sql",
-      "notes": "Append-only private alpha requests; no account creation or public read."
+      "notes": "Private alpha intake; operator triage and real deletion retain signed audit history."
     },
     "kernel.mail_domains": {
       "owner": "kernel",
@@ -190,7 +190,7 @@
       "owner": "kernel",
       "schema": "auth",
       "firstMigration": "0001_seed.sql",
-      "notes": "#2926 — 0212_identity_registering_app.sql adds nullable registered_by_app_did from authenticated app registration only; legacy rows remain NULL."
+      "notes": "#2926 \u2014 0212_identity_registering_app.sql adds nullable registered_by_app_did from authenticated app registration only; legacy rows remain NULL."
     },
     "auth.identity_chains": {
       "owner": "kernel",
@@ -862,7 +862,7 @@
       "owner": "kernel",
       "schema": "registry",
       "firstMigration": "0007_registry_apps.sql",
-      "notes": "#2871 — 0203_registry_apps_featured.sql adds the operator-curated featured flag; 0204_registry_apps_visibility.sql adds listing visibility; #2899 — 0205_registry_apps_profile_widget.sql adds profile widget declarations. No install table or grant changes."
+      "notes": "#2871 \u2014 0203_registry_apps_featured.sql adds the operator-curated featured flag; 0204_registry_apps_visibility.sql adds listing visibility; #2899 \u2014 0205_registry_apps_profile_widget.sql adds profile widget declarations. No install table or grant changes."
     },
     "registry.bump_events": {
       "owner": "kernel",
@@ -1138,7 +1138,19 @@
       "owner": "kernel",
       "schema": "kernel",
       "firstMigration": "0194_surface_lease.sql",
-      "notes": "#2405 — signed warn-only surface holdings attached to loops"
+      "notes": "#2405 \u2014 signed warn-only surface holdings attached to loops"
+    },
+    "www.form_burst_buckets": {
+      "owner": "kernel",
+      "schema": "www",
+      "firstMigration": "0242_public_form_guard.sql",
+      "notes": "Shared public intake abuse admission and quarantine."
+    },
+    "www.public_form_submissions": {
+      "owner": "kernel",
+      "schema": "www",
+      "firstMigration": "0242_public_form_guard.sql",
+      "notes": "Shared public intake abuse admission and quarantine."
     }
   },
   "views": {},
