@@ -37,6 +37,7 @@ import { approvalExpiryDays, approvalExpiryReason, isApprovalActionable } from '
 import type { SessionBinding, SessionCommandFrame } from '../jin/session-command-contract';
 import type { ApprovalSessionOutcome } from './operator-approval-session-outcome';
 import { verifyApprovalBridge } from './operator-approval-bridge';
+import { countersignOrgReset, isSessionResetApproval, sessionResetPrincipal, validSessionResetRequest } from './session-reset-approval';
 import {
   EXEC_COMMAND_KIND,
   EXEC_COMMAND_SOURCE,
@@ -354,6 +355,8 @@ export interface DecideOperatorApprovalParams {
   reason?: string;
   /** The operator's own countersignature over `{contentHash, decision, decidedAt}` (+ `mode` when set, #2693) (#2082). */
   operatorSignature?: OperatorCountersignature;
+  /** Human wish for an org reset; the separate org signature is made only through explicit scoped custody. */
+  actorSignature?: OperatorCountersignature;
   /**
    * Client-claimed decision timestamp (#2082) — REQUIRED and verified
    * (clock-skew bounded, then checked against `operatorSignature`) when
@@ -691,8 +694,51 @@ export async function decideOperatorApproval(
   }
   if (isReachApproval(row)) return decideReachApproval(row, params);
   if (params.replyMessage !== undefined) return { ok: false, status: 400, error: 'replyMessage is only supported for Reach decisions' };
+  if (isSessionResetApproval(row)) return decideSessionResetApproval(row, params);
+  if (params.actorSignature) return { ok: false, status: 400, error: 'actorSignature is only supported for org session reset' };
   if (params.identity?.actingAs || params.identity?.actingFor) return { ok: false, status: 403, error: 'Other approval kinds are self-only' };
   return decideLegacyApproval(row, params);
+}
+
+async function decideSessionResetApproval(
+  row: OperatorApprovalRow, params: DecideOperatorApprovalParams,
+): Promise<DecideOperatorApprovalResult> {
+  const identity = params.identity;
+  if (identity?.id !== params.operatorDid || !await sessionResetPrincipal(identity, row.operatorDid)) {
+    return { ok: false, status: 403, error: 'Session reset requires the principal or an explicitly granted human org controller' };
+  }
+  if (row.status !== requiredStatusFor(params.decision)) return { ok: false, status: 409, error: decisionStatusError(row.status) };
+  const gate = checkDecisionGates(row, params.decision, params.mode);
+  if (!gate.ok) return gate;
+  if (!validSessionResetRequest(row) || !await verifyApprovalBridge(row)) {
+    return { ok: false, status: 400, error: 'Verified request-bound session reset approval required' };
+  }
+  if (!identity.actingAs) {
+    if (params.actorSignature || !params.operatorSignature) return { ok: false, status: 400, error: 'Personal reset requires only the principal countersignature' };
+    return decideLegacyApproval(row, params);
+  }
+  return decideOrgReset(row, params, identity);
+}
+
+async function decideOrgReset(
+  row: OperatorApprovalRow, params: DecideOperatorApprovalParams, identity: Identity,
+): Promise<DecideOperatorApprovalResult> {
+  if (!params.actorSignature || params.operatorSignature) {
+    return { ok: false, status: 400, error: 'Org reset requires actorSignature, not a substituted operatorSignature' };
+  }
+  const contentHash = row.contentHash!;
+  const time = await resolveDecidedAt(row.proposalId, identity.id, params.decision, undefined, contentHash, {
+    operatorSignature: params.actorSignature, claimedDecidedAt: params.decidedAt,
+  });
+  if (!time.ok) return time;
+  const operatorSignature = await countersignOrgReset(row.operatorDid, {
+    contentHash, decision: params.decision, decidedAt: time.decidedAt,
+  });
+  if (!operatorSignature) return { ok: false, status: 403, error: 'Explicit organization reset signing custody is unavailable' };
+  if (!await sessionResetPrincipal(identity, row.operatorDid)) {
+    return { ok: false, status: 403, error: 'Organization reset authority changed before the decision' };
+  }
+  return decideLegacyApproval(row, { ...params, operatorDid: row.operatorDid, operatorSignature });
 }
 
 function decisionStatusError(status: string): string {
@@ -764,6 +810,7 @@ async function decideLegacyApproval(row: OperatorApprovalRow, params: DecideOper
     decision,
     ...(mode ? { mode } : {}),
     decidedBy: operatorDid,
+    ...(params.identity?.actingAs ? { actorDid: params.identity.id, actorSignature: params.actorSignature } : {}),
     decidedAt,
     ...(reason ? { reason } : {}),
     ...(operatorSignature ? { operatorSignature } : {}),

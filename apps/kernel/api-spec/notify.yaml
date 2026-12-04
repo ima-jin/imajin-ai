@@ -397,7 +397,17 @@ paths:
       tags: [notify]
       operationId: sendNotification
       summary: Send a notification
-      description: Requires notify:send in an app-service token and the active app's approvedServiceScopes, or the vault internal Bearer key. Registration and approval are checked on every request.
+      description: >-
+        Requires notify:send in an app-service token and the active app's
+        approvedServiceScopes, or the vault internal Bearer key. Registration
+        and approval are checked on every request. operator.approval.requested
+        normally requires to equal the configured node operator. The exact
+        source session-reset / kind session-reset:once may instead address its
+        signed detail.principal directly. This requires the full request pin,
+        matching signerDid/agentDid, exact six-field contentHash and the original
+        agent signature verified under its current registered key before any
+        persistence or delivery. Other generic kinds retain the destination
+        restriction. A notification does not grant reset or admin authority.
       security:
         - bearerAuth: []
         - legacyNotifyAuth: []

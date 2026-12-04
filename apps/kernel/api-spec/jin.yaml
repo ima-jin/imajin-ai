@@ -175,6 +175,11 @@ components:
           nullable: true
           properties:
             decidedBy: { type: string }
+            actorDid: { type: string, description: Authenticated human behind an org session-reset decision; decidedBy remains the org principal. }
+            actorSignature:
+              allOf: [{ $ref: "#/components/schemas/OperatorCountersignature" }]
+              description: Original human wish for an org session-reset decision, witnessed alongside the org countersignature.
+            contentHash: { type: string, description: "Exact sha256:<staged digest> echoed to the requesting source." }
             decidedAt: { type: string, format: date-time }
             reason: { type: string }
             operatorSignature:
@@ -286,7 +291,9 @@ components:
         login/registration. Verified by the kernel against the operator
         DID's current registered key before the decision is persisted;
         stored and republished alongside (never replacing) the kernel's own
-        node-key witness signature.
+        node-key witness signature. For org session-reset, actorSignature is
+        the client-made human wish and operatorSignature is the org-key
+        signature made only through explicit purpose-scoped custody.
       required: [keyId, alg, sig]
       properties:
         keyId: { type: string, description: "Hex-encoded Ed25519 public key that produced sig." }
@@ -304,9 +311,9 @@ components:
         Who is signed in vs. who this session is currently acting as
         (#2359). Non-null only while the acting DID (`X-Acting-For`, or the
         `x-acting-as` cookie the /jin IdentitySwitcher sets) differs from
-        the real authenticated session DID. The confirm rail is self-only,
-        so a non-null value means every decision control is read-only for
-        this session.
+        the real authenticated session DID. Ordinary confirm kinds are
+        self-only; verified-controller Reach/knock actions and explicitly
+        granted, countersigned org session-reset are narrow exceptions.
       required: [sessionDid, actingDid]
       properties:
         sessionDid: { type: string, description: "The real authenticated session DID — the only identity that may countersign." }
@@ -1828,9 +1835,11 @@ paths:
         an org filter. The shared nav adds this count to the org pending count;
         the org list and its pending field stay isolated. No query parameter selects a DID.
         Decisions remain self-only; this read view grants no write authority.
-        The one exception is Reach/knock cards: `reachActAsAllowed` permits
+        For Reach/knock cards, `reachActAsAllowed` permits
         their actions for a live owner/admin acting as the principal. All
-        other sources remain self-only.
+        ordinary sources remain self-only. The reset decision endpoint has
+        a separate explicit-grant and principal-key policy; this read view
+        and reachActAsAllowed do not grant reset decision authority.
       security:
         - cookieAuth: []
       parameters:
@@ -1893,7 +1902,7 @@ paths:
       summary: Approve, reject, or withdraw a pending operator approval proposal
       description: >-
         Requires the proposal's addressee, never a delegated agent.
-        All sources remain self-only except reach:message and knock:request:
+        Ordinary sources remain self-only. For reach:message and knock:request:
         these allow a human session acting as the principal only after a
         fresh active owner/admin membership check. The real actor's key
         signs, and decidedBy records that actor, not the borrowed identity.
@@ -1903,6 +1912,25 @@ paths:
         Only accept creates a chat thread; block persists and prevents
         future knocks/delivery. Domain mutation and signed decision commit
         atomically; exact signed retries are idempotent. No grants are issued.
+        session-reset:once (source session-reset) also permits a human acting
+        as the addressed org after live Jin owner/admin membership and an
+        explicit org-issued session-reset:decide grant to the human with the
+        org in its audience. actingFor is refused. The original agent-signed
+        request and exact stored hash must verify; detail binds commandId,
+        agentDid, principal, loopId, sessions.reset/operator.admin,
+        expectedSessionId, targetHash and expiresAt. The principal must be the
+        addressee. Personal resets require operatorSignature. Org resets
+        require actorSignature under the authenticated human's current key;
+        the kernel then uses only an explicit org-to-node vault custody grant
+        for purpose operator.session-reset to produce operatorSignature under
+        the org's current registered key. Missing/invalid human signatures or
+        unavailable/mismatched custody fail closed regardless of the node flag.
+        No raw stored-key or node-key fallback is provided.
+        decidedBy and bus issuer retain the org; actorDid records the human
+        and actorSignature preserves the human wish in the node-signed payload.
+        contentHash echoes sha256:<staged hash>.
+        Invalid pins/signatures return 400, missing authority 403, expired or
+        replayed decisions 409. Personal cards remain isolated under act-as.
         `decision` is
         the open, source-agnostic vocabulary (#2152): the kernel never
         interprets it, only witnesses it and republishes it — together
@@ -1946,6 +1974,10 @@ paths:
                 reason: { type: string }
                 operatorSignature:
                   $ref: "#/components/schemas/OperatorCountersignature"
+                actorSignature:
+                  description: Org session-reset only; human wish over bare contentHash, decision and decidedAt. The org signature is generated through explicit scoped custody.
+                  allOf:
+                    - $ref: "#/components/schemas/OperatorCountersignature"
                 sessionCommand:
                   $ref: "#/components/schemas/SessionCommand"
                 decidedAt:

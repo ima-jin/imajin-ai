@@ -143,6 +143,10 @@ export interface OperatorApprovalDecidedPayload {
    */
   mode?: string;
   decidedBy: string;
+  /** Authenticated human behind an organization reset decision; decidedBy remains the signed principal. */
+  actorDid?: string;
+  /** Original human wish retained when an explicitly custodied org key countersigns. */
+  actorSignature?: OperatorCountersignature;
   decidedAt: string;
   replyMessage?: string;
   reason?: string;

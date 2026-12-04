@@ -13,8 +13,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { crypto as authCrypto, canonicalize } from '@imajin/auth';
 import {
   OPERATOR_DID,
+  GROUP_DID,
+  AGENT_DID,
   PROPOSAL_ID,
   operatorIdentity,
+  operatorActingAsGroupIdentity,
+  agentActingForOperatorIdentity,
 } from '@/src/lib/notify/__tests__/operator-approvals-test-helpers';
 
 const { mockRequireAuth, mockLimit, mockUpdateSet, mockReturning, mockPublish, nodeKeys } = vi.hoisted(() => ({
@@ -26,9 +30,341 @@ const { mockRequireAuth, mockLimit, mockUpdateSet, mockReturning, mockPublish, n
   nodeKeys: { privateKeyHex: '', senderPubkey: '' },
 }));
 
+const resetAuthority = vi.hoisted(() => ({ controller: vi.fn(), grant: vi.fn(), custody: vi.fn() }));
+vi.mock('@/src/lib/notify/reach-approval-authority', () => ({
+  reachActAsPrincipal: resetAuthority.controller,
+  canDecideReach: vi.fn(),
+}));
+vi.mock('@/src/lib/auth/grants', () => ({ introspectGrant: resetAuthority.grant }));
+vi.mock('@/src/lib/vault/purpose-credential', () => ({ fetchPurposeCredential: resetAuthority.custody }));
 vi.mock('@imajin/auth', async () => {
   const actual = await vi.importActual<typeof import('@imajin/auth')>('@imajin/auth');
   return { ...actual, requireAuth: mockRequireAuth };
+});
+
+describe('request-bound session reset: personal and organization route authorization', () => {
+  const org = authCrypto.generateKeypair();
+  const agent = authCrypto.generateKeypair();
+  const requestRow = (principal = GROUP_DID, detail: Record<string, unknown> = {}) => {
+    const r = baseRow({
+      operatorDid: principal, source: 'session-reset', kind: 'session-reset:once',
+      signerDid: AGENT_DID, notificationId: 'notification_reset',
+      detail: {
+        commandId: 'command_reset', agentDid: AGENT_DID, principal,
+        loopId: 'loop_reset', method: 'sessions.reset', requiredScope: 'operator.admin',
+        expectedSessionId: 'native_session', targetHash: 'a'.repeat(64),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(), ...detail,
+      },
+    });
+    return { ...r, contentHash: effectiveContentHash(r as never) };
+  };
+  const sign = (r: ReturnType<typeof requestRow>, key = operator) => {
+    const decidedAt = new Date().toISOString();
+    const fields = { contentHash: r.contentHash, decision: 'approve', decidedAt };
+    const signature = { keyId: key.publicKey, alg: 'ed25519',
+      sig: authCrypto.signSync(canonicalize(fields), key.privateKey) };
+    return { decision: 'approve', decidedAt,
+      ...(r.operatorDid === OPERATOR_DID ? { operatorSignature: signature } : { actorSignature: signature }) };
+  };
+  function reads(r: ReturnType<typeof requestRow>, key = org, validSource = true) {
+    const fields = {
+      proposalId: r.proposalId, source: r.source, kind: r.kind, summary: r.summary,
+      keysTouched: r.keysTouched, detail: r.detail,
+    };
+    const data = { ...fields, signerDid: AGENT_DID, contentHash: r.contentHash,
+      signature: authCrypto.signSync(canonicalize(fields), agent.privateKey) };
+    if (!validSource) data.signature = '0'.repeat(128);
+    mockLimit.mockResolvedValueOnce([r])
+      .mockResolvedValueOnce([{ data }])
+      .mockResolvedValueOnce([{ publicKey: agent.publicKey }])
+      .mockResolvedValueOnce([{ publicKey: r.operatorDid === OPERATOR_DID ? key.publicKey : operator.publicKey }])
+      .mockResolvedValueOnce(r.operatorDid === OPERATOR_DID ? [] : [{ publicKey: key.publicKey }])
+      .mockResolvedValueOnce([]);
+  }
+  function expectNoDecision() {
+    expect(mockUpdateSet).not.toHaveBeenCalled();
+    expect(mockPublish).not.toHaveBeenCalled();
+  }
+  beforeEach(() => {
+    mockRequireAuth.mockResolvedValue({ identity: operatorActingAsGroupIdentity() });
+    resetAuthority.custody.mockResolvedValue(org.privateKey);
+  });
+
+  it.each(['absent', 'revoked', 'expired', 'ambiguous', 'wrong subject', 'wrong grantee', 'wrong purpose'])(
+    'fails closed when explicit custody is %s', async () => {
+      const r = requestRow();
+      reads(r);
+      resetAuthority.custody.mockRejectedValueOnce(new Error('credential unavailable'));
+      expect((await post(sign(r))).status).toBe(403);
+      expectNoDecision();
+    },
+  );
+
+  it('rejects a custodied key that is not the org current registered key', async () => {
+    const r = requestRow();
+    reads(r);
+    resetAuthority.custody.mockResolvedValueOnce(operator.privateKey);
+    expect((await post(sign(r))).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it('does not infer a human session from a direct service caller operatorDid', async () => {
+    mockLimit.mockResolvedValueOnce([requestRow()]);
+    expect(await decideOperatorApproval({
+      proposalId: PROPOSAL_ID, operatorDid: OPERATOR_DID, decision: 'approve',
+    })).toMatchObject({ ok: false, status: 403 });
+    expectNoDecision();
+  });
+
+  it('rejects authority revoked while custody was being accessed', async () => {
+    const r = requestRow();
+    reads(r);
+    resetAuthority.grant.mockResolvedValueOnce({ authorized: true }).mockResolvedValueOnce({ authorized: false });
+    expect((await post(sign(r))).status).toBe(403);
+    expectNoDecision();
+  });
+
+  it('rejects a personal reset using the org-only actorSignature field', async () => {
+    const r = requestRow(OPERATOR_DID);
+    reads(r, operator);
+    mockRequireAuth.mockResolvedValue({ identity: operatorIdentity() });
+    const { operatorSignature, ...body } = sign(r);
+    expect((await post({ ...body, actorSignature: operatorSignature })).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it('does not accept an actorSignature on a generic personal card', async () => {
+    mockLimit.mockResolvedValueOnce([genericRow()]);
+    mockRequireAuth.mockResolvedValue({ identity: operatorIdentity() });
+    expect((await post(sign(requestRow()))).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it('does not accept a raw org signature instead of the authenticated human wish', async () => {
+    const r = requestRow();
+    reads(r);
+    const { actorSignature, ...body } = sign(r, org);
+    expect((await post({ ...body, operatorSignature: actorSignature })).status).toBe(400);
+    expect(resetAuthority.custody).not.toHaveBeenCalled();
+    expectNoDecision();
+  });
+
+  it('ignores caller-supplied human attribution and witnesses only the authenticated actor', async () => {
+    const r = requestRow();
+    reads(r);
+    expect((await post({ ...sign(r), actorDid: 'did:imajin:forged', decidedBy: OPERATOR_DID })).status).toBe(200);
+    expect(persistedPayload()).toMatchObject({ actorDid: OPERATOR_DID, decidedBy: GROUP_DID });
+  });
+
+  it('rejects a missing human wish without accessing custody', async () => {
+    const r = requestRow();
+    reads(r);
+    expect((await post({ decision: 'approve' })).status).toBe(400);
+    expect(resetAuthority.custody).not.toHaveBeenCalled();
+    expectNoDecision();
+  });
+
+  it('requires the human wish timestamp at the route boundary', async () => {
+    const r = requestRow();
+    expect((await post({ ...sign(r), decidedAt: undefined })).status).toBe(400);
+    expect(mockLimit).not.toHaveBeenCalled();
+    expectNoDecision();
+  });
+
+  it('retains the org principal, exact hash, valid org countersignature and human in the signed witness', async () => {
+    const r = requestRow();
+    reads(r);
+    const body = sign(r);
+    const result = await post(body);
+    expect(result.status).toBe(200);
+    expect(resetAuthority.grant).toHaveBeenCalledWith({
+      agentDid: OPERATOR_DID, delegatorDid: GROUP_DID, targetDid: GROUP_DID, capability: 'session-reset:decide',
+    });
+    const payload = persistedPayload()!;
+    expect(resetAuthority.custody).toHaveBeenCalledWith(GROUP_DID, 'did:imajin:node', 'operator.session-reset');
+    expect(payload).toMatchObject({
+      decidedBy: GROUP_DID, actorDid: OPERATOR_DID, contentHash: `sha256:${r.contentHash}`,
+      actorSignature: body.actorSignature,
+    });
+    const stored = mockUpdateSet.mock.calls[0][0].decision;
+    expect(authCrypto.verifySync(stored.signature, canonicalize(payload), nodeKeypair.publicKey)).toBe(true);
+    expect(authCrypto.verifySync(body.actorSignature!.sig, canonicalize({
+      contentHash: r.contentHash, decision: 'approve', decidedAt: body.decidedAt,
+    }), operator.publicKey)).toBe(true);
+    expect(authCrypto.verifySync(stored.payload.operatorSignature.sig, canonicalize({
+      contentHash: r.contentHash, decision: 'approve', decidedAt: body.decidedAt,
+    }), org.publicKey)).toBe(true);
+    expect(mockPublish).toHaveBeenCalledWith('operator.approval.decided', expect.objectContaining({
+      issuer: GROUP_DID, subject: AGENT_DID, payload,
+    }));
+    expect(result.body.approval).toMatchObject({ operatorDid: GROUP_DID, decision: payload });
+  });
+
+  it('accepts the personal principal with its own signature and no org grant lookup', async () => {
+    const r = requestRow(OPERATOR_DID);
+    reads(r, operator);
+    mockRequireAuth.mockResolvedValue({ identity: operatorIdentity() });
+    expect((await post(sign(r, operator))).status).toBe(200);
+    expect(persistedPayload()).toMatchObject({ decidedBy: OPERATOR_DID });
+    expect(persistedPayload()).not.toHaveProperty('actorDid');
+    expect(resetAuthority.grant).not.toHaveBeenCalled();
+  });
+
+  it.each(['absent', 'revoked', 'expired', 'wrong capability', 'wrong audience'])('rejects an %s org grant result', async () => {
+    const r = requestRow();
+    mockLimit.mockResolvedValueOnce([r]);
+    resetAuthority.grant.mockResolvedValue({ authorized: false });
+    expect((await post(sign(r))).status).toBe(403);
+    expectNoDecision();
+  });
+
+  it.each([
+    ['ordinary member', { ...operatorActingAsGroupIdentity(), actingAsRole: 'member' }],
+    ['removed controller', operatorActingAsGroupIdentity()],
+    ['service-restricted controller', operatorActingAsGroupIdentity()],
+    ['delegated agent', agentActingForOperatorIdentity()],
+  ])('rejects a %s before proposal lookup', async (_name, identity) => {
+    resetAuthority.controller.mockResolvedValue(null);
+    mockRequireAuth.mockResolvedValue({ identity });
+    expect((await post({ decision: 'approve' })).status).toBe(403);
+    expect(mockLimit).not.toHaveBeenCalled();
+    expectNoDecision();
+  });
+
+  it.each([
+    ['different acting org', { ...operatorActingAsGroupIdentity(), actingAs: 'did:imajin:other-org' }],
+    ['personal substitution', operatorIdentity()],
+  ])('rejects %s without borrowing the addressed principal', async (_name, identity) => {
+    const r = requestRow();
+    mockLimit.mockResolvedValueOnce([r]);
+    mockRequireAuth.mockResolvedValue({ identity });
+    expect((await post(sign(r))).status).toBe(403);
+    expectNoDecision();
+  });
+
+  it('does not expose personal cards for decisions while acting as an org', async () => {
+    const r = requestRow(OPERATOR_DID);
+    mockLimit.mockResolvedValueOnce([r]);
+    expect((await post(sign(r, operator))).status).toBe(403);
+    expectNoDecision();
+  });
+
+  it('rejects a direct service call that substitutes the org for the authenticated human', async () => {
+    const r = requestRow();
+    mockLimit.mockResolvedValueOnce([r]);
+    expect(await decideOperatorApproval({
+      proposalId: PROPOSAL_ID, operatorDid: GROUP_DID,
+      identity: operatorActingAsGroupIdentity(), decision: 'approve',
+    })).toMatchObject({ ok: false, status: 403 });
+    expectNoDecision();
+  });
+
+  it('requires a signature even with the legacy flag off', async () => {
+    mockLimit.mockResolvedValueOnce([requestRow()]);
+    vi.stubEnv('OPERATOR_COUNTERSIGN_REQUIRED', 'false');
+    try {
+      expect((await post({ decision: 'approve' })).status).toBe(400);
+      expectNoDecision();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.each(['org substituted for human', 'unknown human key', 'rotated human key', 'invalid'])('refuses the %s signature', async scenario => {
+    const r = requestRow();
+    reads(r);
+    const body = sign(r, scenario === 'invalid' ? operator : org);
+    if (scenario === 'invalid') body.actorSignature!.sig = '0'.repeat(128);
+    expect((await post(body)).status).toBe(400);
+    expectNoDecision();
+    expect(resetAuthority.custody).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '', 'invalid', '0'.repeat(63)])('rejects malformed signature key %j', async keyId => {
+    const r = requestRow();
+    expect((await post({ ...sign(r), actorSignature: { ...sign(r).actorSignature, keyId } })).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it.each(['commandId', 'agentDid', 'principal', 'loopId', 'method', 'requiredScope', 'expectedSessionId', 'targetHash', 'expiresAt'])(
+    'rejects a missing request pin %s even when its hash is valid', async field => {
+      const r = requestRow(GROUP_DID, { [field]: undefined });
+      mockLimit.mockResolvedValueOnce([r]);
+      expect((await post(sign(r))).status).toBe(400);
+      expectNoDecision();
+    },
+  );
+
+  it.each([
+    { principal: OPERATOR_DID }, { agentDid: 'did:imajin:foreign' }, { method: 'sessions.delete' },
+    { requiredScope: 'operator.read' }, { targetHash: 'not-a-hash' }, { expiresAt: 'not-a-date' }, { commandId: ' ' },
+  ])('rejects an invalid request binding %j', async detail => {
+    const r = requestRow(GROUP_DID, detail);
+    mockLimit.mockResolvedValueOnce([r]);
+    expect((await post(sign(r))).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it('refuses a staged hash that no longer covers the stored detail', async () => {
+    const r = { ...requestRow(), contentHash: '0'.repeat(64) };
+    mockLimit.mockResolvedValueOnce([r]);
+    expect((await post(sign(r))).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it('refuses an invalid original agent signature', async () => {
+    const r = requestRow();
+    reads(r, org, false);
+    expect((await post(sign(r))).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it('rejects an expired request before producing a decision', async () => {
+    const r = requestRow(GROUP_DID, { expiresAt: new Date(Date.now() - 1).toISOString() });
+    reads(r);
+    expect((await post(sign(r))).status).toBe(409);
+    expectNoDecision();
+  });
+
+  it.each(['decidedAt', 'contentHash', 'decision'])('rejects countersignature tampering with %s', async field => {
+    const r = requestRow();
+    reads(r);
+    const body = sign(r);
+    if (field === 'decidedAt') body.decidedAt = new Date(Date.now() - 1_000).toISOString();
+    if (field === 'contentHash') body.actorSignature = sign({ ...r, contentHash: '0'.repeat(64) }).actorSignature;
+    if (field === 'decision') body.decision = 'reject';
+    expect((await post(body)).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it('rejects a stale signed timestamp', async () => {
+    const r = requestRow();
+    reads(r);
+    expect((await post({ ...sign(r), decidedAt: new Date(Date.now() - 600_000).toISOString() })).status).toBe(400);
+    expectNoDecision();
+  });
+
+  it('rejects a replayed decision', async () => {
+    const r = { ...requestRow(), status: 'approved' };
+    reads(r);
+    expect((await post(sign(r))).status).toBe(409);
+    expectNoDecision();
+  });
+
+  it('publishes no grant when a concurrent decision wins the compare-and-set', async () => {
+    const r = requestRow();
+    reads(r);
+    mockReturning.mockResolvedValueOnce([]);
+    expect((await post(sign(r))).status).toBe(409);
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['session-reset', 'session-reset:standing'], ['other', 'other:once'],
+    ['session-reset', 'other:once'], ['other', 'session-reset:once'],
+  ])('does not widen %s / %s under act-as', async (source, kind) => {
+    mockLimit.mockResolvedValueOnce([baseRow({ source, kind, operatorDid: GROUP_DID })]);
+    expect((await post({ decision: 'approve' })).status).toBe(403);
+    expectNoDecision();
+  });
 });
 
 vi.mock('@/src/db', () => ({
@@ -38,11 +374,12 @@ vi.mock('@/src/db', () => ({
   },
   operatorApprovals: { proposalId: 'proposal_id', operatorDid: 'operator_did', source: 'source', status: 'status', createdAt: 'created_at' },
   identities: { id: 'id', publicKey: 'public_key', scope: 'scope', tier: 'tier' },
+  notifications: { id: 'notification_id', data: 'data' },
 }));
 
 vi.mock('@imajin/bus', () => ({ publish: mockPublish }));
 vi.mock('@imajin/logger', () => ({ createLogger: () => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }) }));
-vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeSelfInfo: vi.fn() }));
+vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeSelfInfo: vi.fn(), getNodeDidFromConfig: vi.fn().mockResolvedValue('did:imajin:node') }));
 vi.mock('@/src/lib/kernel/cors', () => ({
   corsHeaders: () => new Headers(),
   corsOptions: () => new Response(null, { status: 204 }),
@@ -63,6 +400,7 @@ vi.mock('@/src/lib/github/approvals-execution', () => ({
 
 import { POST } from '../route';
 import { effectiveContentHash } from '@/src/lib/notify/operator-approvals';
+import { decideOperatorApproval } from '@/src/lib/notify/operator-approvals-service';
 import { EXEC_COMMAND_KIND, EXEC_COMMAND_SOURCE } from '@/src/lib/notify/exec-command-approvals';
 import { assessDecidedModeCountersignature } from '@/src/lib/notify/operator-countersign-fields';
 
@@ -164,6 +502,9 @@ beforeEach(() => {
   mockReturning.mockResolvedValue([{ proposalId: PROPOSAL_ID }]);
   mockRequireAuth.mockResolvedValue({ identity: operatorIdentity() });
   mockPublish.mockResolvedValue(undefined);
+  resetAuthority.controller.mockImplementation(async identity =>
+    identity.actingAs && !identity.actingFor && identity.subtype === 'human' ? identity.actingAs : null);
+  resetAuthority.grant.mockResolvedValue({ authorized: true });
 });
 
 describe('round trip — the operator signature covers the chosen mode, per kind (#2693)', () => {

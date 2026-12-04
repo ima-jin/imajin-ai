@@ -34,6 +34,7 @@ const KERNEL_EXTENSION_SCOPES = [
   'events:read',
   'contacts:read',
   'operator:approvals',
+  'session-reset:decide',
   'usage:read',
   'agent:reach',
   'loops:publish',
@@ -113,6 +114,11 @@ describe('validateGrantCapabilities', () => {
 });
 
 describe('eventTypesForGrantScopes', () => {
+  it('does not confuse reset decision authority with operator event subscription', () => {
+    expect(validateGrantCapabilities(['session-reset:decide'])).toEqual({ valid: ['session-reset:decide'], invalid: [] });
+    expect(eventTypesForGrantScopes(['session-reset:decide'])).toEqual([]);
+    expect(eventTypesForGrantScopes(['operator:approvals'])).toEqual(['operator.approval.decided']);
+  });
   it('maps agent:reach to private replied events only, not delivered messages', () => {
     expect(eventTypesForGrantScopes(['agent:reach'])).toEqual(['agent.reach.replied']);
   });

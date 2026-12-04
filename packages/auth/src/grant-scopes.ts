@@ -40,6 +40,8 @@ export const GRANT_SCOPE_REGISTRY = [
   // #1884 event-subscription WS fan-out, so it can apply or discard the
   // Gateway proposal the decision refers to.
   { scope: 'operator:approvals', origin: 'kernel', eventTypes: ['operator.approval.decided'] },
+  // Human controller permission for request-bound org reset cards, not event subscription or agent execution.
+  { scope: 'session-reset:decide', origin: 'kernel', eventTypes: [] },
   // #2204 — the auditor-chain-view capability: lets a delegator grant a
   // distinct auditor DID (not itself, not an app acting AS it) read access
   // to its own `usage.incurred` chain (session -> turn -> usage rows ->

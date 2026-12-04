@@ -14,6 +14,8 @@ vi.mock('@imajin/db', () => ({
     begin: async (_isolation: string, callback: (tx: unknown) => Promise<unknown>) => callback({ unsafe: mockEmailSql }),
   }),
 }));
+const resetSource = vi.hoisted(() => ({ verify: vi.fn() }));
+vi.mock('@/src/lib/notify/operator-approval-bridge', () => ({ verifyApprovalRequestSignature: resetSource.verify }));
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
 
@@ -237,7 +239,8 @@ const { mockGetOperatorDid, mockValidateApprovalRequestedPayload, mockRecordAppr
   mockRecordApprovalRequested: vi.fn(),
 }));
 
-vi.mock('@/src/lib/notify/operator-approvals', () => ({
+vi.mock('@/src/lib/notify/operator-approvals', async importOriginal => ({
+  ...await importOriginal<typeof import('@/src/lib/notify/operator-approvals')>(),
   OPERATOR_APPROVAL_REQUESTED_SCOPE: 'operator.approval.requested',
   getOperatorDid: mockGetOperatorDid,
   validateApprovalRequestedPayload: mockValidateApprovalRequestedPayload,
@@ -753,6 +756,57 @@ describe('operator.approval.requested boundary (#2059, generalized #2152)', () =
 // ─── connector proposals notify the OWNER, not the operator (#2723) ──────────────────────
 
 const OWNER_DID = 'did:imajin:eric';
+
+describe('signed request-bound reset addressee', () => {
+  const agentDid = 'did:imajin:reset-agent';
+  async function resetRequest(principal: string, override: Record<string, unknown> = {}) {
+    const { computeApprovalContentHash } = await import('@/src/lib/notify/operator-approvals');
+    const fields = {
+      proposalId: 'reset-request', source: 'session-reset', kind: 'session-reset:once',
+      summary: 'Reset this session once', keysTouched: [],
+      detail: {
+        commandId: 'command-reset', principal, agentDid, loopId: 'loop-reset',
+        method: 'sessions.reset', requiredScope: 'operator.admin', expectedSessionId: 'native-reset',
+        targetHash: 'a'.repeat(64), expiresAt: new Date(Date.now() + 60_000).toISOString(), ...override,
+      },
+    };
+    const data = { ...fields, signerDid: agentDid, signature: 'b'.repeat(128), contentHash: computeApprovalContentHash(fields) };
+    mockValidateApprovalRequestedPayload.mockReturnValueOnce({ ok: true, ...fields, contentHash: data.contentHash });
+    return { to: principal, scope: 'operator.approval.requested', data };
+  }
+
+  beforeEach(() => resetSource.verify.mockResolvedValue(true));
+
+  it.each(['did:imajin:human-reset', 'did:imajin:org-reset'])('delivers a verified reset directly to %s, not the node operator', async principal => {
+    const request = await resetRequest(principal);
+    expect((await POST(makeReq(request))).status).toBe(200);
+    expect(resetSource.verify).toHaveBeenCalledWith(request.data, request.data.contentHash);
+    expect(insertedRow()).toMatchObject({ recipientDid: principal, data: request.data });
+    expect(mockPush).toHaveBeenCalledWith(principal, expect.anything());
+    expect(mockRecordApprovalRequested).toHaveBeenCalledWith(expect.objectContaining({
+      operatorDid: principal, signerDid: agentDid, contentHash: request.data.contentHash,
+    }));
+  });
+
+  it.each([false, true])('never delivers a reset with invalid signature or principal (signature valid: %s)', async validSignature => {
+    const request = await resetRequest('did:imajin:org-reset', validSignature ? { principal: RECIPIENT } : {});
+    resetSource.verify.mockResolvedValueOnce(validSignature);
+    expect((await POST(makeReq(request))).status).toBe(400);
+    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockRecordApprovalRequested).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('does not turn another reset kind into a recipient exception', async () => {
+    const request = await resetRequest('did:imajin:org-reset');
+    mockValidateApprovalRequestedPayload.mockReset().mockReturnValueOnce({
+      ok: true, source: 'session-reset', kind: 'session-reset:standing', detail: request.data.detail, contentHash: request.data.contentHash,
+    });
+    expect((await POST(makeReq(request))).status).toBe(400);
+    expect(resetSource.verify).not.toHaveBeenCalled();
+    expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+});
 
 describe('operator.approval.requested delivery addressee (#2723)', () => {
   it.each([
