@@ -21,7 +21,7 @@ const decorativeSvgSources = [
   ['packages/chat/src/LocationMessage.tsx', 1],
   ['apps/kernel/app/auth/attestations/components/DocumentSigningCard.tsx', 1],
   ['apps/kernel/app/auth/components/AttestationList.tsx', 1],
-  ['apps/kernel/app/subscribe/page.tsx', 1],
+  ['apps/kernel/app/subscribe/subscribe-form.tsx', 1],
   ['apps/kernel/app/profile/components/PresenceChat.tsx', 1],
   ['apps/kernel/app/pay/history/TransactionList.tsx', 1],
 ] as const;

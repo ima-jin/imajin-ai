@@ -754,6 +754,7 @@ file: ``- `path` — role``.
 - `apps/kernel/app/api/vault/set/route.ts` — D2
 - `apps/kernel/app/api/vault/upgrade-custody/route.ts` — D2
 - `apps/kernel/src/lib/kernel/connector-device-ticket.ts` — D4
+- `apps/kernel/src/lib/public-form-guard.ts` — D4 (scoped HMAC render timestamps, maximum age two hours; node-key rotation invalidates outstanding form tokens, so reload the form after rotation; no private key or email enters the browser token)
 - `apps/kernel/src/lib/kernel/connector-oauth-state.ts` — D4
 - `apps/kernel/src/lib/kernel/connector-signed-payload.ts` — D4
 - `apps/kernel/app/profile/api/contact/verify-email/route.ts` — D4
