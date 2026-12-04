@@ -67,7 +67,7 @@ export default function AgentKeyHandoff({
           onChange={(event) => setAcknowledged(event.target.checked)}
           className="mt-1"
         />
-        I have saved my agent&apos;s key file somewhere safe. I understand it cannot be recovered.
+        <span>I have saved my agent&apos;s key file somewhere safe. I understand it cannot be recovered.</span>
       </label>
       <button
         type="button"
