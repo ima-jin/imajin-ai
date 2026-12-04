@@ -108,6 +108,14 @@ describe('request-bound session reset: personal and organization route authoriza
     expectNoDecision();
   });
 
+  it('does not infer a human session from a direct service caller operatorDid', async () => {
+    mockLimit.mockResolvedValueOnce([requestRow()]);
+    expect(await decideOperatorApproval({
+      proposalId: PROPOSAL_ID, operatorDid: OPERATOR_DID, decision: 'approve',
+    })).toMatchObject({ ok: false, status: 403 });
+    expectNoDecision();
+  });
+
   it('rejects authority revoked while custody was being accessed', async () => {
     const r = requestRow();
     reads(r);

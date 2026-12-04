@@ -259,6 +259,13 @@ unavailable Tier-1 signing, or a key not matching the org's current registered
 key fails closed. There is no stored-key decryption, node-key substitution,
 key export or personal-principal fallback in the reset path.
 
+This is delegated Tier-0 org signing, not a claim that the human holds the
+org private key. The existing plugin verifier checks the org signature;
+the kernel verifies the human wish and live authorization, and retains that
+wish for independent audit. Explicit node custody therefore remains a trust
+boundary: this policy does not make an org key held by the node independent
+of that node. Personal client-held signing behavior is unchanged.
+
 The node-witnessed payload keeps `decidedBy` and the bus envelope's `issuer`
 equal to the org principal. `actorDid` separately records the authenticated
 human, and `actorSignature` preserves that human's verified wish, inside the

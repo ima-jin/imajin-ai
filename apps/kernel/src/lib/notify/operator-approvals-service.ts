@@ -704,7 +704,7 @@ async function decideSessionResetApproval(
   row: OperatorApprovalRow, params: DecideOperatorApprovalParams,
 ): Promise<DecideOperatorApprovalResult> {
   const identity = params.identity;
-  if (!identity || identity.id !== params.operatorDid || !await sessionResetPrincipal(identity, row.operatorDid)) {
+  if (identity?.id !== params.operatorDid || !await sessionResetPrincipal(identity, row.operatorDid)) {
     return { ok: false, status: 403, error: 'Session reset requires the principal or an explicitly granted human org controller' };
   }
   if (row.status !== requiredStatusFor(params.decision)) return { ok: false, status: 409, error: decisionStatusError(row.status) };
