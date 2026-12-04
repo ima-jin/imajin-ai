@@ -10,6 +10,7 @@ import { previousGrantLeaseMs, operatorGrantExpiryWarning } from '@/src/lib/auth
 import { agentHandleError, defaultAgentHandle } from '@/src/lib/auth/agent-handle';
 import AgentHandleField from './agent-handle-field';
 import AgentLifecycleControls from './agent-lifecycle-controls';
+import AgentKeyHandoff from './agent-key-handoff';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
 const CHAT_BASE_URL = buildPublicUrlAbsolute('chat');
@@ -692,6 +693,7 @@ function ProvisionWizard({
         <button
           type="button"
           onClick={onCancel}
+          disabled={submitting}
           className="px-6 py-2 border border-gray-700 text-gray-400 hover:text-white rounded-lg transition"
         >
           Cancel
@@ -1035,6 +1037,9 @@ export default function AgentsPage() {
             provisionId: data.provision.id,
             keypair: data.keypair,
           });
+          // Refreshing hides the page; keep the wizard pending until the
+          // response-only key has been downloaded and acknowledged.
+          return;
         }
         showStatus(
           data.provision?.status === 'failed' ? 'error' : 'success',
@@ -1122,6 +1127,13 @@ export default function AgentsPage() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  }
+
+  async function completeKeyHandoff() {
+    setCreatedAgent(null);
+    setShowProvisionWizard(false);
+    showStatus('success', 'Agent key file saved. See the provision below for bundle and step details.');
+    await loadData();
   }
 
   function copyConfigSnippet() {
@@ -1281,8 +1293,18 @@ export default function AgentsPage() {
           </div>
         )}
 
-        {/* Post-creation: keypair and config */}
-        {createdAgent && (
+        {createdAgent?.provisionId && (
+          <AgentKeyHandoff
+            handle={createdAgent.handle}
+            did={createdAgent.did}
+            ownerLabel={createdAgent.owner.handle ? `@${createdAgent.owner.handle}` : createdAgent.owner.name || createdAgent.owner.did}
+            onDownload={downloadKeypair}
+            onComplete={() => { void completeKeyHandoff(); }}
+          />
+        )}
+
+        {/* Direct creation retains its existing keypair and config download. */}
+        {createdAgent && !createdAgent.provisionId && (
           <div className="bg-amber-900/10 border border-amber-700/50 rounded-2xl p-8 space-y-6">
             <div>
               <h2 className="text-lg font-semibold text-white mb-1">{createdAgent.provisionId ? 'Local agent keypair' : 'Agent created!'}</h2>
