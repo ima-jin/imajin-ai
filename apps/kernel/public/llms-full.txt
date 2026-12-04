@@ -20,7 +20,7 @@ Imajin records proof of history, not proof that a statement is true. Actor-key s
 
 - **Identity:** People, agents and groups have distinct DIDs. Key-backed identities use Ed25519; soft identities have no actor signing key. Standing tiers are soft, preliminary, established, steward and operator, not blanket permission.
 - **Acting identity:** Human `x-acting-as` organization context requires live membership, role and allowed services. A refusal never falls back to the personal DID. An agent proves its own identity; assignment does not itself grant a capability.
-- **Agent handles:** Create and Provision use the stored acting owner's `@<owner>-jin` prefix with an optional suffix. Leave the UI suffix blank for the base; APIs send the full handle. Collisions return 409 rather than random renaming; owners without handles supply an explicit full handle. Existing agents keep their handles.
+- **Agent handles:** Create and Provision use the stored acting owner's `@<owner>-jin` prefix with an optional suffix. Leave the UI suffix blank for the base; APIs send the full handle. Collisions return 409 rather than random renaming; owners without handles supply an explicit full handle. Revocation releases the handle through a reserved tombstone rename, retaining the DID, key and signed history.
 - **Attribution and settlement:** A .fair manifest describes credit and economic distribution, not proof of payment. Fees and signature verification depend on the flow. MJN is receipt-backed and withdrawable subject to rail rules; emitted MJNx is not withdrawable, and the ledger does not silently convert units.
 - **Connectors:** Vendor, purpose (`inference` or `billing`), holder DID and slot are independent. Provider spelling grants no authority. Human member grants and an agent's verified principal relationship are separate; apps receive authorized operations, not provider keys.
 - **Custody:** Node-sealed and delegation-grant entries coexist. Tier 0 remains node-controlled, not zero-custody. Organization keys are write-only, including for the loading admin; metadata is not credential release.
@@ -31,9 +31,13 @@ Key-backed registration derives a `did:imajin:` identifier from base58 public-ke
 
 Agent handles are validated against the stored serving principal. Entering the whole prefix in a suffix field or an invalid full handle is refused; there is no name-derived random fallback. A selected owner cannot grant authority by changing a label. Organization provisioning and orphan adoption retain their own human-admin and proof requirements.
 
+Revocation renames the retained identity to reserved `~revoked-<full SHA-256 of DID>`, frees its handle and records signed provenance. Public DID resolution reports it revoked. Permanent deletion is a narrow owner-only bootstrap exception requiring absence of authentication history and of signed history beyond genesis; eligibility is rechecked under write locks, otherwise 409. New agents already have registration/consent history even before boot and are ineligible. A successful deletion retains its provision attempt and signed deletion record, not a general history-erasure capability.
+
 An attestation's documented signer and payload determine what it proves. Node-witnessed records are not device-key countersignatures. Private legal-entity fields and sealed bank identifiers use dedicated disclosure helpers; generic media or vault permissions cannot disclose them. Replacement and revocation preserve signed history.
 
 Operator approval authorizes its specific operation or ceiling, not user consent or an agent's grant. Long-running work must tolerate expiry and revocation. Signed loop events, decisions and outcomes are principal-scoped; a transport acknowledgement proves attempted delivery, not completed work or an acquired lease. Private briefs and artifacts retain their access controls. Consult the Jin spec and loop contracts rather than treating harness-local references as public capabilities.
+
+The requesting signer may retire its own pending or approved-not-applied proposal as expired/superseded with a fresh signature over the original content hash and reason. Original signed authorship is required; cookies and acting selectors cannot substitute. The kernel retains the human decision, complete signer report and node witness, and prevents late decision/apply revival. Reconnect adapters reconcile only after a complete successful source inventory, never on timeout; adoption by a separate plugin is not implied.
 
 ### Settlement and ledger units
 
@@ -55,11 +59,17 @@ Vault node-sealed and delegation-grant custody have different limits. Optional e
 
 Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. No forward-secrecy or post-compromise guarantee is made. WebSocket transport shares the kernel HTTP server; that does not hide stored content from the host.
 
+Media invites route sessionless recipients to sign-in or sign-up without accepting the share. A first-time recipient verifies the addressed email, then completes signed key/profile registration on the existing stub DID, preserving prior grants without creating a social connection. Email-only stub sessions cannot read protected content. Acceptance rechecks the live grant for the verified effective recipient. Protected asset responses are private/no-store; public caching remains separate.
+
+Recognized invite-sourced email links last 24 hours; ordinary sign-in and unknown-invite links last 15 minutes. Single-use/scanner-grace rules remain unchanged. Confirmed delivery with delayed chaining returns `sent:true, audit:"pending"`; the retained outbox retries audit only via the minute cron, never automatic redelivery. Only `audit:"chained"` confirms chaining. Human-facing failures include stable codes and correlation IDs.
+
 ## How to integrate
 
 ### Connect an agent
 
 Give the agent its own DID and signing key through the [auth contract](https://jin.imajin.ai/auth/api/spec). A person grants scoped delegation for the capabilities and audience it needs, with expiry and revocation. Keep the agent signer distinct from the principal it serves.
+
+Provision creates identity, selected grants and a harness bundle; personal Create returns a bare identity and key. Fresh Local provisioning returns `{provision, keypair}` once, even if a later grant/render step fails. Save the separate `.agent-<handle>.json` download immediately in mode-0600 storage and set the harness's `keypairPath`; the bundle is keyless. Lists, detail reads and idempotent replay cannot recover it; dismissal/reload loses the download. Hosted custody is unchanged. Names and defaults follow the verified acting owner. See the [provisioner guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/envelope-provisioner.md).
 
 `GET /auth/api/agents/me/grants` lets an authenticated agent inspect only grants where it is the grantee, across personal and organization issuers. The response is `{agentDid, grants}`; each grant contains `grantId`, `agentDid`, `delegatorDid` (issuer/owner), `onBehalfOf`, `capabilities` (unrevoked scope names), `audience` (targets), `issuedAt`, `expiresAt`, `status`, `revokedAt` and `renewable`. Renewable means eligible for the existing issuer-controlled renewal rail, never agent permission to renew. Default results exclude expired/revoked grants; `?include=expired` adds them with explicit status. Independently revoked scopes stay excluded. Reads are fresh and private/no-store; no secret, token or vault payload is returned. Use the agent's identity credential or self-issued app token with matching agent subject and app DID. Non-agent human sessions, borrowed subjects and app-service tokens are refused. Acting-identity selectors cannot switch the grantee. The auth spec owns the stable wire contract; a listing never replaces live operation-time authorization.
 
@@ -97,6 +107,10 @@ Use [contributor setup](https://github.com/ima-jin/imajin-ai/blob/main/docs/DEVE
 
 Corpus is an internal daemon with a private configured service address and its own `/spec`. GitHub partitions require registry-resolved source-owner groups and explicit owner grants; membership, stubs and a local CLI login are not authority. Follow the [corpus runbook](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md).
 
+The corpus dashboard edits signed per-source intervals (default 15 minutes, range 1–10080) and shows last success/error. One daemon checks due sources every ten seconds and serializes scheduled, manual and webhook work per owner/source, with one trailing pass for deliveries during refresh. The public kernel relay preserves raw GitHub bytes; corpus enforces the 2 MiB cap and HMAC-SHA256 verification before parsing. Its secret is fetched from the `corpus.github-webhook` vault grant, never env/file fallback. Background work uses corpus's registered bootstrap DID with live source-owner write and connector grants, not a human session.
+
+Decision-filtered search uses BM25 and returns cards/ruled lines with verbatim quotes, dates, authors, permalinks and open-card age. Only unique normalized same-thread subjects link cards to rulings; ambiguity remains unlinked. Old revisions remain stored but hidden. Historical decisions need a full crawl or thread re-ingestion; an incremental cursor alone does not backfill unchanged threads.
+
 ## Service specifications
 
 These links derive from checked-in service definitions and their spec handlers, not deployment inventory or permission. Substitute your node's origin. Specs are the route catalogue, not this guide. The git transport's dedicated runbook supplements the GitHub OAuth spec.
@@ -120,7 +134,7 @@ These links derive from checked-in service definitions and their spec handlers, 
 - [Vault API](https://jin.imajin.ai/vault/api/spec): Service-owned schemas, authentication and errors.
 - [Warp API](https://jin.imajin.ai/warp/api/spec): Read-only environment discovery; requires the acting principal's `warp:dispatch` grant and sealed key. Secret values are not disclosed.
 
-Corpus has a [service-owned runbook and private spec source](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md); do not assume a public kernel path.
+Corpus has a [service-owned runbook and private spec source](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md). Its public webhook enters through the kernel relay; the daemon and spec remain private.
 
 ## Further reading
 

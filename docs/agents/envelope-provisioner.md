@@ -36,6 +36,11 @@ not a caller-provided owner prefix. Handles are 3–64 lowercase letters, digits
 underscores or hyphens. Doubled prefixes and a trailing empty suffix are
 rejected. A taken base or suffixed handle returns 409; choose a suffix rather
 than expecting an automatic random rename. Existing identities are not renamed.
+Owner-authorized revocation is the exception: it releases the public handle by
+renaming the retained DID to reserved `~revoked-<full SHA-256 of DID>`. Signed
+history and the key remain. Permanent deletion requires the separate owner-only
+zero-history check; an unbooted agent with registration/consent history is not
+eligible. See the kernel guide for retention and refusal behavior.
 See the [auth spec](https://jin.imajin.ai/auth/api/spec) for service schemas and the
 [kernel guide](../../apps/kernel/README.md#identity-and-app-integration)
 for the identity boundary.
@@ -61,15 +66,24 @@ inspectable row — never a silent partial state. A request replayed with the
 same `idempotencyKey` returns the existing row unchanged rather than
 re-minting an identity or re-issuing grants.
 
+Creation returns `{provision, keypair?}`. Only a newly minted Local identity
+returns its keypair, once, even if a subsequent grant or render step fails.
+Save the `.agent-<handle>.json` download immediately; it contains `did`, `handle`,
+`privateKey` and `publicKey`. Protect the file with mode 0600 and configure the
+harness's `keypairPath` to that file. The response is no-store; rows, steps,
+events and bundles contain no private key. Lists, detail reads and idempotent
+replays cannot recover the download. Dismissal or reload removes the ephemeral
+key card. Hosted minting/custody is unchanged and returns no keypair.
+
 ## 3. Data model
 
 `auth.agent_provisions` (`migrations/0123_agent_provisions.sql`), one row per
 provisioning attempt. Key columns:
 
 - `serving_did` / `delegator_did` — the owner DID the agent belongs to. The
-  route requires these to match the caller's own directly-authenticated
-  identity (no `X-Acting-For` delegation), mirroring `POST /auth/api/grants`'s
-  "delegator acts directly" rule.
+  route requires these to match the caller's verified effective identity,
+  including authorized human organization act-as, not the raw personal session
+  DID. Agent `X-Acting-For` delegation cannot provision.
 - `agent_did` — nullable until the identity-mint step succeeds.
 - `harness` — `'nanoclaw'` or `'openclaw'` (both implemented — see §8).
 - `placement` — `'hosted'` or `'local'`.
@@ -127,6 +141,9 @@ so both routes share one identity-minting code path),
   provision" action, and an "Open in chat" link to the existing
   `GET /chat/start?did=<did>` route — unmodified, no new chat UI.
 - `placement: 'local'` gets a "Download bundle" button hitting `GET .../bundle`.
+  A fresh Local creation also shows the separate one-time key download and
+  save-now warning. **Provision agent** means identity + selected grants +
+  bundle; **Create Agent** means bare identity + key, personal context only.
 
 ## 6. What is automated vs. still a consent gate
 

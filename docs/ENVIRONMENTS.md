@@ -28,6 +28,15 @@ credential-bearing internal HTTP private or use TLS. Corpus owns its SQLite
 store, registry-owner-DID partitioning and GitHub OAuth connector integration;
 see [its runbook](../apps/corpus/README.md).
 
+Run one corpus writer per store. Per-source schedules are persisted and edited
+on `/auth/corpus`, not through new interval environment variables. Before enabling
+the public GitHub hook, seal its configured secret via the existing vault
+import/provision approval rail with purpose `corpus.github-webhook` and corpus's
+registered bootstrap DID as consumer. `CORPUS_GITHUB_WEBHOOK_SECRET` is an
+in-memory result label, not an env setting. The bootstrap service also needs
+each source owner's explicit `corpus:write` grant; no operator-session fallback
+exists. Expose the kernel relay, never the private daemon listener.
+
 GPU services belong to [ima-jin/imajin-ml](https://github.com/ima-jin/imajin-ml),
 not the kernel ecosystem. Resolve actual host/model configuration there instead
 of relying on a copied LAN address or model inventory in this guide.

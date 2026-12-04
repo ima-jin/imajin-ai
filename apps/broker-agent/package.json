@@ -1,6 +1,6 @@
 {
   "name": "@imajin/broker-agent",
-  "version": "0.8.41",
+  "version": "0.8.42",
   "private": true,
   "description": "Telegram broker agent — conversational surface for broker-mediated social coordination",
   "scripts": {
