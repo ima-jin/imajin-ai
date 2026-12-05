@@ -4,9 +4,12 @@
 
 Provision in `/auth/agents` with harness **OpenClaw** and placement
 **Local (download bundle)**, then extract the downloaded file tree.
-Download the separate one-time `.agent-<handle>.json` keypair immediately, before
-dismissing or reloading the result. Keep it mode 0600; it is not inside the
-bundle and cannot be retrieved from provision reads or an idempotent retry.
+The blocking key dialog requires **Download Keypair JSON**, then the saved-file
+acknowledgment, before **Finish provisioning** closes the wizard. Escape and
+outside clicks cannot dismiss it. Save the separate `.agent-<handle>.json` file
+in mode-0600 storage; download the keyless bundle from the provision card afterward.
+Reloading still loses the response-only key; provision reads and idempotent
+retries cannot recover it. An acknowledgment does not prove safe file storage.
 The owner and defaults use the verified personal or organization acting identity.
 Install OpenClaw and the Imajin plugin using their supported installation paths.
 Place the bundle's `openclaw/AGENTS.md`, `SOUL.md`, `MEMORY.md`, `USER.md` and

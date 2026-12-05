@@ -72,8 +72,14 @@ Save the `.agent-<handle>.json` download immediately; it contains `did`, `handle
 `privateKey` and `publicKey`. Protect the file with mode 0600 and configure the
 harness's `keypairPath` to that file. The response is no-store; rows, steps,
 events and bundles contain no private key. Lists, detail reads and idempotent
-replays cannot recover the download. Dismissal or reload removes the ephemeral
-key card. Hosted minting/custody is unchanged and returns no keypair.
+replays cannot recover the download. Personal and acting-org Local flows pause in
+a blocking key-handoff dialog: click **Download Keypair JSON**, acknowledge that
+the file is saved, then choose **Finish provisioning**. Escape, backdrop and
+background actions cannot dismiss it. Completion clears the in-memory key,
+closes the wizard and refreshes the provision list; the keyless bundle downloads
+separately from its provision card. Reloading still loses the key, and a download
+click/acknowledgment is not a durable receipt proving safe storage. Hosted
+minting/custody and the direct personal Create download are unchanged.
 
 ## 3. Data model
 
@@ -141,8 +147,9 @@ so both routes share one identity-minting code path),
   provision" action, and an "Open in chat" link to the existing
   `GET /chat/start?did=<did>` route — unmodified, no new chat UI.
 - `placement: 'local'` gets a "Download bundle" button hitting `GET .../bundle`.
-  A fresh Local creation also shows the separate one-time key download and
-  save-now warning. **Provision agent** means identity + selected grants +
+  A fresh Local creation blocks completion on the separate one-time key download
+  and saved-file acknowledgment, including a partial failure that minted a key.
+  **Provision agent** means identity + selected grants +
   bundle; **Create Agent** means bare identity + key, personal context only.
 
 ## 6. What is automated vs. still a consent gate

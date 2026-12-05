@@ -111,6 +111,10 @@ revoked grant, malformed selector and unauthenticated refusals for any changed
 boundary. An agent authenticates as itself; assignment is not universal capability.
 Human confirmation rails can deliberately reject act-as entirely: preserve that
 self-only exception rather than applying org ownership semantics to countersigning.
+The request-bound org session-reset lane instead requires an explicitly granted
+human controller's signature and purpose-bound org signing custody; ordinary
+approvals and Reach keep their own policies. See the
+[reset contract](notify-operator-approvals-contract.md#session-resetonce).
 
 External apps use the published auth-client and registered public contracts.
 Begin login at the app so it owns callback state, exchange the single-use code
@@ -452,4 +456,11 @@ Three places where user email addresses live. The notify service checks them in 
 **When each gets populated:**
 - **Ticket purchase** → `auth.identities.contact_email` (from Stripe checkout email)
 - **Connection invite register** → `profile.profiles.contact_email` + optionally `www.contacts`
-- **Website subscribe form** → `www.contacts` only (no DID, no identity)
+- **Website subscribe form** → guarded `www.public_form_submissions` intake;
+  admitted requests also populate `www.contacts` and `www.subscriptions`
+  (no DID, no identity). New contacts remain unverified and anonymous intake
+  sends no email to the asserted address. The login newsletter, profile
+  registration and Email Updates toggle share public-form admission; suspicious
+  intake is quarantined without an operator notification. Reuse the
+  [canonical helpers](guide/canonical-patterns.md) and consult the
+  [public intake spec](https://imajin.ai/api/spec).

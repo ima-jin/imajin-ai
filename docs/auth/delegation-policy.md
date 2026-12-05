@@ -101,7 +101,7 @@ the historical state before the policy was applied.
 
 ### Reviewed, deliberately not registered
 
-- **Already self-only** (refuse `actingFor` outright): `POST /auth/api/grants`, `POST /auth/api/agents/provision`, `/auth/api/identity/[did]/agents`, `/auth/api/apps`, the `/jin` operator-approval and vault-proposal rails (`isUnderActAs`).
+- **Human-only** (refuse `actingFor` outright): `POST /auth/api/grants`, `POST /auth/api/agents/provision`, `/auth/api/identity/[did]/agents`, `/auth/api/apps`, and the `/jin` operator-approval and vault-proposal rails. Ordinary confirmations and vault proposals remain self-only; Reach has its verified-controller policy, and request-bound org resets require the explicitly granted human and both human/org signatures described in the [reset contract](../notify-operator-approvals-contract.md#session-resetonce). Neither exception permits an acting-for agent or personal fallback.
 - **Creation / communication on the owner's behalf** — the intended agent use: `POST` create routes (assets, folders, pages, surveys, events, courses, listings), chat/message send and edit, reactions, calendar entry create/update, availability, connections invites, notifications read, usage/receipts emit.
 - **Machine-to-machine, no owner delegate**: webhooks (`quickbooks`, `google`), `infer/*`, `usage/*` emitters, `registry/api/bump/*`, admin routes (own `requireAdmin`).
 - **Authority-shrinking**: `POST /api/auth/revoke`, `DELETE /api/broker/consent/[id]`, grant `ack` — a delegate withdrawing access cannot hurt the owner and the owner can re-grant.
