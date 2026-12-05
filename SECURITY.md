@@ -87,6 +87,10 @@ close them as the work lands. As of this writing:
   the agent keypair only in the no-store creation response, including later
   grant/render partial failures. It is absent from stored provisions, bundles,
   steps and events, and cannot be recovered by read or idempotent replay.
+  A blocking dialog requires download and saved-file acknowledgment before
+  finishing, for personal and acting-org owners; Escape and outside clicks
+  cannot dismiss it. Reload still loses the key. The UI keeps it only in memory,
+  not browser storage, and a download click is not proof of safe file storage.
   Save the download immediately in protected mode-0600 storage. Hosted custody
   is separate. Revocation frees the handle through a reserved tombstone while
   retaining DID, key and signed history; permanent deletion is limited to
@@ -148,16 +152,41 @@ close them as the work lands. As of this writing:
 - **The node key is a server secret.** `AUTH_PRIVATE_KEY` sits in the kernel's process
   environment and plays every node role at once: signing identity, vault sealing and
   delegation keys, session-token key. A kernel compromise can forge anything the node
-  signs. For operator approvals that means approval forgery (the kernel's witness
-  signature is the only proof in the shipped v1 model) until the operator's own
-  countersignature is required (`OPERATOR_COUNTERSIGN_REQUIRED=true`, #2082 — shipped,
-  off by default). Once it is required, a kernel compromise can forge timestamps and
-  withhold records but can no longer forge an approval. Hardware custody is tracked in
+  signs. Ordinary operator approvals can rely only on the kernel's witness
+  until the operator's own countersignature is required
+  (`OPERATOR_COUNTERSIGN_REQUIRED=true`, #2082 — shipped, off by default).
+  Requiring a client-held personal key prevents the node from forging that
+  countersignature, not from withholding records. Session resets always require
+  their separate signatures; node-held org custody has the limits below.
+  Hardware custody is tracked in
   #1979. Role inventory and the key rotation runbook:
   [`docs/security/node-key-roles-and-rotation.md`](docs/security/node-key-roles-and-rotation.md).
-- **Rate limiting is per-process.** In multi-worker deployments, in-memory limits apply per worker.
+- **Org reset signatures still depend on explicit node custody.** The narrow
+  `session-reset:once` lane requires a live human owner/admin acting as the exact
+  org with Jin access and an org-issued `session-reset:decide` grant to that human,
+  audience-bound to the org. The human's current key signs `actorSignature`;
+  purpose-bound `operator.session-reset` custody supplies the org `operatorSignature`.
+  The org remains the decision principal and the human wish is retained separately.
+  This Tier-0 org signature is not independent of the node holding its key.
+  Acting-for agents, membership-only authority, personal substitution and node-key
+  fallback are refused; ordinary approvals and Reach are not broadened.
+  See the [reset contract](docs/notify-operator-approvals-contract.md#session-resetonce).
+- **Public-form admission is durable, not a bot-proof identity check.** Anonymous
+  alpha, subscription, profile registration and Email Updates intake use a scoped
+  HMAC render token (two-second minimum, two-hour expiry), an empty honeypot and
+  PostgreSQL quotas shared across processes: ten attempts per email domain and
+  one hundred globally per ten-minute window. Counter keys contain neither
+  email addresses nor IPs. Suspicious input is quarantined with the same public
+  success envelope/minimum-response policy and no operator notification;
+  anonymous subscribe sends no mail and leaves new contacts unverified.
+  Node-key rotation invalidates outstanding form tokens; reload the form.
+  Personal-operator Alpha triage can permanently delete selected intake rows,
+  but retains a PII-free node-signed audit atomically; org/delegated sessions
+  cannot use it. This intake-specific exception does not erase signed history.
+- **Other in-memory rate limiting is per-process.** In multi-worker deployments, in-memory limits apply per worker.
   Route/limiter namespaces separate quotas for the same IP; existing windows
-  and limits are unchanged. A shared backing store is planned.
+  and limits are unchanged. The durable public-form quota does not make these
+  other limiters shared across workers.
 
 ## Supported Versions
 

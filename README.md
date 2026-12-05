@@ -1,5 +1,4 @@
 # Imajin
-<!-- Docs replay in progress; current-state sections are reviewed against source. -->
 
 **identity and authority for AI agents.**
 
@@ -44,7 +43,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 
 - Run a kernel and compose identity, profile, connection, messaging and media services.
 - Connect an agent through the [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [local bundle setup](docs/agents/openclaw-first-boot.md), or build a registered app with the published SDK.
-- Create an agent using the acting owner's base handle and optional suffix, with explicit collision handling; personal creation and organization provisioning have separate authority checks. Save a fresh Local provision's separate one-time keypair immediately.
+- Create an agent using the acting owner's base handle and optional suffix, with explicit collision handling; personal creation and organization provisioning have separate authority checks. Fresh Local provisioning blocks completion until the separate one-time key download and saved-file acknowledgment.
 - Revoke an agent to release its handle through a retained-DID tombstone; permanent deletion is limited to zero-history bootstrap identities.
 - Act as an organization under live role and allowed-service checks, keeping the human controller and acting DID separate.
 - Connect providers, discover usable models and authorize scoped operations without giving apps raw provider keys. Billing and inference use distinct credentials.
@@ -54,7 +53,8 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Review an app's declared upstreams, seal a personal key and disconnect from `/connections/upstreams`; signed intents bind calls to the member or their serving agent.
 - Share media with DIDs or email recipients through sign-in or completed sign-up on the retained recipient DID, track disclosed first opens and revoke access; edit Markdown front matter without losing unknown keys.
 - Send mail as an org's verified custom domain through the node's Postal server, configured under Organization settings on `/jin` ([guide](docs/guide/domain-ownership.md#mail-domains)).
-- Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history; requesting signers can retire their own unapplied proposals without forging a human decision.
+- Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history; requesting signers can retire their own unapplied proposals without forging a human decision. Org session-reset decisions require an explicitly granted human controller and purpose-bound org signing custody.
+- Triage guarded public intake on `/jin` in personal-operator context: show suspected spam, mark it or delete selected Alpha requests while retaining signed audit history.
 - Inspect an agent's own delegation grants through the [kernel's metadata-only projection](apps/kernel/README.md#identity-and-app-integration).
 - Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation, with scheduled sync, verified GitHub webhooks and decision-filtered evidence; source removal hides content while retaining signed history.
 - Attribute content and settle supported payment flows through the owning service's contract.
