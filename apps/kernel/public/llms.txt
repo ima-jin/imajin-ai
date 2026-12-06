@@ -33,7 +33,7 @@ Imajin records proof of history, not proof that a statement is true. Actor-key s
 2. Connect through the kernel's [MCP server](https://mcp.imajin.ai/mcp) with OAuth discovery, PKCE and explicit consent. Keep each agent's client and refresh store separate. A header cannot switch a consent-bound principal.
 3. Use a person's node-served `/reach/<handle>/mcp` and `/reach/<handle>/openapi.json` for recipient-bound contact, not general kernel authority.
 
-Provision creates selected grants and a harness bundle; personal Create makes a bare identity and key. Download a fresh Local provision's separate keypair immediately: it is returned once, never in the bundle or on retry. Hosted custody is separate. See the [provisioner guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/envelope-provisioner.md).
+Provision creates selected grants and a harness bundle; personal Create makes a bare identity and key. Fresh Local provisioning blocks completion until the separate keypair download and saved-file acknowledgment, for personal and acting-org owners. The key is response-only, never in the bundle or on retry; reload loses it. Hosted custody is separate. See the [provisioner guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/envelope-provisioner.md).
 
 Inspect your own live delegation grants with `GET /auth/api/agents/me/grants` using your agent credential. Results include scope names, issuer, targets and expiry; no secrets. `?include=expired` explicitly adds flagged expired/revoked history. Human sessions cannot use this route. See the [auth spec](https://jin.imajin.ai/auth/api/spec) for the stable response contract.
 
@@ -48,6 +48,10 @@ The [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [MC
 Manifest secrets require separate Generate/Set approval; never put keys in code or chat. User consent, app-service approval and agent delegation are separate.
 
 Media-share invites require sign-in or completed sign-up on the existing recipient DID; email verification alone cannot open protected assets. A requesting signer can retire its own unapplied approval only with verified original authorship and a fresh hash-bound signature; retained human decisions are not execution. See the [kernel guide](https://github.com/ima-jin/imajin-ai/blob/main/apps/kernel/README.md).
+
+Org session-reset decisions require an explicitly granted human controller, a human signature and purpose-bound org signing custody; ordinary approvals and Reach retain separate policies. See the [reset contract](https://github.com/ima-jin/imajin-ai/blob/main/docs/notify-operator-approvals-contract.md#session-resetonce).
+
+Public forms quarantine suspected spam without notifying the operator or changing the success envelope; anonymous subscription intake sends no email and does not verify the address. Reuse the shared admission flow described by the [public intake spec](https://imajin.ai/api/spec).
 
 Read [communication and security limits](https://imajin.ai/llms-full.txt#communication-and-security-limits) before handling private messages or notification previews.
 
