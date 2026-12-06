@@ -39,7 +39,7 @@
 - **[Domain ownership](./domain-ownership.md#domain-scoped-credentials)** — verified bindings and grantee-visible Cloudflare zone grants.
 - **[Vault SSH deploy](../deploy/vault-ssh-deploy.md)** — purpose-scoped certificates, GitHub OIDC and host/runner requirements.
 - **[Inference release deployment](../../deploy/infer-passthrough/README.md)** — exact-SHA production evidence, mint-backed health and rollback.
-- **[Agent provisioning](../agents/envelope-provisioner.md#choose-the-handle)** — owner-prefixed handles, one-time Local key download, revocation and bootstrap-only deletion limits.
+- **[Agent provisioning](../agents/envelope-provisioner.md#choose-the-handle)** — owner-prefixed handles, blocking Local key download/acknowledgment, revocation and bootstrap-only deletion limits.
 - **[Agent GitHub access](../agents/github-git-read-proxy.md)** — clone/fetch/push and REST/GraphQL under an exact PAT-bound owner grant; GitHub enforces the PAT's permissions.
 
 ## Quick Links
