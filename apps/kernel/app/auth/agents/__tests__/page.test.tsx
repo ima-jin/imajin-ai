@@ -16,6 +16,7 @@ vi.mock('@imajin/config', () => ({
 }));
 
 import AgentsPage from '../page';
+import { GRANT_SCOPE_REGISTRY } from '@imajin/auth/grant-scopes';
 
 const LOCAL_AGENT = 'did:imajin:jin';
 const EXTERNAL_AGENT = 'did:imajin:boardy-agent';
@@ -676,7 +677,7 @@ describe('knock-accepted zero-grant agents (#1894)', () => {
     );
   });
 
-  it('rejects issuing a first grant with no capabilities entered', async () => {
+  it('rejects issuing a first grant with no capabilities selected, even when native validation is bypassed', async () => {
     const spy = await renderAgentsPage([
       agent({
         did: EXTERNAL_AGENT,
@@ -688,9 +689,95 @@ describe('knock-accepted zero-grant agents (#1894)', () => {
       }),
     ]);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Issue grant' }));
+    const picker = screen.getByLabelText('Capabilities to grant Boardy') as HTMLSelectElement;
+    expect(picker.required).toBe(true);
+    expect(picker.checkValidity()).toBe(false);
+    fireEvent.submit(picker.closest('form')!);
 
-    expect(screen.getByText('Enter at least one capability (e.g. messages:write).')).toBeDefined();
+    expect(screen.getByText('Select at least one capability.')).toBeDefined();
     expect(spy).not.toHaveBeenCalledWith(expect.stringContaining('/auth/api/grants'), expect.anything());
+  });
+});
+
+describe('registry-backed first-grant picker (#3401)', () => {
+  const personal = { did: 'did:imajin:ryan', name: 'Ryan', isOrganization: false, actorDid: 'did:imajin:ryan' };
+  const org = { did: 'did:imajin:artifact', name: 'Artifact', isOrganization: true, actorDid: personal.did };
+
+  function selectScopes(picker: HTMLSelectElement, scopes: string[]) {
+    for (const option of picker.options) option.selected = scopes.includes(option.value);
+    fireEvent.change(picker);
+  }
+
+  it('uses the same registry list and ordering as add-capability, with no free-text input on the zero-grant card', async () => {
+    await renderAgentsPage([
+      agent({ grants: [] }),
+      agent({ did: EXTERNAL_AGENT, displayName: 'Boardy', grants: [grant({ capabilities: [] })] }),
+    ]);
+    const picker = screen.getByRole('listbox', { name: 'Capabilities to grant Jin' }) as HTMLSelectElement;
+    const addPicker = screen.getByLabelText('Add capability to grant grant_1') as HTMLSelectElement;
+    const expected = GRANT_SCOPE_REGISTRY.map(({ scope }) => scope);
+    expect(Array.from(picker.options, option => option.value)).toEqual(expected);
+    expect(Array.from(addPicker.options, option => option.value)).toEqual(expected);
+    expect(picker.multiple).toBe(true);
+    expect(picker.selectedOptions).toHaveLength(0);
+    const card = screen.getByText('Jin').closest('div.space-y-3') as HTMLElement;
+    expect(within(card).queryByRole('textbox')).toBeNull();
+  });
+
+  it('rejects an injected unknown scope without posting even when a known scope is also selected', async () => {
+    const spy = await renderAgentsPage([agent({ grants: [] })]);
+    const picker = screen.getByLabelText('Capabilities to grant Jin') as HTMLSelectElement;
+    picker.add(new Option('unknown:scope', 'unknown:scope'));
+    selectScopes(picker, ['messages:write', 'unknown:scope']);
+    fireEvent.submit(picker.closest('form')!);
+    expect(screen.getByRole('alert').textContent).toBe('Select only capabilities from the scope list.');
+    expect(spy).not.toHaveBeenCalledWith('/auth/api/grants', expect.anything());
+    selectScopes(picker, ['messages:write']);
+    fireEvent.submit(picker.closest('form')!);
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('/auth/api/grants', expect.objectContaining({ method: 'POST' })));
+  });
+
+  it.each([personal, org])('issues selected scopes and refreshes a zero-grant card into a granted card for $name', async owner => {
+    const agents = [agent({ grants: [], role: 'connected' })];
+    const scopes = ['messages:write', 'intros:propose'];
+    const spy = installFetch(agents, {
+      '/auth/api/grants': async () => {
+        agents[0] = agent({ grants: [grant({
+          delegatorDid: owner.did,
+          capabilities: scopes.map(capability => ({ capability, status: 'active', revokedAt: null })),
+        })] });
+        return Response.json({ grant: agents[0].grants[0] }, { status: 201 });
+      },
+    }, owner);
+    render(<AgentsPage />);
+    const picker = await screen.findByRole('listbox', { name: 'Capabilities to grant Jin' }) as HTMLSelectElement;
+    selectScopes(picker, scopes);
+    fireEvent.click(screen.getByRole('button', { name: 'Issue grant' }));
+    await screen.findByText('grant_1');
+    expect(spy).toHaveBeenCalledWith('/auth/api/grants', expect.objectContaining({
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentDid: LOCAL_AGENT, capabilities: scopes, audience: { type: 'all' } }),
+    }));
+    expect(screen.queryByRole('button', { name: 'Issue grant' })).toBeNull();
+    expect(screen.queryByText('No grants issued yet.')).toBeNull();
+    const addPicker = screen.getByLabelText('Add capability to grant grant_1') as HTMLSelectElement;
+    expect(Array.from(addPicker.options, option => option.value)).toEqual(
+      GRANT_SCOPE_REGISTRY.map(({ scope }) => scope).filter(scope => !scopes.includes(scope)),
+    );
+    for (const scope of scopes) expect(screen.getByTitle(`Revoke ${scope}`)).toBeDefined();
+    expect(screen.getByText(`Issuing grants as ${owner.isOrganization ? 'organization' : 'your personal identity'} — ${owner.name}`)).toBeDefined();
+  });
+
+  it('retains the selection and shows the API refusal without claiming success', async () => {
+    const spy = await renderAgentsPage([agent({ grants: [] })], {
+      '/auth/api/grants': async () => Response.json({ error: 'Forbidden' }, { status: 403 }),
+    });
+    const picker = screen.getByLabelText('Capabilities to grant Jin') as HTMLSelectElement;
+    selectScopes(picker, ['messages:write']);
+    fireEvent.click(screen.getByRole('button', { name: 'Issue grant' }));
+    expect(await screen.findByText('Forbidden')).toBeDefined();
+    expect(screen.queryByText('Grant issued.')).toBeNull();
+    expect(Array.from(picker.selectedOptions, option => option.value)).toEqual(['messages:write']);
+    expect(spy).toHaveBeenCalledWith('/auth/api/grants', expect.objectContaining({ method: 'POST' }));
   });
 });
