@@ -11,6 +11,8 @@ import { agentHandleError, defaultAgentHandle } from '@/src/lib/auth/agent-handl
 import AgentHandleField from './agent-handle-field';
 import AgentLifecycleControls from './agent-lifecycle-controls';
 import AgentKeyHandoff from './agent-key-handoff';
+import GrantScopePicker from './grant-scope-picker';
+import FirstGrantForm from './first-grant-form';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
 const CHAT_BASE_URL = buildPublicUrlAbsolute('chat');
@@ -363,15 +365,11 @@ function GrantCard({
       {/* Add-capability control (#2108): available on every grant, not just a zero-grant agent's first-grant flow. */}
       {canAct && addableCapabilities.length > 0 && (
         <form onSubmit={handleAddCapabilitySubmit} className="flex items-center gap-2 flex-wrap">
-          <select
+          <GrantScopePicker
             name="capability"
             aria-label={`Add capability to grant ${grant.grantId}`}
-            className="min-w-0 max-w-full px-2 py-1 text-xs border border-gray-700 rounded bg-black text-white focus:ring-2 focus:ring-amber-500 focus:border-transparent"
-          >
-            {addableCapabilities.map((scope) => (
-              <option key={scope} value={scope}>{scope}</option>
-            ))}
-          </select>
+            excludedScopes={activeCapabilities}
+          />
           <button
             type="submit"
             disabled={actionLoading === `add-cap-${grant.grantId}`}
@@ -975,9 +973,9 @@ export default function AgentsPage() {
    * `agents` (the read-path fix), not because this call implies any
    * authority by itself.
    */
-  async function handleIssueFirstGrant(agentDid: string) {
+  async function handleIssueFirstGrant(agentDid: string, selectedCapabilities?: string[]) {
     const raw = grantCapabilitiesInput[agentDid] ?? '';
-    const capabilities = raw.split(',').map((c) => c.trim()).filter(Boolean);
+    const capabilities = selectedCapabilities ?? raw.split(',').map((c) => c.trim()).filter(Boolean);
     if (capabilities.length === 0) {
       showStatus('error', 'Enter at least one capability (e.g. messages:write).');
       return;
@@ -1504,26 +1502,11 @@ export default function AgentsPage() {
                       <p className="text-xs text-gray-600">
                         No grants issued yet{agent.hasLegacyMembership ? ' — this agent is currently authorized only via the legacy membership fallback.' : '.'}
                       </p>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <input
-                          type="text"
-                          aria-label={`Capabilities to grant ${agentLabel(agent)}`}
-                          placeholder="e.g. messages:write, intros:propose"
-                          value={grantCapabilitiesInput[agent.did] ?? ''}
-                          onChange={(e) =>
-                            setGrantCapabilitiesInput((prev) => ({ ...prev, [agent.did]: e.target.value }))
-                          }
-                          className="flex-1 min-w-0 px-2 py-1 text-xs border border-gray-700 rounded bg-black text-white focus:ring-2 focus:ring-amber-500 focus:border-transparent"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleIssueFirstGrant(agent.did)}
-                          disabled={actionLoading === `issue-grant-${agent.did}`}
-                          className="text-xs px-3 py-1 bg-amber-500 hover:bg-amber-400 text-black rounded transition disabled:opacity-50 whitespace-nowrap"
-                        >
-                          {actionLoading === `issue-grant-${agent.did}` ? '…' : 'Issue grant'}
-                        </button>
-                      </div>
+                      <FirstGrantForm
+                        agentLabel={agentLabel(agent)}
+                        submitting={actionLoading === `issue-grant-${agent.did}`}
+                        onIssue={(capabilities) => handleIssueFirstGrant(agent.did, capabilities)}
+                      />
                     </div>
                   ) : (
                     <div className="space-y-2">
