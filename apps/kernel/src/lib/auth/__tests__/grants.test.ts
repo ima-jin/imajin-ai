@@ -17,7 +17,7 @@ const { grantsStore, capsStore, eventsStore, GRANTS_TABLE, CAPS_TABLE, EVENTS_TA
   // name collision to worry about in this mock.
   const GRANTS_TABLE = {
     __table: 'grants',
-    id: 'id', agentDid: 'agentDid', delegatorDid: 'delegatorDid', audience: 'audience',
+    id: 'id', agentDid: 'agentDid', delegatorDid: 'delegatorDid', audience: 'audience', connectionPins: 'connectionPins',
     pendingRevocationAudits: 'pendingRevocationAudits', onBehalfOf: 'onBehalfOf', issuedAt: 'issuedAt', expiresAt: 'expiresAt', status: 'status',
     revokedAt: 'revokedAt', lastUsedAt: 'lastUsedAt', createdAt: 'createdAt', updatedAt: 'updatedAt',
   };

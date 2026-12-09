@@ -11,7 +11,7 @@ import { agentHandleError, defaultAgentHandle } from '@/src/lib/auth/agent-handl
 import AgentHandleField from './agent-handle-field';
 import AgentLifecycleControls from './agent-lifecycle-controls';
 import AgentKeyHandoff from './agent-key-handoff';
-import GrantScopePicker from './grant-scope-picker';
+import GrantScopePicker, { readGrantConnectionPins, type GrantConnectionChoice } from './grant-scope-picker';
 import FirstGrantForm from './first-grant-form';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
@@ -50,6 +50,7 @@ interface Grant {
   lastUsedAt: string | null;
   capabilities: GrantCapability[];
   history: GrantHistoryEntry[];
+  connectionPins?: Record<string, string> | null;
 }
 
 type ExternalDidVerification = 'verified' | 'declared_unverified' | 'resolution_failed' | null;
@@ -251,13 +252,15 @@ function GrantCard({
   onRevokeAll,
   onRenew,
   onAddCapability,
+  connections,
 }: Readonly<{
   grant: Grant;
   actionLoading: string;
   onRevokeCapability: (grantId: string, capability: string) => void;
   onRevokeAll: (grantId: string) => void;
   onRenew: (grantId: string, ttlMs?: number) => void;
-  onAddCapability: (grantId: string, capability: string) => void;
+  onAddCapability: (grantId: string, capability: string, connectionPins?: Record<string, string>) => void;
+  connections: readonly GrantConnectionChoice[];
 }>) {
   const [expanded, setExpanded] = useState(false);
   const [leaseChoice, setLeaseChoice] = useState('');
@@ -272,8 +275,9 @@ function GrantCard({
 
   function handleAddCapabilitySubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const capability = new FormData(e.currentTarget).get('capability');
-    if (typeof capability === 'string' && capability) onAddCapability(grant.grantId, capability);
+    const data = new FormData(e.currentTarget);
+    const capability = data.get('capability');
+    if (typeof capability === 'string' && capability) onAddCapability(grant.grantId, capability, readGrantConnectionPins(data));
   }
 
   return (
@@ -347,6 +351,7 @@ function GrantCard({
             }`}
           >
             {cap.capability}
+            {grant.connectionPins?.[cap.capability.split(':')[0]] && ` · ${grant.connectionPins[cap.capability.split(':')[0]]}`}
             {canAct && cap.status === 'active' && (
               <button
                 type="button"
@@ -369,6 +374,8 @@ function GrantCard({
             name="capability"
             aria-label={`Add capability to grant ${grant.grantId}`}
             excludedScopes={activeCapabilities}
+            connections={connections}
+            connectionPins={grant.connectionPins}
           />
           <button
             type="submit"
@@ -707,6 +714,7 @@ export default function AgentsPage() {
   const [session, setSession] = useState<Session | null>(null);
   const [delegator, setDelegator] = useState<Delegator | null>(null);
   const [grantAgentDid, setGrantAgentDid] = useState('');
+  const [grantConnections, setGrantConnections] = useState<GrantConnectionChoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -747,17 +755,20 @@ export default function AgentsPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [agentsRes, sessionRes, knocksRes, provisionsRes] = await Promise.all([
+      const [agentsRes, sessionRes, knocksRes, provisionsRes, connectionsRes] = await Promise.all([
         fetch('/auth/api/agents', { credentials: 'include' }),
         fetch('/auth/api/session', { credentials: 'include' }),
         fetch('/auth/api/knock/pending', { credentials: 'include' }),
         fetch('/auth/api/agents/provision', { credentials: 'include' }),
+        fetch('/auth/api/grants/connections', { credentials: 'include' }),
       ]);
 
       if (agentsRes.ok) {
         const data = await agentsRes.json();
         setAgents(data.agents || []);
         setDelegator(data.delegator ?? null);
+        const choices = connectionsRes.ok ? await connectionsRes.json() : {};
+        setGrantConnections(choices.ownerDid === data.delegator?.did ? choices.connections ?? [] : []);
       } else {
         setAgents([]);
         setDelegator(null);
@@ -872,6 +883,7 @@ export default function AgentsPage() {
     grantId: string;
     capability: string;
     method: 'DELETE' | 'PUT';
+    connectionPins?: Record<string, string>;
     actionKey: string;
     successMessage: string;
     failureMessage: string;
@@ -880,7 +892,9 @@ export default function AgentsPage() {
     try {
       const res = await fetch(
         `/auth/api/grants/${encodeURIComponent(opts.grantId)}/capabilities/${encodeURIComponent(opts.capability)}`,
-        { method: opts.method, credentials: 'include' },
+        { method: opts.method, credentials: 'include', ...(opts.connectionPins ? {
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ connectionPins: opts.connectionPins }),
+        } : {}) },
       );
       if (res.ok) {
         showStatus('success', opts.successMessage);
@@ -908,11 +922,12 @@ export default function AgentsPage() {
   }
 
   /** Add a single capability to an existing, active grant (#2108) — the additive counterpart to per-capability revocation. */
-  async function handleAddCapability(grantId: string, capability: string) {
+  async function handleAddCapability(grantId: string, capability: string, connectionPins?: Record<string, string>) {
     await performCapabilityAction({
       grantId,
       capability,
       method: 'PUT',
+      connectionPins,
       actionKey: `add-cap-${grantId}`,
       successMessage: `Added ${capability}.`,
       failureMessage: 'Failed to add capability',
@@ -973,7 +988,7 @@ export default function AgentsPage() {
    * `agents` (the read-path fix), not because this call implies any
    * authority by itself.
    */
-  async function handleIssueFirstGrant(agentDid: string, selectedCapabilities?: string[]) {
+  async function handleIssueFirstGrant(agentDid: string, selectedCapabilities?: string[], connectionPins?: Record<string, string>) {
     const raw = grantCapabilitiesInput[agentDid] ?? '';
     const capabilities = selectedCapabilities ?? raw.split(',').map((c) => c.trim()).filter(Boolean);
     if (capabilities.length === 0) {
@@ -988,7 +1003,7 @@ export default function AgentsPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ agentDid, capabilities, audience: { type: 'all' } }),
+        body: JSON.stringify({ agentDid, capabilities, audience: { type: 'all' }, ...(connectionPins ? { connectionPins } : {}) }),
       });
       if (res.ok) {
         showStatus('success', 'Grant issued.');
@@ -1209,16 +1224,15 @@ export default function AgentsPage() {
           <label htmlFor="grant-agent-did" className="block text-sm text-gray-400">Agent DID</label>
           <input id="grant-agent-did" value={grantAgentDid} onChange={(e) => setGrantAgentDid(e.target.value.trim())}
             className="w-full min-w-0 px-2 py-2 text-sm border border-gray-700 rounded bg-black text-white" />
-          <label htmlFor="grant-agent-capabilities" className="block text-sm text-gray-400">Capabilities</label>
-          <input id="grant-agent-capabilities" value={grantCapabilitiesInput[grantAgentDid] ?? ''}
-            onChange={(e) => setGrantCapabilitiesInput((prev) => ({ ...prev, [grantAgentDid]: e.target.value }))}
-            placeholder="e.g. messages:write, intros:propose"
-            className="w-full min-w-0 px-2 py-2 text-sm border border-gray-700 rounded bg-black text-white" />
-          <button type="button" onClick={() => handleIssueFirstGrant(grantAgentDid)}
-            disabled={!delegator || !grantAgentDid.startsWith('did:') || actionLoading === `issue-grant-${grantAgentDid}`}
-            className="px-3 py-2 bg-amber-500 text-black rounded text-sm disabled:opacity-50">
-            {actionLoading === `issue-grant-${grantAgentDid}` ? 'Issuing…' : '+ Add capability to agent'}
-          </button>
+          <FirstGrantForm
+            key={grantAgentDid}
+            agentLabel="agent DID"
+            connections={grantConnections}
+            submitting={actionLoading === `issue-grant-${grantAgentDid}`}
+            disabled={!delegator || !grantAgentDid.startsWith('did:')}
+            submitLabel="+ Add capability to agent"
+            onIssue={(capabilities, pins) => handleIssueFirstGrant(grantAgentDid, capabilities, pins)}
+          />
         </section>
 
         {delegator?.isOrganization && <AdoptAgent orgDid={delegator.did} onAdopted={loadData} />}
@@ -1505,7 +1519,8 @@ export default function AgentsPage() {
                       <FirstGrantForm
                         agentLabel={agentLabel(agent)}
                         submitting={actionLoading === `issue-grant-${agent.did}`}
-                        onIssue={(capabilities) => handleIssueFirstGrant(agent.did, capabilities)}
+                        connections={grantConnections}
+                        onIssue={(capabilities, pins) => handleIssueFirstGrant(agent.did, capabilities, pins)}
                       />
                     </div>
                   ) : (
@@ -1519,6 +1534,7 @@ export default function AgentsPage() {
                           onRevokeAll={handleRevokeAll}
                           onRenew={handleRenew}
                           onAddCapability={handleAddCapability}
+                          connections={grantConnections}
                         />
                       ))}
                     </div>

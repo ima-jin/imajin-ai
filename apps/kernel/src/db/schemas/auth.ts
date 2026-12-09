@@ -544,6 +544,7 @@ export const delegationGrants = authSchema.table('delegation_grants', {
   agentDid: text('agent_did').notNull(),                // external agent the grant is issued to
   delegatorDid: text('delegator_did').notNull(),        // principal who issued the grant (user-push only)
   audience: jsonb('audience').notNull().$type<DelegationAudience>(),
+  connectionPins: jsonb('connection_pins').$type<Record<string, string>>(),
   onBehalfOf: jsonb('on_behalf_of').notNull().default([]).$type<string[]>(),
   issuedAt: timestamp('issued_at', { withTimezone: true }).notNull().defaultNow(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),

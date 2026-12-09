@@ -3,6 +3,7 @@ import { connectorPurpose } from '../kernel/connection-holding';
 import { connectionSlot } from '../kernel/connection-slots';
 import { withConnectorConnection } from '../kernel/connector-connection-context';
 import type { McpTool } from './types';
+import { resolveGrantConnectionPin } from '../kernel/grant-connection-pins';
 
 /** Kept separate from tool execution so future organization selection has one seam. */
 export async function resolveToolConnection(
@@ -46,10 +47,11 @@ export function withToolConnection(tool: McpTool): McpTool {
       },
     },
     async handler(args, ctx) {
-      const slot = await resolveToolConnection(ctx.did, provider, args.connection);
+      const pin = await resolveGrantConnectionPin(ctx.did, ctx.appDid, provider, args.connection);
+      const slot = pin ?? await resolveToolConnection(ctx.did, provider, args.connection);
       const actionArgs = { ...args };
       delete actionArgs.connection;
-      return withConnectorConnection(provider, ctx.did, slot, () => tool.handler(actionArgs, ctx));
+      return withConnectorConnection(provider, ctx.did, slot, () => tool.handler(actionArgs, ctx), pin !== undefined);
     },
   };
 }

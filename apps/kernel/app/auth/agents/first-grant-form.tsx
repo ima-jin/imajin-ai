@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { isKnownGrantScope } from '@imajin/auth/grant-scopes';
-import GrantScopePicker from './grant-scope-picker';
+import GrantScopePicker, { readGrantConnectionPins, type GrantConnectionChoice } from './grant-scope-picker';
 
-export default function FirstGrantForm({ agentLabel, submitting, onIssue }: Readonly<{
+export default function FirstGrantForm({ agentLabel, submitting, onIssue, connections, disabled, submitLabel = 'Issue grant' }: Readonly<{
   agentLabel: string;
   submitting: boolean;
-  onIssue: (capabilities: string[]) => void;
+  onIssue: (capabilities: string[], connectionPins?: Record<string, string>) => void;
+  connections?: readonly GrantConnectionChoice[];
+  disabled?: boolean;
+  submitLabel?: string;
 }>) {
   const [error, setError] = useState('');
 
@@ -21,7 +24,7 @@ export default function FirstGrantForm({ agentLabel, submitting, onIssue }: Read
       return;
     }
     setError('');
-    onIssue(capabilities);
+    onIssue(capabilities, readGrantConnectionPins(new FormData(event.currentTarget)));
   }
 
   return (
@@ -33,14 +36,15 @@ export default function FirstGrantForm({ agentLabel, submitting, onIssue }: Read
           aria-label={`Capabilities to grant ${agentLabel}`}
           multiple
           required
-          disabled={submitting}
+          disabled={submitting || disabled}
+          connections={connections}
         />
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || disabled}
           className="text-xs px-3 py-1 bg-amber-500 hover:bg-amber-400 text-black rounded transition disabled:opacity-50 whitespace-nowrap"
         >
-          {submitting ? '…' : 'Issue grant'}
+          {submitting ? '…' : submitLabel}
         </button>
       </div>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}

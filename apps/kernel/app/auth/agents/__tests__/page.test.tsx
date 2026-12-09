@@ -34,6 +34,7 @@ interface GrantFixture {
   lastUsedAt: string | null;
   capabilities: { capability: string; status: 'active' | 'revoked'; revokedAt: string | null }[];
   history: { event: string; capability: string | null; actorDid: string; createdAt: string }[];
+  connectionPins?: Record<string, string>;
 }
 
 function grant(overrides: Partial<GrantFixture> = {}): GrantFixture {
@@ -112,6 +113,7 @@ function installFetch(agents: AgentFixture[], overrides: Partial<Record<string, 
       return { ok: true, status: 200, json: async () => ({ knocks: [] }) } as unknown as Response;
     }
     for (const [suffix, impl] of Object.entries(overrides)) {
+      if (url.endsWith('/auth/api/grants/connections') && suffix === '/auth/api/grants') continue;
       if (url.includes(suffix) && impl) return impl(url, init);
     }
     return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
@@ -131,6 +133,77 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe('provider connection picker', () => {
+  const connections = [
+    { provider: 'github', slot: 'primary', label: 'Personal' },
+    { provider: 'github', slot: 'artifact', label: 'Artifact only' },
+  ];
+  it.each([false, true])('issues a provider-pinned first grant in org context = %s', async isOrganization => {
+    const did = isOrganization ? 'did:imajin:artifact' : 'did:imajin:ryan';
+    const spy = installFetch([agent({ grants: [] })], {
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: did, connections }),
+    }, { did, name: 'Owner', isOrganization, actorDid: 'did:imajin:ryan' });
+    render(<AgentsPage />);
+    const picker = await screen.findByLabelText('Capabilities to grant Jin') as HTMLSelectElement;
+    expect(screen.queryByLabelText('github connection')).toBeNull();
+    fireEvent.change(picker, { target: { value: 'github:read' } });
+    const connection = screen.getByLabelText('github connection') as HTMLSelectElement;
+    expect(Array.from(connection.options, option => option.text)).toEqual([
+      'Any connection (default primary)', 'Personal (primary)', 'Artifact only (artifact)',
+    ]);
+    fireEvent.change(connection, { target: { value: 'artifact' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Issue grant' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('/auth/api/grants', expect.objectContaining({
+      body: JSON.stringify({ agentDid: LOCAL_AGENT, capabilities: ['github:read'], audience: { type: 'all' }, connectionPins: { github: 'artifact' } }),
+    })));
+  });
+  it('sends the pin when adding a capability and displays existing grant pins', async () => {
+    const spy = await renderAgentsPage([agent()], {
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: 'did:imajin:ryan', connections }),
+    });
+    fireEvent.change(screen.getByLabelText('Add capability to grant grant_1'), { target: { value: 'github:write' } });
+    fireEvent.change(screen.getByLabelText('github connection'), { target: { value: 'artifact' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Add capability' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(
+      '/auth/api/grants/grant_1/capabilities/github%3Awrite',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ connectionPins: { github: 'artifact' } }) }),
+    ));
+  });
+  it('shows an immutable existing pin, including an unavailable connection', async () => {
+    await renderAgentsPage([agent({ grants: [grant({
+      connectionPins: { github: 'gone' },
+      capabilities: [{ capability: 'github:read', status: 'active', revokedAt: null }],
+    })] })]);
+    expect(screen.getByText('github:read · gone')).toBeDefined();
+    fireEvent.change(screen.getByLabelText('Add capability to grant grant_1'), { target: { value: 'github:write' } });
+    const picker = screen.getByLabelText('github connection') as HTMLSelectElement;
+    expect(picker.disabled).toBe(true);
+    expect(picker.value).toBe('gone');
+    expect(screen.getByText('gone (unavailable)')).toBeDefined();
+  });
+  it('never borrows choices from a different acting identity or shows a one-slot picker', async () => {
+    await renderAgentsPage([agent({ grants: [] })], {
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: 'did:imajin:foreign', connections }),
+    });
+    fireEvent.change(screen.getByLabelText('Capabilities to grant Jin'), { target: { value: 'github:read' } });
+    expect(screen.queryByLabelText('github connection')).toBeNull();
+  });
+  it('drops a pin from submission when its provider scope is deselected', async () => {
+    const spy = await renderAgentsPage([agent({ grants: [] })], {
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: 'did:imajin:ryan', connections }),
+    });
+    const scopes = screen.getByLabelText('Capabilities to grant Jin');
+    fireEvent.change(scopes, { target: { value: 'github:read' } });
+    fireEvent.change(screen.getByLabelText('github connection'), { target: { value: 'artifact' } });
+    fireEvent.change(scopes, { target: { value: 'messages:read' } });
+    expect(screen.queryByLabelText('github connection')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Issue grant' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('/auth/api/grants', expect.objectContaining({
+      body: JSON.stringify({ agentDid: LOCAL_AGENT, capabilities: ['messages:read'], audience: { type: 'all' } }),
+    })));
+  });
 });
 
 describe('org delegator context (#2997)', () => {
@@ -176,7 +249,9 @@ describe('org delegator context (#2997)', () => {
     render(<AgentsPage />);
     await screen.findByRole('region', { name: 'Grant delegator' });
     fireEvent.change(screen.getByLabelText('Agent DID'), { target: { value: EXTERNAL_AGENT } });
-    fireEvent.change(screen.getByLabelText('Capabilities'), { target: { value: 'messages:write, intros:propose' } });
+    const scopes = screen.getByLabelText('Capabilities to grant agent DID') as HTMLSelectElement;
+    for (const option of scopes.options) option.selected = ['messages:write', 'intros:propose'].includes(option.value);
+    fireEvent.change(scopes);
     fireEvent.click(screen.getByRole('button', { name: '+ Add capability to agent' }));
     await waitFor(() => expect(spy).toHaveBeenCalledWith('/auth/api/grants', expect.objectContaining({
       method: 'POST', credentials: 'include',
@@ -219,7 +294,7 @@ describe('grants-view read surface (#1887)', () => {
     await renderAgentsPage([agent({ grants: [grant({ audience: { type: 'all' } })] })]);
 
     expect(screen.getByText('Jin')).toBeDefined();
-    expect(screen.getByText('messages:write')).toBeDefined();
+    expect(screen.getByTitle('Revoke messages:write')).toBeDefined();
     expect(screen.getByText('active')).toBeDefined();
     expect(screen.getByText('grant_1')).toBeDefined();
   });
@@ -695,7 +770,7 @@ describe('knock-accepted zero-grant agents (#1894)', () => {
     fireEvent.submit(picker.closest('form')!);
 
     expect(screen.getByText('Select at least one capability.')).toBeDefined();
-    expect(spy).not.toHaveBeenCalledWith(expect.stringContaining('/auth/api/grants'), expect.anything());
+    expect(spy).not.toHaveBeenCalledWith('/auth/api/grants', expect.anything());
   });
 });
 

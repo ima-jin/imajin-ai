@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { list } = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock('../../kernel/connector-registry-store', () => ({ listConnectorRegistrations: list }));
+vi.mock('../../kernel/grant-connection-pins', () => ({ resolveGrantConnectionPin: vi.fn().mockResolvedValue(undefined) }));
 
 import { resolveToolConnection, withToolConnection } from '../connection-selector';
 import { currentConnectionSlot } from '../../kernel/connector-connection-context';

@@ -23,6 +23,7 @@ import { corsHeaders, corsOptions } from '@/src/lib/kernel/cors';
 import { resolveConnectorOwnerDid } from '@/src/lib/kernel/connector-owner-did';
 import { connectionSlot } from './connection-slots';
 import { withConnectorConnection } from './connector-connection-context';
+import { ConnectionPinError, resolveGrantConnectionPin } from './grant-connection-pins';
 
 const log = createLogger('kernel');
 
@@ -215,13 +216,19 @@ export function createConnectorScopeManifestRoute(
         return NextResponse.json({ error: auth.error }, { status: auth.status, headers: cors });
       }
       let slot: string;
-      try {
-        slot = connectionSlot(new URL(request.url).searchParams.get('slot'));
-      } catch {
-        return NextResponse.json({ error: 'Invalid connection slot' }, { status: 400, headers: cors });
-      }
+      let pin: string | undefined;
       const provider = opts.provider ?? new URL(request.url).pathname.split('/')[1];
-      return withConnectorConnection(provider, auth.ownerDid, slot, () => handler(request, auth.ownerDid));
+      try {
+        const selector = new URL(request.url).searchParams.get('slot');
+        pin = await resolveGrantConnectionPin(auth.ownerDid, auth.agentDid, provider, selector ?? undefined);
+        slot = pin ?? connectionSlot(selector);
+      } catch (error) {
+        const known = error instanceof ConnectionPinError;
+        return NextResponse.json({ error: known ? error.message : 'Invalid connection slot' }, {
+          status: known ? error.status : 400, headers: cors,
+        });
+      }
+      return withConnectorConnection(provider, auth.ownerDid, slot, () => handler(request, auth.ownerDid), pin !== undefined);
     };
   }
 

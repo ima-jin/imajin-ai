@@ -125,5 +125,7 @@ export async function resolveConnectorOwnerDid(
     return { ok: false, error: authResult.error, status: authResult.status };
   }
 
-  return { ok: true, ownerDid: resolveActingDid(authResult.identity) };
+  const ownerDid = resolveActingDid(authResult.identity);
+  return { ok: true, ownerDid,
+    ...(ownerDid !== authResult.identity.id ? { agentDid: authResult.identity.id } : {}) };
 }

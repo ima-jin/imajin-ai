@@ -256,9 +256,10 @@ export async function readConnectorRegistration(
   provider: string,
   slot?: string,
   purpose: ConnectionPurpose = 'inference',
+  executor: Pick<typeof db, 'select'> = db,
 ): Promise<ConnectorRow | undefined> {
   const selected = connectionSlot(slot ?? currentConnectionSlot(provider, ownerDid));
-  const rows = await db
+  const rows = await executor
     .select()
     .from(connectors)
     .where(and(eq(connectors.ownerDid, ownerDid),
