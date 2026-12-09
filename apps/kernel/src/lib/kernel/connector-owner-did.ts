@@ -126,6 +126,8 @@ export async function resolveConnectorOwnerDid(
   }
 
   const ownerDid = resolveActingDid(authResult.identity);
+  const isDelegatedAgent = authResult.identity.actingFor
+    || ['agent', 'presence'].includes(authResult.identity.subtype ?? '');
   return { ok: true, ownerDid,
-    ...(ownerDid !== authResult.identity.id ? { agentDid: authResult.identity.id } : {}) };
+    ...(isDelegatedAgent && ownerDid !== authResult.identity.id ? { agentDid: authResult.identity.id } : {}) };
 }
