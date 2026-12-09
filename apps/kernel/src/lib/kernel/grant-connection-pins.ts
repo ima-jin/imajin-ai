@@ -26,7 +26,7 @@ export async function validateConnectionPins(
   const entries = Object.entries(value);
   if (entries.length === 0) return null;
   const providers = new Set(capabilities.map(grantScopeProvider));
-  for (const [provider, slot] of entries) {
+  const pins = entries.map(([provider, slot]) => {
     if (!providers.has(provider)) {
       throw new ConnectionPinError(`connectionPins: no granted scope for ${provider}`, 400);
     }
@@ -34,9 +34,10 @@ export async function validateConnectionPins(
     try { connectionSlot(slot); } catch {
       throw new ConnectionPinError('connectionPins: invalid connection slot', 400);
     }
-    await requirePinnedConnection(ownerDid, provider, slot, executor);
-  }
-  return Object.fromEntries(entries) as ConnectionPins;
+    return [provider, slot] as const;
+  });
+  await Promise.all(pins.map(([provider, slot]) => requirePinnedConnection(ownerDid, provider, slot, executor)));
+  return Object.fromEntries(pins);
 }
 
 /** No legacy-primary exception: an explicit pin always requires a live slot. */
@@ -46,7 +47,7 @@ async function requirePinnedConnection(
 ) {
   const { readConnectorRegistration } = await import('./connector-registry-store');
   const row = await readConnectorRegistration(ownerDid, provider, slot, 'inference', executor);
-  if (!row || row.ownerDid !== ownerDid || row.provider !== provider || row.slot !== slot
+  if (row?.ownerDid !== ownerDid || row.provider !== provider || row.slot !== slot
     || row.status !== 'active' || row.revokedAt || row.orgSuspendedAt
     || (row.expiresAt && row.expiresAt.getTime() <= Date.now())) {
     throw new ConnectionPinError(`connection_pin_unavailable: ${provider}/${slot} is missing or inactive; no fallback is permitted`);

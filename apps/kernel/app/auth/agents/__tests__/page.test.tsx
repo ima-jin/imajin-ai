@@ -17,6 +17,7 @@ vi.mock('@imajin/config', () => ({
 
 import AgentsPage from '../page';
 import { GRANT_SCOPE_REGISTRY } from '@imajin/auth/grant-scopes';
+import { readGrantConnectionPins } from '../grant-scope-picker';
 
 const LOCAL_AGENT = 'did:imajin:jin';
 const EXTERNAL_AGENT = 'did:imajin:boardy-agent';
@@ -136,6 +137,15 @@ afterEach(() => {
 });
 
 describe('provider connection picker', () => {
+  it('serializes only non-empty string pin fields, never file objects or unrelated form values', () => {
+    const data = new FormData();
+    data.append('connectionPin:github', new File([], 'not-a-slot'));
+    data.append('capabilities', 'github:read');
+    data.append('connectionPin:google', '');
+    expect(readGrantConnectionPins(data)).toBeUndefined();
+    data.set('connectionPin:github', 'artifact');
+    expect(readGrantConnectionPins(data)).toEqual({ github: 'artifact' });
+  });
   const connections = [
     { provider: 'github', slot: 'primary', label: 'Personal' },
     { provider: 'github', slot: 'artifact', label: 'Artifact only' },

@@ -5,8 +5,9 @@ import { scopeEntry } from '@imajin/auth/scope-vocabulary';
 export interface GrantConnectionChoice { provider: string; slot: string; label: string }
 
 export function readGrantConnectionPins(data: FormData): Record<string, string> | undefined {
-  const entries = [...data.entries()].filter(([name, value]) => name.startsWith('connectionPin:') && value !== '');
-  return entries.length ? Object.fromEntries(entries.map(([name, value]) => [name.slice('connectionPin:'.length), String(value)])) : undefined;
+  const entries = [...data.entries()].filter((entry): entry is [string, string] =>
+    entry[0].startsWith('connectionPin:') && typeof entry[1] === 'string' && entry[1] !== '');
+  return entries.length ? Object.fromEntries(entries.map(([name, value]) => [name.slice('connectionPin:'.length), value])) : undefined;
 }
 
 type GrantScopePickerProps = Omit<ComponentProps<'select'>, 'children'> & {
