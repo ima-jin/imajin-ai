@@ -74,6 +74,17 @@ for its current implementation. External apps use published SDKs and the
 or direct SQL against another service's tables.
 
 ## Connector lifecycle and app-facing invocation
+Delegation grants may constrain a provider to one connection with `connectionPins`
+(provider id → exact slot id). Validate through `validateConnectionPins` and resolve
+through `resolveGrantConnectionPin` in `apps/kernel/src/lib/kernel/grant-connection-pins.ts`
+before binding `withConnectorConnection`; do not enforce pins in individual providers.
+The HTTP scope-manifest and MCP tool selectors share this seam. Missing/inactive slots,
+different explicit selectors and conflicting live provider pins fail closed without
+primary fallback. Unpinned grants retain their existing selection behavior. Grant
+issuance/capability-add signs the pin with the lifecycle event; bootstrap authority
+is unchanged. The `/auth/agents` shared scope picker reads only non-secret choices
+from `/auth/api/grants/connections` under the verified acting grant principal.
+
 For app-hosted connectors, use `/connections/api/upstreams` to declare targets on
 the existing app registration, `/connections/api/upstreams/connection` for personal
 member custody, and `/connections/api/upstreams/call` for app-service invocation.

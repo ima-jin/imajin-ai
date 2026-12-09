@@ -720,10 +720,7 @@ export default function AgentsPage() {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createdAgent, setCreatedAgent] = useState<CreatedAgent | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  // First-grant issuance affordance (#1894): a knock-accepted agent can sit
-  // at zero grants indefinitely with no other UI path to issue one, so the
-  // agent card itself carries a minimal capabilities input per agent DID.
-  const [grantCapabilitiesInput, setGrantCapabilitiesInput] = useState<Record<string, string>>({});
+
 
   // Envelope provisioner (#1933)
   const [provisions, setProvisions] = useState<Provision[]>([]);
@@ -988,9 +985,7 @@ export default function AgentsPage() {
    * `agents` (the read-path fix), not because this call implies any
    * authority by itself.
    */
-  async function handleIssueFirstGrant(agentDid: string, selectedCapabilities?: string[], connectionPins?: Record<string, string>) {
-    const raw = grantCapabilitiesInput[agentDid] ?? '';
-    const capabilities = selectedCapabilities ?? raw.split(',').map((c) => c.trim()).filter(Boolean);
+  async function handleIssueFirstGrant(agentDid: string, capabilities: string[], connectionPins?: Record<string, string>) {
     if (capabilities.length === 0) {
       showStatus('error', 'Enter at least one capability (e.g. messages:write).');
       return;
@@ -1007,7 +1002,6 @@ export default function AgentsPage() {
       });
       if (res.ok) {
         showStatus('success', 'Grant issued.');
-        setGrantCapabilitiesInput((prev) => ({ ...prev, [agentDid]: '' }));
         await loadData();
       } else {
         const body = await res.json().catch(() => ({}));

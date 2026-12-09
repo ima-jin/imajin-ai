@@ -7,7 +7,9 @@ import { createOrgGrantHarness } from './org-grant-harness';
 
 const fixture = vi.hoisted(() => ({
   db: null as unknown, nodeDid: vi.fn(), createProvision: vi.fn(), revokeProvision: vi.fn(), cronAuth: vi.fn(),
+  connection: vi.fn(),
 }));
+vi.mock('@/src/lib/kernel/connector-registry-store', () => ({ readConnectorRegistration: fixture.connection }));
 vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/auth'),
   ...await import('@/src/db/schemas/registry'),
@@ -120,7 +122,7 @@ async function attestationsFor(grantId: string) {
   return rows.filter((row) => (row.payload as { grantId?: string } | null)?.grantId === grantId);
 }
 
-async function assertSignedEvent(grantId: string, event: string, capability?: string) {
+async function assertSignedEvent(grantId: string, event: string, capability?: string, connectionPins?: Record<string, string>) {
   const rows = (await attestationsFor(grantId)).filter((row) => row.type === `delegation.grant.${event}`);
   expect(rows).toHaveLength(1);
   const [row] = rows;
@@ -128,6 +130,7 @@ async function assertSignedEvent(grantId: string, event: string, capability?: st
   expect(row.payload).toEqual({
     grantId, delegatorDid: ORG, actorDid: HUMAN, event,
     ...(capability ? { capability } : {}),
+    ...(connectionPins ? { connectionPins } : {}),
     ...(['renewed', 'revoked', 'capability_revoked'].includes(event) ? { occurredAt: expect.any(String) } : {}),
   });
   const signedMessage = canonicalize({
@@ -163,6 +166,9 @@ beforeEach(async () => {
   fixture.createProvision.mockReset();
   fixture.revokeProvision.mockReset();
   fixture.cronAuth.mockResolvedValue(null);
+  fixture.connection.mockImplementation(async (ownerDid: string, provider: string, slot: string) => ({
+    ownerDid, provider, slot, status: 'active', revokedAt: null, expiresAt: null,
+  }));
   role = 'owner';
   subtype = 'human';
   allowedServices = null;
@@ -199,6 +205,24 @@ afterEach(() => {
 });
 
 describe('organization grant acceptance (#2997)', () => {
+  it('cryptographically binds provider pins in issued and capability-added events', async () => {
+    const connectionPins = { github: 'artifact' };
+    const response = await issue(request('POST', { body: {
+      agentDid: AGENT, capabilities: ['github:read'], audience: { type: 'all' }, connectionPins,
+    } }));
+    expect(response.status).toBe(201);
+    const { grant } = await response.json();
+    await assertSignedEvent(grant.grantId, 'issued', undefined, connectionPins);
+    expect((await addCapability(request('PUT'), capParams(grant.grantId, 'github:write'))).status).toBe(200);
+    await assertSignedEvent(grant.grantId, 'capability_added', 'github:write', connectionPins);
+    const [row] = await attestationsFor(grant.grantId);
+    const tampered = canonicalize({
+      subject_did: row.subjectDid, type: row.type, context_id: row.contextId,
+      context_type: row.contextType, payload: { ...(row.payload as object), connectionPins: { github: 'primary' } },
+      issued_at: row.issuedAt.getTime(),
+    });
+    expect(authCrypto.verifySync(row.signature, tampered, keys.publicKey)).toBe(false);
+  });
   it.each(['openclaw.session', 'openclaw.subagent'])('accepts signed %s events only after a principal-scoped loops:publish grant (#3134)', async (kind) => {
     await harness.client.query(
       'INSERT INTO auth.identities (id, public_key, scope, subtype) VALUES ($1, $2, $3, $4)',

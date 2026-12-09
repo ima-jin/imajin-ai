@@ -1,3 +1,4 @@
+/** PGlite coverage for live grant pins on both transports and migration replay. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { eq } from 'drizzle-orm';
@@ -138,6 +139,20 @@ describe('grant pin lifecycle', () => {
       await expect(validateConnectionPins(h.owner, ['github:read'], { github: name })).rejects.toThrow('connection_pin_unavailable');
     }
   });
+  it('keeps active capability pins immutable and rejects malformed add bodies', async () => {
+    await slot();
+    const id = await grant(null);
+    expect(await addGrantCapability({ grantId: id, requestedBy: h.owner, capability: 'github:read',
+      connectionPins: { github: 'work' } })).toMatchObject({ status: 409 });
+    for (const body of ['{', 'null', '[]', '"work"']) {
+      const response = await addRoute(new Request('https://node.test/add', { method: 'PUT', body }), {
+        params: Promise.resolve({ grantId: id, capability: 'github:write' }),
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(await addGrantCapability({ grantId: id, requestedBy: h.owner, capability: 'github:write',
+      connectionPins: { google: 'work' } })).toMatchObject({ status: 400 });
+  });
 });
 
 describe('shared HTTP and MCP pin enforcement', () => {
@@ -161,18 +176,29 @@ describe('shared HTTP and MCP pin enforcement', () => {
     expect(() => withConnectorConnection('github', owner, 'work', () =>
       withConnectorConnection('github', owner, 'primary', () => null), true)).toThrow('connection_pin_mismatch');
   });
-  it.each(['removed', 'suspended', 'revoked', 'expired', 'missing'])('refuses a %s pinned slot without provider execution or fallback', async status => {
+  it.each(['removed', 'suspended', 'revoked', 'expired', 'missing', 'org-suspended', 'revoked-at'])('refuses a %s pinned slot without provider execution or fallback', async status => {
     await slot();
     await slot('primary');
     await grant();
     if (status === 'missing') await harness.db.update(connectors).set({ slot: 'renamed' }).where(eq(connectors.slot, 'work'));
     else if (status === 'expired') await harness.db.update(connectors).set({ expiresAt: new Date(0) }).where(eq(connectors.slot, 'work'));
+    else if (status === 'org-suspended') await harness.db.update(connectors).set({ orgSuspendedAt: new Date() }).where(eq(connectors.slot, 'work'));
+    else if (status === 'revoked-at') await harness.db.update(connectors).set({ revokedAt: new Date() }).where(eq(connectors.slot, 'work'));
     else await harness.db.update(connectors).set({ status }).where(eq(connectors.slot, 'work'));
     const t = transport();
     await expect(t.tool.handler({}, context())).rejects.toThrow('connection_pin_unavailable');
     expect((await t.route.GET(request())).status).toBe(403);
     expect(t.handler).not.toHaveBeenCalled();
     expect(t.read).not.toHaveBeenCalled();
+  });
+  it.each([null, '', 'INVALID'])('refuses malformed stored pin %j without falling back to primary', async pin => {
+    await slot();
+    await grant();
+    await harness.client.query('UPDATE auth.delegation_grants SET connection_pins = $1::jsonb', [JSON.stringify({ github: pin })]);
+    const t = transport();
+    await expect(t.tool.handler({}, context())).rejects.toThrow('connection_pin_invalid');
+    expect((await t.route.GET(request())).status).toBe(403);
+    expect(t.handler).not.toHaveBeenCalled();
   });
   it('keeps unpinned defaults and explicit choices unchanged', async () => {
     await slot();

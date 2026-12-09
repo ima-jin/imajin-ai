@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS auth.delegation_grants (
   agent_did text NOT NULL,
   delegator_did text NOT NULL,
   audience jsonb NOT NULL,
+  connection_pins jsonb,
   on_behalf_of jsonb NOT NULL DEFAULT '[]',
   issued_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
