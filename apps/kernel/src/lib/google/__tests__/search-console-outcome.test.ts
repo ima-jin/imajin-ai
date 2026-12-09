@@ -32,6 +32,7 @@ vi.mock('drizzle-orm', () => ({
   inArray: (column: string, members: unknown[]) => ({ column, members }),
   like: vi.fn(), ne: vi.fn(), sql: vi.fn(),
 }));
+vi.mock('../../kernel/grant-connection-pins', () => ({ resolveGrantConnectionPin: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/src/db', () => ({
   db: h.db, identities: h.identities, channelLinks: h.channelLinks, googleWorkspaceState: {}, assets: {}, consentGrants: {},
 }));

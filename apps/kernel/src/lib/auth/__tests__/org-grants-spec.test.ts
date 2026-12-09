@@ -40,11 +40,23 @@ describe('served grants /spec act-as contract (#2997)', () => {
     expect(issue.description).toContain('created by issuance');
     expect(issue.description).toContain('delegation.grant.<event>');
     expect(issue.description).toContain('subjectDid is the delegator DID');
-    expect(issue.description).toContain('{grantId, delegatorDid, actorDid, event, capability?}');
+    expect(issue.description).toContain('{grantId, delegatorDid, actorDid, event, capability?, connectionPins?}');
     expect(issue.description).toContain('failure rolls back');
     expect(issue.description).toContain('Revocation commits authority first');
     expect(issue.description).toContain('pending_revocation_audits');
     expect(issue.description).toContain('/api/cron/grant-audit-retry');
     expect(issue.description).toContain('never restore authority');
+  });
+  it('documents optional pins, immutable capability bindings and owner-scoped connection choices', async () => {
+    const spec = await servedSpec();
+    const issue = spec.paths['/api/grants'].post;
+    expect(issue.requestBody.content['application/json'].schema.properties.connectionPins).toBeDefined();
+    expect(issue.description).toContain('connection_pin_mismatch');
+    expect(issue.description).toContain('never falling back to primary');
+    expect(spec.components.schemas.DelegationGrant.properties.connectionPins).toBeDefined();
+    const add = spec.paths['/api/grants/{grantId}/capabilities/{capability}'].put;
+    expect(add.requestBody.required).toBe(false);
+    expect(add.requestBody.content['application/json'].schema.properties.connectionPins.description).toContain('immutable');
+    expect(spec.paths['/api/grants/connections'].get.security).toEqual([{ cookieAuth: [] }, { bearerAuth: [] }]);
   });
 });
