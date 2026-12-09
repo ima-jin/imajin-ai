@@ -217,14 +217,14 @@ describe('shared HTTP and MCP pin enforcement', () => {
     await grant({ github: 'other' });
     await expect(resolveGrantConnectionPin(h.owner, h.agent, 'github')).rejects.toThrow('connection_pin_conflict');
   });
-  it('ignores inactive grants and revoked provider capabilities, not another owner or agent', async () => {
+  it('refuses withdrawn pinned capabilities and isolates grants by live issuer and grantee', async () => {
     await slot();
     const id = await grant();
     expect(await resolveGrantConnectionPin('did:imajin:other', h.agent, 'github')).toBeUndefined();
     expect(await resolveGrantConnectionPin(h.owner, 'did:imajin:other', 'github')).toBeUndefined();
     expect(await resolveGrantConnectionPin(h.owner, undefined, 'github')).toBeUndefined();
     await harness.db.update(delegationGrantCapabilities).set({ status: 'revoked' });
-    expect(await resolveGrantConnectionPin(h.owner, h.agent, 'github')).toBeUndefined();
+    await expect(resolveGrantConnectionPin(h.owner, h.agent, 'github')).rejects.toThrow('connection_pin_capability_revoked');
     await harness.db.update(delegationGrantCapabilities).set({ status: 'active' });
     await harness.db.update(delegationGrants).set({ status: 'revoked' }).where(eq(delegationGrants.id, id));
     expect(await resolveGrantConnectionPin(h.owner, h.agent, 'github')).toBeUndefined();

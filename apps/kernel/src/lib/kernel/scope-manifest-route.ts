@@ -223,9 +223,12 @@ export function createConnectorScopeManifestRoute(
         pin = await resolveGrantConnectionPin(auth.ownerDid, auth.agentDid, provider, selector ?? undefined);
         slot = pin ?? connectionSlot(selector);
       } catch (error) {
-        const known = error instanceof ConnectionPinError;
-        return NextResponse.json({ error: known ? error.message : 'Invalid connection slot' }, {
-          status: known ? error.status : 400, headers: cors,
+        if (error instanceof ConnectionPinError) {
+          return NextResponse.json({ error: error.message }, { status: error.status, headers: cors });
+        }
+        const invalid = error instanceof Error && error.message.startsWith('invalid_connection:');
+        return NextResponse.json({ error: invalid ? 'Invalid connection slot' : 'Connection authorization unavailable' }, {
+          status: invalid ? 400 : 503, headers: cors,
         });
       }
       return withConnectorConnection(provider, auth.ownerDid, slot, () => handler(request, auth.ownerDid), pin !== undefined);

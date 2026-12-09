@@ -77,6 +77,12 @@ describe('resolveConnectorOwnerDid — session (no app-auth)', () => {
 
     expect(result).toEqual({ ok: true, ownerDid: SESSION_DID });
   });
+  it.each(['actingFor', 'actingAs'])('carries the verified %s caller for shared connection-pin enforcement', async field => {
+    requireAuthMock.mockResolvedValue({ identity: { id: SESSION_DID, [field]: APP_OWNER_DID } });
+    expect(await resolveConnectorOwnerDid(makeRequest())).toEqual({
+      ok: true, ownerDid: APP_OWNER_DID, agentDid: SESSION_DID,
+    });
+  });
 
   it('surfaces the session auth error when there is no app-auth hint', async () => {
     requireAuthMock.mockResolvedValue({ error: 'Not authenticated', status: 401 });

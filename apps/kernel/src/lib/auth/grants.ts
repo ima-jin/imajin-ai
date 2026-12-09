@@ -43,6 +43,10 @@ import { ConnectionPinError, validateConnectionPins, type ConnectionPins } from 
 
 const log = createLogger('kernel');
 
+function connectionPinEvidence(connectionPins: ConnectionPins | null) {
+  return connectionPins && Object.keys(connectionPins).length ? { connectionPins } : {};
+}
+
 async function controlsGrantOwner(actorDid: string, ownerDid: string, audience: unknown, executor: DbExecutor): Promise<boolean> {
   // Introspection must not initialize custody or operator services. Only grant
   // management needs the current group-controller check.
@@ -214,7 +218,7 @@ export async function issueGrant(input: IssueGrantInput, executor: DbExecutor = 
   const { valid } = capabilityResult;
   let connectionPins: ConnectionPins | null;
   try {
-    connectionPins = await validateConnectionPins(delegatorDid, valid, input.connectionPins);
+    connectionPins = await validateConnectionPins(delegatorDid, valid, input.connectionPins, executor);
   } catch (error) {
     if (error instanceof ConnectionPinError) return { error: error.message, status: error.status };
     throw error;
@@ -257,7 +261,7 @@ export async function issueGrant(input: IssueGrantInput, executor: DbExecutor = 
       valid.map((capability) => ({ id: generateId('gcap'), grantId, capability, status: 'active' as const })),
     );
     await recordGrantEvent(tx, { grantId, event: 'issued', delegatorDid, actorDid: input.actorDid ?? delegatorDid,
-      ...(connectionPins ? { connectionPins } : {}) });
+      ...connectionPinEvidence(connectionPins) });
   };
   if (executor === db) await db.transaction(persist);
   else await persist(executor);
@@ -374,6 +378,10 @@ export async function revokeGrantCapability(params: {
   return outcome;
 }
 
+function hasConflictingConnectionPins(existing: ConnectionPins | null, added: ConnectionPins | null): boolean {
+  return Object.entries(added ?? {}).some(([provider, slot]) => existing?.[provider] && existing[provider] !== slot);
+}
+
 /**
  * Add exactly one capability to an existing, active grant (#2108), mirroring
  * `revokeGrantCapability`'s per-capability granularity in the other
@@ -421,10 +429,8 @@ export function addGrantCapability(params: {
       if (error instanceof ConnectionPinError) return { error: error.message, status: error.status };
       throw error;
     }
-    for (const [provider, slot] of Object.entries(addedPins ?? {})) {
-      if (grant.connectionPins?.[provider] && grant.connectionPins[provider] !== slot) {
-        return { error: 'connection_pin_immutable: issue a new grant to change the connection', status: 409 };
-      }
+    if (hasConflictingConnectionPins(grant.connectionPins, addedPins)) {
+      return { error: 'connection_pin_immutable: issue a new grant to change the connection', status: 409 };
     }
 
     const [existing] = await tx
@@ -456,7 +462,7 @@ export function addGrantCapability(params: {
 
     log.info({ grantId: params.grantId, delegatorDid: params.requestedBy, capability }, 'Delegation grant capability added');
     await recordGrantEvent(tx, { grantId: params.grantId, event: 'capability_added', delegatorDid: grant.delegatorDid, actorDid: params.actorDid ?? params.requestedBy, capability,
-      ...(Object.keys(connectionPins).length ? { connectionPins } : {}) });
+      ...connectionPinEvidence(connectionPins) });
 
     return { added: true };
   });

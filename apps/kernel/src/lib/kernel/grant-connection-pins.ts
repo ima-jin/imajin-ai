@@ -69,7 +69,14 @@ export async function resolveGrantConnectionPin(
     eq(delegationGrants.status, 'active'), isNull(delegationGrants.revokedAt),
     gt(delegationGrants.expiresAt, new Date()),
   ));
-  const pinned = grants.filter(grant => grant.connectionPins && Object.hasOwn(grant.connectionPins, provider));
+  const pinned = grants.filter(grant => {
+    const pins = grant.connectionPins;
+    if (pins === null || pins === undefined) return false;
+    if (typeof pins !== 'object' || Array.isArray(pins)) {
+      throw new ConnectionPinError('connection_pin_invalid: stored grant pins are invalid');
+    }
+    return Object.hasOwn(pins, provider);
+  });
   if (pinned.length === 0) return undefined;
   const capabilities = await db.select().from(delegationGrantCapabilities).where(and(
     inArray(delegationGrantCapabilities.grantId, pinned.map(grant => grant.id)),
@@ -77,7 +84,9 @@ export async function resolveGrantConnectionPin(
   ));
   const applicable = new Set(capabilities.filter(cap => grantScopeProvider(cap.capability) === provider).map(cap => cap.grantId));
   const slots = new Set(pinned.filter(grant => applicable.has(grant.id)).map(grant => grant.connectionPins![provider]));
-  if (slots.size === 0) return undefined;
+  if (slots.size === 0) {
+    throw new ConnectionPinError('connection_pin_capability_revoked: no active provider capability on the pinned grant');
+  }
   if (slots.size !== 1) throw new ConnectionPinError('connection_pin_conflict: live grants pin different slots for this provider');
   const [pin] = slots;
   if (typeof pin !== 'string') throw new ConnectionPinError('connection_pin_invalid: stored grant pin is invalid');
