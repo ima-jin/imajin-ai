@@ -4,6 +4,7 @@ import { SummaryCard } from '@imajin/ui';
 
 import { useEffect, useRef, useState } from 'react';
 import type { AppProvenancePoint, RegisteredApp } from '@/src/lib/apps/registered-apps';
+import { RestoreApp } from './restore-app';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -113,6 +114,7 @@ function AppRows({ apps, onCleared }: Readonly<{ apps: RegisteredApp[]; onCleare
         </a>
       </details>}
       {(app.status === 'active' || app.status === 'dormant') && <ClearApp app={app} onCleared={onCleared} />}
+      {app.status === 'revoked' && <RestoreApp app={app} onUnauthorized={onCleared} />}
     </li>
   ))}</ul>;
 }

@@ -118,6 +118,23 @@ vi.mock('@/src/lib/apps/featured', () => ({
 vi.mock('@/src/lib/apps/secrets-operator', () => ({
   executeAppSecretsApproval: mockExecuteAppSecretsApproval,
 }));
+const mockExecuteAppReinstateApproval = vi.hoisted(() => vi.fn());
+vi.mock('@/src/lib/apps/reinstate', () => ({
+  executeAppReinstateApproval: mockExecuteAppReinstateApproval,
+}));
+
+describe('apps:reinstate execution bridge', () => {
+  it.each(['approve', 'reject', 'withdrawn'])('executes only the approve decision, not %s alternatives', async decision => {
+    mockExecuteAppReinstateApproval.mockResolvedValueOnce({ ok: true, data: { appDid: 'did:imajin:app', attestationId: 'att_restore' } });
+    mockDecide.mockResolvedValueOnce({ ok: true, card: pendingApprovalCard({
+      status: decision === 'approve' ? 'approved' : 'denied', source: 'apps', kind: 'apps:reinstate',
+    }) });
+    const response = await POST(makeReq({ decision }) as Parameters<typeof POST>[0], paramsFor(PROPOSAL_ID));
+    expect(mockExecuteAppReinstateApproval).toHaveBeenCalledTimes(decision === 'approve' ? 1 : 0);
+    expect(mockExecuteAppSecretsApproval).not.toHaveBeenCalled();
+    if (decision === 'approve') expect(await response.json()).toMatchObject({ data: { attestationId: 'att_restore' } });
+  });
+});
 
 vi.mock('@/src/lib/github/approvals-execution', () => ({
   executeGithubApproval: mockExecuteGithubApproval,
