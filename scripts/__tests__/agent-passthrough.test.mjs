@@ -135,7 +135,7 @@ describe('agent bundle install and updater', () => {
     const { files } = keyFiles();
     const read = vi.fn().mockResolvedValueOnce(Buffer.from(JSON.stringify({ token: 'ephemeral-fake-response' })))
       .mockResolvedValueOnce(Buffer.from(JSON.stringify(release))).mockResolvedValueOnce(artifact);
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ok: true, authMode: 'agent', credentialRequired: true })));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, authMode: 'agent', credentialRequired: true })));
     await expect(update(config, { ...deps, read, keyFiles: files, check: health })).resolves.toBe('promoted');
     expect(JSON.parse(read.mock.calls[0][1].body).principalDid).toBe(config.did);
     expect(read.mock.calls[1][0]).toBe(config.nodeUrl + RELEASE_PATH);
