@@ -33,9 +33,8 @@ export async function install(pluginConfig, {
   execute = (...args) => execFileSync(args[0], args.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] }),
 } = {}) {
   try {
-    for (const name of ['install.mjs', 'update.mjs', 'release.json']) {
-      await trust(fileURLToPath(new URL(`./${name}`, import.meta.url)));
-    }
+    await Promise.all(['install.mjs', 'update.mjs', 'release.json']
+      .map(name => trust(fileURLToPath(new URL(`./${name}`, import.meta.url)))));
   } catch {
     throw new Error(SOURCE_ERROR);
   }
