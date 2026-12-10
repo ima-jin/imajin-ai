@@ -25,7 +25,7 @@ const TOKEN_CODES = new Set(['no_live_grant', 'app_not_registered', 'database_ti
 function safeReason(reason) {
   if (typeof reason !== 'string') return false;
   if (REASONS.has(reason)) return true;
-  const match = /^(token|release|artifact)_refused:([1-5][0-9]{2})(?:\/([a-z_]+))?$/.exec(reason);
+  const match = /^(token|release|artifact)_refused:([1-5]\d{2})(?:\/([a-z_]+))?$/.exec(reason);
   return !!match && match[0] === reason && (!match[3] || (match[1] === 'token' && TOKEN_CODES.has(match[3])));
 }
 
@@ -103,8 +103,9 @@ export async function httpsRead(url, options = {}, limit = MAX_ARTIFACT) {
 }
 
 async function refusedResponse(target, response) {
-  const kind = target.pathname === '/auth/api/apps/token' ? 'token' :
-    target.pathname === RELEASE_PATH ? 'release' : 'artifact';
+  let kind = 'artifact';
+  if (target.pathname === '/auth/api/apps/token') kind = 'token';
+  else if (target.pathname === RELEASE_PATH) kind = 'release';
   let code = '';
   if (kind === 'token') {
     // Bound error bodies too. Never include free-form error text or unknown codes.
