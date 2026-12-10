@@ -1,7 +1,14 @@
+import { readFileSync } from 'node:fs';
+import Ajv from 'ajv';
 import { describe, expect, it } from 'vitest';
 import { generateEnvelope } from '../../src/generate.js';
 import { renderOpenClaw } from '../../src/renderers/openclaw.js';
 import type { ContextEnvelopeInput } from '../../src/types.js';
+import { install } from '../../../../deploy/agent-passthrough/install.mjs';
+import { validateConfig } from '../../../../deploy/agent-passthrough/update.mjs';
+
+const pluginSchema = JSON.parse(readFileSync(new URL('../fixtures/openclaw-map-mode.schema.json', import.meta.url), 'utf8'));
+const validatesMapMode = new Ajv().compile(pluginSchema);
 
 const input: ContextEnvelopeInput = {
   agentDid: 'did:imajin:agent-openclaw-poc',
@@ -39,7 +46,9 @@ describe('renderOpenClaw', () => {
   it.each(['did:imajin:person', 'did:imajin:business'])('sets actAs to the effective owning DID %s, never the session DID', ownerDid => {
     const rendered = renderOpenClaw(generateEnvelope({ ...input, ownerDid }));
     const document = JSON.parse(rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!.content);
-    expect(document.plugins.entries.imajin.config.actAs).toBe(ownerDid);
+    const config = document.plugins.entries.imajin.config;
+    expect(config.agents.main.actAs).toBe(ownerDid);
+    expect(config.actAs).toBe(config.agents.main.actAs);
   });
 
   it('maps the envelope workspace files onto openclaw/*.md unmodified — no persona-squash step needed', () => {
@@ -62,16 +71,87 @@ describe('renderOpenClaw', () => {
 
   it('renders a valid openclaw.json with the imajin plugin configured against the agent DID + kernel URL, no static keys', () => {
     const openclawJson = tree.files.find((f) => f.relativePath === 'openclaw/openclaw.json');
-    const parsed = JSON.parse(openclawJson!.content) as {
-      plugins: { entries: { imajin: { enabled: boolean; config: { nodeUrl: string; did: string; keypairPath: string } } } };
-    };
+    const parsed = JSON.parse(openclawJson!.content);
     const config = parsed.plugins.entries.imajin.config;
+    expect(validatesMapMode(config), JSON.stringify(validatesMapMode.errors)).toBe(true);
     expect(parsed.plugins.entries.imajin.enabled).toBe(true);
-    expect(config.did).toBe(input.agentDid);
+    expect(config.gatewayAgent).toBe('main');
+    expect(config.agents.main).toEqual({
+      did: input.agentDid,
+      actAs: input.ownerDid,
+      keypair: { source: 'store', provider: 'default', id: expect.stringMatching(/^[A-Z][A-Z0-9_]*$/) },
+    });
     expect(config.nodeUrl).toBe('https://jin.imajin.ai');
     // keypairPath is a placeholder path, never a raw key or an API-key-shaped string (NOT-PAT).
     expect(config.keypairPath).toMatch(/^\/path\/to\/.*\.json$/);
+    expect(openclawJson!.content).not.toContain('privateKey');
     expect(JSON.stringify(parsed)).not.toMatch(/sk-[A-Za-z0-9]{10,}/);
+  });
+
+  it('rejects the legacy-only render shape and unsealed or malformed map identities', () => {
+    const parsed = JSON.parse(tree.files.find(f => f.relativePath === 'openclaw/openclaw.json')!.content);
+    const config = parsed.plugins.entries.imajin.config;
+    const { agents, gatewayAgent, ...legacyOnly } = config;
+    expect(validatesMapMode(legacyOnly)).toBe(false);
+    expect(gatewayAgent).toBe('main');
+    for (const patch of [
+      { did: 'not-a-did' },
+      { actAs: 'not-a-did' },
+      { keypair: '/absolute/path/to/agent-keypair.json' },
+      { keypair: { source: 'env', provider: 'default', id: 'KEYPAIR' } },
+      { keypair: { source: 'store', provider: '', id: 'KEYPAIR' } },
+      { keypair: { source: 'store', provider: 'default', id: '' } },
+      { keypair: { source: 'store', provider: 'default', id: 'KEYPAIR', privateKey: null } },
+    ]) {
+      expect(validatesMapMode({ ...config, agents: { main: { ...agents.main, ...patch } } })).toBe(false);
+    }
+  });
+
+  it.each(['lower-case', '123', 'Spaces + punctuation!', '日本語', ''])(
+    'uses a deterministic, handle-independent valid store name for handle %j',
+    handle => {
+      const storeId = (agentDid: string) => {
+        const rendered = renderOpenClaw(generateEnvelope({ ...input, handle, agentDid }));
+        const config = JSON.parse(rendered.files.find(f => f.relativePath === 'openclaw/openclaw.json')!.content);
+        return config.plugins.entries.imajin.config.agents.main.keypair.id;
+      };
+      const original = JSON.parse(tree.files.find(f => f.relativePath === 'openclaw/openclaw.json')!.content)
+        .plugins.entries.imajin.config.agents.main.keypair.id;
+      expect(storeId(input.agentDid)).toMatch(/^[A-Z][A-Z0-9_]*$/);
+      expect(storeId(input.agentDid)).toBe(original);
+      expect(storeId('did:imajin:another-agent')).not.toBe(original);
+    },
+  );
+
+  it('documents sealing the exact SecretRef via stdin, never argv or rendered key material', () => {
+    const config = JSON.parse(tree.files.find(f => f.relativePath === 'openclaw/openclaw.json')!.content)
+      .plugins.entries.imajin.config;
+    const setup = tree.files.find(f => f.relativePath === 'openclaw/SETUP.md')!.content;
+    expect(setup).toContain(`openclaw secrets store set ${config.agents.main.keypair.id} < /absolute/path/to/agent-keypair.json`);
+    expect(setup).toContain('stdin, never argv');
+    expect(setup).toContain('same OS user, with the same OpenClaw profile');
+    expect(setup).toContain('^[A-Z][A-Z0-9_]*$');
+    expect(tree.manualSteps.some(s => s.includes('Seal the keypair JSON') && s.includes('via stdin'))).toBe(true);
+  });
+
+  it('retains documented passthrough installer/updater fields consistent with map mode', async () => {
+    const config = JSON.parse(tree.files.find(f => f.relativePath === 'openclaw/openclaw.json')!.content)
+      .plugins.entries.imajin.config;
+    expect(config.did).toBe(config.agents.main.did);
+    expect(config.actAs).toBe(config.agents.main.actAs);
+    // Only the operator-edited path is needed; no keypair or network access in dry-run.
+    const installedConfig = { ...config, keypairPath: '/absolute/path/to/agent-keypair.json' };
+    expect(validateConfig(installedConfig)).toEqual({
+      nodeUrl: config.nodeUrl, did: config.agents.main.did,
+      actAs: config.agents.main.actAs, keypairPath: installedConfig.keypairPath,
+    });
+    await expect(install(installedConfig, { dryRun: true })).resolves.toMatchObject({ installed: false });
+    const setup = tree.files.find(f => f.relativePath === 'openclaw/SETUP.md')!.content;
+    expect(setup).toContain('`passthrough/install.mjs` reads them');
+    expect(setup).toContain('`passthrough/update.mjs` still');
+    expect(setup).toContain('it cannot resolve the OpenClaw sealed');
+    expect(setup).toContain('retain the file for updater signing');
+    expect(setup).toContain('The plugin ignores these top-level identity fields');
   });
 
   it('honors a custom kernelBaseUrl option', () => {

@@ -1,0 +1,39 @@
+{
+  "$comment": "Identity/config excerpt of ima-jin/openclaw-imajin-plugin openclaw.plugin.json at 4b81716b73e05a589848a384e341d3b87f264f01 (#155). Unused optional plugin settings omitted; agents/gatewayAgent required here to assert the runtime map-mode contract in addition to manifest validation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["nodeUrl", "agents", "gatewayAgent"],
+  "properties": {
+    "nodeUrl": { "type": "string" },
+    "did": { "type": "string" },
+    "actAs": { "type": "string" },
+    "keypairPath": { "type": "string" },
+    "gatewayAgent": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "agents": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["did", "keypair"],
+        "properties": {
+          "did": { "type": "string", "pattern": "^did:imajin:[A-Za-z0-9:_-]+$" },
+          "actAs": { "type": "string", "pattern": "^did:imajin:[A-Za-z0-9:_-]+$" },
+          "keypair": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "provider", "id"],
+            "properties": {
+              "source": { "type": "string", "enum": ["store", "exec"] },
+              "provider": { "type": "string", "minLength": 1, "pattern": "\\S" },
+              "id": { "type": "string", "minLength": 1, "pattern": "\\S" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

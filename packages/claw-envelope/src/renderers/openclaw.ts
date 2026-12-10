@@ -3,24 +3,11 @@
  *
  * Maps a harness-agnostic `ContextEnvelope` onto OpenClaw's own workspace and
  * plugin-config shape. Verified against a local checkout of the
- * `openclaw-imajin-plugin` package (the Imajin channel/tool plugin for
- * OpenClaw — `openclaw.plugin.json`, `index.ts`, `README.md`, 2026-09
- * snapshot), NOT assumed:
- *
- *   - `openclaw.plugin.json`'s `configSchema` requires `nodeUrl` and accepts
- *     `did` + `keypairPath` for Ed25519 challenge-response auth — the plugin's
- *     own `client.ts`/`ws-service.ts` sign a kernel-issued challenge with the
- *     keypair at `keypairPath`; NO static API key/PAT is ever configured or
- *     sent (this repo's NOT-PAT anti-goal, same auth model
- *     `packages/nanoclaw-imajin-channel` already uses for NanoClaw).
- *   - `index.ts`'s own module doc gives the canonical minimal example this
- *     renderer mirrors exactly: `{ "nodeUrl": "https://jin.imajin.ai", "did":
- *     "did:imajin:...", "keypairPath": "/path/to/.jin-identity.json" }` —
- *     literal, operator-edited values, not env-var templates. Unlike
- *     `hookToken`/`notifyWebhookSecret`/`internalApiKey` (which the plugin's
- *     own `configSchema` documents as SecretRef-or-env-var-fallback fields),
- *     `nodeUrl`/`did`/`keypairPath` have no documented env-var fallback in
- *     that schema, so this renderer does not invent one.
+ * `openclaw-imajin-plugin` package (openclaw.plugin.json + README at
+ * 4b81716, breaking change #155). The plugin requires an `agents` map with
+ * sealed keypair SecretRefs; `gatewayAgent` selects its Gateway identity.
+ * Top-level identity fields are inert to the plugin and retained only for
+ * the separately installed passthrough updater. No key material is rendered.
  *
  * Unlike NanoClaw, OpenClaw's real on-disk workspace shape genuinely IS
  * RFC-31's own vocabulary (`docs/canon/rfcs/RFC-31-agent-execution-sandbox.md`'s
@@ -42,6 +29,7 @@
  * field to `WorkspaceFiles`: avoidable, so avoided. No envelope schema change
  * ships in this renderer.
  */
+import { createHash } from 'node:crypto';
 import type { ContextEnvelope, RenderedFile, RenderedTree } from '../types';
 
 const HARNESS = 'openclaw';
@@ -133,19 +121,13 @@ deliberately, never templated.
 `;
 }
 
-/**
- * `openclaw.json`'s `plugins.entries.imajin.config` (confirmed against
- * `openclaw-imajin-plugin`'s `openclaw.plugin.json` `configSchema` +
- * `index.ts`'s own module-doc example). `nodeUrl` and `did` are real,
- * non-secret values (same treatment NanoClaw's `.env.example` already gives
- * `NANOCLAW_AGENT_DID`). `keypairPath` is a literal, operator-edited
- * placeholder path — matching `index.ts`'s own doc-comment example
- * (`"/path/to/.jin-identity.json"`) exactly, since this field has no
- * documented env-var/SecretRef fallback in the plugin's `configSchema`
- * (unlike `hookToken`/`internalApiKey`, which do). Never a real path guess,
- * never a secret value — the operator must place the real keypair file at
- * whatever path they put here before first boot.
- */
+/** DID-derived, handle-independent store name; always matches ^[A-Z][A-Z0-9_]*$. */
+function keypairStoreName(envelope: ContextEnvelope): string {
+  const identityHash = createHash('sha256').update(envelope.agentDid).digest('hex').toUpperCase();
+  return `IMAJIN_AGENT_${identityHash}_KEYPAIR`;
+}
+
+/** Plugin map mode plus the non-secret legacy passthrough bootstrap fields. */
 function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string): string {
   const config = {
     plugins: {
@@ -154,6 +136,15 @@ function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string): string 
           enabled: true,
           config: {
             nodeUrl: kernelBaseUrl,
+            gatewayAgent: 'main',
+            agents: {
+              main: {
+                did: envelope.agentDid,
+                actAs: envelope.ownerDid,
+                keypair: { source: 'store', provider: 'default', id: keypairStoreName(envelope) },
+              },
+            },
+            // deploy/agent-passthrough/install.mjs still consumes these fields.
             did: envelope.agentDid,
             actAs: envelope.ownerDid,
             keypairPath: `/path/to/.agent-${envelope.handle}.json`,
@@ -199,21 +190,53 @@ openclaw/memory/context/README.md
 into the OpenClaw workspace directory for this agent (per OpenClaw's own
 workspace-location convention).
 
-## 3. Place and fill in the plugin config
+## 3. Merge the plugin config and seal the keypair
 
 Copy \`openclaw/openclaw.json\`'s \`plugins.entries.imajin\` block into this
 agent's own \`openclaw.json\` (merge, don't overwrite, if that file already
-has other plugins configured), then replace its \`keypairPath\` placeholder
-(\`/path/to/.agent-${envelope.handle}.json\`) with the REAL path to the
-0600 keypair file minted for \`${envelope.agentDid}\` on this host — never
-commit that file, and never rename it into a path this renderer already
-guessed correctly by coincidence.
+has other plugins configured). The plugin requires map mode:
+\`gatewayAgent: "main"\` selects \`agents.main\`, whose \`did\` is
+\`${envelope.agentDid}\` and whose \`actAs\` is the effective owner
+\`${envelope.ownerDid}\` (personal or organization DID).
+
+Before starting the gateway, seal the existing keypair JSON file minted for
+this agent (containing did, publicKey and privateKey) into OpenClaw's default
+sealed store. Run as the same OS user, with the same OpenClaw profile, as the
+gateway. Keep the source file mode 0600; substitute its real path below:
+
+\`\`\`bash
+openclaw secrets store set ${keypairStoreName(envelope)} < /absolute/path/to/agent-keypair.json
+\`\`\`
+
+The value goes on stdin, never argv: do not paste key material into the
+command, a shell variable, shell history, logs, or any rendered file.
+\`agents.main.keypair\` is only a SecretRef
+(\`source: "store"\`, \`provider: "default"\`); its store name must match
+\`^[A-Z][A-Z0-9_]*$\`. If you change that name, update both the sealing command
+and the SecretRef id.
+
+### Passthrough compatibility fields (not plugin authentication)
+
+Top-level \`did\`, \`actAs\` and \`keypairPath\` remain solely because
+\`passthrough/install.mjs\` reads them and persists non-secret updater config
+at \`/etc/imajin/agent-passthrough.json\`. \`passthrough/update.mjs\` still
+signs with that existing private file; it cannot resolve the OpenClaw sealed
+store. The plugin ignores these top-level identity fields and authenticates
+only through \`agents.main.keypair\`.
+
+If installing the passthrough, replace the top-level \`keypairPath\`
+placeholder (\`/path/to/.agent-${envelope.handle}.json\`) with the real absolute
+path to that same 0600 keypair file, and retain the file for updater signing.
+Keep the top-level \`did\`/\`actAs\` equal to \`agents.main.did\`/\`actAs\`.
+Do not remove the source file while the updater depends on it, and never
+commit it. If not using the passthrough, the top-level compatibility fields
+can be omitted; they do not replace sealing.
 
 ## 4. Model provider (left to the operator)
 
 This renderer does not configure a model provider — OpenClaw's own
 \`agents.defaults\`/model-provider config is the operator's choice, entirely
-separate from the Imajin plugin's \`nodeUrl\`/\`did\`/\`keypairPath\`. See
+separate from the Imajin plugin's \`nodeUrl\`/\`agents.main\` identity map. See
 \`openclaw-imajin-plugin\`'s README "Kernel brains as OpenClaw models" section
 if you want to route OpenClaw's own model calls through the kernel's
 inference passthrough — that is an independent, optional step.
@@ -257,7 +280,8 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
 
   const manualSteps = [
     'Install OpenClaw and place the openclaw-imajin-plugin package where its plugin loader discovers it (openclaw/SETUP.md step 1) — a sibling, unpublished (private) package, not something this renderer can install blind.',
-    `Replace openclaw.json's keypairPath placeholder with the REAL path to the 0600 keypair file minted for ${envelope.agentDid} on the deploy host before first boot — never the placeholder path, never the key material itself anywhere else.`,
+    `Seal the keypair JSON for ${envelope.agentDid} via stdin with openclaw secrets store set ${keypairStoreName(envelope)} (openclaw/SETUP.md step 3); never put key material in argv or rendered files.`,
+    "For the passthrough installer/updater only, replace the top-level keypairPath placeholder with the existing 0600 keypair file's real absolute path and retain that file for updater signing (openclaw/SETUP.md step 3).",
     "Model provider is left to the operator — this renderer does not configure OpenClaw's own model/provider settings (openclaw/SETUP.md step 4).",
     envelope.config.model.via === 'direct'
       ? `Brain deviation: ${envelope.config.model.deviation ?? "brain.via: 'direct'"} — set the corresponding provider key on OpenClaw's own model config, not this plugin.`
