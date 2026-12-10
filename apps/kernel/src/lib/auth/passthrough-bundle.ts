@@ -16,8 +16,12 @@ export async function addPassthroughBundle(rendered: RenderedTree): Promise<Rend
         ...file, content: `${file.content}
 ## Agent-mode kernel passthrough
 The bundle pins production-approved SHA ${release.sha} (SHA-256 ${release.sha256}).
-After filling keypairPath in your actual openclaw.json, run:
 The bundle's passthrough/ directory must be root-owned and not writable by non-root users before running the installer.
+Its install.mjs, update.mjs and release.json files and all parent directories must
+also be root-owned, not writable by non-root users, and not symlinks.
+Have an operator verify and stage the bundle in a trusted root-owned location
+(not an agent-writable home or temporary directory); do not bypass the check.
+After filling keypairPath in your actual openclaw.json, run:
 
     node passthrough/install.mjs --dry-run /absolute/path/to/openclaw.json
     sudo node passthrough/install.mjs /absolute/path/to/openclaw.json

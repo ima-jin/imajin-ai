@@ -172,7 +172,7 @@ describe('agent bundle install and updater', () => {
   it('installs a timer in a temporary prefix and starts it only after initial update succeeds', async () => {
     const ctl = vi.fn();
     const execute = vi.fn();
-    const result = await install(config, { root, ctl, execute, trust: vi.fn(), loadRelease: async () => release });
+    const result = await install(config, { root, ctl, execute, trust: vi.fn(), setOwner: vi.fn(), loadRelease: async () => release });
     expect(result.installed).toBe(true);
     expect(ctl.mock.calls).toEqual([
       ['daemon-reload'], ['start', 'imajin-agent-passthrough-update.service'],
@@ -184,13 +184,13 @@ describe('agent bundle install and updater', () => {
   });
   it('does not enable the timer when the initial update fails', async () => {
     const ctl = vi.fn(command => { if (command === 'start') throw new Error('initial update refused'); });
-    await expect(install(config, { root, ctl, execute: vi.fn(), trust: vi.fn(), loadRelease: async () => release })).rejects.toThrow('refused');
+    await expect(install(config, { root, ctl, execute: vi.fn(), trust: vi.fn(), setOwner: vi.fn(), loadRelease: async () => release })).rejects.toThrow('refused');
     expect(ctl).not.toHaveBeenCalledWith('enable', '--now', 'imajin-agent-passthrough-update.timer');
   });
   it('dry-runs without filesystem, user or systemd mutations', async () => {
     const ctl = vi.fn();
     const execute = vi.fn();
-    const { steps: output, installed } = await install(config, { dryRun: true, ctl, execute });
+    const { steps: output, installed } = await install(config, { dryRun: true, ctl, execute, trust: vi.fn() });
     expect(installed).toBe(false);
     expect(output.join('\n')).toContain('candidate 127.0.0.1:8788');
     expect(output.join('\n')).toContain('waiting on ima-jin/openclaw-imajin-plugin#152');
