@@ -12,8 +12,14 @@ const h = vi.hoisted(() => ({
   failRegistry: false,
   mint: vi.fn(),
   verify: vi.fn(),
+  appAuth: { appDid: 'app-did', userDid: 'app-did', attestationId: 'grant', scopes: [] as string[], isServiceToken: false },
 }));
 
+vi.mock('@imajin/auth', async importOriginal => ({
+  ...await importOriginal<typeof import('@imajin/auth')>(),
+  requireAppAuth: async () => ({ appAuth: h.appAuth }),
+}));
+vi.mock('@/src/lib/github/org-provisioning', () => ({ tryGetInstallationToken: vi.fn() }));
 vi.mock('@/src/db', async () => {
   const auth = await import('@/src/db/schemas/auth');
   const registry = await import('@/src/db/schemas/registry');
@@ -52,6 +58,7 @@ import { POST as validate } from '../validate/route';
 import { POST as oauthToken } from '@/app/oauth/token/route';
 import { hashToken, MCP_SCOPES, pkceChallengeFromVerifier } from '@/src/lib/mcp/oauth-config';
 import { issueAppAuthorizationCode } from '@/src/lib/auth/app-authorization-code';
+import { authorizePassthroughAgent } from '@/src/lib/auth/passthrough-release';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 const REDIRECT = 'https://app.example.test/callback';
@@ -66,7 +73,8 @@ beforeAll(async () => {
   await client.exec(`
     CREATE SCHEMA IF NOT EXISTS auth;
     CREATE SCHEMA registry;
-    CREATE TABLE auth.identities (id text PRIMARY KEY, scope text);
+    CREATE TABLE auth.identities (id text PRIMARY KEY, scope text, subtype text);
+    CREATE TABLE auth.agent_provisions (id text, agent_did text, serving_did text, status text);
     CREATE TABLE auth.identity_members (identity_did text, member_did text, removed_at timestamptz);
     CREATE TABLE registry.apps (
       id text, app_did text, public_key text, status text, requested_scopes jsonb,
@@ -104,10 +112,11 @@ beforeEach(async () => {
   h.failRegistry = false;
   h.mint.mockResolvedValue('signed.app.jwt');
   h.verify.mockResolvedValue(true);
+  h.appAuth = { appDid: 'app-did', userDid: 'app-did', attestationId: 'grant', scopes: [], isServiceToken: false };
   await client.exec(`
-    TRUNCATE auth.identities, auth.identity_members, registry.apps, auth.attestations,
+    TRUNCATE auth.identities, auth.agent_provisions, auth.identity_members, registry.apps, auth.attestations,
       auth.oauth_authorization_codes, auth.oauth_refresh_tokens;
-    INSERT INTO auth.identities VALUES ('owner','business'), ('person','actor'), ('other','actor');
+    INSERT INTO auth.identities (id,scope) VALUES ('owner','business'), ('person','actor'), ('other','actor');
     INSERT INTO auth.identity_members VALUES ('owner','person',NULL);
     INSERT INTO auth.attestations (id,issuer_did,subject_did,type,payload)
       VALUES ('grant','person','app-did','app.authorized','{"scopes":["profile:read"]}');
@@ -282,6 +291,14 @@ describe('live principal mint (#3040)', () => {
         scope: scope ?? 'infer:completions infer:usage-read',
       });
     }
+    await client.exec(`INSERT INTO auth.identities (id,scope,subtype) VALUES ('app-did','actor','agent')`);
+    await client.query(`INSERT INTO auth.agent_provisions VALUES ('provision','app-did',$1,'envelope_rendered')`, [owner]);
+    const claims = h.mint.mock.lastCall![0];
+    h.appAuth = { appDid: claims.azp, userDid: claims.sub, attestationId: claims.attestationId,
+      scopes: claims.scope.split(' '), isServiceToken: false };
+    expect(await authorizePassthroughAgent(new Request('https://kernel.example.test', {
+      headers: { Authorization: 'Bearer signed.app.jwt' },
+    }))).toBe(200);
     h.mint.mockClear();
     const ownerSignature = authCrypto.signSync(`app-did:${owner}:${body.nonce}:${body.timestamp}`, keys.privateKey);
     const refused = await mintPrincipal({ ...body, principalDid: owner, signature: ownerSignature });
@@ -442,6 +459,42 @@ describe('live principal mint (#3040)', () => {
     expect(revoked.status).toBe(403);
     expect(await revoked.json()).toEqual({ error: 'Authorization has been revoked' });
     expect(h.mint).not.toHaveBeenCalled();
+  });
+});
+
+describe('passthrough provision ownership SQL boundary', () => {
+  const releaseRequest = () => new Request('https://kernel.example.test/auth/api/agents/passthrough/release', {
+    headers: { Authorization: 'Bearer signed.app.jwt' },
+  });
+  beforeEach(async () => {
+    await client.exec(`
+      INSERT INTO auth.identities (id,scope,subtype) VALUES ('app-did','actor','agent');
+      INSERT INTO auth.agent_provisions VALUES ('provision','app-did','owner','envelope_rendered');
+      UPDATE auth.attestations SET issuer_did = 'app-did', delegator_did = 'owner';
+    `);
+  });
+  it.each([
+    ['foreign owner', "UPDATE auth.agent_provisions SET serving_did = 'other'"],
+    ['foreign agent', "UPDATE auth.agent_provisions SET agent_did = 'other-agent'"],
+    ['revoked provision', "UPDATE auth.agent_provisions SET status = 'revoked'"],
+    ['non-agent app', "UPDATE auth.identities SET subtype = 'human' WHERE id = 'app-did'"],
+    ['foreign grant issuer', "UPDATE auth.attestations SET issuer_did = 'other'"],
+    ['foreign grant subject', "UPDATE auth.attestations SET subject_did = 'other-app'"],
+    ['wrong grant type', "UPDATE auth.attestations SET type = 'other.type'"],
+    ['revoked grant', 'UPDATE auth.attestations SET revoked_at = NOW()'],
+    ['expired grant', 'UPDATE auth.attestations SET expires_at = NOW()'],
+    ['unbound grant', 'UPDATE auth.attestations SET delegator_did = NULL'],
+  ])('returns 403 for %s, even with a valid app JWT', async (_boundary, sql) => {
+    expect(await authorizePassthroughAgent(releaseRequest())).toBe(200);
+    await client.exec(sql);
+    expect(await authorizePassthroughAgent(releaseRequest())).toBe(403);
+  });
+  it('refuses service tokens and tokens referencing a different source grant', async () => {
+    h.appAuth.isServiceToken = true;
+    expect(await authorizePassthroughAgent(releaseRequest())).toBe(403);
+    h.appAuth.isServiceToken = false;
+    h.appAuth.attestationId = 'unrelated-grant';
+    expect(await authorizePassthroughAgent(releaseRequest())).toBe(403);
   });
 });
 

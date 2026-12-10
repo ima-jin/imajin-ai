@@ -167,7 +167,7 @@ describe('provisioned-agent release boundary', () => {
     expect((await GET(request())).status).toBe(403);
     expect(fetch).not.toHaveBeenCalled();
   });
-  it.each(['revoked', 'foreign-owner', 'missing'])('refuses a %s provision even with a still-valid JWT', async () => {
+  it('refuses an unmatched provision even with a still-valid JWT', async () => {
     authorizeWith(agentGrant, []);
     expect((await GET(request())).status).toBe(403);
     expect(where.mock.lastCall![0]).toEqual({ and: [
