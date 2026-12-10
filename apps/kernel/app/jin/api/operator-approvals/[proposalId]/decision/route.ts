@@ -27,6 +27,8 @@ import { APPS_FEATURED_KIND } from '@/src/lib/apps/featured-kind';
 import { executeAppsFeaturedApproval } from '@/src/lib/apps/featured';
 import { executeAppSecretsApproval } from '@/src/lib/apps/secrets-operator';
 import { isAppSecretsKind } from '@/src/lib/apps/secrets-kind';
+import { APPS_REINSTATE_KIND } from '@/src/lib/apps/reinstate-kind';
+import { executeAppReinstateApproval } from '@/src/lib/apps/reinstate';
 import { reachActAsPrincipal } from '@/src/lib/notify/reach-approval-authority';
 
 const log = createLogger('kernel:operator-approvals:decision');
@@ -81,6 +83,8 @@ async function runAppsExecution(
     execution = await executeAppsFeaturedApproval(card);
   } else if (isAppSecretsKind(card.kind)) {
     execution = await executeAppSecretsApproval(card);
+  } else if (card.kind === APPS_REINSTATE_KIND) {
+    execution = await executeAppReinstateApproval(card);
   } else if (card.kind === 'apps:provision') {
     execution = await executeAppsProvisionApproval(card);
   } else {

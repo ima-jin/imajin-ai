@@ -43,6 +43,20 @@ interface ApprovalFixture {
   sessionOutcome?: { commandId: string; outcome: 'completed' | 'failed'; at: string; reason?: string } | null;
 }
 
+describe('registered-app restoration approval', () => {
+  it('shows the revoke pairing and signs restoration, never provisioning', async () => {
+    installFetch([{ isOperator: true, approvals: [approval({
+      source: 'apps', kind: 'apps:reinstate', summary: 'Restore registered app Fixture',
+      detail: { appId: 'app_fixture', appDid: 'did:imajin:fixture-app', revocationId: 'att_fixture_revoke' },
+    })] }]);
+    render(<OperatorApprovalsPanel />);
+    expect(await screen.findByRole('button', { name: 'Sign restoration' })).toBeDefined();
+    expect(screen.getByText('Reinstates revoke · att_fixture_revoke')).toBeDefined();
+    expect(screen.getByText('App DID · did:imajin:fixture-app')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Approve & provision' })).toBeNull();
+  });
+});
+
 describe('signed degraded bridge marker (#3020)', () => {
   const bridge = { degraded: true, reason: 'operator:approvals grant expired', fix: '/auth/agents' };
   const factories = [approval, skillWorkshopApproval, gatewayExecApproval,

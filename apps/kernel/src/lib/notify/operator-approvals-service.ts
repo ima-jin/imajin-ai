@@ -38,6 +38,7 @@ import type { SessionBinding, SessionCommandFrame } from '../jin/session-command
 import type { ApprovalSessionOutcome } from './operator-approval-session-outcome';
 import { verifyApprovalBridge } from './operator-approval-bridge';
 import { countersignOrgReset, isSessionResetApproval, sessionResetPrincipal, validSessionResetRequest } from './session-reset-approval';
+import { APPS_REINSTATE_KIND } from '../apps/reinstate-kind';
 import {
   EXEC_COMMAND_KIND,
   EXEC_COMMAND_SOURCE,
@@ -790,7 +791,7 @@ async function decideLegacyApproval(row: OperatorApprovalRow, params: DecideOper
   // #2082: once the per-node flag is on, a decision with no operator
   // countersignature is rejected before any state mutation or witness
   // signature is produced — this is the "kernel-forged decision" guard.
-  if (isOperatorCountersignRequired() && !operatorSignature) {
+  if ((isOperatorCountersignRequired() || row.kind === APPS_REINSTATE_KIND) && !operatorSignature) {
     return { ok: false, error: 'Operator countersignature is required on this node', status: 400 };
   }
 
