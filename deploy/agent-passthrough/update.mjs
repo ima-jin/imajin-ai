@@ -23,9 +23,10 @@ const REASONS = new Set([
 const TOKEN_CODES = new Set(['no_live_grant', 'app_not_registered', 'database_timeout']);
 
 function safeReason(reason) {
+  if (typeof reason !== 'string') return false;
   if (REASONS.has(reason)) return true;
   const match = /^(token|release|artifact)_refused:([1-5][0-9]{2})(?:\/([a-z_]+))?$/.exec(reason);
-  return !!match && (!match[3] || (match[1] === 'token' && TOKEN_CODES.has(match[3])));
+  return !!match && match[0] === reason && (!match[3] || (match[1] === 'token' && TOKEN_CODES.has(match[3])));
 }
 
 export class PassthroughFailure extends Error {

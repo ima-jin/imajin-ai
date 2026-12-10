@@ -143,6 +143,10 @@ describe('fixed updater diagnostics', () => {
     expect(deps.ctl).not.toHaveBeenCalled();
   });
 
+  it('classifies unexpected local mint failures without raw details', async () => {
+    await expectReason(update(config, { ...deps, keyFiles: { ...keyFiles, inspect: async () => null } }), 'token_failed');
+  });
+
   it('classifies changed initial production pin', async () => {
     const read = vi.fn().mockResolvedValueOnce(Buffer.from(JSON.stringify({ token: sensitive })))
       .mockResolvedValueOnce(Buffer.from(JSON.stringify(release)));
@@ -208,6 +212,8 @@ describe('installer reason propagation and output boundary', () => {
     poisoned.reason = sensitive;
     const log = vi.fn();
     const errors = [new Error(sensitive), { reason: sensitive }, poisoned,
+      new PassthroughFailure({ toString: () => sensitive }),
+      new PassthroughFailure('token_refused:403\n'),
       new PassthroughFailure(sensitive), updaterFailure(`agent-passthrough update failed: token_refused:403/${sensitive}`),
       updaterFailure(`agent-passthrough update failed: digest_mismatch ${sensitive}`),
       updaterFailure(`agent-passthrough update failed: release_refused:403/no_live_grant`),
