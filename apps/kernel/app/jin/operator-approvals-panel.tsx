@@ -82,6 +82,7 @@ import Link from 'next/link';
 import { revokeTierLabel } from '@/src/lib/vault/revoke-tier';
 import { APPS_SERVICE_SCOPES_KIND } from '@/src/lib/apps/service-scopes-kind';
 import { APPS_FEATURED_KIND } from '@/src/lib/apps/featured-kind';
+import { APPS_REINSTATE_KIND } from '@/src/lib/apps/reinstate-kind';
 import { isAppSecretsKind } from '@/src/lib/apps/secrets-kind';
 import { validateSecrets } from '@/src/lib/apps/secret-declarations';
 import { prepareSignedSessionCommand } from './session-command-client';
@@ -743,6 +744,7 @@ function renderAppsServiceScopesDetail(approval: OperatorApprovalCard): ReactNod
 }
 
 function appsDecisionLabels(approval: OperatorApprovalCard): DecisionLabels {
+  if (approval.kind === APPS_REINSTATE_KIND) return { approve: 'Sign restoration', reject: 'Cancel' };
   if (isAppSecretsKind(approval.kind)) return { approve: 'Sign secret change', reject: 'Cancel' };
   if (approval.kind === APPS_FEATURED_KIND) return { approve: 'Sign directory change', reject: 'Cancel' };
   if (approval.kind !== APPS_SERVICE_SCOPES_KIND) {
@@ -756,6 +758,14 @@ function appsDecisionLabels(approval: OperatorApprovalCard): DecisionLabels {
 const APPS_RENDERER: SourceRenderer = {
   decisionLabels: appsDecisionLabels,
   renderDetail: (approval) => {
+    if (approval.kind === APPS_REINSTATE_KIND) {
+      return <div className="space-y-1 text-sm text-gray-200">
+        <p>{approval.summary}</p>
+        <p className="font-mono text-xs">App DID · {detailString(approval.detail, 'appDid', '—')}</p>
+        <p className="font-mono text-xs">Reinstates revoke · {detailString(approval.detail, 'revocationId', '—')}</p>
+        <p className="text-xs text-gray-500">Restores the same app identity and retained claim and declarations. History is kept.</p>
+      </div>;
+    }
     if (isAppSecretsKind(approval.kind)) return renderAppSecretsDetail(approval);
     if (approval.kind === APPS_FEATURED_KIND) {
       return (
