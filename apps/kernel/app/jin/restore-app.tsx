@@ -40,10 +40,10 @@ export function RestoreApp({ app, onUnauthorized }: Readonly<{ app: RegisteredAp
       className="min-h-11 border border-gray-700 px-3 text-amber-300 disabled:opacity-50">
       {busy ? 'Proposing…' : 'Restore'}
     </button>
-    {proposalId && <p role="status" className="py-2 text-amber-300">
+    {proposalId && <output className="block py-2 text-amber-300">
       Proposal pending — nothing changes until you countersign in{' '}
       <a className="underline" href={`#${approvalCardAnchorId(proposalId)}`}>Operator approvals</a>.
-    </p>}
+    </output>}
     {error && <p role="alert" className="text-red-400">Restore could not be proposed. Refresh before trying again.</p>}
   </div>;
 }

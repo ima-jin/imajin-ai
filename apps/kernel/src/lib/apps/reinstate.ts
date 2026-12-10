@@ -36,8 +36,8 @@ type ReinstateResult =
 export async function executeAppReinstateApproval(card: OperatorApprovalCard): Promise<ReinstateResult> {
   const authorizedBy = resolveVaultAuthorization(card);
   if (card.source !== 'apps' || card.kind !== APPS_REINSTATE_KIND || card.status !== 'approved'
-    || card.decision?.decision !== 'approve' || !authorizedBy
-    || authorizedBy.operatorDid !== card.operatorDid || card.operatorDid !== await getOperatorDid()) {
+    || card.decision?.decision !== 'approve'
+    || authorizedBy?.operatorDid !== card.operatorDid || card.operatorDid !== await getOperatorDid()) {
     return { ok: false, error: 'Reinstatement requires a countersigned operator approve decision' };
   }
   const detail = reinstateDetail(card.detail);
