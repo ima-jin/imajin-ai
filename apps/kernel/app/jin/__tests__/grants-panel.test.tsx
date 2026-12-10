@@ -123,8 +123,25 @@ describe('normalization rendering', () => {
     })] } });
     render(<GrantsPanel />);
     expect(await screen.findByRole('alert')).toBeDefined();
-    expect(screen.getByText(/Operator approvals expires in 3h/)).toBeDefined();
+    expect(screen.getByText(/Grant expires within 7 days/)).toBeDefined();
     expect(screen.getByRole('link', { name: 'Renew grant →' }).getAttribute('href')).toBe('/auth/agents');
+  });
+  it.each([false, true])('flags all expired and near-expiry agent grants with renewal (org=%s)', async org => {
+    installFetch({ grantsResponse: {
+      isOperator: !org, canManageGrants: true,
+      ...(org ? { delegatorDid: 'did:imajin:org', actorDid: 'did:imajin:human' } : {}),
+      grants: [-1, 5, 14].map((days, index) => grant({
+        id: `auth-grant:grant_${index}`, grantee: `did:imajin:agent-${index}`,
+        expiresAt: new Date(Date.now() + days * 86400000).toISOString(),
+      })),
+    } });
+    render(<GrantsPanel />);
+    await screen.findAllByTestId('grant-card');
+    expect(screen.getByText('expired')).toBeDefined();
+    expect(screen.getByText('expiring')).toBeDefined();
+    expect(screen.getByText('active')).toBeDefined();
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
+    expect(screen.getAllByRole('link', { name: 'Renew grant →' })).toHaveLength(2);
   });
   it('renders one card per grant, with source label, grantee, capabilities, and status', async () => {
     installFetch({

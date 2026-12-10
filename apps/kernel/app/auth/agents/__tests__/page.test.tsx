@@ -46,7 +46,7 @@ function grant(overrides: Partial<GrantFixture> = {}): GrantFixture {
     audience: { type: 'all' },
     onBehalfOf: [],
     issuedAt: '2026-08-01T00:00:00.000Z',
-    expiresAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString(),
+    expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
     status: 'active',
     revokedAt: null,
     lastUsedAt: null,
@@ -417,6 +417,24 @@ describe('sibling topology: local and external agents in one list', () => {
 });
 
 describe('grant controls call the #1882 grants endpoints', () => {
+  it.each([false, true])('derives stale active grants and renews an expired grant (org=%s)', async org => {
+    const delegatorDid = org ? 'did:imajin:org' : 'did:imajin:ryan';
+    const spy = installFetch([agent({ grants: [-1, 5, 14].map((days, index) => grant({
+      grantId: `grant_${index}`, delegatorDid,
+      expiresAt: new Date(Date.now() + days * 86400000).toISOString(),
+    })) })], {}, { did: delegatorDid, name: org ? 'Organization' : 'Ryan', isOrganization: org, actorDid: 'did:imajin:ryan' });
+    render(<AgentsPage />);
+    await screen.findByText('grant_0');
+    expect(screen.getByText('expired')).toBeDefined();
+    expect(screen.getByText('expiring')).toBeDefined();
+    expect(screen.getByText('active')).toBeDefined();
+    expect(screen.getByText(/Grant expired — renew/)).toBeDefined();
+    expect(screen.getByText(/Grant expires within 7 days/)).toBeDefined();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Renew' })[0]);
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('/auth/api/grants/grant_0/renew', expect.objectContaining({
+      method: 'POST', credentials: 'include', body: '{}',
+    })));
+  });
   it('offers a 30-day choice, previews its expiry and shows the returned expiry after renewal', async () => {
     const expiresAt = new Date(Date.now() + 30 * 86400000).toISOString();
     const spy = await renderAgentsPage([agent()], {
@@ -456,12 +474,12 @@ describe('grant controls call the #1882 grants endpoints', () => {
     expect(Math.abs(Date.parse(preview.dateTime) - Date.now() - 30 * 86400000)).toBeLessThan(1000);
   });
 
-  it.each(['active', 'revoked'] as const)('warns only for an active critical capability (%s)', async status => {
+  it.each(['active', 'revoked'] as const)('warns regardless of capability status (%s)', async status => {
     await renderAgentsPage([agent({ grants: [grant({
       expiresAt: new Date(Date.now() + 2 * 3600000).toISOString(),
       capabilities: [{ capability: 'operator:approvals', status, revokedAt: null }],
     })] })]);
-    expect(screen.queryByText(/Operator approvals expires in 2h/) !== null).toBe(status === 'active');
+    expect(screen.getByText(/Grant expires within 7 days/)).toBeDefined();
   });
   it.each([
     [
