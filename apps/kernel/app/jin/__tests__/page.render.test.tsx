@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
 /**
- * Smoke-render test for `JinPage` (default export). #2293 folded the
- * legacy inline GitHub proposal table into `OperatorApprovalsPanel`, so
- * this test only needs to confirm the page mounts its panel composition
- * (header + Vault/Access/OperatorApprovals/UsageFeed panels) without
- * throwing — per-panel behavior is covered by each panel's own test file.
+ * Render the real JinPage panel composition, including App secrets and its
+ * proposal handoff to the operator Inbox. Per-control behavior also has
+ * focused panel tests; mocking panels here would miss an accidental unmount.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { installIntervalSpy } from './panel-test-support';
 import { runLoop } from '@/src/lib/jin/__tests__/runs-fixture';
 
@@ -20,7 +18,7 @@ vi.mock('next/navigation', () => ({
 const { default: JinPage } = await import('../page');
 
 function installFetch() {
-  const spy = vi.fn(async (url: string) => {
+  const spy = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === '/infer/v1/self?agents=1') return Response.json({ principalDid: 'did:imajin:personal', cards: [] });
     if (url === '/jin/api/app-secrets') return new Response(null, { status: 403 });
     if (url.startsWith('/jin/api/events?')) return Response.json({ events: [], total: 0, limit: 50, offset: 0 });
@@ -38,6 +36,107 @@ afterEach(() => {
 });
 
 describe('JinPage', () => {
+  it('keeps healthy app Sync in the operator-actions area and hands its pending proposal to the real Inbox', async () => {
+    const base = installFetch();
+    const fallback = base.getMockImplementation()!;
+    let pending = false;
+    base.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/jin/api/app-secrets') {
+        if (init?.method === 'POST') {
+          expect(JSON.parse(String(init.body))).toEqual({ appDid: 'did:imajin:fixture-app', action: 'sync' });
+          pending = true;
+          return Response.json({ proposalId: 'fixture-sync', status: 'pending' });
+        }
+        return Response.json({ apps: [{
+          appDid: 'did:imajin:fixture-app', slug: 'fixture-app', name: 'Fixture app',
+          active: true, claimed: true,
+          secrets: [
+            { name: 'SESSION_SECRET', kind: 'random-32B', status: 'active', timeline: [] },
+            { name: 'NEW_SECRET', kind: 'random-32B', status: 'missing', timeline: [] },
+            { name: 'OPERATOR_VALUE', kind: 'operator-supplied', status: 'missing', timeline: [] },
+          ],
+        }] });
+      }
+      if (url === '/jin/api/grants') return Response.json({ isOperator: true, grants: [] });
+      if (url === '/jin/api/operator-approvals?view=acting') return Response.json({
+        isOperator: true, approvals: pending ? [{
+          proposalId: 'fixture-sync', source: 'apps', kind: 'apps:secrets-sync',
+          summary: 'Sync Fixture app manifest secrets', status: 'pending', keysTouched: [],
+          detail: { appDid: 'did:imajin:fixture-app', declarations: [] },
+          decision: null, createdAt: '2026-12-08T00:00:00Z',
+        }] : [],
+      });
+      return fallback(url);
+    });
+    render(<JinPage />);
+    const panel = await screen.findByRole('region', { name: 'App secrets' });
+    expect(panel.parentElement?.tagName).toBe('MAIN');
+    expect(panel.getAttribute('data-needs-action')).toBe('true');
+    expect(panel.querySelector('details')!.open).toBe(true);
+    for (const name of ['Generate', 'Set', 'Rotate', 'Revoke']) {
+      expect(within(panel).getByRole('button', { name })).toBeDefined();
+    }
+    // All audited runtime "on /jin → Grants" recovery instructions have a real target.
+    expect(await screen.findByRole('region', { name: 'Grants' })).toBeDefined();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Sync manifest secrets' }));
+    const link = await within(panel).findByRole('link', { name: 'Review proposal' });
+    await waitFor(() => {
+      const approval = document.getElementById('approval-fixture-sync')!;
+      expect(approval).not.toBeNull();
+      expect(approval.textContent).toContain('Sync Fixture app manifest secrets');
+      expect(approval.textContent).toContain('pending');
+      expect(approval.closest('section')?.getAttribute('aria-label')).toBe('Inbox');
+      expect(link.getAttribute('href')).toBe(`#${approval.id}`);
+    });
+    expect(base.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('prioritizes Sync even when every registered secret is healthy', async () => {
+    const base = installFetch();
+    const fallback = base.getMockImplementation()!;
+    base.mockImplementation(async (url: string) => url === '/jin/api/app-secrets' ? Response.json({ apps: [{
+      appDid: 'did:imajin:fixture-app', slug: 'fixture-app', name: 'Healthy fixture app',
+      active: true, claimed: true,
+      secrets: [{ name: 'SESSION_SECRET', kind: 'random-32B', status: 'active', timeline: [] }],
+    }] }) : fallback(url));
+    render(<JinPage />);
+    const panel = await screen.findByRole('region', { name: 'App secrets' });
+    expect(panel.getAttribute('data-needs-action')).toBe('true');
+    expect(panel.querySelector('details')!.open).toBe(true);
+    expect(within(panel).getByRole('button', { name: 'Sync manifest secrets' })).toBeDefined();
+  });
+
+  it.each([401, 403])('does not mount the App secrets card when the metadata gate refuses (%s)', async status => {
+    const base = installFetch();
+    const fallback = base.getMockImplementation()!;
+    base.mockImplementation(async (url: string) => url === '/jin/api/app-secrets'
+      ? new Response(null, { status }) : fallback(url));
+    render(<JinPage />);
+    await act(async () => {});
+    expect(base).toHaveBeenCalledWith('/jin/api/app-secrets', { credentials: 'include' });
+    expect(screen.queryByRole('region', { name: 'App secrets' })).toBeNull();
+  });
+
+  it.each(['http', 'network', 'json', 'malformed'])('shows metadata failure in the operator-actions area (%s)', async failure => {
+    const base = installFetch();
+    const fallback = base.getMockImplementation()!;
+    base.mockImplementation(async (url: string) => {
+      if (url !== '/jin/api/app-secrets') return fallback(url);
+      if (failure === 'network') throw new Error('offline');
+      if (failure === 'http') return new Response(null, { status: 503 });
+      if (failure === 'json') return new Response('not json');
+      return Response.json({ apps: [null] });
+    });
+    render(<JinPage />);
+    const error = await screen.findByText('App-secret metadata unavailable.');
+    const panel = error.closest('section')!;
+    expect(panel.getAttribute('aria-label')).toBe('App secrets');
+    expect(panel.parentElement?.tagName).toBe('MAIN');
+    expect(panel.getAttribute('data-needs-action')).toBe('true');
+    expect(panel.querySelector('details')!.open).toBe(true);
+    expect(within(panel).queryAllByRole('button')).toHaveLength(0);
+  });
+
   it('puts pending approvals and failed runs first while healthy sections stay one click away', async () => {
     const base = installFetch();
     const fallback = base.getMockImplementation()!;
