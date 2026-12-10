@@ -1,7 +1,8 @@
 import { readFile, writeFile, mkdir, copyFile, lstat, chmod, chown } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { validateConfig, validateRelease, trustedPath, STATE, UNITS, SERVICE, systemd } from './update.mjs';
+import { validateConfig, validateRelease, trustedPath, STATE, UNITS, SERVICE, systemd,
+  PassthroughFailure, reportFailure, updaterFailure } from './update.mjs';
 
 export const LIBEXEC = '/usr/local/libexec/imajin-agent-passthrough';
 export const TIMER = 'imajin-agent-passthrough-update.timer';
@@ -26,6 +27,17 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 `;
+
+export function initialUpdateFailure(ctl, execute) {
+  try {
+    const invocation = ctl('show', '--property=InvocationID', '--value', UPDATE_SERVICE);
+    if (!/^[a-f0-9]{32}$/.test(invocation)) return new PassthroughFailure('initial_update_failed');
+    return updaterFailure(execute('/usr/bin/journalctl', '--boot', '--no-pager', '--output=cat',
+      '--lines=50', `--unit=${UPDATE_SERVICE}`, `_SYSTEMD_INVOCATION_ID=${invocation}`));
+  } catch {
+    return new PassthroughFailure('initial_update_failed');
+  }
+}
 
 export async function install(pluginConfig, {
   dryRun = false, root = '', ctl = systemd, trust = trustedPath, setOwner = chown,
@@ -79,7 +91,9 @@ export async function install(pluginConfig, {
   await normalize(`${UNITS}/${TIMER}`, 0o644);
   ctl('daemon-reload');
   // Timer is enabled only after successful first install or transactional takeover.
-  ctl('start', UPDATE_SERVICE);
+  try { ctl('start', UPDATE_SERVICE); } catch {
+    throw initialUpdateFailure(ctl, execute);
+  }
   ctl('enable', SERVICE);
   ctl('enable', '--now', TIMER);
   return { steps, installed: true };
@@ -90,13 +104,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const args = process.argv.slice(2);
     const dryRun = args[0] === '--dry-run';
     if (dryRun) args.shift();
-    if (args.length !== 1 || (!dryRun && process.getuid?.() !== 0)) throw new Error('Usage: root node install.mjs [--dry-run] /absolute/openclaw.json');
+    if (args.length !== 1 || (!dryRun && process.getuid?.() !== 0)) throw new PassthroughFailure('usage_invalid');
     const document = JSON.parse(await readFile(args[0], 'utf8'));
     const { steps } = await install(document.plugins.entries.imajin.config, { dryRun });
     for (const step of steps) console.log(`agent-passthrough: ${dryRun ? 'dry-run: ' : ''}${step}`);
   } catch (error) {
-    console.error(error.message === SOURCE_ERROR ? SOURCE_ERROR :
-      'Agent passthrough install failed; check config, Node 22+, systemd and service rollback state');
+    if (error.message === SOURCE_ERROR) console.error(SOURCE_ERROR);
+    else reportFailure('Agent passthrough install failed', error, 'install_failed');
     process.exitCode = 1;
   }
 }
