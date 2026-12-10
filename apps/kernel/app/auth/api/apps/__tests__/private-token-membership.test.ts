@@ -266,6 +266,30 @@ describe('single-use app sign-in code exchange with PostgreSQL', () => {
 });
 
 describe('live principal mint (#3040)', () => {
+  it.each(['person', 'owner'])('mints agent self-context for serving owner %s, including plugin inference scope', async owner => {
+    const keys = generateKeypair();
+    const { verifySignature } = await vi.importActual<typeof import('@/src/lib/auth/crypto')>('@/src/lib/auth/crypto');
+    h.verify.mockImplementation(verifySignature);
+    await client.query(`UPDATE registry.apps SET visibility = 'internal', owner_did = $1, public_key = $2`, [owner, keys.publicKey]);
+    await client.query(`UPDATE auth.attestations SET issuer_did = 'app-did', delegator_did = $1,
+      payload = $2`, [owner, JSON.stringify({ scopes: ['infer:completions', 'infer:usage-read'], delegatorDid: owner })]);
+    const body = principalBody({ principalDid: 'app-did' });
+    const signature = authCrypto.signSync(`app-did:app-did:${body.nonce}:${body.timestamp}`, keys.privateKey);
+    for (const scope of [undefined, 'infer:completions']) {
+      expect((await mintPrincipal({ ...body, signature, scope })).status).toBe(200);
+      expect(h.mint.mock.lastCall![0]).toMatchObject({
+        sub: 'app-did', azp: 'app-did', attestationId: 'grant',
+        scope: scope ?? 'infer:completions infer:usage-read',
+      });
+    }
+    h.mint.mockClear();
+    const ownerSignature = authCrypto.signSync(`app-did:${owner}:${body.nonce}:${body.timestamp}`, keys.privateKey);
+    const refused = await mintPrincipal({ ...body, principalDid: owner, signature: ownerSignature });
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).code).toBe('no_live_grant');
+    expect(h.mint).not.toHaveBeenCalled();
+  });
+
   it('mints the same claims and response as by ID, without narrowing or with scope/aud', async () => {
     await client.exec(`UPDATE auth.attestations SET payload = '{"scopes":["profile:read","infer:chat"]}'`);
     const before = await client.query('SELECT * FROM auth.attestations');

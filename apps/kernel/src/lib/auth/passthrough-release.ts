@@ -3,8 +3,9 @@ import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { and, eq, ne } from 'drizzle-orm';
 import { requireAppAuth } from '@imajin/auth';
-import { db, identities, agentProvisions } from '@/src/db';
+import { db, identities, agentProvisions, attestations } from '@/src/db';
 import { tryGetInstallationToken } from '@/src/lib/github/org-provisioning';
+import { isLiveAppAuthorization } from './live-app-authorization';
 
 const API = 'https://api.github.com/repos/ima-jin/imajin-ai';
 export const RELEASE_PATH = '/auth/api/agents/passthrough/release';
@@ -23,13 +24,24 @@ export async function authorizePassthroughAgent(request: Request) {
   if (!request.headers.get('authorization')?.startsWith('Bearer ')) return 401;
   const auth = await requireAppAuth(request, { service: 'auth' });
   if ('error' in auth) return auth.status;
-  if (auth.appAuth.isServiceToken) return 403;
+  const { appDid, userDid, attestationId, isServiceToken } = auth.appAuth;
+  if (isServiceToken || userDid !== appDid || !attestationId) return 403;
   const [agent] = await db.select({ id: identities.id }).from(identities)
     .where(and(eq(identities.id, auth.appAuth.appDid), eq(identities.subtype, 'agent'))).limit(1);
   if (!agent) return 403;
+  // Provisioned agents hold self-issued app.authorized grants. The token subject
+  // is the agent, while its recorded delegator is the provision's serving owner.
+  const [grant] = await db.select({
+    delegatorDid: attestations.delegatorDid,
+    revokedAt: attestations.revokedAt, expiresAt: attestations.expiresAt,
+  }).from(attestations).where(and(
+    eq(attestations.id, attestationId), eq(attestations.issuerDid, appDid),
+    eq(attestations.subjectDid, appDid), eq(attestations.type, 'app.authorized'),
+  )).limit(1);
+  if (!grant?.delegatorDid || !isLiveAppAuthorization(grant)) return 403;
   const [provision] = await db.select({ id: agentProvisions.id }).from(agentProvisions)
     .where(and(eq(agentProvisions.agentDid, agent.id),
-      eq(agentProvisions.servingDid, auth.appAuth.userDid),
+      eq(agentProvisions.servingDid, grant.delegatorDid),
       ne(agentProvisions.status, 'revoked'))).limit(1);
   return provision ? 200 : 403;
 }

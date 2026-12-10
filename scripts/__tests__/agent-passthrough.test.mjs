@@ -40,18 +40,20 @@ describe('agent bundle install and updater', () => {
     } };
   }
 
-  it('signs the agent/owner mint contract with an in-memory ephemeral key, not a host credential', async () => {
+  it.each(['did:imajin:person', 'did:imajin:org'])('signs the self-issued agent mint contract for owner %s', async actAs => {
     const { publicKey, files } = keyFiles();
     const read = vi.fn(async (_url, options) => {
       const body = JSON.parse(options.body);
       expect(body.appDid).toBe(config.did);
-      expect(body.principalDid).toBe(config.actAs);
-      expect(verify(null, Buffer.from(`${config.did}:${config.actAs}:${body.nonce}:${body.timestamp}`),
+      expect(body.principalDid).toBe(config.did);
+      expect(verify(null, Buffer.from(`${config.did}:${config.did}:${body.nonce}:${body.timestamp}`),
         publicKey, Buffer.from(body.signature, 'hex'))).toBe(true);
+      expect(verify(null, Buffer.from(`${config.did}:${actAs}:${body.nonce}:${body.timestamp}`),
+        publicKey, Buffer.from(body.signature, 'hex'))).toBe(false);
       expect(body).not.toHaveProperty('privateKey');
       return Buffer.from(JSON.stringify({ token: 'ephemeral-fake-response' }));
     });
-    expect(await agentToken(config, read, files)).toBe('ephemeral-fake-response');
+    expect(await agentToken({ ...config, actAs }, read, files)).toBe('ephemeral-fake-response');
     expect(read.mock.calls[0][0]).toBe(`${config.nodeUrl}/auth/api/apps/token`);
   });
 
