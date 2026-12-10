@@ -52,11 +52,22 @@ export async function PUT(
   }
   const requestedBy = authResult.identity.actingAs ?? authResult.identity.id;
 
+  let body: { connectionPins?: unknown } = {};
+  const text = await request.text();
+  if (text) {
+    try { body = JSON.parse(text); } catch {
+      return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Body must be an object' }, { status: 400 });
+    }
+  }
   const result = await addGrantCapability({
     grantId,
     capability: decodeURIComponent(capability),
     requestedBy,
     actorDid: authResult.identity.id,
+    ...(body.connectionPins === undefined ? {} : { connectionPins: body.connectionPins }),
   });
   if ('error' in result) {
     return NextResponse.json({ error: result.error }, { status: result.status });

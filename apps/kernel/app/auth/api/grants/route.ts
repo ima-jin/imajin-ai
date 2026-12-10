@@ -94,6 +94,7 @@ export async function POST(request: Request) {
     capabilities,
     audience,
     onBehalfOf,
+    connectionPins: body.connectionPins,
     ttlMs: typeof ttlMs === 'number' ? ttlMs : undefined,
   });
 

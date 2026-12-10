@@ -28,9 +28,9 @@ export async function createOrgGrantHarness() {
       revoked_at timestamptz, lapsed_at timestamptz
     );
   `);
-  for (const name of ['0099_delegation_grants.sql', '0104_delegation_grant_audit.sql', '0217_grant_revocation_audit_retry.sql', '0217_grant_revocation_audit_retry.sql']) {
+  for (const name of ['0099_delegation_grants.sql', '0104_delegation_grant_audit.sql', '0217_grant_revocation_audit_retry.sql', '0243_grant_connection_pins.sql', '0243_grant_connection_pins.sql']) {
     // Pre-baseline history lives in the archive (#2525); post-baseline files stay at the root.
-    const dir = name.startsWith('0217_') ? 'migrations/' : 'migrations/archive/pre-kernel-baseline/';
+    const dir = Number(name.slice(0, 4)) > 216 ? 'migrations/' : 'migrations/archive/pre-kernel-baseline/';
     await client.exec(await readFile(new URL(`../../../../../../${dir}${name}`, import.meta.url), 'utf8'));
   }
   const db = drizzle(client, { schema });

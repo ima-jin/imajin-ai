@@ -17,6 +17,7 @@ export interface DelegationGrant {
   agentDid: string;
   delegatorDid: string;
   capabilities: string[];
+  connectionPins?: Record<string, string> | null;
   audience: DelegationAudience;
   expiry: string;
   issuedAt: string;

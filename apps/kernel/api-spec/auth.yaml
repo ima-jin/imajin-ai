@@ -598,6 +598,10 @@ components:
         capabilities:
           type: array
           items: { type: string, example: "messages:write" }
+        connectionPins:
+          type: [object, "null"]
+          additionalProperties: { type: string }
+          description: Optional provider-to-slot constraints, included in signed issuance evidence.
         audience: { $ref: "#/components/schemas/DelegationAudience" }
         issuedAt: { type: string, format: date-time }
         expiry: { type: string, format: date-time }
@@ -5382,7 +5386,7 @@ paths:
         signed mechanical attestation `delegation.grant.<event>` (events:
         issued, renewed, revoked, capability_added, capability_revoked).
         subjectDid is the delegator DID; payload is
-        {grantId, delegatorDid, actorDid, event, capability?}.
+        {grantId, delegatorDid, actorDid, event, capability?, connectionPins?}.
         The existing grant history actorDid also names the authenticated human.
         No-op changes do not create events. A signing/evidence failure rolls back
         issue, renew and capability-add only. Revocation commits authority first,
@@ -5392,6 +5396,20 @@ paths:
         retries every minute, preserving the original delegator, human actor and
         occurredAt timestamp. Delivery and clearing retry intent are atomic and
         serialized, so replay cannot duplicate history. No parallel authority store.
+
+        Optional `connectionPins` maps provider ids to exact slot ids (for example,
+        {"github":"artifact"}). Each provider must own a requested capability and
+        the delegator must hold a live registered slot. Labels are not selectors.
+        Pins are included in signed issued/capability_added events and returned
+        grant metadata. A provider pin constrains every capability of that provider
+        on the grant. Existing pins cannot be changed or cleared by adding scopes;
+        issue a new grant for a different connection. Unpinned grants are unchanged.
+        HTTP scope-manifest and MCP connection selection default to the pin and
+        reject any different explicit selector with connection_pin_mismatch (403).
+        Missing, removed, suspended, revoked or expired pinned slots refuse access
+        (connection_pin_unavailable), never falling back to primary. Conflicting
+        live provider pins fail closed (connection_pin_conflict), even when a
+        sibling grant is unpinned.
 
         `capabilities` accepts two shapes: (1) a member of the closed
         `domain:verb` GRANT_SCOPE_REGISTRY vocabulary (`@imajin/auth`'s
@@ -5420,6 +5438,10 @@ paths:
                 capabilities:
                   type: array
                   items: { type: string, example: "attest:app_dykil123:survey_response" }
+                connectionPins:
+                  type: [object, "null"]
+                  additionalProperties: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' }
+                  example: { github: artifact }
                 audience: { $ref: "#/components/schemas/DelegationAudience" }
                 onBehalfOf:
                   type: array
@@ -5483,6 +5505,24 @@ paths:
                   grants:
                     type: array
                     items: { $ref: "#/components/schemas/DelegationGrant" }
+
+  /api/grants/connections:
+    get:
+      tags: [grants]
+      operationId: listGrantConnectionChoices
+      summary: Non-secret connection choices for the verified grant delegator
+      description: |
+        Uses the same direct-session and org-controller boundary as grant issuance.
+        Lists live inference-purpose registrations held by actingAs ?? identity.id,
+        never the personal session's connections when acting as an organization.
+        Returns only ownerDid and connections [{provider, slot, label}], with no-store.
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200": { description: Owner-scoped picker metadata }
+        "401": { description: Not authenticated }
+        "403": { description: Grant principal or organization authority refused }
 
   /api/grants/received/operator-approvals:
     post:
@@ -5625,6 +5665,17 @@ paths:
         identity.actingAs ?? identity.id; actorDid is the authenticated human.
         Actual changes atomically emit signed delegation.grant.capability_added
         evidence naming both, with capability. No-op 200 emits no event.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                connectionPins:
+                  type: [object, "null"]
+                  description: Optional pin for the added capability's provider; existing pins remain immutable.
+                  additionalProperties: { type: string }
       security:
         - cookieAuth: []
         - bearerAuth: []

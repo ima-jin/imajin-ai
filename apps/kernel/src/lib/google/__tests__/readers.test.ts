@@ -22,6 +22,7 @@ vi.mock('../../mcp/mcp-grant', () => ({
   requireMcpGrant: appGrant, resolveActiveMcpGrant: vi.fn().mockResolvedValue(false),
 }));
 vi.mock('../../kernel/connector-registry-store', () => ({ listConnectorRegistrations: registrations }));
+vi.mock('../../kernel/grant-connection-pins', () => ({ resolveGrantConnectionPin: vi.fn().mockResolvedValue(undefined) }));
 // Use only the new real tools while exercising the real dispatcher and selector.
 vi.mock('../../mcp/tools', async () => {
   const { searchConsoleTools } = await import('../../mcp/tools/google-search-console');

@@ -72,10 +72,20 @@ beforeEach(() => {
 });
 
 describe('resolveConnectorOwnerDid — session (no app-auth)', () => {
+  it('does not relabel a human acting as an organization as an agent', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: SESSION_DID, subtype: 'human', actingAs: APP_OWNER_DID } });
+    expect(await resolveConnectorOwnerDid(makeRequest())).toEqual({ ok: true, ownerDid: APP_OWNER_DID });
+  });
   it('resolves the session acting DID', async () => {
     const result = await resolveConnectorOwnerDid(makeRequest());
 
     expect(result).toEqual({ ok: true, ownerDid: SESSION_DID });
+  });
+  it.each(['actingFor', 'actingAs'])('carries the verified %s caller for shared connection-pin enforcement', async field => {
+    requireAuthMock.mockResolvedValue({ identity: { id: SESSION_DID, subtype: 'agent', [field]: APP_OWNER_DID } });
+    expect(await resolveConnectorOwnerDid(makeRequest())).toEqual({
+      ok: true, ownerDid: APP_OWNER_DID, agentDid: SESSION_DID,
+    });
   });
 
   it('surfaces the session auth error when there is no app-auth hint', async () => {

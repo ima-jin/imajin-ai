@@ -39,8 +39,13 @@ import { validateAttestDelegationCapabilities } from './attest-delegation';
 import type { DbExecutor } from '@/src/lib/vault/index';
 import { isCloudflareZoneAudience } from '@/src/lib/cloudflare/contract';
 import { previousGrantLeaseMs } from './grant-lease';
+import { ConnectionPinError, validateConnectionPins, type ConnectionPins } from '../kernel/grant-connection-pins';
 
 const log = createLogger('kernel');
+
+function connectionPinEvidence(connectionPins: ConnectionPins | null) {
+  return connectionPins && Object.keys(connectionPins).length ? { connectionPins } : {};
+}
 
 async function controlsGrantOwner(actorDid: string, ownerDid: string, audience: unknown, executor: DbExecutor): Promise<boolean> {
   // Introspection must not initialize custody or operator services. Only grant
@@ -92,12 +97,14 @@ function toGrantRecord(row: {
   expiresAt: Date;
   status: string;
   revokedAt: Date | null;
+  connectionPins?: ConnectionPins | null;
 }, capabilities: string[]): DelegationGrant {
   return {
     grantId: row.id,
     agentDid: row.agentDid,
     delegatorDid: row.delegatorDid,
     capabilities,
+    ...(row.connectionPins ? { connectionPins: row.connectionPins } : {}),
     audience: row.audience as DelegationAudience,
     expiry: row.expiresAt.toISOString(),
     issuedAt: row.issuedAt.toISOString(),
@@ -114,6 +121,7 @@ async function recordGrantEvent(tx: DbExecutor, params: {
   delegatorDid: string;
   actorDid: string;
   capability?: string;
+  connectionPins?: ConnectionPins;
   occurredAt?: Date;
 }, audit?: PendingGrantRevocationAudit): Promise<void> {
   const { prepareMechanicalAttestation } = await import('./emit-mechanical-attestation');
@@ -146,6 +154,7 @@ export interface IssueGrantInput {
   audience: unknown;
   onBehalfOf?: unknown;
   ttlMs?: number;
+  connectionPins?: unknown;
 }
 
 /** Signing/history failure never restores authority; the row retains retry intent. */
@@ -207,6 +216,13 @@ export async function issueGrant(input: IssueGrantInput, executor: DbExecutor = 
     return capabilityResult;
   }
   const { valid } = capabilityResult;
+  let connectionPins: ConnectionPins | null;
+  try {
+    connectionPins = await validateConnectionPins(delegatorDid, valid, input.connectionPins, executor);
+  } catch (error) {
+    if (error instanceof ConnectionPinError) return { error: error.message, status: error.status };
+    throw error;
+  }
 
   if (!isDelegationAudience(input.audience)) {
     return {
@@ -239,11 +255,13 @@ export async function issueGrant(input: IssueGrantInput, executor: DbExecutor = 
       issuedAt,
       expiresAt,
       status: 'active',
+      connectionPins,
     });
     await tx.insert(delegationGrantCapabilities).values(
       valid.map((capability) => ({ id: generateId('gcap'), grantId, capability, status: 'active' as const })),
     );
-    await recordGrantEvent(tx, { grantId, event: 'issued', delegatorDid, actorDid: input.actorDid ?? delegatorDid });
+    await recordGrantEvent(tx, { grantId, event: 'issued', delegatorDid, actorDid: input.actorDid ?? delegatorDid,
+      ...connectionPinEvidence(connectionPins) });
   };
   if (executor === db) await db.transaction(persist);
   else await persist(executor);
@@ -251,7 +269,7 @@ export async function issueGrant(input: IssueGrantInput, executor: DbExecutor = 
   log.info({ grantId, delegatorDid, agentDid, capabilities: valid }, 'Delegation grant issued');
 
   return {
-    grant: toGrantRecord({ id: grantId, agentDid, delegatorDid, audience, onBehalfOf, issuedAt, expiresAt, status: 'active', revokedAt: null }, valid),
+    grant: toGrantRecord({ id: grantId, agentDid, delegatorDid, audience, onBehalfOf, connectionPins, issuedAt, expiresAt, status: 'active', revokedAt: null }, valid),
   };
 }
 
@@ -272,9 +290,9 @@ async function requireGrantDelegator(tx: DbExecutor, params: {
   action: string;
   requireActiveError?: string;
   actorDid?: string;
-}): Promise<{ delegatorDid: string; agentDid: string; status: string; audience: unknown; issuedAt: Date; expiresAt: Date; pendingRevocationAudits: PendingGrantRevocationAudit[] } | LibError> {
+}): Promise<{ delegatorDid: string; agentDid: string; status: string; audience: unknown; connectionPins: ConnectionPins | null; issuedAt: Date; expiresAt: Date; pendingRevocationAudits: PendingGrantRevocationAudit[] } | LibError> {
   const [grant] = await tx
-    .select({ delegatorDid: delegationGrants.delegatorDid, agentDid: delegationGrants.agentDid, status: delegationGrants.status, audience: delegationGrants.audience, issuedAt: delegationGrants.issuedAt, expiresAt: delegationGrants.expiresAt, pendingRevocationAudits: delegationGrants.pendingRevocationAudits })
+    .select({ delegatorDid: delegationGrants.delegatorDid, agentDid: delegationGrants.agentDid, status: delegationGrants.status, audience: delegationGrants.audience, connectionPins: delegationGrants.connectionPins, issuedAt: delegationGrants.issuedAt, expiresAt: delegationGrants.expiresAt, pendingRevocationAudits: delegationGrants.pendingRevocationAudits })
     .from(delegationGrants)
     .where(eq(delegationGrants.id, params.grantId))
     .limit(1)
@@ -360,6 +378,10 @@ export async function revokeGrantCapability(params: {
   return outcome;
 }
 
+function hasConflictingConnectionPins(existing: ConnectionPins | null, added: ConnectionPins | null): boolean {
+  return Object.entries(added ?? {}).some(([provider, slot]) => existing?.[provider] && existing[provider] !== slot);
+}
+
 /**
  * Add exactly one capability to an existing, active grant (#2108), mirroring
  * `revokeGrantCapability`'s per-capability granularity in the other
@@ -380,6 +402,7 @@ export function addGrantCapability(params: {
   capability: string;
   requestedBy: string;
   actorDid?: string;
+  connectionPins?: unknown;
 }): Promise<{ added: boolean } | LibError> {
   return db.transaction(async (tx) => {
     const grant = await requireGrantDelegator(tx, {
@@ -399,6 +422,16 @@ export function addGrantCapability(params: {
       return { error: `Unknown capability: ${params.capability}`, status: capabilityResult.status };
     }
     const [capability] = capabilityResult.valid;
+    let addedPins: ConnectionPins | null;
+    try {
+      addedPins = await validateConnectionPins(grant.delegatorDid, [capability], params.connectionPins, tx);
+    } catch (error) {
+      if (error instanceof ConnectionPinError) return { error: error.message, status: error.status };
+      throw error;
+    }
+    if (hasConflictingConnectionPins(grant.connectionPins, addedPins)) {
+      return { error: 'connection_pin_immutable: issue a new grant to change the connection', status: 409 };
+    }
 
     const [existing] = await tx
       .select({ id: delegationGrantCapabilities.id, status: delegationGrantCapabilities.status })
@@ -407,7 +440,15 @@ export function addGrantCapability(params: {
       .limit(1);
 
     if (existing?.status === 'active') {
+      if (addedPins && Object.keys(addedPins).some(provider => !grant.connectionPins?.[provider])) {
+        return { error: 'connection_pin_immutable: issue a new grant to pin an existing capability', status: 409 };
+      }
       return { added: false };
+    }
+    const connectionPins = { ...grant.connectionPins, ...addedPins };
+    if (addedPins) {
+      await tx.update(delegationGrants).set({ connectionPins, updatedAt: new Date() })
+        .where(eq(delegationGrants.id, params.grantId));
     }
 
     if (existing) {
@@ -420,7 +461,8 @@ export function addGrantCapability(params: {
     }
 
     log.info({ grantId: params.grantId, delegatorDid: params.requestedBy, capability }, 'Delegation grant capability added');
-    await recordGrantEvent(tx, { grantId: params.grantId, event: 'capability_added', delegatorDid: grant.delegatorDid, actorDid: params.actorDid ?? params.requestedBy, capability });
+    await recordGrantEvent(tx, { grantId: params.grantId, event: 'capability_added', delegatorDid: grant.delegatorDid, actorDid: params.actorDid ?? params.requestedBy, capability,
+      ...connectionPinEvidence(connectionPins) });
 
     return { added: true };
   });
@@ -711,6 +753,7 @@ export interface DelegationGrantDetail {
   revokedAt: string | null;
   lastUsedAt: string | null;
   capabilities: GrantCapabilityDetail[];
+  connectionPins?: ConnectionPins | null;
   history: GrantEventDetail[];
 }
 
@@ -791,6 +834,7 @@ export async function listGrantDetailsForDelegator(delegatorDid: string): Promis
         revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
         lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
         capabilities: capabilitiesByGrant.get(row.id) ?? [],
+        ...(row.connectionPins ? { connectionPins: row.connectionPins } : {}),
         history: historyByGrant.get(row.id) ?? [],
       };
     })

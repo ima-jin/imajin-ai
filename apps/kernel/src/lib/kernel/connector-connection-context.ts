@@ -5,6 +5,7 @@ interface ConnectionContext {
   provider: string;
   ownerDid: string;
   slot: string;
+  pinned?: boolean;
 }
 
 const context = new AsyncLocalStorage<ConnectionContext>();
@@ -20,6 +21,12 @@ export function withConnectorConnection<T>(
   ownerDid: string,
   slot: string,
   run: () => T,
+  pinned = false,
 ): T {
-  return context.run({ provider, ownerDid, slot: connectionSlot(slot) }, run);
+  const inherited = context.getStore();
+  if (inherited?.pinned && inherited.provider === provider && inherited.ownerDid === ownerDid) {
+    if (slot !== inherited.slot) throw new Error('connection_pin_mismatch: cannot override the granted connection');
+    pinned = true;
+  }
+  return context.run({ provider, ownerDid, slot: connectionSlot(slot), pinned }, run);
 }
