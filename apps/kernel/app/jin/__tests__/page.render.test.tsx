@@ -62,7 +62,7 @@ describe('JinPage', () => {
         isOperator: true, approvals: pending ? [{
           proposalId: 'fixture-sync', source: 'apps', kind: 'apps:secrets-sync',
           summary: 'Sync Fixture app manifest secrets', status: 'pending', keysTouched: [],
-          detail: { appDid: 'did:imajin:fixture-app', declarations: [] },
+          detail: { appDid: 'did:imajin:fixture-app', secrets: [{ name: 'SYNCED_SECRET', kind: 'random-32B' }] },
           decision: null, createdAt: '2026-12-08T00:00:00Z',
         }] : [],
       });
@@ -85,6 +85,8 @@ describe('JinPage', () => {
       expect(approval).not.toBeNull();
       expect(approval.textContent).toContain('Sync Fixture app manifest secrets');
       expect(approval.textContent).toContain('pending');
+      expect(approval.textContent).toContain('SYNCED_SECRET (random-32B)');
+      expect(approval.textContent).not.toContain('invalid snapshot');
       expect(approval.closest('section')?.getAttribute('aria-label')).toBe('Inbox');
       expect(link.getAttribute('href')).toBe(`#${approval.id}`);
     });
