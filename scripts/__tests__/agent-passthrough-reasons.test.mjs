@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -7,7 +7,7 @@ import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import {
   PassthroughFailure, reasonCode, reportFailure, updaterFailure, trustedPath, validateConfig,
-  validateRelease, verifyArtifact, httpsRead, agentToken, update, promote, health, RELEASE_PATH,
+  validateRelease, verifyArtifact, httpsRead, agentToken, update, promote, health, readConfig, RELEASE_PATH,
 } from '../../deploy/agent-passthrough/update.mjs';
 import { install, initialUpdateFailure, UPDATE_SERVICE } from '../../deploy/agent-passthrough/install.mjs';
 
@@ -69,6 +69,11 @@ describe('fixed updater diagnostics', () => {
 
   it.each([undefined, {}, { ...config, nodeUrl: 'invalid' }, { ...config, actAs: '' }])('classifies invalid configuration', value => {
     expect(() => validateConfig(value)).toThrow(expect.objectContaining({ reason: 'config_invalid' }));
+  });
+
+  it('classifies malformed or unreadable config without printing its contents', async () => {
+    await expectReason(readConfig('/config', async () => sensitive), 'config_invalid');
+    await expectReason(readConfig('/config', async () => { throw new Error(sensitive); }), 'config_invalid');
   });
 
   it.each([
@@ -232,11 +237,21 @@ describe('installer reason propagation and output boundary', () => {
   it.each([
     ['update', ['unexpected'], 'agent-passthrough update failed: root_required'],
     ['install', [], 'Agent passthrough install failed: usage_invalid'],
-    ['install', ['--dry-run', '/nonexistent/config.json'], 'Agent passthrough install failed: install_failed'],
+    ['install', ['--dry-run', '/nonexistent/config.json'], 'Agent passthrough install failed: config_invalid'],
   ])('CLI %s emits only a fixed reason and exits nonzero', (script, args, expected) => {
     const result = spawnSync(process.execPath, [`deploy/agent-passthrough/${script}.mjs`, ...args], { encoding: 'utf8' });
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr.trim()).toBe(expected);
+  });
+
+  it.each(['malformed', 'missing plugin'])('installer CLI hides %s config contents', async kind => {
+    const path = join(root, 'config.json');
+    await writeFile(path, kind === 'malformed' ? sensitive : JSON.stringify({ privateKey: sensitive }));
+    const result = spawnSync(process.execPath, ['deploy/agent-passthrough/install.mjs', '--dry-run', path], { encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr.trim()).toBe('Agent passthrough install failed: config_invalid');
+    expect(result.stderr).not.toContain(sensitive);
   });
 });

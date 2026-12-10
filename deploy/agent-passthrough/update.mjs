@@ -60,6 +60,10 @@ async function failureAt(reason, operation) {
   }
 }
 
+export async function readConfig(path, read = readFile) {
+  return failureAt('config_invalid', async () => JSON.parse(await read(path, 'utf8')));
+}
+
 export async function trustedPath(path, inspect = lstat) {
   for (let current = path; ; current = dirname(current)) {
     const info = await failureAt('path_unavailable', () => inspect(current));
@@ -358,7 +362,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (process.getuid?.() !== 0 || process.argv.length !== 2) throw new PassthroughFailure('root_required', 'Root required');
     await Promise.all([STATE, UNITS, '/etc/imajin/agent-passthrough.json', fileURLToPath(import.meta.url)]
       .map(path => trustedPath(path)));
-    const config = JSON.parse(await readFile('/etc/imajin/agent-passthrough.json', 'utf8'));
+    const config = await readConfig('/etc/imajin/agent-passthrough.json');
     console.log(`agent-passthrough: ${await update(config, {
       checkContinue: () => { if (interrupted) throw new PassthroughFailure('update_interrupted'); },
     })}`);

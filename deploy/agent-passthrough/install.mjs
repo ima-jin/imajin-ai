@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, copyFile, lstat, chmod, chown } from 'node:
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validateConfig, validateRelease, trustedPath, STATE, UNITS, SERVICE, systemd,
-  PassthroughFailure, reportFailure, updaterFailure } from './update.mjs';
+  PassthroughFailure, reportFailure, updaterFailure, readConfig } from './update.mjs';
 
 export const LIBEXEC = '/usr/local/libexec/imajin-agent-passthrough';
 export const TIMER = 'imajin-agent-passthrough-update.timer';
@@ -105,8 +105,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const dryRun = args[0] === '--dry-run';
     if (dryRun) args.shift();
     if (args.length !== 1 || (!dryRun && process.getuid?.() !== 0)) throw new PassthroughFailure('usage_invalid');
-    const document = JSON.parse(await readFile(args[0], 'utf8'));
-    const { steps } = await install(document.plugins.entries.imajin.config, { dryRun });
+    const document = await readConfig(args[0]);
+    const { steps } = await install(document?.plugins?.entries?.imajin?.config, { dryRun });
     for (const step of steps) console.log(`agent-passthrough: ${dryRun ? 'dry-run: ' : ''}${step}`);
   } catch (error) {
     if (error.message === SOURCE_ERROR) console.error(SOURCE_ERROR);
