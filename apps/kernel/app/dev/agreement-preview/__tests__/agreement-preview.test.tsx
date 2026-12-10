@@ -5,7 +5,10 @@ import AgreementPreview, { FIXTURE_CONTENT, fixtureRequestUrl } from '../agreeme
 import AgreementPreviewPage from '../page';
 import { GET } from '../document/route';
 
-vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('not-found'); } }));
+vi.mock('next/navigation', () => ({
+  notFound: () => { throw new Error('not-found'); },
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('agreement development preview', () => {

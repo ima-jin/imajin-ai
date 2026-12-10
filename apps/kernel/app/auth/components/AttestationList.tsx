@@ -3,7 +3,7 @@ import { eq, ne, or, and, isNull, desc, inArray, notInArray } from 'drizzle-orm'
 import Link from 'next/link';
 import DocumentSigningCard, { type DocumentAttestation, type Signature } from '../attestations/components/DocumentSigningCard';
 import { relationshipLabelOrgDids, RELATIONSHIP_LABEL_EVENT } from '../api/attestations/relationship-label-visibility';
-import { DOCUMENT_REQUEST_TYPES, isDocumentType } from '@/src/lib/auth/document-types';
+import { DOCUMENT_REQUEST_TYPES, DOCUMENT_TYPES, isDocumentType } from '@/src/lib/auth/document-types';
 
 const TYPE_BADGE: Record<string, { label: string; classes: string }> = {
   agreement: {
@@ -94,7 +94,7 @@ export default async function AttestationList({ sessionDid, viewerDid, searchPar
     .from(attestationSignatures).where(eq(attestationSignatures.signerDid, sessionDid));
   const signerIds = signerRows.map((row) => row.attestationId);
   const aboutMe = or(eq(attestations.subjectDid, sessionDid),
-    signerIds.length ? and(eq(attestations.type, 'agreement'), inArray(attestations.id, signerIds)) : undefined)!;
+    signerIds.length ? and(inArray(attestations.type, [...DOCUMENT_TYPES]), inArray(attestations.id, signerIds)) : undefined)!;
   const roleCondition =
     (() => { if (role === 'issued') { return issuedByMe; } if (role === 'subject') { return aboutMe; } return or(issuedByMe, aboutMe)!; })();
 
