@@ -47,6 +47,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Revoke an agent to release its handle through a retained-DID tombstone; permanent deletion is limited to zero-history bootstrap identities.
 - Act as an organization under live role and allowed-service checks, keeping the human controller and acting DID separate.
 - Connect providers, discover usable models and authorize scoped operations without giving apps raw provider keys. Billing and inference use distinct credentials.
+- Issue first grants from the shared scope picker, pin supported connector access to one connection slot and renew expired or expiring grants through `/auth/agents`.
 - Manage org-held keys and member grants on `/auth/connectors`; owners/admins renew expiry from `/jin/vault/renew` through countersigned approval.
 - Discover an agent's own identity, models and read-only connector authority through `GET /infer/v1/self`; operators see serving-agent cards on `/jin`.
 - Clone, fetch, push and call GitHub REST/GraphQL through the agent-mode loopback proxy with a live grant bound to one owner-held PAT. GitHub enforces that PAT's permissions; [setup and limits](docs/agents/github-git-read-proxy.md) apply.
@@ -54,6 +55,8 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Share media with DIDs or email recipients through sign-in or completed sign-up on the retained recipient DID, track disclosed first opens and revoke access; edit Markdown front matter without losing unknown keys.
 - Send mail as an org's verified custom domain through the node's Postal server, configured under Organization settings on `/jin` ([guide](docs/guide/domain-ownership.md#mail-domains)).
 - Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history; requesting signers can retire their own unapplied proposals without forging a human decision. Org session-reset decisions require an explicitly granted human controller and purpose-bound org signing custody.
+- Find newly created collecting documents in the creator's and each signer's lists, with separate personal and acting-org author views.
+- Restore a cleared app as the personal node operator through a revoke-bound proposal and mandatory countersignature; manage declaration slots and separately approved values through `/jin` → App secrets.
 - Triage guarded public intake on `/jin` in personal-operator context: show suspected spam, mark it or delete selected Alpha requests while retaining signed audit history.
 - Inspect an agent's own delegation grants through the [kernel's metadata-only projection](apps/kernel/README.md#identity-and-app-integration).
 - Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation, with scheduled sync, verified GitHub webhooks and decision-filtered evidence; source removal hides content while retaining signed history.
