@@ -296,6 +296,7 @@ describe('proxy configuration boundary', () => {
   it.each([
     'http://foreign.example:18789/', 'https://127.0.0.1:18789/',
     'http://127.0.0.1:18790/', 'http://user@127.0.0.1:18789/', 'http://user:pass@127.0.0.1:18789/',
+    'http://127.0.0.1:18789/#fragment', 'http://127.0.0.1:18789/?next=https://foreign.example',
   ])('refuses a disallowed final socket destination %s', target => {
     expect(() => requestGateway(new URL(target), 18789, {})).toThrow('Gateway destination refused');
   });

@@ -55,13 +55,14 @@ function gatewayTarget(value: string | undefined, port: number): URL {
 
 /** Recheck the complete destination at the socket boundary, not only its builder. */
 export function requestGateway(target: URL, port: number, options: Pick<RequestOptions, 'method' | 'headers'>, response?: (message: IncomingMessage) => void) {
-  const protocols = ['http:'];
-  const hosts = ['127.0.0.1'];
-  if (!protocols.includes(target.protocol) || !hosts.includes(target.hostname) ||
-      target.port !== String(port) || target.username || target.password) {
-    throw new Error('Gateway destination refused');
+  const destination = target.href;
+  // Full-string admission includes the terminating authority slash. Fragments,
+  // userinfo, other hosts/schemes and raw URL syntax in parameters are refused.
+  if (/^http:\/\/127\.0\.0\.1:[0-9]{4,5}\/[A-Za-z0-9_./?=&%+~-]*$/.test(destination) &&
+      target.port === String(port) && !target.username && !target.password) {
+    return httpRequest(destination, { method: options.method, headers: options.headers }, response);
   }
-  return httpRequest(target, { method: options.method, headers: options.headers }, response);
+  throw new Error('Gateway destination refused');
 }
 
 /** Config is operator-controlled, but a typo must not expose a new trust boundary. */
