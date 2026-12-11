@@ -113,6 +113,21 @@ it.each([200, 503, 302])('uses real DB-aware HTTP liveness, status %s', async st
   expect(paths).toEqual(Array(status === 200 ? 2 : 8).fill(target.path));
 });
 
+it('recovers after the real five-second transport timeout without raising it', async () => {
+  let requests = 0;
+  server = createServer((_request, response) => {
+    if (++requests === 1) return;
+    response.writeHead(200);
+    response.end('{}');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const deps = dependencies();
+  delete deps.check;
+  await waitForReadiness([{ ...target, port: server.address().port }], deps, fast);
+  expect(requests).toBe(3);
+}, 10_000);
+
 async function configFixture(config = { apps: [{ name: 'dev-jin', cwd: '/kernel', env: { PORT: 3000 } }] }) {
   work = await mkdtemp(join(tmpdir(), 'deploy-readiness-'));
   const ecosystem = join(work, 'ecosystem.cjs');
@@ -197,7 +212,7 @@ it('prints only parsed restart reasons from the last log lines, never raw logs',
   ]);
 });
 
-it.each(['healthy', 'missing', 'duplicate', 'invalid-pid', 'invalid-count', 'invalid-status', 'invalid-json'])(
+it.each(['healthy', 'missing', 'duplicate', 'invalid-pid', 'invalid-count', 'negative-count', 'invalid-status', 'invalid-json'])(
   'validates and allowlists PM2 metadata: %s', async scenario => {
     await configFixture();
     const entry = { name: 'dev-jin', pid: 123, pm2_env: {
@@ -206,6 +221,7 @@ it.each(['healthy', 'missing', 'duplicate', 'invalid-pid', 'invalid-count', 'inv
     } };
     if (scenario === 'invalid-pid') entry.pid = -1;
     if (scenario === 'invalid-count') entry.pm2_env.restart_time = '14';
+    if (scenario === 'negative-count') entry.pm2_env.restart_time = -1;
     if (scenario === 'invalid-status') entry.pm2_env.status = 'private output';
     const data = scenario === 'missing' ? [] : scenario === 'duplicate' ? [entry, entry] : [entry];
     const fixture = join(work, 'jlist.json');
@@ -222,15 +238,18 @@ it.each(['healthy', 'missing', 'duplicate', 'invalid-pid', 'invalid-count', 'inv
   },
 );
 
-it('the actual wrapper fails before watchdog recovery for unavailable PM2 metadata', async () => {
+it.each([
+  ['--deploy'], ['--invalid'], ['--deploy', '--extra'],
+])('the actual wrapper rejects unhealthy metadata or invalid arguments %j', async (...flags) => {
   const ecosystem = await configFixture();
   const bin = join(work, process.platform === 'win32' ? 'pm2.cmd' : 'pm2');
   await writeFile(bin, process.platform === 'win32' ? '@echo []\r\n' : '#!/bin/sh\nprintf "[]"\n', { mode: 0o755 });
   const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : '/bin/bash';
-  const result = await exec(bash, ['scripts/pm2-health-check.sh', 'dev', ecosystem, '--deploy'], {
+  const result = await exec(bash, ['scripts/pm2-health-check.sh', 'dev', ecosystem, ...flags], {
     env: { ...process.env, PATH: `${work}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}` },
   }).catch(error => error);
-  expect(result.code).toBe(1);
-  expect(result.stdout).toContain('Deploy readiness failed');
+  const valid = flags.length === 1 && flags[0] === '--deploy';
+  expect(result.code).toBe(valid ? 1 : 2);
+  expect(result.stdout + result.stderr).toContain(valid ? 'Deploy readiness failed' : 'expected optional --deploy');
   expect(result.stdout).not.toContain('liveness-probe');
 });

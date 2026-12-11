@@ -79,7 +79,7 @@ it.each(['dev', 'prod'].flatMap(scope => sources.map(source => [scope, source]))
   const workflow = parse(await readFile(join(root, `.github/workflows/deploy-${scope}.yml`), 'utf8'));
   const step = workflow.jobs.deploy.steps.find(value => value.name === 'Post-deploy pm2 health check');
   expect(step.env).toEqual({ PM2_ALERT_WEBHOOK_FILE: `/home/jin/.config/imajin/pm2-alert-webhook.${scope}` });
-  expect(step.run).toContain(`./scripts/pm2-health-check.sh ${scope}`);
+  expect(step.run).toBe(`./scripts/pm2-health-check.sh ${scope} "$ECOSYSTEM_FILE" --deploy`);
   const receipts = [];
   server = createServer((request, response) => {
     if (request.method === 'POST') {
@@ -108,13 +108,14 @@ it.each(['dev', 'prod'].flatMap(scope => sources.map(source => [scope, source]))
     { name: '${scope}-declared', cwd: '/independent', env: { PORT: ${port}, LIVENESS_PATH: '/health' } },
     { name: '${scope}-undeclared', cwd: '/independent', env: { PORT: ${port} } }
   ] };`);
-  await writeFile(join(bin, 'pm2'), `#!/usr/bin/env bash\nprintf '[{"name":"${scope}-jin","pm2_env":{"status":"online","restart_time":0}}]'\n`, { mode: 0o755 });
+  await writeFile(join(bin, 'pm2'), `#!/usr/bin/env bash\nprintf '[{"name":"${scope}-jin","pid":123,"pm2_env":{"status":"online","restart_time":0}},{"name":"${scope}-declared","pid":456,"pm2_env":{"status":"online","restart_time":0}}]'\n`, { mode: 0o755 });
   // Only PM2 pid/restart is virtual. The wrapper, probe, state and HTTP delivery run for real.
   const preload = join(work, 'pm2-fixture.cjs');
   await writeFile(preload, `const child = require('node:child_process');
 const original = child.execFile;
 child.execFile = (file, args, options, callback) => {
   if (file === 'pm2') {
+    if (args[0] === 'jlist') return original(file, args, options, callback);
     if (args[0] !== 'pid') throw new Error('Unexpected PM2 command');
     if (process.env.FIXTURE_PM2_UNAVAILABLE === '1') {
       callback(Object.assign(new Error('Do not log arbitrary subprocess output'), { code: 'ENOENT' }));
@@ -148,7 +149,8 @@ child.execFile[require('node:util').promisify.custom] = (file, args, options) =>
   };
   const invocation = source === 'dry-run'
     ? [process.execPath, ['deploy/liveness-probe.mjs', '--env', scope, '--once', '--watchdog', '--ecosystem', ecosystem]]
-    : [bash, ['scripts/pm2-health-check.sh', scope, ecosystem.replaceAll('\\', '/')]];
+    : [bash, ['scripts/pm2-health-check.sh', scope, ecosystem.replaceAll('\\', '/'),
+      ...(source === 'post-deploy' ? ['--deploy'] : [])]];
   let result;
   try { result = await exec(...invocation, {
     cwd: root, env, timeout: 20_000,

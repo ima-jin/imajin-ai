@@ -56,7 +56,7 @@ ECOSYSTEM="${2:-$SCRIPT_DIR/../deploy/ecosystem.$SCOPE.config.js}"
 
 pm2_preflight pm2-health-check "$ECOSYSTEM" || exit 2
 
-if [[ "${3:-}" == "--deploy" ]]; then
+if [[ $# -eq 3 && "${3:-}" == "--deploy" ]]; then
   node "$SCRIPT_DIR/../deploy/readiness-probe.mjs" "$SCOPE" "$ECOSYSTEM" || exit 1
 elif [[ $# -gt 2 ]]; then
   echo "pm2-health-check: expected optional --deploy" >&2
