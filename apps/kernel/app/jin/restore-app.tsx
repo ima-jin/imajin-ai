@@ -6,6 +6,12 @@ import { approvalCardAnchorId, requestApprovalsRefresh } from './approval-anchor
 
 const RESTORE_ERROR = 'Restore could not be proposed. Refresh before trying again.';
 
+async function restoreFailure(response: Response): Promise<string> {
+  const body: unknown = await response.json().catch(() => null);
+  return body && typeof body === 'object' && 'error' in body
+    && typeof body.error === 'string' && body.error.trim() ? body.error : RESTORE_ERROR;
+}
+
 export function RestoreApp({ app, onUnauthorized }: Readonly<{ app: RegisteredApp; onUnauthorized: () => void }>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -24,10 +30,9 @@ export function RestoreApp({ app, onUnauthorized }: Readonly<{ app: RegisteredAp
       });
       if (controller.signal.aborted) return;
       if (!response.ok) {
-        const body: unknown = await response.json().catch(() => null);
+        const reason = await restoreFailure(response);
         if (controller.signal.aborted) return;
-        setError(body && typeof body === 'object' && 'error' in body
-          && typeof body.error === 'string' && body.error.trim() ? body.error : RESTORE_ERROR);
+        setError(reason);
         if (response.status === 401 || response.status === 403) onUnauthorized();
         return;
       }
