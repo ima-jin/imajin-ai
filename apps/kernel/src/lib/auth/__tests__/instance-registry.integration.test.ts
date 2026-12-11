@@ -55,6 +55,7 @@ import { prepareInstanceEvent } from '../instance-event-signing';
 import { ceremonyAttestationRejection } from '../ceremony-attestation-types';
 import { isPrivateCustodyField } from '@/src/lib/vault/field-grammar';
 import { createInstance, validateInstanceInput } from '../instance-registry';
+import { mintSealedAgentIdentity } from '../agent-identity';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -123,6 +124,7 @@ beforeEach(async () => {
   h.vault = { version: 1, entries: [] };
   h.saveError = false;
   h.publish.mockResolvedValue({});
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unexpected runtime RPC')));
   vi.stubEnv('AUTH_PRIVATE_KEY', nodeKeys.privateKey);
   vi.stubEnv('VAULT_OWNER_X_PUB', '');
   vi.stubEnv('VAULT_OWNER_ED_PUB', '');
@@ -142,6 +144,8 @@ afterEach(async () => {
   const persisted = await Promise.all(tables.map(table => database.select().from(table)));
   const visible = JSON.stringify([responses, persisted, h.vault, h.log.mock.calls, h.publish.mock.calls]);
   expect(h.seeds.some(seed => visible.includes(seed)), 'Agent private material escaped custody').toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   _resetSealingCache();
 });
@@ -207,6 +211,41 @@ describe('business agent instance registry', () => {
     for (const [type, envelope] of h.publish.mock.calls) {
       expect(verifyInstanceEvent({ type, ...envelope })).toBe(true);
     }
+  });
+
+  it('admits business admins, mints many distinct agents and restarts only from live states', async () => {
+    h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'admin' } };
+    const first = await created({ handle: 'first-jin' });
+    const second = await created({ handle: 'second-jin' });
+    expect(first.instance.agentDid !== second.instance.agentDid).toBe(true);
+    expect(first.instance.instanceId !== second.instance.instanceId).toBe(true);
+    expect((await json(await list(request(undefined, 'GET')))).instances).toHaveLength(2);
+    const id = first.instance.instanceId;
+    await change(id, 'start');
+    const stopped = await change(id, 'stop');
+    expect(await change(id, 'stop')).toEqual(stopped);
+    await change(id, 'start');
+    await change(id, 'destroy');
+    await change(second.instance.instanceId, 'destroy');
+    expect(await listServiceOf(first.instance.agentDid)).toEqual([]);
+  });
+  it('does not fall back to the human handle when the business has none', async () => {
+    await database.update(identities).set({ handle: null }).where(eq(identities.id, ORG));
+    expect((await create(request())).status).toBe(400);
+    const { instance } = await created({ handle: 'explicit-jin' });
+    expect(instance.handle).toBe('explicit-jin');
+  });
+  it('the sealed mint primitive independently refuses a non-business owner', async () => {
+    await expect(database.transaction(tx => mintSealedAgentIdentity({
+      actingDid: HUMAN, handle: 'personal-jin',
+    }, tx as never))).rejects.toMatchObject({ status: 403 });
+    expect(h.seeds).toHaveLength(0);
+  });
+  it('publishes a separate envelope so bus mutations cannot corrupt a signed response', async () => {
+    h.publish.mockImplementation(async (_type, envelope) => { envelope.payload.runtimeHint = 'not-signed'; });
+    const { event } = await created();
+    expect(verifyInstanceEvent(event)).toBe(true);
+    expect(event.payload.runtimeHint).toBeUndefined();
   });
 
   it.each(['actor', 'community', 'family'])('refuses a stored non-business scope %s before mint or publish', async scope => {

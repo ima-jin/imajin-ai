@@ -16,7 +16,8 @@ identity.
 
 ## 2. Data model — no new tables
 
-`serviceOf` is a **read-only view** over rows that already exist:
+`serviceOf` is a **read-only view** over legacy personal membership bindings and
+signed business-instance lifecycle events:
 
 ```
 serviceOf(agent → principal)  ≡  an active auth.identity_members row
@@ -25,9 +26,30 @@ serviceOf(agent → principal)  ≡  an active auth.identity_members row
                                   AND the member is an actor/agent identity that is not suspended
 ```
 
-This is the same row `resolveAgentAuthority()` (`src/lib/auth/agent-authority.ts`) already reads for
-`X-Acting-For` / `register_also`, and the row `mintAgentIdentity()` / the envelope provisioner already
-write. No migration was needed. Code: `apps/kernel/src/lib/auth/agent-service.ts`.
+The legacy membership row is the same row `resolveAgentAuthority()`
+(`src/lib/auth/agent-authority.ts`) reads for `X-Acting-For` / `register_also`.
+Organization minting does not write those membership links: org authority requires
+explicit delegation grants. Code: `apps/kernel/src/lib/auth/agent-service.ts`.
+
+For business-owned instances, the binding is projected from the verified
+`instance.created` through `instance.destroyed` history in `auth.attestations`
+(`context_type = agent.instance`). The agent must still be an active, non-suspended
+`actor/agent`. Destroyed instances no longer appear in either binding view; their
+identity, encrypted key and signed history remain retained. This path adds no
+membership rows and is not consulted by `resolveAgentAuthority()`.
+
+`POST /auth/api/agents/instances` accepts `name`, optional full `handle`, `template`
+(`owner/repo@ref:path`), `target` (`imajin-ml` or `owner-box`) and `harness`
+(`nanoclaw` or `openclaw`). Authenticate as a business or use verified
+`x-acting-as` owner/admin context. The agent key is sealed under that business's
+profile with a kernel-only vault grant, never returned. Tier 1 custody currently
+fails closed. See `/auth/api/spec` for exact create/list/history/action contracts.
+
+The four lifecycle events carry all three placement selectors and a signature over
+the complete bus envelope. They describe requested lifecycle state, not successful
+runtime deployment. Provisioners execute from the events; the registry never
+contacts a runtime. Same-state action retries replay the original signed event.
+The history endpoint retains replayable events if bus delivery is unavailable.
 
 Not part of the view, by design:
 
