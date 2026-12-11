@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { installIntervalSpy } from './panel-test-support';
 import { AppSecretsPanel } from '../app-secrets-panel';
 import { ProvisionedAppsList } from '../provisioned-apps-list';
 import { provisionReissueAnchorId } from '../provision-anchor';
@@ -151,12 +152,11 @@ describe('AppSecretsPanel', () => {
     ].map((provenance) => ({ apps: [{ ...app, provenance }] })),
     { apps: [{ ...app, secrets: [{ ...app.secrets[0], timeline: null }] }] },
     { apps: [{ ...app, secrets: [{ ...app.secrets[0], timeline: [{ phase: 'minted', at: {} }] }] }] },
-  ])('fails closed on malformed metadata without throwing or offering controls', async (body) => {
+  ])('shows malformed metadata errors without throwing or offering controls', async (body) => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json(body));
     vi.stubGlobal('fetch', fetchMock);
-    const { container } = render(<AppSecretsPanel />);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(container.textContent).toBe('');
+    render(<AppSecretsPanel />);
+    expect((await screen.findByRole('alert')).textContent).toBe('App-secret metadata unavailable.');
     expect(screen.queryAllByRole('button')).toHaveLength(0);
   });
   it('shows the four timestamped provenance lines with distinct identities', async () => {
@@ -265,11 +265,42 @@ describe('AppSecretsPanel', () => {
     await screen.findByText('awaiting claim');
     expect(screen.queryAllByRole('button')).toHaveLength(0);
   });
-  it('renders nothing for nonoperators', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 403 }));
+  it.each([401, 403])('renders nothing for denied sessions (%s)', async (status) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status }));
     vi.stubGlobal('fetch', fetchMock);
     const { container } = render(<AppSecretsPanel />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(container.textContent).toBe('');
+  });
+
+  it('recovers on polling, clears stale controls on failure, and hides again on auth denial', async () => {
+    const timers = installIntervalSpy();
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ apps: [app] }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AppSecretsPanel />);
+    await screen.findByRole('button', { name: 'Sync manifest secrets' });
+    fetchMock.mockResolvedValue(new Response(null, { status: 503 }));
+    await act(async () => { timers.forEach(tick => tick()); });
+    expect(screen.getByRole('alert').textContent).toBe('App-secret metadata unavailable.');
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryByText('No apps on the self-secret rail yet.')).toBeNull();
+    fetchMock.mockResolvedValue(Response.json({ apps: [app] }));
+    await act(async () => { timers.forEach(tick => tick()); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sync manifest secrets' })).toBeDefined();
+    fetchMock.mockResolvedValue(new Response(null, { status: 503 }));
+    await act(async () => { timers.forEach(tick => tick()); });
+    fetchMock.mockResolvedValue(new Response(null, { status: 403 }));
+    await act(async () => { timers.forEach(tick => tick()); });
+    expect(screen.queryByTestId('app-secrets-panel')).toBeNull();
+  });
+
+  it('keeps the empty operator card discoverable without raising false attention', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ apps: [] })));
+    render(<AppSecretsPanel />);
+    const panel = await screen.findByTestId('app-secrets-panel');
+    expect(panel.getAttribute('data-needs-action')).toBe('false');
+    expect(panel.querySelector('details')!.open).toBe(false);
+    expect(screen.getByText('No apps on the self-secret rail yet.')).toBeDefined();
   });
 });

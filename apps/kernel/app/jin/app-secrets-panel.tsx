@@ -24,6 +24,10 @@ interface AppSecretCard {
   secrets: AppDeclaredSecretStatus[];
 }
 
+function canSync(app: AppSecretCard): boolean {
+  return Boolean(app.active && app.claimed && app.appDid && app.slug);
+}
+
 const UNKNOWN_PROVENANCE = 'unknown (legacy record)';
 function claimLabel(app: AppSecretCard): string {
   if (app.claimed) return 'claimed';
@@ -149,22 +153,29 @@ function isAppProvenance(value: unknown): boolean {
 /** No reveal. Submitted values leave the field immediately and never enter React state. */
 export function AppSecretsPanel() {
   const [apps, setApps] = useState<AppSecretCard[] | null>(null);
+  const [metadataError, setMetadataError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [proposalId, setProposalId] = useState('');
   const load = useCallback(async () => {
     try {
       const response = await fetch('/jin/api/app-secrets', { credentials: 'include' });
-      if (response.status === 401 || response.status === 403) { setApps(null); return; }
-      if (!response.ok) { setNotice('App-secret metadata unavailable.'); return; }
-      const body: unknown = await response.json();
-      if (!isRecord(body) || !Array.isArray(body.apps) || !body.apps.every(isAppSecretCard)) {
+      if (response.status === 401 || response.status === 403) {
         setApps(null);
-        setNotice('App-secret metadata unavailable.');
+        setMetadataError(false);
         return;
       }
+      if (!response.ok) throw new Error('Metadata request failed');
+      const body: unknown = await response.json();
+      if (!isRecord(body) || !Array.isArray(body.apps) || !body.apps.every(isAppSecretCard)) {
+        throw new Error('Invalid metadata');
+      }
       setApps(body.apps);
-    } catch { setNotice('App-secret metadata unavailable.'); }
+      setMetadataError(false);
+    } catch {
+      setApps(null);
+      setMetadataError(true);
+    }
   }, []);
   useEffect(() => {
     void load();
@@ -191,9 +202,11 @@ export function AppSecretsPanel() {
     } catch { setNotice('App-secret proposal failed.'); }
     finally { setBusy(false); }
   };
-  if (apps === null) return null;
+  if (apps === null && !metadataError) return null;
+  // Sync can discover new declarations even when every registered slot is healthy.
+  const actionable = apps?.some((app) => canSync(app) || appNeedsAction(app)) ?? false;
   return (
-    <SummaryCard title="App secrets" count={apps.length} needsAction={apps.some(appNeedsAction) || !!notice} className="min-w-0 space-y-3 [overflow-wrap:anywhere]" data-testid="app-secrets-panel">
+    <SummaryCard title="App secrets" count={apps?.length} needsAction={actionable || metadataError || !!notice} className="min-w-0 space-y-3 [overflow-wrap:anywhere]" data-testid="app-secrets-panel">
       <p className="text-xs text-gray-500">
         Names and status only — no reveal. Sync proposes only new manifest secret declarations; all changes require your signature.
         Removals, kind changes and non-secret declarations are not applied.
@@ -201,16 +214,17 @@ export function AppSecretsPanel() {
         Enter operator-supplied values here once; they are sealed pending your countersignature.
         Rotation takes effect on the app&apos;s next boot. Rotating SESSION_SECRET signs users out when the app restarts.
       </p>
+      {metadataError && <p role="alert" className="text-xs text-amber-300">App-secret metadata unavailable.</p>}
       {notice && <output className="block text-xs text-amber-300">{notice}{proposalId && (
         <> <a className="underline" href={`#${approvalCardAnchorId(proposalId)}`}>Review proposal</a></>
       )}</output>}
-      {apps.length === 0 && <p className="text-xs text-gray-500">No apps on the self-secret rail yet.</p>}
-      {apps.map((app) => (
+      {apps?.length === 0 && <p className="text-xs text-gray-500">No apps on the self-secret rail yet.</p>}
+      {apps?.map((app) => (
         <article key={app.appDid ?? app.slug} className="min-w-0 border border-gray-800 p-3 space-y-2">
           <h3 className="font-mono text-sm font-medium">{app.name} <span className={`text-xs ${app.claimed ? 'text-green-400' : 'text-amber-400'}`}>{claimLabel(app)}</span></h3>
           <p className="text-xs font-mono text-gray-500">{app.appDid ?? 'Awaiting registry identity'}</p>
           <AppProvenanceLines app={app} />
-          {app.active && app.claimed && app.appDid && app.slug && (
+          {canSync(app) && (
             <button type="button" disabled={busy} className="text-xs text-amber-300 disabled:opacity-40"
               onClick={() => void propose(app.appDid!, 'sync')}>Sync manifest secrets</button>
           )}
