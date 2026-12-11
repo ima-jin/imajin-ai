@@ -59,22 +59,20 @@ function changed(before, after) {
 }
 
 async function healthyTargets(targets, processes, check) {
-  let ready = true;
-  for (const target of targets) {
+  const results = await Promise.all(targets.map(async target => {
     const proc = processes.find(value => value.app === target.app);
-    const healthy = proc?.status === 'online' && proc.pid > 0 && await check(target);
-    ready = healthy && ready;
-  }
-  return ready;
+    return proc?.status === 'online' && proc.pid > 0 && await check(target);
+  }));
+  return results.every(Boolean);
 }
 
 /** No restarts, shared watchdog state, credentials or outbox writes here. */
 async function waitForReadiness(targets, dependencies = {}, policy = POLICY) {
   const deps = { snapshot, check: checkHealth, sleep, log: console.info, ...dependencies };
   const baseline = await deps.snapshot(targets);
-  let consecutive = 0;
-  let delay = policy.initialDelayMs;
-  for (let attempt = 1; attempt <= policy.attempts; attempt++) {
+  // The promise chain is bounded to eight rounds, unlike the long-lived
+  // watchdog. Targets within a round share the same five-second HTTP window.
+  async function round(attempt, previousSuccesses, delay) {
     const current = await deps.snapshot(targets);
     deps.log(JSON.stringify({ service: 'deploy-readiness', attempt, processes: current }));
     if (changed(baseline, current)) throw new ReadinessFailure('PM2 restarted during readiness');
@@ -83,14 +81,13 @@ async function waitForReadiness(targets, dependencies = {}, policy = POLICY) {
     const after = await deps.snapshot(targets);
     if (changed(baseline, after)) throw new ReadinessFailure('PM2 restarted during HTTP probe');
     ready = ready && after.every(proc => proc.status === 'online' && proc.pid > 0);
-    consecutive = ready ? consecutive + 1 : 0;
+    const consecutive = ready ? previousSuccesses + 1 : 0;
     if (consecutive === 2) return;
-    if (attempt < policy.attempts) {
-      await deps.sleep(delay);
-      delay = Math.min(delay * 2, policy.maxDelayMs);
-    }
+    if (attempt >= policy.attempts) throw new ReadinessFailure('Readiness attempts exhausted');
+    await deps.sleep(delay);
+    return round(attempt + 1, consecutive, Math.min(delay * 2, policy.maxDelayMs));
   }
-  throw new ReadinessFailure('Readiness attempts exhausted');
+  return round(1, 0, policy.initialDelayMs);
 }
 
 async function main(args = process.argv.slice(2), dependencies = {}) {
