@@ -198,7 +198,7 @@ jobs:
         # #3510: this deploy gate must distinguish startup readiness from liveness.
         env:
           PM2_ALERT_WEBHOOK_FILE: /home/jin/.config/imajin/pm2-alert-webhook.dev
-        run: ./scripts/pm2-health-check.sh dev "$ECOSYSTEM_FILE"
+        run: ./scripts/pm2-health-check.sh dev "$ECOSYSTEM_FILE" --deploy
 
       - name: Remove deploy stopped-process list
         if: ${{ always() }}

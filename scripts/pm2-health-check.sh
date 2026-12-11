@@ -32,7 +32,9 @@
 #                             from both checks. Cron does not set this.
 #   (plus the RESTART_ALERT_* / STATUS_ALERT_* tunables of the two checks)
 #
-# Usage: scripts/pm2-health-check.sh [dev|prod] [ecosystem-file]
+# Usage: scripts/pm2-health-check.sh [dev|prod] [ecosystem-file] [--deploy]
+# --deploy first waits for HTTP readiness without executing watchdog recovery.
+# Cron stays single-shot; only the deploy workflows opt into the readiness wait.
 # Exit:  0 healthy, 1 crash loop or errored/stopped app, 2 usage / environment
 #        error (bad scope, pm2/node missing, ecosystem file missing).
 
@@ -53,6 +55,13 @@ esac
 ECOSYSTEM="${2:-$SCRIPT_DIR/../deploy/ecosystem.$SCOPE.config.js}"
 
 pm2_preflight pm2-health-check "$ECOSYSTEM" || exit 2
+
+if [[ "${3:-}" == "--deploy" ]]; then
+  node "$SCRIPT_DIR/../deploy/readiness-probe.mjs" "$SCOPE" "$ECOSYSTEM" || exit 1
+elif [[ $# -gt 2 ]]; then
+  echo "pm2-health-check: expected optional --deploy" >&2
+  exit 2
+fi
 
 WEBHOOK_FILE="${PM2_ALERT_WEBHOOK_FILE:-${HOME:-/tmp}/.config/imajin/pm2-alert-webhook.$SCOPE}"
 if [[ -z "${RESTART_ALERT_WEBHOOK:-}" && -z "${STATUS_ALERT_WEBHOOK:-}" && -r "$WEBHOOK_FILE" ]]; then
