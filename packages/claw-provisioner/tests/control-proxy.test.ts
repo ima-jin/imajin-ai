@@ -226,6 +226,27 @@ describe('Control UI proxy', () => {
     gateway.close();
     expect((await call('/', { cookie })).status).toBe(502);
   });
+  it('survives a reset while WebSocket authorization is pending without reaching the gateway', async () => {
+    const cookie = await session();
+    let complete!: (response: Response) => void;
+    let started!: () => void;
+    const authorizing = new Promise<void>(resolve => { started = resolve; });
+    fetchImpl.mockImplementationOnce(() => {
+      started();
+      return new Promise<Response>(resolve => { complete = resolve; });
+    });
+    const socket = connect({ host: '127.0.0.1', port });
+    await once(socket, 'connect');
+    socket.write(`GET / HTTP/1.1\r\nHost: box.example\r\nOrigin: ${config.publicOrigin}\r\nCookie: ${cookie}\r\nX-Forwarded-For: 198.51.100.42\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+    await authorizing;
+    const closed = once(socket, 'close');
+    socket.resetAndDestroy();
+    await closed;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    complete(Response.json({ did: currentDid }));
+    expect((await call('/')).status).toBe(302);
+    expect(incoming).toHaveLength(0);
+  });
   it('disconnects an already-open WebSocket after revocation', async () => {
     const cookie = await session();
     const socket = connect({ host: '127.0.0.1', port });

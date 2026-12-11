@@ -241,6 +241,8 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
   }
 
   const server = createServer((req, res) => {
+    req.on('error', () => res.destroy());
+    res.on('error', () => req.destroy());
     handle(req, res).catch(() => {
       if (!res.headersSent) reply(res, 503, 'Control UI unavailable'); else res.destroy();
     });
@@ -252,6 +254,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
     const session = sessionFor(req);
     const did = session && await authorize(session);
     if (!session || !did) throw new Error('Access refused');
+    if (socket.destroyed) return;
     const upstream = httpRequest(gatewayTarget(req.url, config.gatewayPort), {
       headers: { ...gatewayHeaders(req, config, did), Connection: 'Upgrade', Upgrade: 'websocket' },
     });
@@ -274,6 +277,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
   }
 
   server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
     upgrade(req, socket, head).catch(() => {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     });
