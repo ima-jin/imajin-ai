@@ -349,9 +349,14 @@ authorization; a controller whose `allowed_services` excludes `auth` is denied,
 not silently switched to a personal identity. No grants are added by this flow.
 
 The counterparty opens the request under their own account and sees the title,
-organization, document and own-account sign controls. Once every unique party
-has signed the exact hash, a business-DID author's registered `agreement` appears as a document card
-in both parties' attestation history. Private signed copies remain separately
+organization, document and own-account sign controls. A new collecting request
+appears immediately in the creator's and every selected signer's attestation
+lists, including multi-signer requests and all document types. Creation refreshes
+the list and retains an **Open created document →** link. Personal and acting-org
+Created by me views stay separate; the human controller is not substituted for
+the org, and unrelated accounts cannot see the request. Once every unique party
+has signed the exact hash, a business-DID author's completed type is `agreement`.
+Private signed copies remain separately
 owned. Either party can revoke the agreement; its history, timestamps, hash and
 signature records remain visible with a revoked marker rather than being deleted.
 Personal and non-business group documents keep their `document.created` or

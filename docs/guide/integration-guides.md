@@ -19,17 +19,14 @@ The OpenClaw Imajin plugin (`extensions/imajin/`) acts as a bridge:
 
 ### Configuration
 
-```json
-{
-  "plugin": "imajin",
-  "config": {
-    "kernelUrl": "wss://jin.imajin.ai/agent/ws",
-    "did": "did:imajin:7Kx9...",
-    "keypairPath": ".jin-identity.json",
-    "onStartup": true
-  }
-}
-```
+Use the generated `plugins.entries.imajin.config` block and
+[OpenClaw first-boot guide](../agents/openclaw-first-boot.md). The plugin requires
+`nodeUrl`, an `agents` map and `gatewayAgent: "main"` selecting `agents.main`.
+That entry binds the agent DID, verified personal/org owner `actAs` and sealed
+keypair SecretRef. Seal the keypair through stdin as the gateway OS user/profile,
+using the generated store id; never put key material in argv or config.
+Top-level `did`/`actAs`/`keypairPath` are only passthrough-updater compatibility
+fields and cannot replace the plugin's sealed identity map.
 
 ### What You Get
 

@@ -17,6 +17,16 @@ Place the bundle's `openclaw/AGENTS.md`, `SOUL.md`, `MEMORY.md`, `USER.md` and
 actual gateway config instead of replacing unrelated plugin settings.
 The generated `SETUP.md` covers the workspace and identity steps.
 
+The plugin requires map mode: `gatewayAgent: "main"` selects `agents.main`.
+That entry contains the agent `did`, the verified personal or organization owner
+in `actAs`, and a keypair SecretRef with `source: "store"`, `provider: "default"`
+and a deterministic DID-derived store id. Use the exact id from the generated
+config/SETUP; it is independent of the handle. As the gateway's OS user and
+OpenClaw profile, seal the existing keypair JSON through stdin with
+`openclaw secrets store set NAME < /absolute/path/to/agent-keypair.json`,
+replacing NAME with that id. Never put key material in argv, rendered files or
+logs. Legacy top-level identity fields alone cannot authenticate the plugin.
+
 ## Local passthrough and updater
 
 A Local-placement OpenClaw provision bundle contains `passthrough/install.mjs`,
@@ -27,13 +37,22 @@ standalone compressed JavaScript artifact off-box with its dependencies bundled
 and `@imajin/auth` built; the agent VM needs Node 22+ and systemd, not git, pnpm,
 Turbo, a GitHub runner/token, vault import or kernel environment secrets.
 
-Merge the bundle's plugin config into the agent's actual `openclaw.json`.
-`did` is the agent; `actAs` is the effective owner DID, including an organization
-when provisioning in an organization context. Set `keypairPath` to this agent's
-existing 0600 keypair. Never copy a keypair or
+Keep the plugin map and top-level compatibility `did`/`actAs` aligned.
+Set top-level `keypairPath` to this agent's existing absolute 0600 keypair path.
+These top-level fields are read only by the passthrough installer/updater,
+which cannot resolve the OpenClaw sealed store. Retain the file while the
+updater depends on it; sealing the plugin identity does not replace that file.
+Never copy a keypair or
 `/etc/imajin/infer-passthrough.env` from another box.
 
-From the extracted bundle directory:
+Before running either dry-run or install, have an operator verify and stage
+`passthrough/`, its `install.mjs`, `update.mjs`, `release.json` and **all parent
+directories** in a trusted root-owned location, with no symlinks or non-root
+write access. An agent-writable home or temporary directory is not trusted.
+The installer refuses before reading release metadata or mutating the host;
+do not bypass the check or silently repair an unverified source.
+
+From that trusted bundle directory:
 
 ```bash
 node passthrough/install.mjs --dry-run /absolute/path/to/openclaw.json
@@ -43,9 +62,14 @@ curl --fail http://127.0.0.1:8787/health
 ```
 
 The installer creates an unprivileged `imajin-infer` runtime user, a root-owned
-non-secret updater config and a 15-minute systemd timer. It uses the agent's
-existing keypair **in place** to sign the normal app-token mint contract. Only
-the updater reads it; the passthrough holds no credential. JWTs remain in memory.
+non-secret updater config and a 15-minute systemd timer. Managed directories are
+root:root 0755 and installed updater/config/systemd files root:root 0644.
+It uses the agent's existing keypair **in place** to mint with
+`appDid = principalDid = agentDid`, signing `agentDid:agentDid:nonce:timestamp`.
+Release authorization checks the exact live self-issued `app.authorized` source
+and matches its recorded delegator to the provision's serving owner, whether
+personal or org. It never substitutes the human controller or an owner header.
+Only the updater reads it; the passthrough holds no credential. JWTs remain in memory.
 Revoked provisions cannot read the release or artifact, even with an unexpired
 JWT. Existing grant revocation still controls model calls.
 
@@ -68,6 +92,15 @@ The agent-authenticated endpoints are
 Missing credentials return 401; non-agent/service/revoked-provision callers are
 refused. A release changing between metadata and download returns 409.
 An unavailable production record or inconsistent artifact returns 503.
+
+Installer/updater failures report fixed allowlisted reasons for source trust,
+token/release/artifact refusals, digest, health, promotion and rollback. For
+example, `token_refused:403/no_live_grant` identifies a mint refusal without
+exposing its response body. Repair the agent's actual authorization rather than
+changing principal or using shared credentials. The installer propagates only
+a validated diagnostic from that update invocation's journal, falling back to
+`initial_update_failed`; arbitrary server errors, exceptions and journal text
+are not printed. A failed initial update leaves the timer disabled.
 
 The updater only accepts HTTPS, never redirects, limits download and expanded
 sizes, and verifies SHA-256 **before decompression or writing executable code**.

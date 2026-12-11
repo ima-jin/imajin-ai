@@ -96,6 +96,25 @@ close them as the work lands. As of this writing:
   retaining DID, key and signed history; permanent deletion is limited to
   bootstrap identities without authentication or signed history beyond genesis.
   Registration/consent history makes even an unbooted agent ineligible.
+- **OpenClaw plugin and updater custody are separate.** The plugin uses an
+  `agents.main` sealed-store identity selected by `gatewayAgent`; top-level
+  `keypairPath` is only updater compatibility. Seal through stdin as the gateway
+  OS user/profile, never argv or rendered key material. The updater still reads
+  the retained 0600 file, not the store. Privileged installer scripts, metadata
+  and all ancestors must be root-owned, non-symlink and non-root-nonwritable.
+  Installed updater/config/units normalize to root:root 0644, directories 0755.
+  Self-principal minting requires a live exact self-authorization whose delegator
+  matches the retained non-revoked provision's serving owner. There is no
+  owner/header fallback. Fixed allowlisted diagnostics do not expose arbitrary
+  response bodies or exception/journal text. See [first boot](docs/agents/openclaw-first-boot.md).
+- **Connection pins constrain selection, not grant authority.** Optional signed
+  provider-to-slot pins on delegation grants are immutable. MCP connector tools
+  and HTTP scope-manifest resolution enforce applicable live pins without
+  primary fallback on mismatch, unavailable slots or conflict; an unpinned
+  sibling cannot widen a pin. Personal and org choices belong to the verified
+  acting delegator. This does not alter inference selection or the GitHub
+  proxy's separate audience-PAT binding. Expiry labels are derived on reads;
+  they do not change stored grants or enforcement.
 - **`.fair` manifests are machine-readable commercial instructions, not legal instruments.** They
   do not by themselves establish copyright ownership, resolve disputes, or carry tax/jurisdiction
   semantics.
@@ -155,6 +174,12 @@ close them as the work lands. As of this writing:
   signs. Ordinary operator approvals can rely only on the kernel's witness
   until the operator's own countersignature is required
   (`OPERATOR_COUNTERSIGN_REQUIRED=true`, #2082 — shipped, off by default).
+  App reinstatement always requires a verified operator countersignature,
+  regardless of that flag. Only the configured human operator in personal
+  context may propose it; org overlays, delegates and non-operators are refused.
+  The proposal pins the current signed revoke; execution rechecks it and
+  atomically restores the retained app row with a linked node-signed receipt,
+  never deleting the revoke or reactivating secret material.
   Requiring a client-held personal key prevents the node from forging that
   countersignature, not from withholding records. Session resets always require
   their separate signatures; node-held org custody has the limits below.

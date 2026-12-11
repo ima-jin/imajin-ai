@@ -20,6 +20,8 @@ For a human acting as a business or organization, preserve the selected `x-actin
 
 An agent authenticates with its own identity and credentials. Assignment establishes whom it serves; capability grants and live checks establish authority. Personal create, org provisioning and orphan adoption have distinct proof requirements. See the [auth spec](https://jin.imajin.ai/auth/api/spec).
 
+The registry-backed `/auth/agents` picker issues a first grant from one or more known scopes and shares its vocabulary with capability additions. Optional immutable `connectionPins` bind a provider to one exact slot owned by the verified personal/org delegator. MCP tools and HTTP scope-manifest selection refuse different selectors, unavailable slots or conflicting live pins without primary fallback; unpinned siblings do not widen them. This is separate from inference selection and the GitHub transport's exact audience-PAT binding. Read-time grant labels show expiry and seven-day warnings without changing enforcement; renewal remains issuer-controlled through `/auth/agents`.
+
 Agent Create and Provision use the acting owner's stored `@<owner>-jin` prefix with an optional suffix. Leave the UI suffix blank for the base; APIs take the full handle. Invalid or doubled prefixes are refused, and collisions return 409 rather than auto-renaming. An owner without a handle supplies an explicit full handle. Revocation releases the handle through a reserved tombstone rename while retaining the DID, key and signed history; hard deletion is restricted to zero-history bootstrap identities. Provision creates selected grants and a bundle, while personal Create makes a bare identity and key. Fresh Local provisioning blocks completion until the separate keypair download and saved-file acknowledgment, for personal and acting-org owners. The key is response-only, not in the bundle or retrievable on retry; reload loses it. See the [provisioner guide](agents/envelope-provisioner.md#choose-the-handle).
 
 ## Register an app and sign in
@@ -43,6 +45,8 @@ Use a user-delegated token for consented user operations. Use an operator-approv
 Fetch the owning service spec for request schemas, required scopes and refusal behavior. Internal service keys, cron endpoints and development previews are not public integration shortcuts. Handle expiry, revocation, validation, rate limits and denied act-as as normal outcomes without retrying under another identity.
 
 For app secrets, manifest sync adds declaration slots only. Generation or masked operator input needs a separate countersignature before a value is granted. Runtime adoption loads approved vault credentials into typed server-only configuration before dynamically importing database or server modules. Never put credentials in manifests, client bundles, chat or logs. See the [author](app-self-secrets-author.md) and [operator](app-self-secrets-operator.md) guides.
+
+A configured human operator in personal context can restore a cleared app from `/jin` revoked history through a proposal pinned to its current signed revoke and a mandatory verified countersignature. The same app identity/declarations return, with retained revoke and linked reinstatement evidence; secrets are not silently restored.
 
 ## Attribution and payments
 
@@ -83,6 +87,8 @@ Incurred usage is the kernel's meter, not a complete provider invoice. Provider-
 ## Communication, proof and private data
 
 Signed records prove their documented assertion and signer, not every claim an application attaches to them. Node-witnessed actions are not actor-key signatures. Preserve the proof model, current disclosure policy and revocation state.
+
+Collecting documents appear immediately in their creator's and every signer's `/auth/attestations` lists, with an **Open created document →** link after creation. Personal and acting-org author views remain separate; unrelated accounts cannot read the request.
 
 Media-share invite acceptance requires sign-in or completed sign-up, not a sessionless click or email-only stub session. First-time registration claims the existing stub DID, preserving its shares; acceptance rechecks the live grant under the verified effective recipient. Protected asset responses are private/no-store. Recognized invite email links last 24 hours, ordinary sign-in links 15 minutes. Confirmed mail with a pending audit is not a failed delivery: the outbox retries chaining only, never automatic redelivery.
 

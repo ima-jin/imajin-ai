@@ -107,8 +107,16 @@ For a Local-placement OpenClaw provision bundle, use the
 [first-boot installer and timer updater](../../docs/agents/openclaw-first-boot.md).
 It installs a standalone bundled artifact selected from successful production
 deployment evidence; the agent host needs Node 22+ and systemd, not git, pnpm or
-a monorepo build. The updater uses the agent's existing keypair in place and keeps
-JWTs in memory; the passthrough runtime holds no credential. Candidate and live
+a monorepo build. Stage the installer, updater, metadata and all ancestors in a
+verified root-owned, non-symlink path with no non-root write access, even for
+dry-run; do not bypass source refusals. The updater uses the existing 0600
+keypair file in place and keeps JWTs in memory; OpenClaw's plugin separately
+uses a sealed map-mode identity and cannot replace that updater file.
+Minting uses the agent DID as both app and principal. Release authorization
+matches its exact live self-authorization's delegator to the non-revoked
+provision's personal/org serving owner, with no owner/header fallback.
+Failures expose allowlisted reason codes, not arbitrary response bodies,
+exceptions or journal text. The passthrough runtime holds no credential. Candidate and live
 agent-mode health checks gate promotion, with rollback on failure. This is
 separate from the operator-box runner updater below; never install both timers
 on one host. Kernel MCP registration remains pending, not a reason to use shared
