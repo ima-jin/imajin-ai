@@ -8,6 +8,8 @@ import CreateDocumentForm from '../CreateDocumentForm';
 const ORG = 'did:imajin:org';
 const HUMAN = 'did:imajin:human';
 const PARTY = 'did:imajin:party';
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 const document: DocumentAttestation = {
   id: 'att_agreement', issuerDid: ORG, subjectDid: PARTY, type: 'agreement',
   payload: { title: 'Service agreement' }, attestationStatus: 'collecting',
@@ -211,17 +213,22 @@ describe('organization creation', () => {
     expect(screen.getByText(HUMAN)).toBeDefined();
   });
 
-  it('creates under the org DID while sending the other party as signer', async () => {
+  it.each([ORG, HUMAN])('creates under the effective DID %s and links to the created document', async (did) => {
     const fetch = vi.fn().mockResolvedValueOnce(json({ id: 'asset', hash: 'hash' }))
-      .mockResolvedValueOnce(json({ signature: 'witness' })).mockResolvedValueOnce(json({}));
+      .mockResolvedValueOnce(json({ signature: 'witness' }))
+      .mockResolvedValueOnce(json({ attestation: { id: 'att_created' } }));
     vi.stubGlobal('fetch', fetch);
-    createForm();
+    refresh.mockClear();
+    render(<CreateDocumentForm sessionDid={did} actingHumanDid={HUMAN} defaultOpen />);
     await uploadAndChoose();
     fireEvent.click(screen.getByRole('button', { name: 'Create Signing Request' }));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
-    expect(fetch.mock.calls[1][0]).toBe(`/auth/api/identity/${encodeURIComponent(ORG)}/sign`);
-    expect(JSON.parse(fetch.mock.calls[1][1].body).payload).toBe(JSON.stringify({ did: ORG, document_hash: 'hash' }));
+    expect(fetch.mock.calls[1][0]).toBe(`/auth/api/identity/${encodeURIComponent(did)}/sign`);
+    expect(JSON.parse(fetch.mock.calls[1][1].body).payload).toBe(JSON.stringify({ did, document_hash: 'hash' }));
     expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({ signers: [PARTY], author_jws: 'witness' });
+    expect((await screen.findByRole('link', { name: 'Open created document →' })).getAttribute('href'))
+      .toBe('/auth/documents/att_created');
+    expect(refresh).toHaveBeenCalledOnce();
   });
 
   it('never creates a document after auth-scoped act-as refusal', async () => {

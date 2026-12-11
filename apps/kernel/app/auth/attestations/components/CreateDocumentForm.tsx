@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useRef, useCallback } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import IdentityPicker from '../../components/IdentityPicker';
 import { buildDocumentSigningPayload } from '@/src/lib/auth/document-signing-payload';
 import DocumentIdentityNotice from './DocumentIdentityNotice';
@@ -21,6 +23,8 @@ interface LookupResult {
 }
 
 export default function CreateDocumentForm({ sessionDid, authorName, actingHumanDid, actingHumanName, defaultOpen = false, onCreated }: Readonly<Props>) {
+  const router = useRouter();
+  const [createdId, setCreatedId] = useState<string | null>(null);
   const [open, setOpen] = useState(defaultOpen);
   const [step, setStep] = useState<'upload' | 'details' | 'preview'>('upload');
   const [file, setFile] = useState<File | null>(null);
@@ -129,6 +133,7 @@ export default function CreateDocumentForm({ sessionDid, authorName, actingHuman
         return;
       }
 
+      setCreatedId(data.attestation.id);
       setOpen(false);
       setStep('upload');
       setFile(null);
@@ -138,7 +143,7 @@ export default function CreateDocumentForm({ sessionDid, authorName, actingHuman
       setSigners([]);
       setExpiry('7d');
       if (onCreated) onCreated();
-      else globalThis.location.reload();
+      else router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Create failed');
     } finally {
@@ -148,12 +153,19 @@ export default function CreateDocumentForm({ sessionDid, authorName, actingHuman
 
   if (!open) {
     return (
-      <button type="button"
-        onClick={() => setOpen(true)}
-        className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black text-sm font-medium rounded-lg transition-colors"
-      >
-        + New Document
-      </button>
+      <div className="flex flex-wrap items-center gap-3">
+        {createdId && (
+          <Link href={`/auth/documents/${createdId}`} className="text-sm text-amber-400 hover:text-amber-300">
+            Open created document →
+          </Link>
+        )}
+        <button type="button"
+          onClick={() => setOpen(true)}
+          className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black text-sm font-medium rounded-lg transition-colors"
+        >
+          + New Document
+        </button>
+      </div>
     );
   }
 

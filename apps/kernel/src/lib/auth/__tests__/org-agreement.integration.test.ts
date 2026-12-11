@@ -12,6 +12,10 @@ import * as auth from '@/src/db/schemas/auth';
 import * as media from '@/src/db/schemas/media';
 import { authorizeAssetRead } from '@/src/lib/media/authorize-read';
 import { buildDocumentSigningPayload } from '../document-signing-payload';
+import { renderToStaticMarkup } from 'react-dom/server';
+import AttestationsPage from '@/app/auth/attestations/page';
+import AttestationList from '@/app/auth/components/AttestationList';
+import DocumentList from '@/app/auth/attestations/components/DocumentList';
 
 const mocks = vi.hoisted(() => ({
   db: null as unknown,
@@ -19,7 +23,9 @@ const mocks = vi.hoisted(() => ({
   mkdir: vi.fn().mockResolvedValue(undefined),
   copyFile: vi.fn().mockResolvedValue(undefined),
   chain: vi.fn().mockResolvedValue({ log: ['chain'] }),
+  pageActor: vi.fn(),
 }));
+vi.mock('@/app/auth/lib/get-document-page-actor', () => ({ getDocumentPageActor: mocks.pageActor }));
 vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/auth'),
   ...await import('@/src/db/schemas/media'),
@@ -142,6 +148,54 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 afterAll(async () => { await pg.close(); });
 
 describe('org document agreement acceptance (#2998)', () => {
+  it.each([false, true])('shows a newly created collecting document to every party (acting as org: %s)', async (asOrg) => {
+    const creator = asOrg ? org : owner;
+    await database.update(media.assets).set({ ownerDid: creator }).where(eq(media.assets.id, 'asset_original'));
+    const response = await CREATE(request(owner, createBody({
+      author_jws: token(creator), signers: [bob, carol],
+    }), asOrg ? org : undefined));
+    expect(response.status).toBe(201);
+    const { attestation } = await response.json();
+    // Multiple signers make subjectDid the creator; signer visibility must use signature rows.
+    expect(attestation).toMatchObject({ issuerDid: creator, subjectDid: creator, attestationStatus: 'collecting' });
+    for (const party of [
+      { did: creator, human: owner, apiRole: 'creator', pageRole: 'issued', documentRole: 'created' },
+      { did: bob, human: bob, apiRole: 'signer', pageRole: 'subject', documentRole: 'needs-signature' },
+      { did: carol, human: carol, apiRole: 'signer', pageRole: 'subject', documentRole: 'needs-signature' },
+    ] as const) {
+      for (const role of [party.apiRole, 'all']) {
+        const listed = await LIST(request(party.human, undefined,
+          party.did === org ? org : undefined, `?role=${role}&status=collecting`));
+        expect(listed.status).toBe(200);
+        expect((await listed.json()).documents).toMatchObject([{ id: attestation.id, attestationStatus: 'collecting' }]);
+      }
+      mocks.pageActor.mockResolvedValue({ effectiveDid: party.did, actingHumanDid: party.human });
+      for (const role of [undefined, party.pageRole]) {
+        const page = await AttestationsPage({ searchParams: Promise.resolve({ role }) });
+        const list = page.props.children.at(-1);
+        expect(list.type).toBe(AttestationList);
+        expect(renderToStaticMarkup(await AttestationList(list.props))).toContain('Org agreement');
+      }
+      const documents = renderToStaticMarkup(await DocumentList({ sessionDid: party.did, role: party.documentRole }));
+      expect(documents).toContain(`/auth/documents/${attestation.id}`);
+      expect(documents).toContain('collecting');
+    }
+    for (const role of ['all', 'creator', 'signer']) {
+      const listed = await LIST(request(stranger, undefined, undefined, `?role=${role}`));
+      expect(listed.status).toBe(200);
+      expect((await listed.json()).documents).toEqual([]);
+    }
+    expect(renderToStaticMarkup(await AttestationList({
+      sessionDid: stranger, viewerDid: stranger, searchParams: {},
+    }))).not.toContain('Org agreement');
+    expect(renderToStaticMarkup(await DocumentList({ sessionDid: stranger, role: 'needs-signature' })))
+      .not.toContain(attestation.id);
+    // The human controller's personal creator list must not become the organization's creator list.
+    if (asOrg) {
+      expect((await (await LIST(request(owner, undefined, undefined, '?role=creator'))).json()).documents).toEqual([]);
+    }
+  });
+
   async function personalRequestForOrg() {
     await database.update(media.assets).set({ ownerDid: bob }).where(eq(media.assets.id, 'asset_original'));
     const response = await CREATE(request(bob, createBody({
