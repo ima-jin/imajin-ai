@@ -34,6 +34,7 @@ const KERNEL_EXTENSION_SCOPES = [
   'events:read',
   'contacts:read',
   'operator:approvals',
+  'runtime:operate',
   'session-reset:decide',
   'usage:read',
   'agent:reach',

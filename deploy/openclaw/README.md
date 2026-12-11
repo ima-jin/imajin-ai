@@ -65,3 +65,76 @@ against your own already-running OpenClaw install.
 See [`docs/agents/openclaw-first-boot.md`](../../docs/agents/openclaw-first-boot.md)
 for the full research trail, architecture, and what could/couldn't be
 verified end-to-end in this sandbox.
+
+## Owner-box Control UI behind Imajin login
+
+The owner needs only a desktop HTTPS browser, not a Tailscale client, Telegram,
+or a shared gateway password. The trust chain is public HTTPS → Caddy on the
+box → the loopback Imajin auth proxy on 18790 → OpenClaw on loopback 18789.
+Never publish either loopback port, point public ingress at 18789, or use
+OpenClaw's managed Funnel mode (which requires password auth). External Funnel
+may target the local TLS/auth ingress, not the gateway.
+
+The install path consumes `renderOpenClaw(envelope, { controlUi })`, also exposed
+by `claw-provisioner run` through all three flags:
+`--control-origin https://box.example`, `--control-app-id app_box`, and
+`--control-keypair-path /home/imajin/.agent-box.json`. These are non-secret
+identifiers and a file reference, never key material. The generated bundle adds
+`openclaw/control-proxy.json` and `openclaw/Caddyfile`, and configures the gateway
+for `trusted-proxy`, exact `127.0.0.1` trust, the public origin, and device
+auto-approval disabled. Merge the **gateway block as well as the plugin block**
+into the installed config; do not preserve a prior public bind or password/token.
+
+Before enabling ingress:
+
+1. The canonical OpenClaw provision must record this agent DID and its real
+   personal/business owner, be `envelope_rendered` or `booted`, and remain
+   unrevoked. Instance lifecycle provisioning must preserve this ownership
+   binding; missing or ambiguous records fail closed.
+2. In the agent's existing registry app, set the callback to exactly
+   `https://box.example/_imajin/callback`, permit the `identity:read` requested
+   scope, and keep its public key and owner aligned with the agent/provision.
+   Do not create a second identity or grant the proxy an internal kernel key.
+   The agent app must permit sign-in by intended operators: consent does not
+   itself grant Control UI access.
+3. Install the built `@imajin/claw-provisioner` executable on the box and run
+   `claw-control-proxy /etc/imajin/control-proxy.json` under a dedicated
+   unprivileged service account. Copy the generated proxy config to that path.
+   Its `keypairPath` refers to the existing agent key file, mode 0600, owned by
+   this account. Runtime signing uses it in memory; no key is rendered.
+   Supervise the process with the box's existing service manager.
+4. Validate and install the generated Caddyfile with the box's Caddy service,
+   DNS and HTTPS certificate. Its immediate peer must be the public browser;
+   do not add a CDN/another proxy without explicitly revisiting client-IP
+   attribution. Caddy overwrites `X-Forwarded-For`; the auth proxy strips
+   browser credentials, identity, forwarding and hop-by-hop headers and rebuilds
+   gateway identity exclusively from the kernel's authorization result.
+5. Allow public 443 only (plus the operator's existing management ingress);
+   keep 18789 and 18790 unreachable on every non-loopback interface. No Docker
+   published ports for the gateway. Verify with an off-box TCP connection.
+6. Run `openclaw config validate`, restart the gateway and proxy, and open the
+   public URL. The app owns state before redirecting to existing Imajin login/
+   consent; its signed code exchange is bound to the app, state and callback.
+   First use still requires the normal operator approval of the browser's
+   device pairing request. Never enable `dangerouslyDisableDeviceAuth`,
+   `allowInsecureAuth`, or trusted-proxy `deviceAutoApprove` to skip that step.
+
+Personal owner context uses `/_imajin/login`. To explicitly operate as the
+business owner, start at `/_imajin/login?actingAs=<URL-encoded-org-DID>`; that
+selection is bound to browser state and revalidated by the kernel on every
+request. It never falls back to personal authority when denied. Browser-supplied
+`x-acting-as`/identity headers cannot select gateway identity.
+
+Grant another DID `runtime:operate` through the existing owner-issued delegation
+grant rail, with audience `{type:"dids",values:["<agent-DID>"]}`. The live
+`auth.delegation_grants` and `auth.delegation_grant_capabilities` checks include
+the exact owner, capability, audience, expiry and revocation. Revoke the grant
+or capability through the same signed lifecycle rail; history is retained.
+The next HTTP request is denied and existing WebSockets close within 15 seconds
+plus the 10-second authorization timeout. A session lasts at most ten minutes;
+then the visitor signs in again. Restarting the proxy also clears all sessions.
+
+Loopback trust includes **all local processes**, not only the proxy's PID.
+Run no untrusted workloads on the gateway host or shared host network. This is
+an explicit OpenClaw `allowLoopback` limitation, not protection from a hostile
+local process. Pairing remains a separate security layer.

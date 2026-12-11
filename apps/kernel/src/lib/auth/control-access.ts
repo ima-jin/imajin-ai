@@ -9,7 +9,7 @@ export async function controlAccess(auth: AppAuthContext): Promise<string | null
   if (auth.isServiceToken || !auth.userDid || auth.actingFor) return null;
   const [app] = await db.select().from(registryApps)
     .where(and(eq(registryApps.appDid, auth.appDid), eq(registryApps.status, 'active'))).limit(1);
-  if (!app) return null;
+  if (!app || app.revokedAt) return null;
   const [agent] = await db.select().from(identities)
     .where(and(eq(identities.id, auth.appDid), eq(identities.subtype, 'agent'), isNull(identities.suspendedAt))).limit(1);
   if (!agent) return null;
@@ -17,7 +17,7 @@ export async function controlAccess(auth: AppAuthContext): Promise<string | null
   // Refuse ambiguous ownership, non-OpenClaw and retired/partial provisions.
   if (provisions.length !== 1) return null;
   const provision = provisions[0];
-  if (provision.harness !== 'openclaw' || !['envelope_rendered', 'booted'].includes(provision.status) ||
+  if (provision.revokedAt || provision.harness !== 'openclaw' || !['envelope_rendered', 'booted'].includes(provision.status) ||
       provision.servingDid !== app.ownerDid) return null;
   const [consent] = await db.select().from(attestations).where(and(
     eq(attestations.id, auth.attestationId), eq(attestations.type, 'app.authorized'),

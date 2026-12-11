@@ -18,7 +18,7 @@ export function controlGateway(publicOrigin?: string) {
         allowLoopback: true, deviceAutoApprove: { enabled: false },
       },
     },
-    controlUi: { dangerouslyDisableDeviceAuth: false, allowInsecureAuth: false,
+    controlUi: { allowInsecureAuth: false,
       ...(publicOrigin ? { allowedOrigins: [publicOrigin] } : {}) },
     ...(publicOrigin ? { publicOrigin } : {}),
   };

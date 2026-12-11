@@ -64,6 +64,21 @@ describe('package barrel export (src/index.ts)', () => {
 });
 
 describe('runProvision — dry-run safety', () => {
+  it('materializes the owner-box ingress through the OpenClaw install path only', async () => {
+    const controlUi = { publicOrigin: 'https://box.example', appId: 'app_box', keypairPath: '/home/imajin/agent.json' };
+    const { impl } = fakeFetch(makeProvision({ harness: 'openclaw', placement: 'local' }));
+    const result = await runProvision({
+      kernelBaseUrl: 'https://kernel.test', provisionId: 'prov_1', operatorToken: 'unused',
+      controlUi, dryRun: true, fetchImpl: impl,
+    });
+    expect(result.filesWritten.some(path => path.endsWith('openclaw/control-proxy.json'))).toBe(true);
+    expect(result.filesWritten.some(path => path.endsWith('openclaw/Caddyfile'))).toBe(true);
+    const nanoclaw = fakeFetch(makeProvision());
+    await expect(runProvision({
+      kernelBaseUrl: 'https://kernel.test', provisionId: 'prov_1', operatorToken: 'unused',
+      controlUi, dryRun: true, fetchImpl: nanoclaw.impl,
+    })).rejects.toThrow('requires OpenClaw');
+  });
   it('writes no files, runs no compose command, and sends no callback under --dry-run', async () => {
     const provision = makeProvision();
     const { impl, calls } = fakeFetch(provision);

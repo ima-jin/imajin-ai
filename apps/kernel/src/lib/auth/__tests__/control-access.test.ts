@@ -44,6 +44,8 @@ describe('box control admission', () => {
     provisions = [{ servingDid: 'did:imajin:org', harness: 'openclaw', status: 'envelope_rendered' }];
     expect(await controlAccess({ ...auth, actingAs: 'did:imajin:org' })).toBe('did:imajin:org');
     expect(await controlAccess(auth)).toBeNull();
+    app = [{ ownerDid: auth.userDid, revokedAt: new Date() }];
+    expect(await controlAccess(auth)).toBeNull();
   });
   it('does not fall back to personal ownership while acting as another org', async () => {
     expect(await controlAccess({ ...auth, actingAs: 'did:imajin:other' })).toBeNull();
@@ -74,6 +76,7 @@ describe('box control admission', () => {
     [], [{ servingDid: auth.userDid }, { servingDid: auth.userDid }],
     [{ servingDid: auth.userDid, harness: 'nanoclaw', status: 'booted' }],
     [{ servingDid: auth.userDid, harness: 'openclaw', status: 'revoked' }],
+    [{ servingDid: auth.userDid, harness: 'openclaw', status: 'booted', revokedAt: new Date() }],
     [{ servingDid: 'did:imajin:other', harness: 'openclaw', status: 'booted' }],
   ])('refuses an absent, ambiguous, retired or mismatched provision %j', async (...rows) => {
     provisions = rows;
