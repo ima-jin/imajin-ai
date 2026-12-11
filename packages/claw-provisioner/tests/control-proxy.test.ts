@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { connect, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
-import { createControlProxy, validateControlProxyConfig, type ControlProxyConfig } from '../src/control-proxy';
+import { createControlProxy, validateControlProxyConfig, requestGateway, type ControlProxyConfig } from '../src/control-proxy';
 
 const config: ControlProxyConfig = {
   kernelBaseUrl: 'https://kernel.example', publicOrigin: 'https://box.example',
@@ -18,6 +18,7 @@ let gatewayPort: number;
 let admitted: boolean;
 let unavailable: boolean;
 let incoming: IncomingHttpHeaders[];
+let incomingPaths: string[];
 let fetchImpl: ReturnType<typeof vi.fn>;
 let appToken: string;
 let currentDid: string;
@@ -54,12 +55,14 @@ async function session(query = '') {
 
 beforeEach(async () => {
   incoming = [];
+  incomingPaths = [];
   admitted = true;
   unavailable = false;
   currentDid = 'did:imajin:owner';
   appToken = opaque();
   gateway = createServer((req, res) => {
     incoming.push(req.headers);
+    incomingPaths.push(req.url ?? '');
     res.setHeader('Set-Cookie', 'upstream=not-forwarded');
     res.setHeader('Location', 'https://foreign.example');
     res.setHeader('Refresh', '0;url=https://foreign.example');
@@ -220,6 +223,27 @@ describe('Control UI proxy', () => {
     const cookie = await session();
     expect((await call('/api?next=https%3A%2F%2Fforeign.example', { cookie })).status).toBe(200);
     expect(incoming[0].host).toBe(`127.0.0.1:${gatewayPort}`);
+    expect(incomingPaths[0]).toBe('/api?next=https%3A%2F%2Fforeign.example');
+  });
+  it('preserves encoded path/query semantics and refuses malformed path escapes', async () => {
+    const cookie = await session();
+    const path = '/api/path%20with%20space?one=a%20b&literal=%2B';
+    expect((await call(path, { cookie })).status).toBe(200);
+    expect(incomingPaths[0]).toBe(path);
+    expect((await call('/api/%zz', { cookie })).status).toBe(503);
+    expect(incoming).toHaveLength(1);
+  });
+  it('never lets extra caller options override the validated socket destination', async () => {
+    const options = { hostname: 'foreign.example', port: 1, method: 'GET' };
+    const status = await new Promise<number>((resolve, reject) => {
+      const outgoing = requestGateway(new URL(`http://127.0.0.1:${gatewayPort}/`), gatewayPort, options, response => {
+        response.resume();
+        response.on('end', () => resolve(response.statusCode!));
+      });
+      outgoing.on('error', reject).end();
+    });
+    expect(status).toBe(200);
+    expect(incoming[0].host).toBe(`127.0.0.1:${gatewayPort}`);
   });
   it('returns a bounded failure when the local gateway is down', async () => {
     const cookie = await session();
@@ -269,6 +293,12 @@ describe('Control UI proxy', () => {
 });
 
 describe('proxy configuration boundary', () => {
+  it.each([
+    'http://foreign.example:18789/', 'https://127.0.0.1:18789/',
+    'http://127.0.0.1:18790/', 'http://user@127.0.0.1:18789/', 'http://user:pass@127.0.0.1:18789/',
+  ])('refuses a disallowed final socket destination %s', target => {
+    expect(() => requestGateway(new URL(target), 18789, {})).toThrow('Gateway destination refused');
+  });
   it('accepts only fixed, distinct loopback ports and exact HTTPS origins', () => {
     expect(() => validateControlProxyConfig(config)).not.toThrow();
     for (const patch of [

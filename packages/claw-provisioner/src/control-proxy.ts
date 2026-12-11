@@ -1,4 +1,4 @@
-import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse, type RequestOptions } from 'node:http';
 import { isIP } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { randomBytes } from 'node:crypto';
@@ -41,14 +41,27 @@ function gatewayPath(value: string | undefined): string {
 function gatewayTarget(value: string | undefined, port: number): URL {
   const relative = new URL(gatewayPath(value), 'http://127.0.0.1');
   const target = new URL('http://127.0.0.1');
-  // Assign only path/query from the browser. Scheme, host and port are never
-  // parsed from a request URL, even when an encoded URL appears in a parameter.
-  target.pathname = relative.pathname;
-  target.search = relative.search;
+  // Re-encode each component, never concatenate a raw browser URL into the
+  // destination. Encoded slashes and URL-valued query parameters stay data.
+  target.pathname = relative.pathname.split('/')
+    .map(segment => encodeURIComponent(decodeURIComponent(segment))).join('/');
+  target.search = Array.from(relative.searchParams, ([name, entry]) =>
+    encodeURIComponent(name) + '=' + encodeURIComponent(entry)).join('&');
   target.protocol = 'http:';
   target.hostname = '127.0.0.1';
   target.port = String(port);
   return target;
+}
+
+/** Recheck the complete destination at the socket boundary, not only its builder. */
+export function requestGateway(target: URL, port: number, options: Pick<RequestOptions, 'method' | 'headers'>, response?: (message: IncomingMessage) => void) {
+  const protocols = ['http:'];
+  const hosts = ['127.0.0.1'];
+  if (!protocols.includes(target.protocol) || !hosts.includes(target.hostname) ||
+      target.port !== String(port) || target.username || target.password) {
+    throw new Error('Gateway destination refused');
+  }
+  return httpRequest(target, { method: options.method, headers: options.headers }, response);
 }
 
 /** Config is operator-controlled, but a typo must not expose a new trust boundary. */
@@ -227,7 +240,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
     if (!session) return reply(res, 302, 'Sign in with Imajin', { Location: '/_imajin/login' });
     const did = await authorize(session);
     if (!did) return reply(res, 403, 'Control UI access refused');
-    const upstream = httpRequest(gatewayTarget(req.url, config.gatewayPort), {
+    const upstream = requestGateway(gatewayTarget(req.url, config.gatewayPort), config.gatewayPort, {
       method: req.method, headers: gatewayHeaders(req, config, did),
     }, incoming => {
       res.writeHead(incoming.statusCode ?? 502, responseHeaders(incoming.headers));
@@ -255,7 +268,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
     const did = session && await authorize(session);
     if (!session || !did) throw new Error('Access refused');
     if (socket.destroyed) return;
-    const upstream = httpRequest(gatewayTarget(req.url, config.gatewayPort), {
+    const upstream = requestGateway(gatewayTarget(req.url, config.gatewayPort), config.gatewayPort, {
       headers: { ...gatewayHeaders(req, config, did), Connection: 'Upgrade', Upgrade: 'websocket' },
     });
     socket.on('close', () => upstream.destroy());
