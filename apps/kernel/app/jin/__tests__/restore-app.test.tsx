@@ -79,6 +79,21 @@ describe('Restore registered app', () => {
     await waitFor(() => expect(unauthorized).toHaveBeenCalledOnce());
     expect(screen.queryByRole('status')).toBeNull();
   });
+  it.each([409, 503, 403])('shows the actual route reason on %s without interpreting markup', async status => {
+    const { fetch } = setup();
+    const reason = 'Revocation timestamp required <script>not markup</script>';
+    fetch.mockResolvedValueOnce(Response.json({ error: reason }, { status }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(reason);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(document.querySelector('script')).toBeNull();
+  });
+  it.each([null, {}, { error: 12 }, { error: '' }, { error: '  ' }])('falls back for malformed error body %j', async body => {
+    const { fetch } = setup();
+    fetch.mockResolvedValueOnce(Response.json(body, { status: 409 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Restore could not be proposed. Refresh before trying again.');
+  });
   it('aborts on unmount and ignores a late response', async () => {
     const { fetch, unmount } = setup();
     let finish!: (response: Response) => void;
