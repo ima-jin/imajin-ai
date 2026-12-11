@@ -1,0 +1,47 @@
+import { canonicalize, crypto as authCrypto } from '@imajin/auth';
+import type { InstanceLifecyclePayload, InstanceLifecycleType } from '@imajin/bus';
+
+export const INSTANCE_TYPES = ['instance.created', 'instance.started', 'instance.stopped', 'instance.destroyed'] as const;
+export type InstanceState = 'created' | 'started' | 'stopped' | 'destroyed';
+export interface InstanceEvent {
+  type: InstanceLifecycleType;
+  issuer: string;
+  subject: string;
+  scope: 'instance';
+  payload: InstanceLifecyclePayload;
+}
+
+/** Verify the exact bus envelope, not an unsigned status column. */
+export function verifyInstanceEvent(event: InstanceEvent): boolean {
+  try {
+    const { signature, ...payload } = event.payload;
+    return INSTANCE_TYPES.includes(event.type)
+      && event.scope === 'instance' && event.subject === payload.agentDid
+      && event.issuer === `did:imajin:${signature.keyId.slice(0, 16)}`
+      && signature.alg === 'ed25519'
+      && authCrypto.verifySync(signature.sig, canonicalize({ ...event, payload }), signature.keyId);
+  } catch {
+    return false;
+  }
+}
+
+/** The registry is a fold over immutable signed events, never a runtime lookup. */
+export function projectInstance(events: InstanceEvent[]): InstanceEvent | null {
+  let latest: InstanceEvent | null = null;
+  for (const event of [...events].sort((a, b) => a.payload.sequence - b.payload.sequence)) {
+    if (!verifyInstanceEvent(event)) throw new Error('Invalid instance signature');
+    if (!latest) {
+      if (event.type !== 'instance.created' || event.payload.sequence !== 0) throw new Error('Missing instance genesis');
+    } else {
+      const before = latest.payload;
+      const after = event.payload;
+      if (latest.type === 'instance.destroyed' || after.sequence !== before.sequence + 1
+        || after.previousEventId !== before.eventId
+        || ['instanceId', 'agentDid', 'ownerDid', 'template', 'target', 'harness', 'handle', 'name']
+          .some(key => before[key] !== after[key])) throw new Error('Invalid instance history');
+      if (event.type === 'instance.created') throw new Error('Duplicate instance genesis');
+    }
+    latest = event;
+  }
+  return latest;
+}

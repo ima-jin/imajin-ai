@@ -11,7 +11,9 @@
  *
  * ## There is no new authority here
  *
- * `serviceOf` is a READ-ONLY VIEW over rows that already exist: an active
+ * `serviceOf` is a READ-ONLY VIEW over existing membership or signed instance
+ * lifecycle history. Instance bindings never mint membership authority. Legacy
+ * personal bindings use an active
  * `identity_members` row with `role='agent'` on the principal, whose member is
  * an `actor/agent` identity. That is the exact row `agent-authority.ts`'s
  * membership path already reads. This module writes nothing, issues no
@@ -28,6 +30,7 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { db, identities, identityMembers } from '@/src/db';
 import { getDidConnectionStates, type DidConnectionState } from './did-connections';
+import { instanceBindings } from './instance-bindings';
 
 /** The identity scope/subtype pair that makes a DID an agent. */
 export const AGENT_SCOPE = 'actor';
@@ -89,6 +92,14 @@ export async function listServingAgents(principalDid: string): Promise<ServingAg
       servingSince: row.addedAt ? new Date(row.addedAt).toISOString() : null,
     });
   }
+  const instances = await instanceBindings({ ownerDid: principalDid });
+  for (const { ownerDid: _ownerDid, ...agent } of instances) {
+    void _ownerDid;
+    if (!seen.has(agent.did)) {
+      agents.push(agent);
+      seen.add(agent.did);
+    }
+  }
   return agents;
 }
 
@@ -113,7 +124,9 @@ export async function listServiceOf(agentDid: string): Promise<string[]> {
       ),
     );
 
-  return [...new Set(rows.map((row: { principalDid: string }) => row.principalDid))].filter(
+  const instances = await instanceBindings({ agentDid });
+  return [...new Set([...rows.map((row: { principalDid: string }) => row.principalDid),
+    ...instances.map(instance => instance.ownerDid)])].filter(
     (principalDid) => principalDid !== agentDid,
   );
 }

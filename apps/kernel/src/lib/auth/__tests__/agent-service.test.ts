@@ -34,6 +34,7 @@ vi.mock('@/src/db', async () => {
 });
 
 vi.mock('../did-connections', () => ({ getDidConnectionStates: mockConnectionStates }));
+vi.mock('../instance-bindings', () => ({ instanceBindings: vi.fn().mockResolvedValue([]) }));
 vi.mock('@imajin/logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
 import { listServingAgents, listServiceOf, resolveServingAgents } from '../agent-service';

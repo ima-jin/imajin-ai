@@ -5,6 +5,7 @@
  * authorize minting it.
  */
 export function ceremonyAttestationRejection(type: string): string | null {
+  if (type.startsWith('instance.')) return `Attestation type "${type}" requires the agent instance ceremony`;
   if (type === 'cloudflare.mutation') return `Attestation type "${type}" requires the Cloudflare connector`;
   if (type === 'agreement' || type === 'agreement.revoked') {
     return `Attestation type "${type}" requires the document agreement ceremony`;
