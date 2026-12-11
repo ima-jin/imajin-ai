@@ -100,6 +100,7 @@ export default defineConfig({
       { find: '@imajin/auth', replacement: resolve(__dirname, 'packages/auth/src/index.ts') },
       // Anchored: the bare '@imajin/auth' entry above is a prefix match, so it must not swallow
       // '@imajin/auth-client' (it would resolve to 'packages/auth/src/index.ts-client').
+      { find: '@imajin/auth-client/sign-in', replacement: resolve(__dirname, 'packages/auth-client/src/sign-in.ts') },
       { find: /^@imajin\/auth-client$/, replacement: resolve(__dirname, 'packages/auth-client/src/index.ts') },
       { find: '@imajin/chat', replacement: resolve(__dirname, 'packages/chat/src/index.ts') },
       { find: '@imajin/cid', replacement: resolve(__dirname, 'packages/cid/src/index.ts') },

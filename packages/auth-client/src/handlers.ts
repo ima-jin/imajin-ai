@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createSessionToken, sessionCookieName, sessionCookieOptions, clearCookieOptions, type SessionConfig } from './session';
 import { appRedirectUrl } from './redirect-url';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { loadAppSigningKey } from './load-app-signing-key';
 import { signBootstrapPayload } from './ed25519';
+import { exchangeAppSignInCode, matchesSignInState } from './sign-in';
 
 export interface ImajinAuthConfig extends SessionConfig {
   /** Imajin auth/kernel base URL (e.g. https://jin.imajin.ai) */
@@ -53,31 +54,14 @@ export function createLoginHandler(config: ImajinAuthConfig) {
   };
 }
 
-function matchesState(state: string | null, cookie: string | undefined): boolean {
-  return !!state && !!cookie && /^[a-f0-9]{64}$/.test(state) &&
-    cookie.length === state.length && timingSafeEqual(Buffer.from(state), Buffer.from(cookie));
-}
-
 async function exchangeCode(code: string, state: string, config: ImajinAuthConfig) {
   if (!config.appDid) throw new Error('App identity required');
   const key = await loadAppSigningKey({ kernelUrl: config.authUrl, appDid: config.appDid });
   if (key.appDid !== config.appDid) throw new Error('App identity mismatch');
-  const nonce = randomBytes(16).toString('hex');
-  const timestamp = new Date().toISOString();
-  const signature = signBootstrapPayload(`${config.appDid}:${code}:${nonce}:${timestamp}`, key.privateKey);
-  const response = await fetch(`${config.authUrl.replace(/\/$/, '')}/auth/api/apps/token`, {
-    method: 'POST', redirect: 'error', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ appDid: config.appDid, code, state, nonce, timestamp, signature }),
+  return exchangeAppSignInCode({
+    authUrl: config.authUrl, appDid: config.appDid, code, state,
+    sign: challenge => signBootstrapPayload(challenge, key.privateKey),
   });
-  if (!response.ok) throw new Error('Authorization exchange failed');
-  const body = await response.json();
-  if (typeof body?.subjectDid !== 'string' || !body.subjectDid.startsWith('did:') ||
-      typeof body.attestationId !== 'string' || !body.attestationId ||
-      typeof body.token !== 'string' || !body.token) {
-    throw new Error('Invalid authorization response');
-  }
-  return { subjectDid: body.subjectDid as string, attestationId: body.attestationId as string };
 }
 
 /** Create the GET handler for /api/auth/callback. No session precedes exchange. */
@@ -91,7 +75,7 @@ export function createCallbackHandler(config: ImajinAuthConfig) {
     response.cookies.set(stateCookieOptions(config, '', 0));
     try {
       if (!code || !/^[a-f0-9]{64}$/.test(code) ||
-          !matchesState(state, req.cookies.get(`${name}_state`)?.value)) {
+          !matchesSignInState(state, req.cookies.get(`${name}_state`)?.value)) {
         throw new Error('Authorization state required');
       }
       const { subjectDid, attestationId } = await exchangeCode(code, state!, config);

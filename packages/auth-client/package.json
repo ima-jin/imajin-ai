@@ -13,6 +13,11 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./sign-in": {
+      "types": "./dist/sign-in.d.ts",
+      "import": "./dist/sign-in.js",
+      "require": "./dist/sign-in.cjs"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",

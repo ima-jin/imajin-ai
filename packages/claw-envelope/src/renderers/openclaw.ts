@@ -31,6 +31,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { ContextEnvelope, RenderedFile, RenderedTree } from '../types';
+import { controlGateway, controlFiles, type OpenClawControlOptions } from './openclaw-control';
 
 const HARNESS = 'openclaw';
 
@@ -38,6 +39,8 @@ const HARNESS = 'openclaw';
 const DEFAULT_KERNEL_BASE_URL = 'https://jin.imajin.ai';
 
 export interface RenderOpenClawOptions {
+  /** Explicit owner-box HTTPS ingress; credentials are read only at runtime. */
+  controlUi?: OpenClawControlOptions;
   /**
    * Real kernel base URL for the imajin plugin's `openclaw.json` `nodeUrl`
    * (not a secret — safe to bake in literally, same treatment NanoClaw's
@@ -128,8 +131,9 @@ function keypairStoreName(envelope: ContextEnvelope): string {
 }
 
 /** Plugin map mode plus the non-secret legacy passthrough bootstrap fields. */
-function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string): string {
+function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, publicOrigin?: string): string {
   const config = {
+    gateway: publicOrigin ? controlGateway(publicOrigin) : { bind: 'loopback' },
     plugins: {
       entries: {
         imajin: {
@@ -270,9 +274,10 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
     { relativePath: 'openclaw/USER.md', content: userMd(envelope) },
     { relativePath: 'openclaw/memory/README.md', content: memoryReadmeMd(envelope) },
     { relativePath: 'openclaw/memory/context/README.md', content: memoryContextReadmeMd(envelope, hasBundleFiles) },
-    { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl) },
+    { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.controlUi?.publicOrigin) },
     { relativePath: 'openclaw/SETUP.md', content: setupMd(envelope) },
   ];
+  if (opts.controlUi) files.push(...controlFiles(envelope, kernelBaseUrl, opts.controlUi));
 
   for (const [name, content] of Object.entries(contextBundle)) {
     files.push({ relativePath: `openclaw/memory/context/${name}`, content });
