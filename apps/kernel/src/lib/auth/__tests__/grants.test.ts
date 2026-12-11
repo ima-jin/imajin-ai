@@ -907,6 +907,25 @@ describe('grant lifecycle audit trail (#1887)', () => {
 });
 
 describe('listGrantDetailsForDelegator — #1887 grants-view read surface', () => {
+  it.each([DELEGATOR, 'did:imajin:org'])('derives expiry in every grant read for %s without changing stored authority', async delegatorDid => {
+    const ids: string[] = [];
+    for (const days of [-1, 5, 14]) {
+      const issued = await issueGrant({ delegatorDid, agentDid: AGENT, capabilities: ['messages:write'], audience: { type: 'all' } });
+      if (!('grant' in issued)) throw new Error('expected grant');
+      ids.push(issued.grant.grantId);
+      grantsStore.get(issued.grant.grantId)!.expiresAt = new Date(Date.now() + days * 86400000);
+    }
+    for (const read of [listGrantDetailsForDelegator, listGrantsForDelegator]) {
+      const results = await read(delegatorDid);
+      expect(ids.map(id => results.find(grant => grant.grantId === id)?.status)).toEqual(['expired', 'expiring', 'active']);
+      expect(await read('did:imajin:unrelated')).toEqual([]);
+    }
+    expect(ids.map(id => grantsStore.get(id)!.status)).toEqual(['active', 'active', 'active']);
+    const renewed = await renewGrant({ grantId: ids[0], requestedBy: delegatorDid, ttlMs: 30 * 86400000 });
+    expect(renewed).not.toHaveProperty('error');
+    expect((await listGrantDetailsForDelegator(delegatorDid)).find(grant => grant.grantId === ids[0])?.status).toBe('active');
+  });
+
   it('includes every capability regardless of status, unlike listGrantsForDelegator', async () => {
     const issued = await issueGrant({
       delegatorDid: DELEGATOR,

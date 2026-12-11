@@ -6,7 +6,7 @@ import { GRANT_SCOPE_REGISTRY } from '@imajin/auth/grant-scopes';
 import RetracePane from './retrace-panel';
 import AdoptAgent from './adopt-agent';
 import { fireAndForget } from '@/src/lib/async/fire-and-forget';
-import { previousGrantLeaseMs, operatorGrantExpiryWarning } from '@/src/lib/auth/grant-lease';
+import { previousGrantLeaseMs, grantExpiryWarning, grantStatusLabel } from '@/src/lib/auth/grant-lease';
 import { agentHandleError, defaultAgentHandle } from '@/src/lib/auth/agent-handle';
 import AgentHandleField from './agent-handle-field';
 import AgentLifecycleControls from './agent-lifecycle-controls';
@@ -266,11 +266,12 @@ function GrantCard({
   const [leaseChoice, setLeaseChoice] = useState('');
   const leaseMs = leaseChoice ? Number(leaseChoice) : previousGrantLeaseMs(grant);
   const renewalExpiry = new Date(Date.now() + leaseMs).toISOString();
-  const isRevoked = grant.status === 'revoked';
-  const isExpired = grant.status === 'expired';
+  const status = grantStatusLabel(grant);
+  const isRevoked = status === 'revoked';
+  const isExpired = status === 'expired';
   const canAct = !isRevoked;
   const activeCapabilities = new Set(grant.capabilities.filter((cap) => cap.status === 'active').map((cap) => cap.capability));
-  const expiryWarning = operatorGrantExpiryWarning({ ...grant, capabilities: [...activeCapabilities] });
+  const expiryWarning = grantExpiryWarning(grant);
   const addableCapabilities = GRANT_SCOPE_REGISTRY.map((entry) => entry.scope).filter((scope) => !activeCapabilities.has(scope));
 
   function handleAddCapabilitySubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -284,8 +285,8 @@ function GrantCard({
     <div className="rounded-lg border border-gray-800 bg-gray-950 p-3 space-y-2">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className={`px-1.5 py-0.5 text-xs rounded border capitalize ${GRANT_STATUS_STYLES[grant.status]}`}>
-            {grant.status}
+          <span className={`px-1.5 py-0.5 text-xs rounded border capitalize ${GRANT_STATUS_STYLES[status]}`}>
+            {status}
           </span>
           <span className="text-xs text-gray-500 font-mono break-all" title={grant.grantId}>
             {grant.grantId}

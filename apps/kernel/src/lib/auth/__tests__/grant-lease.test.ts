@@ -1,8 +1,34 @@
-import { describe, expect, it } from 'vitest';
-import { previousGrantLeaseMs, operatorGrantExpiryWarning } from '../grant-lease';
+import { describe, expect, it, vi } from 'vitest';
+import { previousGrantLeaseMs, operatorGrantExpiryWarning, grantStatusLabel, grantExpiryWarning } from '../grant-lease';
 
 const DAY = 86400000;
 const NOW = Date.parse('2026-10-21T00:00:00Z');
+
+describe('grant expiry presentation', () => {
+  it.each([
+    ['active', -1, 'expired', true],
+    ['active', 0, 'expired', true],
+    ['active', 5 * DAY, 'expiring', true],
+    ['active', 7 * DAY, 'expiring', true],
+    ['active', 7 * DAY + 1, 'active', false],
+    ['revoked', -1, 'revoked', false],
+    ['revoked', DAY, 'revoked', false],
+    ['expired', DAY, 'expired', true],
+  ])('%s with %s ms remaining reads %s', (status, remaining, expected, warns) => {
+    vi.useFakeTimers().setSystemTime(NOW);
+    try {
+      const grant = { status, expiresAt: new Date(NOW + remaining).toISOString() };
+      expect(grantStatusLabel({ ...grant, now: new Date(NOW) })).toBe(expected);
+      expect(grantExpiryWarning(grant) !== null).toBe(warns);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+  it('does not show a renewal warning for malformed legacy expiry', () => {
+    expect(grantExpiryWarning({ status: 'active', expiresAt: 'invalid' })).toBeNull();
+  });
+});
 
 describe('previousGrantLeaseMs', () => {
   it.each([7, 30, 60])('preserves a %s day lease up to the existing max', days => {

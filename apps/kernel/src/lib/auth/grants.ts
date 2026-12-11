@@ -38,8 +38,10 @@ import {
 import { validateAttestDelegationCapabilities } from './attest-delegation';
 import type { DbExecutor } from '@/src/lib/vault/index';
 import { isCloudflareZoneAudience } from '@/src/lib/cloudflare/contract';
-import { previousGrantLeaseMs } from './grant-lease';
+import { previousGrantLeaseMs, grantStatusLabel, type GrantStatusLabel } from './grant-lease';
 import { ConnectionPinError, validateConnectionPins, type ConnectionPins } from '../kernel/grant-connection-pins';
+
+export { grantStatusLabel, type GrantStatusLabel } from './grant-lease';
 
 const log = createLogger('kernel');
 
@@ -98,9 +100,10 @@ function toGrantRecord(row: {
   status: string;
   revokedAt: Date | null;
   connectionPins?: ConnectionPins | null;
-}, capabilities: string[]): DelegationGrant {
+}, capabilities: string[]): DelegationGrant & { status: GrantStatusLabel } {
   return {
     grantId: row.id,
+    status: grantStatusLabel({ status: row.status, expiresAt: row.expiresAt.toISOString() }),
     agentDid: row.agentDid,
     delegatorDid: row.delegatorDid,
     capabilities,
@@ -617,7 +620,7 @@ export async function introspectGrant(params: {
 }
 
 /** List a delegator's own grants, most recently issued first. */
-export async function listGrantsForDelegator(delegatorDid: string): Promise<DelegationGrant[]> {
+export async function listGrantsForDelegator(delegatorDid: string): Promise<(DelegationGrant & { status: GrantStatusLabel })[]> {
   const grantRows = await db
     .select()
     .from(delegationGrants)
@@ -646,8 +649,6 @@ export async function listGrantsForDelegator(delegatorDid: string): Promise<Dele
     .map((row: Parameters<typeof toGrantRecord>[0]) => toGrantRecord(row, capabilitiesByGrant.get(row.id) ?? []))
     .sort((a: DelegationGrant, b: DelegationGrant) => b.issuedAt.localeCompare(a.issuedAt));
 }
-
-export type GrantStatusLabel = 'active' | 'expiring' | 'expired' | 'revoked';
 
 export interface AgentGrant {
   grantId: string;
@@ -699,7 +700,7 @@ export async function listGrantsForAgent(agentDid: string, includeExpired = fals
     byGrant.set(row.grantId, scopes);
   }
   return rows.map((row): AgentGrant => {
-    const leaseStatus = row.expiresAt <= now ? 'expired' : 'active';
+    const label = grantStatusLabel({ status: row.status, expiresAt: row.expiresAt.toISOString(), now });
     return {
       grantId: row.id,
       agentDid: row.agentDid,
@@ -709,23 +710,11 @@ export async function listGrantsForAgent(agentDid: string, includeExpired = fals
       audience: row.audience,
       issuedAt: row.issuedAt.toISOString(),
       expiresAt: row.expiresAt.toISOString(),
-      status: row.status === 'revoked' ? 'revoked' : leaseStatus,
+      status: label === 'expiring' ? 'active' : label,
       revokedAt: row.revokedAt?.toISOString() ?? null,
       renewable: row.status === 'active',
     };
   }).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt) || a.grantId.localeCompare(b.grantId));
-}
-
-/** A grant is "expiring" inside this window — a UI nudge to renew, not an enforcement boundary. */
-const EXPIRING_SOON_WINDOW_MS = 24 * 60 * 60 * 1000;
-
-export function grantStatusLabel(params: { status: string; expiresAt: string; now?: Date }): GrantStatusLabel {
-  if (params.status === 'revoked') return 'revoked';
-  const now = params.now ?? new Date();
-  const expiresAt = new Date(params.expiresAt).getTime();
-  if (expiresAt <= now.getTime()) return 'expired';
-  if (expiresAt - now.getTime() <= EXPIRING_SOON_WINDOW_MS) return 'expiring';
-  return 'active';
 }
 
 export interface GrantCapabilityDetail {

@@ -33,7 +33,7 @@ import Link from 'next/link';
 import type { GrantCard, GrantSourceKind, DeferredAckState, GrantAckEvidence } from '@/src/lib/jin/grants-lane';
 import styles from './grants-panel.module.css';
 import { forEachSequential } from '@/src/lib/async/sequential';
-import { operatorGrantExpiryWarning } from '@/src/lib/auth/grant-lease';
+import { grantExpiryWarning, grantStatusLabel } from '@/src/lib/auth/grant-lease';
 import { isGrantUnused30d } from '@/src/lib/jin/grant-activity';
 
 const defaultTransport: typeof fetch = (...args) => fetch(...args);
@@ -45,7 +45,7 @@ function surplusIds(card: GrantCard): string[] {
 }
 
 function grantNeedsAction(card: GrantCard): boolean {
-  const expiryWarning = card.expiresAt ? operatorGrantExpiryWarning({ ...card, expiresAt: card.expiresAt }) : null;
+  const expiryWarning = card.source === 'auth-grant' && card.expiresAt ? grantExpiryWarning({ ...card, expiresAt: card.expiresAt }) : null;
   return surplusIds(card).length > 0 || Boolean(expiryWarning) || card.ackState === 'failed';
 }
 
@@ -131,7 +131,9 @@ function GrantCardView({
   onCleanup: (card: GrantCard) => void;
 }>) {
   const surplus = surplusIds(card);
-  const expiryWarning = card.expiresAt ? operatorGrantExpiryWarning({ ...card, expiresAt: card.expiresAt }) : null;
+  const lease = card.source === 'auth-grant' && card.expiresAt ? { status: card.status, expiresAt: card.expiresAt } : null;
+  const expiryWarning = lease ? grantExpiryWarning(lease) : null;
+  const status = lease ? grantStatusLabel(lease) : card.status;
   return (
     <div className={surplus.length > 0 ? 'border border-gray-800 bg-[var(--bg-surface)] p-4 space-y-2' : 'rounded-lg border border-gray-800 p-4 space-y-2'} data-testid="grant-card">
       <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -143,7 +145,7 @@ function GrantCardView({
         </div>
         <div className="flex items-center gap-2">
           {isGrantUnused30d(card) && <span className="px-1.5 py-0.5 rounded text-xs bg-yellow-900/60 text-yellow-300">unused 30d+</span>}
-          {statusBadge(card.status)}
+          {statusBadge(status)}
         </div>
       </div>
       {surplus.length > 0 && (
