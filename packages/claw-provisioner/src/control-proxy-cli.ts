@@ -21,6 +21,14 @@ export function loadControlSigner(path: string, agentDid: string) {
   return (challenge: string) => sign(null, Buffer.from(challenge), key).toString('hex');
 }
 
+export function mainControlProxy(argv: string[]) {
+  const configPath = '/etc/imajin/control-proxy.json';
+  if (argv.length > 1 || (argv[0] !== undefined && argv[0] !== configPath)) {
+    throw new Error('Only /etc/imajin/control-proxy.json is accepted');
+  }
+  return startControlProxy(configPath);
+}
+
 export function startControlProxy(path: string) {
   const config = JSON.parse(readFileSync(path, 'utf8')) as ControlProxyConfig & { keypairPath: string };
   const proxy = createControlProxy(config, { sign: loadControlSigner(config.keypairPath, config.agentDid) });
@@ -33,8 +41,7 @@ export function startControlProxy(path: string) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    if (!process.argv[2]) throw new Error('Config path required');
-    startControlProxy(process.argv[2]);
+    mainControlProxy(process.argv.slice(2));
   } catch {
     console.error('Control proxy startup refused; check config and agent keypair permissions');
     process.exitCode = 1;

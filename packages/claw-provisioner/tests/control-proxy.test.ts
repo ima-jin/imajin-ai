@@ -61,6 +61,8 @@ beforeEach(async () => {
   gateway = createServer((req, res) => {
     incoming.push(req.headers);
     res.setHeader('Set-Cookie', 'upstream=not-forwarded');
+    res.setHeader('Location', 'https://foreign.example');
+    res.setHeader('Refresh', '0;url=https://foreign.example');
     res.end('Control UI');
   });
   gateway.on('upgrade', (req, socket) => {
@@ -119,6 +121,8 @@ describe('Control UI proxy', () => {
     });
     expect(result.text).toBe('Control UI');
     expect(result.headers['set-cookie']).toBeUndefined();
+    expect(result.headers.location).toBeUndefined();
+    expect(result.headers.refresh).toBeUndefined();
     expect(incoming[0]).toMatchObject({
       'x-imajin-did': currentDid, 'x-forwarded-proto': 'https',
       'x-forwarded-host': 'box.example', 'x-forwarded-for': '198.51.100.42',
@@ -187,7 +191,7 @@ describe('Control UI proxy', () => {
     expect((await call('/api/change', { cookie, origin: 'https://evil.example' }, 'POST')).status).toBe(403);
     expect((await call('/api/change', { cookie, origin: config.publicOrigin }, 'POST')).status).toBe(200);
   });
-  it.each(['127.0.0.1', '198.51.100.1, 198.51.100.2', 'not-ip', ''])('refuses untrustworthy TLS client address %s', async address => {
+  it.each(['127.0.0.1', '::ffff:127.0.0.1', '198.51.100.1, 198.51.100.2', 'not-ip', ''])('refuses untrustworthy TLS client address %s', async address => {
     const cookie = await session();
     expect((await call('/', { cookie, 'x-forwarded-for': address })).status).toBe(503);
     expect(incoming).toHaveLength(0);
@@ -206,6 +210,11 @@ describe('Control UI proxy', () => {
       expect(error.code).toBe('ECONNREFUSED');
       socket.destroy();
     }
+  });
+  it.each(['/https://foreign.example', '/\\foreign.example', '/api?next=https://foreign.example'])('refuses non-origin-form transport selectors %s', async path => {
+    const cookie = await session();
+    expect((await call(path, { cookie })).status).toBe(503);
+    expect(incoming).toHaveLength(0);
   });
   it('returns a bounded failure when the local gateway is down', async () => {
     const cookie = await session();

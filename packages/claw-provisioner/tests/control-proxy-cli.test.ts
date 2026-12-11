@@ -3,9 +3,14 @@ import { generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadControlSigner, startControlProxy } from '../src/control-proxy-cli';
+import { loadControlSigner, startControlProxy, mainControlProxy } from '../src/control-proxy-cli';
 
 afterEach(() => vi.restoreAllMocks());
+it('refuses arbitrary CLI paths and extra arguments before any file read', () => {
+  for (const args of [['/tmp/foreign.json'], ['../key.json'], ['/etc/imajin/control-proxy.json', 'extra']]) {
+    expect(() => mainControlProxy(args)).toThrow('Only /etc/imajin/control-proxy.json');
+  }
+});
 it('reads the existing private file and signs a challenge without generating another credential', () => {
   const pair = generateKeyPairSync('ed25519');
   const seed = pair.privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32).toString('hex');

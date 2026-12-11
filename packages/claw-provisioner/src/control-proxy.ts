@@ -27,7 +27,16 @@ const MAX_SESSIONS = 1000;
 const RECHECK_MS = 15_000;
 const hex = () => randomBytes(32).toString('hex');
 const didPattern = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
-const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const loopback = new Set(['127.0.0.1', '::1']);
+const normalizedIp = (value: string) => value.startsWith('::ffff:') ? value.slice(7) : value;
+
+/** Only origin-form paths reach the fixed loopback upstream, never absolute URLs. */
+function gatewayPath(value: string | undefined): string {
+  if (!value || !/^\/[A-Za-z0-9_./?=&%+~-]*$/.test(value) || value.startsWith('//')) {
+    throw new Error('Invalid gateway request path');
+  }
+  return value;
+}
 
 /** Config is operator-controlled, but a typo must not expose a new trust boundary. */
 export function validateControlProxyConfig(config: ControlProxyConfig): void {
@@ -80,7 +89,7 @@ function gatewayHeaders(req: IncomingMessage, config: ControlProxyConfig, did: s
   }
   const clientIp = req.headers['x-forwarded-for'];
   // The sole ingress is the local TLS proxy, which overwrites this header.
-  if (typeof clientIp !== 'string' || !isIP(clientIp) || loopback.has(clientIp)) {
+  if (typeof clientIp !== 'string' || !isIP(clientIp) || loopback.has(normalizedIp(clientIp))) {
     throw new Error('TLS proxy client address required');
   }
   return {
@@ -91,9 +100,12 @@ function gatewayHeaders(req: IncomingMessage, config: ControlProxyConfig, did: s
 }
 
 function responseHeaders(headers: IncomingMessage['headers']) {
-  const output = { ...headers };
-  for (const name of ['set-cookie', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-authenticate']) {
-    delete output[name];
+  const output: IncomingMessage['headers'] = {};
+  // No upstream cookies, Location, Refresh or hop-by-hop response headers.
+  for (const name of ['content-type', 'content-length', 'content-encoding', 'cache-control',
+    'etag', 'last-modified', 'content-security-policy', 'x-content-type-options',
+    'sec-websocket-accept', 'sec-websocket-protocol', 'sec-websocket-extensions']) {
+    if (headers[name] !== undefined) output[name] = headers[name];
   }
   return output;
 }
@@ -127,6 +139,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
 }) {
   validateControlProxyConfig(config);
   const fetchImpl = dependencies.fetchImpl ?? fetch;
+  const authorizationEndpoint = new URL('/auth/api/agents/control-access', config.kernelBaseUrl).href;
   const sessions = new Map<string, BrowserSession>();
   const pending = new Map<string, { expires: number; actingAs?: string }>();
   const connections = new Set<Duplex>();
@@ -136,7 +149,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
   };
   const authorize = async (session: BrowserSession): Promise<string | null> => {
     if (session.expires <= Date.now()) return null;
-    const response = await fetchImpl(`${config.kernelBaseUrl}/auth/api/agents/control-access`, {
+    const response = await fetchImpl(authorizationEndpoint, {
       headers: { Authorization: `Bearer ${session.token}`, ...(session.actingAs ? { 'x-acting-as': session.actingAs } : {}) },
       redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
     });
@@ -145,13 +158,13 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
     return typeof body?.did === 'string' && didPattern.test(body.did) ? body.did : null;
   };
   const requestUrl = (req: IncomingMessage) => {
-    if (!loopback.has(req.socket.remoteAddress ?? '') || req.headers.host !== new URL(config.publicOrigin).host ||
+    if (!loopback.has(normalizedIp(req.socket.remoteAddress ?? '')) || req.headers.host !== new URL(config.publicOrigin).host ||
         !req.url?.startsWith('/') || req.url.startsWith('//')) throw new Error('Untrusted ingress');
     return new URL(req.url, config.publicOrigin);
   };
   const sessionFor = (req: IncomingMessage) => sessions.get(cookie(req, SESSION) ?? '');
 
-  async function login(req: IncomingMessage, res: ServerResponse, url: URL) {
+  function login(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (req.method !== 'GET') return reply(res, 405, 'GET required');
     sweep();
     if (pending.size >= MAX_SESSIONS || sessions.size >= MAX_SESSIONS) return reply(res, 429, 'Try later');
@@ -202,7 +215,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
     const did = await authorize(session);
     if (!did) return reply(res, 403, 'Control UI access refused');
     const upstream = httpRequest({
-      hostname: '127.0.0.1', port: config.gatewayPort, path: req.url,
+      hostname: '127.0.0.1', port: config.gatewayPort, path: gatewayPath(req.url),
       method: req.method, headers: gatewayHeaders(req, config, did),
     }, incoming => {
       res.writeHead(incoming.statusCode ?? 502, responseHeaders(incoming.headers));
@@ -228,7 +241,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
     const did = session && await authorize(session);
     if (!session || !did) throw new Error('Access refused');
     const upstream = httpRequest({
-      hostname: '127.0.0.1', port: config.gatewayPort, path: req.url,
+      hostname: '127.0.0.1', port: config.gatewayPort, path: gatewayPath(req.url),
       headers: { ...gatewayHeaders(req, config, did), Connection: 'Upgrade', Upgrade: 'websocket' },
     });
     socket.on('close', () => upstream.destroy());
@@ -238,8 +251,8 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
       if (socket.destroyed) { peer.destroy(); return; }
       connections.add(socket);
       const headers = { ...responseHeaders(response.headers), Connection: 'Upgrade', Upgrade: 'websocket' };
-      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(headers)
-        .map(([name, value]) => `${name}: ${value}`).join('\r\n')}\r\n\r\n`);
+      const lines = Object.entries(headers).map(([name, value]) => `${name}: ${value}`).join('\r\n');
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines}\r\n\r\n`);
       if (peerHead.length) socket.write(peerHead);
       if (head.length) peer.write(head);
       socket.pipe(peer).pipe(socket);
@@ -257,6 +270,11 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
   return {
     server,
     listen: () => server.listen(config.port, '127.0.0.1'),
-    close: () => { for (const connection of connections) connection.destroy(); server.close(); },
+    close: () => {
+      for (const connection of connections) {
+        connection.destroy();
+      }
+      server.close();
+    },
   };
 }
