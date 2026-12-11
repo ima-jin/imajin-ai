@@ -144,6 +144,10 @@ or capability through the same signed lifecycle rail; history is retained.
 The next HTTP request is denied and existing WebSockets close within 15 seconds
 plus the 10-second authorization timeout. A session lasts at most ten minutes;
 then the visitor signs in again. Restarting the proxy also clears all sessions.
+Unauthenticated background images, config and API fetches return 401 without
+redirecting or setting login cookies. Only document navigation starts the
+sign-in redirect, so background retries after a restart cannot overwrite an
+in-flight browser sign-in's state.
 
 Loopback trust includes **all local processes**, not only the proxy's PID.
 Run no untrusted workloads on the gateway host or shared host network. This is

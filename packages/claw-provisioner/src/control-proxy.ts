@@ -55,12 +55,15 @@ function gatewayTarget(value: string | undefined, port: number): URL {
 
 /** Recheck the complete destination at the socket boundary, not only its builder. */
 export function requestGateway(target: URL, port: number, options: Pick<RequestOptions, 'method' | 'headers'>, response?: (message: IncomingMessage) => void) {
-  const destination = target.href;
-  // Full-string admission includes the terminating authority slash. Fragments,
-  // userinfo, other hosts/schemes and raw URL syntax in parameters are refused.
-  if (/^http:\/\/127\.0\.0\.1:[0-9]{4,5}\/[A-Za-z0-9_./?=&%+~-]*$/.test(destination) &&
-      target.port === String(port) && !target.username && !target.password) {
-    return httpRequest(destination, { method: options.method, headers: options.headers }, response);
+  const path = target.pathname + target.search;
+  if (target.protocol === 'http:' && target.hostname === '127.0.0.1' &&
+      target.port === String(port) && !target.username && !target.password && !target.hash &&
+      /^\/(?!\/)[A-Za-z0-9_./?=&%+~-]*$/.test(path)) {
+    // The HTTP destination contains no browser-derived data. Only the separately
+    // validated origin-form request target is supplied in the options overload.
+    const endpoint = new URL('http://127.0.0.1');
+    endpoint.port = String(port);
+    return httpRequest(endpoint, { path, method: options.method, headers: options.headers }, response);
   }
   throw new Error('Gateway destination refused');
 }
@@ -88,6 +91,17 @@ function cookie(req: IncomingMessage, name: string): string | undefined {
 
 function setCookie(name: string, value: string, seconds: number): string {
   return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${seconds}`;
+}
+
+function isDocumentNavigation(req: IncomingMessage): boolean {
+  if (!['GET', 'HEAD'].includes(req.method ?? '')) return false;
+  const mode = req.headers['sec-fetch-mode'];
+  const destination = req.headers['sec-fetch-dest'];
+  if (mode !== undefined || destination !== undefined) {
+    return mode === 'navigate' && destination === 'document';
+  }
+  // Older desktop browsers may not send Fetch Metadata.
+  return req.headers.accept?.includes('text/html') ?? false;
 }
 
 function reply(res: ServerResponse, status: number, text: string, headers = {}) {
@@ -193,6 +207,8 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
 
   function login(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (req.method !== 'GET') return reply(res, 405, 'GET required');
+    if ((req.headers['sec-fetch-mode'] !== undefined || req.headers['sec-fetch-dest'] !== undefined) &&
+        !isDocumentNavigation(req)) return reply(res, 401, 'Document sign-in required');
     sweep();
     if (pending.size >= MAX_SESSIONS || sessions.size >= MAX_SESSIONS) return reply(res, 429, 'Try later');
     const actingAs = url.searchParams.get('actingAs') ?? undefined;
@@ -238,7 +254,11 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
       return reply(res, 403, 'Origin refused');
     }
     const session = sessionFor(req);
-    if (!session) return reply(res, 302, 'Sign in with Imajin', { Location: '/_imajin/login' });
+    if (!session) {
+      return isDocumentNavigation(req)
+        ? reply(res, 302, 'Sign in with Imajin', { Location: '/_imajin/login' })
+        : reply(res, 401, 'Sign in with Imajin');
+    }
     const did = await authorize(session);
     if (!did) return reply(res, 403, 'Control UI access refused');
     const upstream = requestGateway(gatewayTarget(req.url, config.gatewayPort), config.gatewayPort, {

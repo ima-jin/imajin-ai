@@ -103,7 +103,7 @@ afterEach(async () => {
 
 describe('Control UI proxy', () => {
   it('redirects unauthenticated visitors to existing Imajin consent, with a secure host-only state cookie', async () => {
-    expect((await call('/')).headers.location).toBe('/_imajin/login');
+    expect((await call('/', { accept: 'text/html' })).headers.location).toBe('/_imajin/login');
     const { login, state } = await begin();
     const url = new URL(login.headers.location!);
     expect(url.origin).toBe(config.kernelBaseUrl);
@@ -114,6 +114,37 @@ describe('Control UI proxy', () => {
     expect(login.headers['set-cookie']![0]).toContain('Secure; HttpOnly; SameSite=Lax');
     expect(login.headers['set-cookie']![0]).not.toContain('Domain=');
     expect(incoming).toHaveLength(0);
+  });
+  it('does not start sign-in or overwrite state for unauthenticated background resources', async () => {
+    const { state, stateCookie } = await begin();
+    const imageHeaders = { cookie: stateCookie, 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image', accept: 'image/*' };
+    for (const path of ['/favicon.ico', '/control-ui-config.json', '/_imajin/login']) {
+      const resource = await call(path, imageHeaders);
+      expect(resource.status).toBe(401);
+      expect(resource.headers.location).toBeUndefined();
+      expect(resource.headers['set-cookie']).toBeUndefined();
+    }
+    const callback = await call(`/_imajin/callback?state=${state}&code=${opaque()}`, { cookie: stateCookie });
+    expect(callback.status).toBe(302);
+    expect(callback.headers.location).toBe('/');
+  });
+  it.each([
+    [{ 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }, 302],
+    [{ accept: 'text/html' }, 302],
+    [{ 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty', accept: 'text/html' }, 401],
+    [{ 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe', accept: 'text/html' }, 401],
+    [{}, 401],
+  ])('selects document sign-in without treating metadata as identity: %j', async (headers, status) => {
+    const result = await call('/', headers as Record<string, string>);
+    expect(result.status).toBe(status);
+    expect(result.headers['set-cookie']).toBeUndefined();
+  });
+  it('never treats an unauthenticated mutation as a sign-in navigation', async () => {
+    const result = await call('/api/action', {
+      origin: config.publicOrigin, accept: 'text/html', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document',
+    }, 'POST');
+    expect(result.status).toBe(401);
+    expect(result.headers.location).toBeUndefined();
   });
   it('lets the verified owner reach the gateway, discarding forged identity and credential headers', async () => {
     const cookie = await session();
@@ -268,7 +299,7 @@ describe('Control UI proxy', () => {
     await closed;
     await new Promise(resolve => setTimeout(resolve, 20));
     complete(Response.json({ did: currentDid }));
-    expect((await call('/')).status).toBe(302);
+    expect((await call('/')).status).toBe(401);
     expect(incoming).toHaveLength(0);
   });
   it('disconnects an already-open WebSocket after revocation', async () => {
@@ -297,6 +328,7 @@ describe('proxy configuration boundary', () => {
     'http://foreign.example:18789/', 'https://127.0.0.1:18789/',
     'http://127.0.0.1:18790/', 'http://user@127.0.0.1:18789/', 'http://user:pass@127.0.0.1:18789/',
     'http://127.0.0.1:18789/#fragment', 'http://127.0.0.1:18789/?next=https://foreign.example',
+    'http://127.0.0.1:18789//foreign.example',
   ])('refuses a disallowed final socket destination %s', target => {
     expect(() => requestGateway(new URL(target), 18789, {})).toThrow('Gateway destination refused');
   });
