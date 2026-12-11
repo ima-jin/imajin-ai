@@ -52,14 +52,15 @@ function isSupportedHarness(harness: string): harness is ProvisionHarness {
 }
 
 /** Render a provision's envelope with the renderer matching its harness (imajin-ai#2186). */
-function renderForHarness(harness: ProvisionHarness, envelope: ReturnType<typeof generateEnvelope>, kernelBaseUrl: string): RenderedTree {
+function renderForHarness(harness: ProvisionHarness, envelope: ReturnType<typeof generateEnvelope>, kernelBaseUrl: string, controlUi?: RunProvisionOptions['controlUi']): RenderedTree {
   if (harness === 'nanoclaw') return renderNanoClaw(envelope);
-  return renderOpenClaw(envelope, { kernelBaseUrl });
+  return renderOpenClaw(envelope, { kernelBaseUrl, controlUi });
 }
 
 export type ExecCompose = (args: readonly string[], cwd: string) => Promise<void>;
 
 export interface RunProvisionOptions {
+  controlUi?: { publicOrigin: string; appId: string; keypairPath: string };
   kernelBaseUrl: string;
   provisionId: string;
   /** Bearer token for the owning DID's own session/app token - same auth GET /auth/api/agents/provision/:id already requires. */
@@ -161,7 +162,8 @@ export async function runProvision(opts: RunProvisionOptions): Promise<RunProvis
   const harness = provision.harness;
 
   const envelope = generateEnvelope(envelopeInputFor(provision));
-  const rendered = renderForHarness(harness, envelope, opts.kernelBaseUrl);
+  if (opts.controlUi && harness !== 'openclaw') throw new Error('Control UI ingress requires OpenClaw');
+  const rendered = renderForHarness(harness, envelope, opts.kernelBaseUrl, opts.controlUi);
   const outDir = opts.outDir ?? join('deploy', harness, 'rendered', assertSafeHandle(provision.handle));
 
   const filesWritten: string[] = [];

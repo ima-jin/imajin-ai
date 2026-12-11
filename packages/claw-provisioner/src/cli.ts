@@ -8,6 +8,7 @@
 import { runProvision } from './runner';
 
 interface ParsedArgs {
+  controlUi?: { publicOrigin: string; appId: string; keypairPath: string };
   provisionId: string;
   kernelBaseUrl: string;
   operatorToken: string;
@@ -29,17 +30,26 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const outDir = get('--out-dir');
   const composeDir = get('--compose-dir');
   const dryRun = argv.includes('--dry-run');
+  const publicOrigin = get('--control-origin');
+  const appId = get('--control-app-id');
+  const keypairPath = get('--control-keypair-path');
+  const hasControl = [publicOrigin, appId, keypairPath].some(value => value !== undefined);
+  if (hasControl && (!publicOrigin || !appId || !keypairPath)) {
+    throw new Error('Control UI requires --control-origin, --control-app-id and --control-keypair-path');
+  }
 
   if (!provisionId) throw new Error('--provision-id is required');
   if (!kernelBaseUrl) throw new Error('--kernel-url (or KERNEL_BASE_URL) is required');
   if (!operatorToken) throw new Error('--operator-token (or OPERATOR_TOKEN) is required');
 
-  return { provisionId, kernelBaseUrl, operatorToken, runnerToken, outDir, composeDir, dryRun };
+  return { provisionId, kernelBaseUrl, operatorToken, runnerToken, outDir, composeDir, dryRun,
+    ...(hasControl ? { controlUi: { publicOrigin: publicOrigin!, appId: appId!, keypairPath: keypairPath! } } : {}) };
 }
 
 export async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const result = await runProvision({
+    controlUi: args.controlUi,
     kernelBaseUrl: args.kernelBaseUrl,
     provisionId: args.provisionId,
     operatorToken: args.operatorToken,

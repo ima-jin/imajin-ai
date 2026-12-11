@@ -14,7 +14,8 @@
     }
   },
   "bin": {
-    "claw-provisioner": "./dist/cli.js"
+    "claw-provisioner": "./dist/cli.js",
+    "claw-control-proxy": "./dist/control-proxy-cli.js"
   },
   "files": [
     "dist/",
@@ -29,6 +30,7 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
+    "@imajin/auth-client": "workspace:*",
     "@imajin/claw-envelope": "workspace:*"
   },
   "devDependencies": {

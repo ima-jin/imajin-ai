@@ -711,6 +711,41 @@ components:
         error_description: { type: string, example: "This app is not registered with the kernel, or its registration has been revoked." }
 
 paths:
+  /api/agents/control-access:
+    get:
+      tags: [auth]
+      operationId: agentControlAccess
+      summary: Authorize a registered OpenClaw agent's Control UI visitor
+      description: |
+        Short-lived user-delegated app Bearer token with identity:read only;
+        no session, static app headers or app-service token fallback. The
+        authenticated app DID selects the agent; there are no body, owner or
+        visitor DID selectors. Requires an active registry app, active agent,
+        one non-retired OpenClaw provision with matching registry owner, and
+        live app.authorized consent. The verified effective DID (personal or
+        X-Acting-As with current auth-service controller permission) must be
+        that owner or hold its active runtime:operate delegation capability
+        with this agent DID in the audience. Membership alone is not an
+        operator grant. No acting-for chain. Every request rechecks current
+        storage; all responses are no-store. Proxy WebSockets must recheck
+        within 15 seconds and disconnect on denial or authorization outage.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: X-Acting-As, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: Verified effective DID, not a request identity header
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [did]
+                additionalProperties: false
+                properties:
+                  did: { type: string }
+        "401": { description: Short-lived app token required }
+        "403": { description: Scope, acting identity, owner, consent or operator grant refused }
+        "503": { description: Authorization unavailable; fail closed }
   /corpus/api/sync-config:
     post:
       tags: [corpus]

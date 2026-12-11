@@ -20,6 +20,17 @@ afterEach(() => {
 });
 
 describe('parseArgs', () => {
+  it('requires all owner-box control options together and preserves the explicit selection', () => {
+    expect(() => parseArgs(['--control-origin', 'https://box.example'])).toThrow('Control UI requires');
+    const args = parseArgs([
+      '--provision-id', 'prov_box', '--kernel-url', 'https://kernel.example', '--operator-token', 'unused',
+      '--control-origin', 'https://box.example', '--control-app-id', 'app_box',
+      '--control-keypair-path', '/home/imajin/agent.json',
+    ]);
+    expect(args.controlUi).toEqual({
+      publicOrigin: 'https://box.example', appId: 'app_box', keypairPath: '/home/imajin/agent.json',
+    });
+  });
   it('requires provision-id, kernel-url, and operator-token', () => {
     delete process.env.KERNEL_BASE_URL;
     delete process.env.OPERATOR_TOKEN;
