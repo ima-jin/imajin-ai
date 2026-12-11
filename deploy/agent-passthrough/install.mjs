@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, copyFile, lstat, chmod, chown } from 'node:
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validateConfig, validateRelease, trustedPath, STATE, UNITS, SERVICE, systemd,
-  PassthroughFailure, reportFailure, updaterFailure, readConfig } from './update.mjs';
+  PassthroughFailure, reasonCode, reportFailure, updaterFailure, readConfig } from './update.mjs';
 
 export const LIBEXEC = '/usr/local/libexec/imajin-agent-passthrough';
 export const TIMER = 'imajin-agent-passthrough-update.timer';
@@ -47,13 +47,21 @@ export async function install(pluginConfig, {
   try {
     await Promise.all(['install.mjs', 'update.mjs', 'release.json']
       .map(name => trust(fileURLToPath(new URL(`./${name}`, import.meta.url)))));
-  } catch {
-    throw new Error(SOURCE_ERROR);
+  } catch (error) {
+    const reasons = new Map([
+      ['path_symlink', 'source_symlink'], ['path_not_root_owned', 'source_not_root_owned'],
+      ['path_writable', 'source_writable'], ['path_unavailable', 'source_unavailable'],
+    ]);
+    throw new PassthroughFailure(reasons.get(reasonCode(error)) ?? 'source_refused', SOURCE_ERROR);
   }
   const config = validateConfig(pluginConfig);
   async function normalize(path, mode) {
-    await setOwner(`${root}${path}`, 0, 0);
-    await chmod(`${root}${path}`, mode);
+    try {
+      await setOwner(`${root}${path}`, 0, 0);
+      await chmod(`${root}${path}`, mode);
+    } catch {
+      throw new PassthroughFailure('ownership_normalization_failed');
+    }
   }
   const steps = [
     'Validate HTTPS kernel origin, agent DID, owner actAs and existing private keypair path',
@@ -109,8 +117,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { steps } = await install(document?.plugins?.entries?.imajin?.config, { dryRun });
     for (const step of steps) console.log(`agent-passthrough: ${dryRun ? 'dry-run: ' : ''}${step}`);
   } catch (error) {
-    if (error.message === SOURCE_ERROR) console.error(SOURCE_ERROR);
-    else reportFailure('Agent passthrough install failed', error, 'install_failed');
+    if (error instanceof PassthroughFailure && error.message === SOURCE_ERROR) console.error(SOURCE_ERROR);
+    reportFailure('Agent passthrough install failed', error, 'install_failed');
     process.exitCode = 1;
   }
 }

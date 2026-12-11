@@ -9,7 +9,7 @@ import {
   PassthroughFailure, reasonCode, reportFailure, updaterFailure, trustedPath, validateConfig,
   validateRelease, verifyArtifact, httpsRead, agentToken, update, promote, health, readConfig, RELEASE_PATH,
 } from '../../deploy/agent-passthrough/update.mjs';
-import { install, initialUpdateFailure, UPDATE_SERVICE } from '../../deploy/agent-passthrough/install.mjs';
+import { install, initialUpdateFailure, SOURCE_ERROR, UPDATE_SERVICE } from '../../deploy/agent-passthrough/install.mjs';
 
 const config = { nodeUrl: 'https://kernel.example', did: 'did:imajin:agent', actAs: 'did:imajin:org', keypairPath: '/agent.json' };
 const artifact = gzipSync('export const ready = true;');
@@ -142,9 +142,15 @@ describe('fixed updater diagnostics', () => {
     await expectReason(update(config, { ...deps, read, keyFiles }), reason);
   });
 
-  it('preserves the token refusal through the entire update', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ code: 'no_live_grant', token: sensitive }, { status: 403 })));
-    await expectReason(update(config, { ...deps, keyFiles }), 'token_refused:403/no_live_grant');
+  it.each([
+    [403, 'no_live_grant'], [403, 'app_not_registered'], [503, 'database_timeout'],
+    [401, undefined], [404, undefined],
+  ])('preserves self-principal mint refusal %s/%s through the entire update', async (status, code) => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ code, token: sensitive, error: sensitive }, { status }));
+    vi.stubGlobal('fetch', fetch);
+    await expectReason(update(config, { ...deps, keyFiles }), `token_refused:${status}${code ? `/${code}` : ''}`);
+    expect(JSON.parse(fetch.mock.calls[0][1].body).principalDid).toBe(config.did);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(deps.ctl).not.toHaveBeenCalled();
   });
 
@@ -183,13 +189,50 @@ describe('fixed updater diagnostics', () => {
 });
 
 describe('installer reason propagation and output boundary', () => {
-  it.each(['path_not_root_owned', 'token_refused:403/no_live_grant', 'release_refused:403', 'digest_mismatch', 'candidate_unhealthy'])('surfaces updater %s without enabling timer', async reason => {
+  it.each([
+    ['source_not_root_owned', { uid: 1000 }],
+    ['source_writable', { mode: 0o777 }],
+    ['source_symlink', { isSymbolicLink: () => true }],
+    ['source_unavailable', null],
+    ['source_refused', undefined],
+  ])('reports %s without raw source or filesystem details', async (reason, metadata) => {
+    const loadRelease = vi.fn();
+    const ctl = vi.fn();
+    const setOwner = vi.fn();
+    const trust = metadata === undefined ? async () => { throw new Error(sensitive); } :
+      path => trustedPath(path, async () => {
+        if (metadata === null) throw new Error(sensitive);
+        return { uid: 0, mode: 0o755, isSymbolicLink: () => false, ...metadata };
+      });
+    const operation = install(config, { root, trust, ctl, setOwner, loadRelease });
+    await expectReason(operation, reason);
+    await expect(operation).rejects.toThrow(SOURCE_ERROR);
+    expect(loadRelease).not.toHaveBeenCalled();
+    expect(ctl).not.toHaveBeenCalled();
+    expect(setOwner).not.toHaveBeenCalled();
+  });
+
+  it('reports ownership normalization failures without exposing filesystem details', async () => {
+    const ctl = vi.fn();
+    await expectReason(install(config, { root, ctl, trust: vi.fn(), loadRelease: async () => release,
+      setOwner: async () => { throw new Error(sensitive); },
+    }), 'ownership_normalization_failed');
+    expect(ctl).not.toHaveBeenCalled();
+  });
+
+  it('classifies missing plugin configuration after source trust succeeds', async () => {
+    await expectReason(install(undefined, { dryRun: true, trust: vi.fn() }), 'config_invalid');
+  });
+
+  it.each(['path_not_root_owned', 'token_refused:403/no_live_grant', 'token_refused:403/app_not_registered',
+    'token_refused:503/database_timeout', 'token_refused:401', 'token_refused:404',
+    'release_refused:403', 'digest_mismatch', 'candidate_unhealthy'])('surfaces updater %s without enabling timer', async reason => {
     const ctl = vi.fn(command => {
       if (command === 'start') throw new Error(sensitive);
       return invocation;
     });
     const execute = vi.fn(() => Buffer.from(`${sensitive}\nagent-passthrough update failed: ${reason}\n`));
-    const operation = install(config, { root, ctl, execute, trust: vi.fn(), loadRelease: async () => release });
+    const operation = install(config, { root, ctl, execute, trust: vi.fn(), setOwner: vi.fn(), loadRelease: async () => release });
     await expect(operation).rejects.toMatchObject({ reason });
     const error = await operation.catch(error => error);
     const log = vi.fn();
@@ -245,9 +288,9 @@ describe('installer reason propagation and output boundary', () => {
     expect(result.stderr.trim()).toBe(expected);
   });
 
-  it.each(['malformed', 'missing plugin'])('installer CLI hides %s config contents', async kind => {
+  it('installer CLI hides malformed config contents', async () => {
     const path = join(root, 'config.json');
-    await writeFile(path, kind === 'malformed' ? sensitive : JSON.stringify({ privateKey: sensitive }));
+    await writeFile(path, sensitive);
     const result = spawnSync(process.execPath, ['deploy/agent-passthrough/install.mjs', '--dry-run', path], { encoding: 'utf8' });
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');

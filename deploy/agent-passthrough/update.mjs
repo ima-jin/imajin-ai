@@ -13,6 +13,8 @@ export const MAX_ARTIFACT = 32 * 1024 * 1024;
 
 const REASONS = new Set([
   'path_symlink', 'path_not_root_owned', 'path_writable', 'path_unavailable',
+  'source_symlink', 'source_not_root_owned', 'source_writable', 'source_unavailable',
+  'source_refused', 'ownership_normalization_failed',
   'config_invalid', 'https_required', 'request_failed', 'response_too_large',
   'keypair_unsafe', 'keypair_did_mismatch', 'keypair_missing', 'keypair_invalid',
   'token_unavailable', 'token_failed', 'release_invalid', 'release_failed', 'artifact_failed',
