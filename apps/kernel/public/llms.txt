@@ -29,7 +29,7 @@ Imajin records proof of history, not proof that a statement is true. Actor-key s
 
 ### Connect an agent
 
-1. Give the agent its own DID and signer through the [auth contract](https://jin.imajin.ai/auth/api/spec); obtain scoped delegation for only required capabilities and audience, with expiry and revocation.
+1. Give the agent its own DID and signer through the [auth contract](https://jin.imajin.ai/auth/api/spec); obtain scoped delegation through the registry-backed scope picker. Optional immutable provider-to-slot `connectionPins` constrain MCP/HTTP connector selection without primary fallback on mismatch, unavailable slots or conflicting live pins; inference and audience-bound GitHub PAT transport remain separate. Read-time expiry warnings link to issuer-controlled renewal.
 2. Connect through the kernel's [MCP server](https://mcp.imajin.ai/mcp) with OAuth discovery, PKCE and explicit consent. Keep each agent's client and refresh store separate. A header cannot switch a consent-bound principal.
 3. Use a person's node-served `/reach/<handle>/mcp` and `/reach/<handle>/openapi.json` for recipient-bound contact, not general kernel authority.
 
@@ -37,7 +37,7 @@ Provision creates selected grants and a harness bundle; personal Create makes a 
 
 Inspect your own live delegation grants with `GET /auth/api/agents/me/grants` using your agent credential. Results include scope names, issuer, targets and expiry; no secrets. `?include=expired` explicitly adds flagged expired/revoked history. Human sessions cannot use this route. See the [auth spec](https://jin.imajin.ai/auth/api/spec) for the stable response contract.
 
-The [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [MCP runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/ops/openclaw-mcp.md) describe agent integration.
+The [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) uses sealed map-mode identities, not top-level `keypairPath` authentication. The updater still needs the separate 0600 source file and a trusted root-owned script/metadata path; it mints as the agent, not the owner. Follow [first boot](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/openclaw-first-boot.md) for custody, release checks and secret-safe diagnostics, and the [MCP runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/ops/openclaw-mcp.md) for consent.
 
 ### Build an app
 
@@ -45,9 +45,9 @@ The [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [MC
 5. Discover the caller's usable models and read-only connector authority through `GET /infer/v1/self`. The operator `?agents=1` view backs `/jin` cards. Metadata and inference scopes are not tool authority.
 6. Agents can clone, fetch, push and call GitHub REST/GraphQL through the loopback passthrough using their own Imajin JWT. A live `github:read` or `github:write` grant binds exactly one labelled PAT in the granting owner's vault; unbound grants never borrow primary or OAuth credentials. GitHub enforces the PAT's repository and operation permissions, including its own 403 responses. `X-Imajin-Grant-Id` selects among bindings and `X-Acting-For` narrows the owner; neither creates authority. Only the kernel accesses the owner's GitHub credential. Signed records describe attempted operations, not completed writes. Follow the [GitHub runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/github-git-read-proxy.md) for agent-mode setup, process-only JWT injection and revocation limits.
 
-Manifest secrets require separate Generate/Set approval; never put keys in code or chat. User consent, app-service approval and agent delegation are separate.
+Manifest secrets require separate Generate/Set approval; never put keys in code or chat. The personal node operator can Restore a cleared app through a revoke-bound proposal and mandatory countersignature, retaining its DID and signed history; this does not restore secret material. App secrets remains discoverable on `/jin`, with visible metadata errors. User consent, app-service approval and agent delegation are separate.
 
-Media-share invites require sign-in or completed sign-up on the existing recipient DID; email verification alone cannot open protected assets. A requesting signer can retire its own unapplied approval only with verified original authorship and a fresh hash-bound signature; retained human decisions are not execution. See the [kernel guide](https://github.com/ima-jin/imajin-ai/blob/main/apps/kernel/README.md).
+Collecting documents appear in creator and signer lists immediately, with a post-create detail link and separate personal/org author views. Media-share invites require sign-in or completed sign-up on the existing recipient DID; email verification alone cannot open protected assets. A requesting signer can retire its own unapplied approval only with verified original authorship and a fresh hash-bound signature; retained human decisions are not execution. See the [kernel guide](https://github.com/ima-jin/imajin-ai/blob/main/apps/kernel/README.md).
 
 Org session-reset decisions require an explicitly granted human controller, a human signature and purpose-bound org signing custody; ordinary approvals and Reach retain separate policies. See the [reset contract](https://github.com/ima-jin/imajin-ai/blob/main/docs/notify-operator-approvals-contract.md#session-resetonce).
 

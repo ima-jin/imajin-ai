@@ -69,8 +69,11 @@ re-minting an identity or re-issuing grants.
 Creation returns `{provision, keypair?}`. Only a newly minted Local identity
 returns its keypair, once, even if a subsequent grant or render step fails.
 Save the `.agent-<handle>.json` download immediately; it contains `did`, `handle`,
-`privateKey` and `publicKey`. Protect the file with mode 0600 and configure the
-harness's `keypairPath` to that file. The response is no-store; rows, steps,
+`privateKey` and `publicKey`. Protect the file with mode 0600. For OpenClaw,
+seal it via stdin into the generated `agents.main.keypair` store reference;
+top-level `keypairPath` is only for the separate passthrough updater, which
+still needs the existing file. Follow [OpenClaw first boot](openclaw-first-boot.md)
+for map mode, root-owned staging and failure diagnostics. The response is no-store; rows, steps,
 events and bundles contain no private key. Lists, detail reads and idempotent
 replays cannot recover the download. Personal and acting-org Local flows pause in
 a blocking key-handoff dialog: click **Download Keypair JSON**, acknowledge that

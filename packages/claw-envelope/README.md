@@ -20,7 +20,14 @@ and the provisioner it informs ([#1933](https://github.com/ima-jin/imajin-ai/iss
 3. `renderOpenClaw(envelope)` (`src/renderers/openclaw.ts`, imajin-ai#2186) — maps that
    envelope onto OpenClaw's own workspace shape, which genuinely IS RFC-31's own vocabulary
    (`AGENTS.md`/`SOUL.md`/`MEMORY.md`/`USER.md`/`memory/`) plus an `openclaw.json` configuring
-   the `openclaw-imajin-plugin` sibling repo against the agent DID + kernel URL — no static
+   the `openclaw-imajin-plugin` sibling repo in map mode: `gatewayAgent: "main"`
+   selects `agents.main` with agent DID, effective personal/org owner `actAs`,
+   and a sealed-store keypair SecretRef. The generated SETUP seals the existing
+   keypair JSON through stdin as the gateway OS user/profile, using the exact
+   DID-derived store id, never raw key material in argv or rendered files.
+   Top-level `did`, `actAs` and `keypairPath` are compatibility fields for the
+   separate passthrough updater, not plugin authentication; retain the 0600
+   source file while that updater needs it. No static provider
    keys, no persona-squash step, no channel-adapter copy step. See
    `docs/agents/openclaw-first-boot.md` at the repo root for the full research trail.
 4. `src/cli.ts` — `pnpm --filter @imajin/claw-envelope render -- --harness <nanoclaw|openclaw>
