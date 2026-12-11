@@ -275,7 +275,23 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
     { relativePath: 'openclaw/memory/README.md', content: memoryReadmeMd(envelope) },
     { relativePath: 'openclaw/memory/context/README.md', content: memoryContextReadmeMd(envelope, hasBundleFiles) },
     { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.controlUi?.publicOrigin) },
-    { relativePath: 'openclaw/SETUP.md', content: setupMd(envelope) },
+    { relativePath: 'openclaw/SETUP.md', content: setupMd(envelope) + (opts.controlUi ? `
+## Owner-box HTTPS Control UI
+
+This bundle also includes \`control-proxy.json\` and \`Caddyfile\`. Merge the
+\`gateway\` block from \`openclaw.json\`, not only its plugin config. Keep
+18789 and 18790 loopback-only; public TLS ingress must target the auth proxy
+on 18790, never the gateway. Install the built \`claw-control-proxy\`
+executable and supervise it with the rendered proxy config under the same
+unprivileged account that owns the existing 0600 agent keypair file.
+
+Register this agent app's exact \`/_imajin/callback\` on the configured HTTPS
+origin and allow \`identity:read\`. Consent is not Control UI permission:
+the kernel checks the recorded owner and live \`runtime:operate\` grants.
+Normal browser device pairing still requires a deliberate operator approval.
+See \`deploy/openclaw/README.md\` for registration, personal/org login, grant
+revocation, TLS, firewall and first-pairing checks before enabling ingress.
+` : '') },
   ];
   if (opts.controlUi) files.push(...controlFiles(envelope, kernelBaseUrl, opts.controlUi));
 
@@ -284,6 +300,7 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
   }
 
   const manualSteps = [
+    ...(opts.controlUi ? ['Install the owner-box Imajin auth proxy and Caddy ingress; merge the rendered gateway block and complete app registration, firewall and device-pairing checks (openclaw/SETUP.md Owner-box HTTPS Control UI; deploy/openclaw/README.md).'] : []),
     'Install OpenClaw and place the openclaw-imajin-plugin package where its plugin loader discovers it (openclaw/SETUP.md step 1) — a sibling, unpublished (private) package, not something this renderer can install blind.',
     `Seal the keypair JSON for ${envelope.agentDid} via stdin with openclaw secrets store set ${keypairStoreName(envelope)} (openclaw/SETUP.md step 3); never put key material in argv or rendered files.`,
     "For the passthrough installer/updater only, replace the top-level keypairPath placeholder with the existing 0600 keypair file's real absolute path and retain that file for updater signing (openclaw/SETUP.md step 3).",

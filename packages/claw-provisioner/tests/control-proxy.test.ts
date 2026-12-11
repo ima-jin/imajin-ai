@@ -238,6 +238,7 @@ describe('proxy configuration boundary', () => {
     expect(() => validateControlProxyConfig(config)).not.toThrow();
     for (const patch of [
       { publicOrigin: 'http://box.example' }, { publicOrigin: 'https://box.example/path' },
+      { kernelBaseUrl: 'http://kernel.example' },
       { kernelBaseUrl: 'https://user:password@kernel.example' }, { publicOrigin: 'https://box.example/' },
       { appId: '' }, { agentDid: 'not-did' }, { port: 80 }, { port: 65536 }, { port: 1234.5 },
       { gatewayPort: config.port },

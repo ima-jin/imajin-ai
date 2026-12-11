@@ -39,6 +39,10 @@ describe('owner-box ingress render', () => {
     expect(caddy).toContain('header_up X-Forwarded-For {remote_host}');
     expect(caddy).toContain('header_up -X-Imajin-Did');
     expect(caddy).toContain('header_up -Authorization');
+    expect(content('SETUP.md')).toContain('Merge the');
+    expect(content('SETUP.md')).toContain('gateway');
+    expect(content('SETUP.md')).toContain('device pairing');
+    expect(renderOpenClaw(envelope, { controlUi: options }).manualSteps[0]).toContain('Imajin auth proxy');
   });
   it.each([
     { publicOrigin: 'http://box.example' }, { publicOrigin: 'https://box.example/path' },
