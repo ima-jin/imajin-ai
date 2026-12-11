@@ -216,6 +216,11 @@ describe('Control UI proxy', () => {
     expect((await call(path, { cookie })).status).toBe(503);
     expect(incoming).toHaveLength(0);
   });
+  it('keeps encoded URL parameters on the fixed local gateway destination', async () => {
+    const cookie = await session();
+    expect((await call('/api?next=https%3A%2F%2Fforeign.example', { cookie })).status).toBe(200);
+    expect(incoming[0].host).toBe(`127.0.0.1:${gatewayPort}`);
+  });
   it('returns a bounded failure when the local gateway is down', async () => {
     const cookie = await session();
     gateway.close();

@@ -38,6 +38,19 @@ function gatewayPath(value: string | undefined): string {
   return value;
 }
 
+function gatewayTarget(value: string | undefined, port: number): URL {
+  const relative = new URL(gatewayPath(value), 'http://127.0.0.1');
+  const target = new URL('http://127.0.0.1');
+  // Assign only path/query from the browser. Scheme, host and port are never
+  // parsed from a request URL, even when an encoded URL appears in a parameter.
+  target.pathname = relative.pathname;
+  target.search = relative.search;
+  target.protocol = 'http:';
+  target.hostname = '127.0.0.1';
+  target.port = String(port);
+  return target;
+}
+
 /** Config is operator-controlled, but a typo must not expose a new trust boundary. */
 export function validateControlProxyConfig(config: ControlProxyConfig): void {
   for (const value of [config.kernelBaseUrl, config.publicOrigin]) {
@@ -214,8 +227,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
     if (!session) return reply(res, 302, 'Sign in with Imajin', { Location: '/_imajin/login' });
     const did = await authorize(session);
     if (!did) return reply(res, 403, 'Control UI access refused');
-    const upstream = httpRequest({
-      hostname: '127.0.0.1', port: config.gatewayPort, path: gatewayPath(req.url),
+    const upstream = httpRequest(gatewayTarget(req.url, config.gatewayPort), {
       method: req.method, headers: gatewayHeaders(req, config, did),
     }, incoming => {
       res.writeHead(incoming.statusCode ?? 502, responseHeaders(incoming.headers));
@@ -240,8 +252,7 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
     const session = sessionFor(req);
     const did = session && await authorize(session);
     if (!session || !did) throw new Error('Access refused');
-    const upstream = httpRequest({
-      hostname: '127.0.0.1', port: config.gatewayPort, path: gatewayPath(req.url),
+    const upstream = httpRequest(gatewayTarget(req.url, config.gatewayPort), {
       headers: { ...gatewayHeaders(req, config, did), Connection: 'Upgrade', Upgrade: 'websocket' },
     });
     socket.on('close', () => upstream.destroy());

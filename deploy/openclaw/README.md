@@ -119,6 +119,17 @@ Before enabling ingress:
    device pairing request. Never enable `dangerouslyDisableDeviceAuth`,
    `allowInsecureAuth`, or trusted-proxy `deviceAutoApprove` to skip that step.
 
+On a fresh trusted-proxy-only gateway, an unauthenticated `openclaw devices`
+CLI connection is also refused. The box operator can bootstrap the **one
+recognized browser request** through OpenClaw's exported local
+`openclaw/plugin-sdk/device-bootstrap` API:
+`approveDevicePairing(requestId, { callerScopes: ['operator.admin'], approvedVia: 'owner' }, stateDir)`.
+Use the exact request ID displayed in that browser and the running gateway's
+state directory, then reload the browser. This is an explicit owner decision on
+the trusted host, not automatic device approval; never print the API result
+object, which may contain device credentials. The owner's computer still needs
+only a browser.
+
 Personal owner context uses `/_imajin/login`. To explicitly operate as the
 business owner, start at `/_imajin/login?actingAs=<URL-encoded-org-DID>`; that
 selection is bound to browser state and revalidated by the kernel on every
