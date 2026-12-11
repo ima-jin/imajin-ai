@@ -192,7 +192,7 @@ describe('agent bundle install and updater', () => {
   });
   it('does not enable the timer when the initial update fails', async () => {
     const ctl = vi.fn(command => { if (command === 'start') throw new Error('initial update refused'); });
-    await expect(install(config, { root, ctl, execute: vi.fn(), trust: vi.fn(), setOwner: vi.fn(), loadRelease: async () => release })).rejects.toThrow('refused');
+    await expect(install(config, { root, ctl, execute: vi.fn(), trust: vi.fn(), setOwner: vi.fn(), loadRelease: async () => release })).rejects.toMatchObject({ reason: 'initial_update_failed' });
     expect(ctl).not.toHaveBeenCalledWith('enable', '--now', 'imajin-agent-passthrough-update.timer');
   });
   it('dry-runs without filesystem, user or systemd mutations', async () => {

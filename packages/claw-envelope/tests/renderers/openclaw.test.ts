@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { generateEnvelope } from '../../src/generate.js';
 import { renderOpenClaw } from '../../src/renderers/openclaw.js';
 import type { ContextEnvelopeInput } from '../../src/types.js';
@@ -139,13 +139,13 @@ describe('renderOpenClaw', () => {
       .plugins.entries.imajin.config;
     expect(config.did).toBe(config.agents.main.did);
     expect(config.actAs).toBe(config.agents.main.actAs);
-    // Only the operator-edited path is needed; no keypair or network access in dry-run.
+    // Only the operator-edited path is needed; source trust is covered by installer tests.
     const installedConfig = { ...config, keypairPath: '/absolute/path/to/agent-keypair.json' };
     expect(validateConfig(installedConfig)).toEqual({
       nodeUrl: config.nodeUrl, did: config.agents.main.did,
       actAs: config.agents.main.actAs, keypairPath: installedConfig.keypairPath,
     });
-    await expect(install(installedConfig, { dryRun: true })).resolves.toMatchObject({ installed: false });
+    await expect(install(installedConfig, { dryRun: true, trust: vi.fn() })).resolves.toMatchObject({ installed: false });
     const setup = tree.files.find(f => f.relativePath === 'openclaw/SETUP.md')!.content;
     expect(setup).toContain('`passthrough/install.mjs` reads them');
     expect(setup).toContain('`passthrough/update.mjs` still');

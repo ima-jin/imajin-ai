@@ -29,15 +29,15 @@ it('checks every bundle input and its ancestry even on dry-run', async () => {
 });
 
 it.each([
-  ['install.mjs', { uid: 1000 }],
-  ['update.mjs', { mode: 0o664 }],
-  ['release.json', { mode: 0o646 }],
-  ['update.mjs', { isSymbolicLink: () => true }],
-  ['', { uid: 1000 }],
-  ['', { mode: 0o775 }],
-  ['..', { mode: 0o757 }],
-  ['..', { isSymbolicLink: () => true }],
-])('refuses unsafe source %s before metadata reads or install mutations (%j)', async (name, patch) => {
+  ['install.mjs', { uid: 1000 }, 'source_not_root_owned'],
+  ['update.mjs', { mode: 0o664 }, 'source_writable'],
+  ['release.json', { mode: 0o646 }, 'source_writable'],
+  ['update.mjs', { isSymbolicLink: () => true }, 'source_symlink'],
+  ['', { uid: 1000 }, 'source_not_root_owned'],
+  ['', { mode: 0o775 }, 'source_writable'],
+  ['..', { mode: 0o757 }, 'source_writable'],
+  ['..', { isSymbolicLink: () => true }, 'source_symlink'],
+])('refuses unsafe source %s before metadata reads or install mutations (%j)', async (name, patch, reason) => {
   const unsafe = join(source, name);
   const trust = path => trustedPath(path, async current => ({
     uid: 0, mode: 0o755, isSymbolicLink: () => false, ...(current === unsafe ? patch : {}),
@@ -46,7 +46,9 @@ it.each([
   const ctl = vi.fn();
   const execute = vi.fn();
   const setOwner = vi.fn();
-  await expect(install(config, { root, trust, loadRelease, ctl, execute, setOwner })).rejects.toThrow(SOURCE_ERROR);
+  await expect(install(config, { root, trust, loadRelease, ctl, execute, setOwner })).rejects.toMatchObject({
+    message: SOURCE_ERROR, reason,
+  });
   expect(loadRelease).not.toHaveBeenCalled();
   expect(ctl).not.toHaveBeenCalled();
   expect(execute).not.toHaveBeenCalled();
@@ -76,19 +78,24 @@ it('never starts systemd when ownership normalization fails', async () => {
   const ctl = vi.fn();
   await expect(install(config, { root, ctl, execute: vi.fn(), trust: vi.fn(),
     setOwner: vi.fn().mockRejectedValue(new Error('ownership denied')), loadRelease: async () => release,
-  })).rejects.toThrow('ownership denied');
+  })).rejects.toMatchObject({ reason: 'ownership_normalization_failed' });
   expect(ctl).not.toHaveBeenCalled();
 });
 
 it.skipIf(process.platform === 'win32')('prints the actionable source refusal at the CLI without exposing config', async () => {
   await mkdir(join(root, 'passthrough'));
   for (const name of ['install.mjs', 'update.mjs']) await copyFile(join(source, name), join(root, 'passthrough', name));
+  await writeFile(join(root, 'passthrough', 'release.json'), JSON.stringify(release));
   await chmod(join(root, 'passthrough'), 0o777);
   const configPath = join(root, 'openclaw.json');
   await writeFile(configPath, JSON.stringify({ plugins: { entries: { imajin: { config } } } }));
   const result = spawnSync(process.execPath, [join(root, 'passthrough', 'install.mjs'), '--dry-run', configPath], { encoding: 'utf8' });
   expect(result.status).toBe(1);
-  expect(result.stderr.trim()).toBe(SOURCE_ERROR);
+  // The copied source has the same owner; its writable directory also fails trust.
+  const lines = result.stderr.trim().split('\n');
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toBe(SOURCE_ERROR);
+  expect(lines[1]).toMatch(/^Agent passthrough install failed: source_(not_root_owned|writable)$/);
   expect(result.stderr).not.toContain(config.keypairPath);
 });
 
