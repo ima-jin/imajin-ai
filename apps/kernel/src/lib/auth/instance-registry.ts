@@ -5,7 +5,7 @@ import { generateId } from '@/src/lib/kernel/id';
 import { createLogger } from '@imajin/logger';
 import { mintSealedAgentIdentity, validateHandle } from './agent-identity';
 import { defaultAgentHandle } from './agent-handle';
-import { INSTANCE_TYPES, projectInstance, type InstanceEvent, type InstanceState } from './instance-events';
+import { INSTANCE_TYPES, instanceEventProof, projectInstance, type InstanceEvent, type InstanceState } from './instance-events';
 import { prepareInstanceEvent } from './instance-event-signing';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -117,7 +117,8 @@ export async function getInstance(ownerDid: string, instanceId: string) {
   const events = await instanceHistory(ownerDid, db, instanceId);
   const latest = projectInstance(events);
   if (!latest) throw new InstanceError('Instance not found', 404);
-  return { instance: instanceView(latest), events: events.sort((a, b) => a.payload.sequence - b.payload.sequence) };
+  events.sort((a, b) => a.payload.sequence - b.payload.sequence);
+  return { instance: instanceView(latest), events };
 }
 
 export async function transitionInstance(ownerDid: string, actorDid: string, instanceId: string, state: Exclude<InstanceState, 'created'>) {
@@ -128,8 +129,7 @@ export async function transitionInstance(ownerDid: string, actorDid: string, ins
     if (latest.type === `instance.${state}`) return latest; // retry republishes the same signed event
     if (latest.type === 'instance.destroyed') throw new InstanceError('Instance is destroyed', 409);
     if (state === 'stopped' && latest.type !== 'instance.started') throw new InstanceError('Instance is not started', 409);
-    const { signature: _signature, ...previous } = latest.payload;
-    void _signature;
+    const previous = instanceEventProof(latest).unsigned.payload;
     const prepared = await prepareInstanceEvent({
       ...previous, actorDid, eventId: generateId('iev'), previousEventId: previous.eventId,
       sequence: previous.sequence + 1, at: new Date().toISOString(),

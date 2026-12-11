@@ -50,7 +50,7 @@ import { _resetSealingCache, getNodeSigningIdentity, getNodeXPrivateKey } from '
 import { _applyDelegationGrant, vaultService, loadAndUnsealByGrantee, fetchGrantSecret } from '@/src/lib/vault';
 import { listServiceOf, listServingAgents } from '../agent-service';
 import { resolveAgentAuthority } from '../agent-authority';
-import { projectInstance, verifyInstanceEvent, type InstanceEvent } from '../instance-events';
+import { instanceEventProof, projectInstance, verifyInstanceEvent, type InstanceEvent } from '../instance-events';
 import { prepareInstanceEvent } from '../instance-event-signing';
 import { ceremonyAttestationRejection } from '../ceremony-attestation-types';
 import { isPrivateCustodyField } from '@/src/lib/vault/field-grammar';
@@ -217,8 +217,8 @@ describe('business agent instance registry', () => {
     h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'admin' } };
     const first = await created({ handle: 'first-jin' });
     const second = await created({ handle: 'second-jin' });
-    expect(first.instance.agentDid !== second.instance.agentDid).toBe(true);
-    expect(first.instance.instanceId !== second.instance.instanceId).toBe(true);
+    expect(first.instance.agentDid).not.toBe(second.instance.agentDid);
+    expect(first.instance.instanceId).not.toBe(second.instance.instanceId);
     expect((await json(await list(request(undefined, 'GET')))).instances).toHaveLength(2);
     const id = first.instance.instanceId;
     await change(id, 'start');
@@ -356,8 +356,7 @@ describe('business agent instance registry', () => {
   });
   it('rejects broken signed history and generic attestation creation of lifecycle types', async () => {
     const { event } = await created();
-    const { signature: _signature, ...base } = event.payload;
-    void _signature;
+    const base = instanceEventProof(event).unsigned.payload;
     for (const state of ['created', 'started', 'stopped', 'destroyed'] as const) {
       expect(ceremonyAttestationRejection(`instance.${state}`)).toContain('instance ceremony');
     }

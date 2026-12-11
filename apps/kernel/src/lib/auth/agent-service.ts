@@ -93,10 +93,9 @@ export async function listServingAgents(principalDid: string): Promise<ServingAg
     });
   }
   const instances = await instanceBindings({ ownerDid: principalDid });
-  for (const { ownerDid: _ownerDid, ...agent } of instances) {
-    void _ownerDid;
+  for (const agent of instances) {
     if (!seen.has(agent.did)) {
-      agents.push(agent);
+      agents.push({ did: agent.did, handle: agent.handle, name: agent.name, servingSince: agent.servingSince });
       seen.add(agent.did);
     }
   }

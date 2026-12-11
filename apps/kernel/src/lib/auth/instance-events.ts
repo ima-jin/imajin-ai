@@ -11,15 +11,22 @@ export interface InstanceEvent {
   payload: InstanceLifecyclePayload;
 }
 
+/** Split the signature from the exact canonical bus envelope it authenticates. */
+export function instanceEventProof(event: InstanceEvent) {
+  const { signature, ...payload } = event.payload;
+  return { signature, unsigned: { ...event, payload } };
+}
+
 /** Verify the exact bus envelope, not an unsigned status column. */
 export function verifyInstanceEvent(event: InstanceEvent): boolean {
   try {
-    const { signature, ...payload } = event.payload;
+    const { signature, unsigned } = instanceEventProof(event);
+    const payload = unsigned.payload;
     return INSTANCE_TYPES.includes(event.type)
       && event.scope === 'instance' && event.subject === payload.agentDid
       && event.issuer === `did:imajin:${signature.keyId.slice(0, 16)}`
       && signature.alg === 'ed25519'
-      && authCrypto.verifySync(signature.sig, canonicalize({ ...event, payload }), signature.keyId);
+      && authCrypto.verifySync(signature.sig, canonicalize(unsigned), signature.keyId);
   } catch {
     return false;
   }
