@@ -19,6 +19,9 @@ it('includes installer, updater, exact approved pin and honest pending MCP instr
   expect(JSON.parse(result.files.at(-1)!.content).sha).toBe('a'.repeat(40));
   const setup = result.files[0].content;
   expect(setup).toContain('Original setup');
+  expect(setup).toContain("The bundle's passthrough/ directory must be root-owned");
+  expect(setup).toContain('not writable by non-root users');
+  expect(setup).toContain('all parent directories must');
   expect(setup).toContain('authMode=agent');
   expect(setup).toContain('model discovery returns models');
   expect(setup).toContain('waiting on ima-jin/openclaw-imajin-plugin#152');
