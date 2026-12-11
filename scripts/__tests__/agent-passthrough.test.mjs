@@ -40,18 +40,20 @@ describe('agent bundle install and updater', () => {
     } };
   }
 
-  it('signs the agent/owner mint contract with an in-memory ephemeral key, not a host credential', async () => {
+  it.each(['did:imajin:person', 'did:imajin:org'])('signs the self-issued agent mint contract for owner %s', async actAs => {
     const { publicKey, files } = keyFiles();
     const read = vi.fn(async (_url, options) => {
       const body = JSON.parse(options.body);
       expect(body.appDid).toBe(config.did);
-      expect(body.principalDid).toBe(config.actAs);
-      expect(verify(null, Buffer.from(`${config.did}:${config.actAs}:${body.nonce}:${body.timestamp}`),
+      expect(body.principalDid).toBe(config.did);
+      expect(verify(null, Buffer.from(`${config.did}:${config.did}:${body.nonce}:${body.timestamp}`),
         publicKey, Buffer.from(body.signature, 'hex'))).toBe(true);
+      expect(verify(null, Buffer.from(`${config.did}:${actAs}:${body.nonce}:${body.timestamp}`),
+        publicKey, Buffer.from(body.signature, 'hex'))).toBe(false);
       expect(body).not.toHaveProperty('privateKey');
       return Buffer.from(JSON.stringify({ token: 'ephemeral-fake-response' }));
     });
-    expect(await agentToken(config, read, files)).toBe('ephemeral-fake-response');
+    expect(await agentToken({ ...config, actAs }, read, files)).toBe('ephemeral-fake-response');
     expect(read.mock.calls[0][0]).toBe(`${config.nodeUrl}/auth/api/apps/token`);
   });
 
@@ -133,10 +135,16 @@ describe('agent bundle install and updater', () => {
     const { files } = keyFiles();
     const read = vi.fn().mockResolvedValueOnce(Buffer.from(JSON.stringify({ token: 'ephemeral-fake-response' })))
       .mockResolvedValueOnce(Buffer.from(JSON.stringify(release))).mockResolvedValueOnce(artifact);
-    await expect(update(config, { ...deps, read, keyFiles: files })).resolves.toBe('promoted');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, authMode: 'agent', credentialRequired: true })));
+    await expect(update(config, { ...deps, read, keyFiles: files, check: health })).resolves.toBe('promoted');
+    expect(JSON.parse(read.mock.calls[0][1].body).principalDid).toBe(config.did);
     expect(read.mock.calls[1][0]).toBe(config.nodeUrl + RELEASE_PATH);
     expect(read.mock.calls[2][0]).toBe(config.nodeUrl + release.artifactPath);
     expect(read.mock.calls[1][1].headers).toEqual({ Authorization: 'Bearer ephemeral-fake-response' });
+    expect(read.mock.calls[2][1].headers).toEqual(read.mock.calls[1][1].headers);
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      'http://127.0.0.1:8788/health', 'http://127.0.0.1:8787/health',
+    ]);
   });
 
   it('rejects an initial bundle SHA that is no longer current production', async () => {

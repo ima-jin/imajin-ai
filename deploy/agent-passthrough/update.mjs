@@ -64,10 +64,10 @@ export async function agentToken(config, read = httpsRead, { inspect = lstat, re
     format: 'der', type: 'pkcs8' });
   const nonce = randomBytes(16).toString('hex');
   const timestamp = new Date().toISOString();
-  const signature = sign(null, Buffer.from(`${config.did}:${config.actAs}:${nonce}:${timestamp}`), key).toString('hex');
+  const signature = sign(null, Buffer.from(`${config.did}:${config.did}:${nonce}:${timestamp}`), key).toString('hex');
   const minted = JSON.parse((await read(`${config.nodeUrl}/auth/api/apps/token`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ appDid: config.did, principalDid: config.actAs, nonce, timestamp, signature }),
+    body: JSON.stringify({ appDid: config.did, principalDid: config.did, nonce, timestamp, signature }),
   }, 64 * 1024)).toString());
   if (typeof minted.token !== 'string' || !minted.token) throw new Error('Agent token unavailable');
   return minted.token;

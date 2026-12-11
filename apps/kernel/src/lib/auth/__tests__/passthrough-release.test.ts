@@ -15,6 +15,8 @@ vi.mock('drizzle-orm', () => ({
 vi.mock('@/src/db', () => ({
   db: { select }, identities: { id: 'identity', subtype: 'subtype' },
   agentProvisions: { agentDid: 'agent', servingDid: 'owner', status: 'status' },
+  attestations: { id: 'attestation', issuerDid: 'issuer', subjectDid: 'subject', type: 'type',
+    delegatorDid: 'delegator', revokedAt: 'revokedAt', expiresAt: 'expiresAt' },
 }));
 let release: typeof import('../passthrough-release');
 let GET: typeof import('@/app/auth/api/agents/passthrough/release/route').GET;
@@ -29,6 +31,13 @@ const artifact = Buffer.from('prebuilt compressed module');
 const metadata = { sha, sha256: createHash('sha256').update(artifact).digest('hex'), bytes: artifact.length };
 const request = () => new Request('https://kernel.example' + RELEASE_PATH, { headers: { Authorization: 'Bearer test-caller' } });
 const ctx = (value = sha) => ({ params: Promise.resolve({ sha: value }) });
+const agentAuth = { appDid: 'did:imajin:agent', userDid: 'did:imajin:agent', attestationId: 'att_agent' };
+const agentGrant = { delegatorDid: 'did:imajin:org', revokedAt: null, expiresAt: null };
+
+function authorizeWith(grant: unknown = agentGrant, provisions: unknown[] = [{ id: 'provision' }]) {
+  limit.mockReset().mockResolvedValueOnce([{ id: agentAuth.appDid }])
+    .mockResolvedValueOnce(grant ? [grant] : []).mockResolvedValueOnce(provisions);
+}
 
 beforeEach(async () => {
   vi.resetModules();
@@ -37,10 +46,10 @@ beforeEach(async () => {
   release = await import('../passthrough-release');
   ({ GET } = await import('@/app/auth/api/agents/passthrough/release/route'));
   ({ GET: artifactGET } = await import('@/app/auth/api/agents/passthrough/release/[sha]/artifact/route'));
-  auth.mockResolvedValue({ appAuth: { appDid: 'did:imajin:agent', userDid: 'did:imajin:org' } });
+  auth.mockResolvedValue({ appAuth: agentAuth });
   where.mockReturnValue({ limit });
   select.mockReturnValue({ from: () => ({ where }) });
-  limit.mockResolvedValueOnce([{ id: 'did:imajin:agent' }]).mockResolvedValueOnce([{ id: 'provision' }]);
+  authorizeWith();
   read.mockImplementation(async path => String(path).endsWith('.json') ? JSON.stringify(metadata) : artifact);
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json([{ id: 10, environment: 'production', sha }]))
     .mockResolvedValueOnce(Response.json([{ state: 'success' }])));
@@ -158,9 +167,38 @@ describe('provisioned-agent release boundary', () => {
     expect((await GET(request())).status).toBe(403);
     expect(fetch).not.toHaveBeenCalled();
   });
-  it('refuses revoked or foreign-owner provisions even with a still-valid JWT', async () => {
-    limit.mockReset().mockResolvedValueOnce([{ id: 'did:imajin:agent' }]).mockResolvedValueOnce([]);
+  it('refuses an unmatched provision even with a still-valid JWT', async () => {
+    authorizeWith(agentGrant, []);
     expect((await GET(request())).status).toBe(403);
+    expect(where.mock.lastCall![0]).toEqual({ and: [
+      { eq: ['agent', agentAuth.appDid] }, { eq: ['owner', agentGrant.delegatorDid] }, { ne: ['status', 'revoked'] },
+    ] });
+    expect(read).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each([
+    null, { ...agentGrant, delegatorDid: null }, { ...agentGrant, delegatorDid: '' },
+    { ...agentGrant, revokedAt: new Date() }, { ...agentGrant, expiresAt: new Date(0) },
+  ])('refuses missing, unbound or non-live source authorization %j', async grant => {
+    authorizeWith(grant);
+    expect((await GET(request())).status).toBe(403);
+    expect(read).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each([
+    { userDid: 'did:imajin:owner' }, { userDid: '' }, { attestationId: '' },
+  ])('requires the agent self-token and its source authorization %j', async patch => {
+    auth.mockResolvedValue({ appAuth: { ...agentAuth, ...patch } });
+    expect((await GET(request())).status).toBe(403);
+    expect(select).not.toHaveBeenCalled();
+  });
+  it.each(['did:imajin:person', 'did:imajin:org'])('binds self-authorization to serving owner %s, not a header', async owner => {
+    authorizeWith({ ...agentGrant, delegatorDid: owner });
+    const headers = { Authorization: 'Bearer test-caller', 'x-acting-as': 'did:imajin:unrelated' };
+    expect((await GET(new Request('https://kernel.example', { headers }))).status).toBe(200);
+    expect(where.mock.lastCall![0]).toEqual({ and: [
+      { eq: ['agent', agentAuth.appDid] }, { eq: ['owner', owner] }, { ne: ['status', 'revoked'] },
+    ] });
   });
   it('returns the exact production-approved SHA/digest, never an independently configured latest', async () => {
     const response = await GET(request());
@@ -170,6 +208,8 @@ describe('provisioned-agent release boundary', () => {
     expect(auth).toHaveBeenCalledWith(expect.any(Request), { service: 'auth' });
     expect(where.mock.calls.map(call => call[0])).toEqual([
       { and: [{ eq: ['identity', 'did:imajin:agent'] }, { eq: ['subtype', 'agent'] }] },
+      { and: [{ eq: ['attestation', 'att_agent'] }, { eq: ['issuer', agentAuth.appDid] },
+        { eq: ['subject', agentAuth.appDid] }, { eq: ['type', 'app.authorized'] }] },
       { and: [{ eq: ['agent', 'did:imajin:agent'] }, { eq: ['owner', 'did:imajin:org'] }, { ne: ['status', 'revoked'] }] },
     ]);
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('environment=production'), expect.objectContaining({ redirect: 'error', cache: 'no-store' }));
@@ -208,6 +248,11 @@ describe('provisioned-agent release boundary', () => {
   });
   it('authenticates artifact downloads too', async () => {
     expect((await artifactGET(new Request('https://kernel.example'), ctx())).status).toBe(401);
+  });
+  it('refuses artifact bytes when the provision does not bind the authorization owner', async () => {
+    authorizeWith(agentGrant, []);
+    expect((await artifactGET(request(), ctx())).status).toBe(403);
+    expect(read).not.toHaveBeenCalled();
   });
   it('refuses invalid artifact paths before filesystem access', async () => {
     expect((await artifactGET(request(), ctx('../escape'))).status).toBe(400);
