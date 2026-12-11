@@ -62,6 +62,13 @@ function reply(res: ServerResponse, status: number, text: string, headers = {}) 
   res.end(text);
 }
 
+function refuseCallback(res: ServerResponse) {
+  // Do not leave even a consumed one-time code in the visible refusal URL.
+  reply(res, 302, 'Control UI access refused', {
+    Location: '/_imajin/refused', 'Set-Cookie': setCookie(STATE, '', 0),
+  });
+}
+
 /** An allowlist prevents browser-controlled identity, forwarding and hop headers leaking upstream. */
 function gatewayHeaders(req: IncomingMessage, config: ControlProxyConfig, did: string) {
   const headers: Record<string, string | string[]> = {};
@@ -164,18 +171,17 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
     const state = url.searchParams.get('state');
     const code = url.searchParams.get('code');
     const binding = pending.get(state ?? '');
-    const cleared = { 'Set-Cookie': setCookie(STATE, '', 0) };
     if (!binding || binding.expires <= Date.now() || !matchesSignInState(state, cookie(req, STATE)) ||
-        !code || !/^[a-f0-9]{64}$/.test(code)) return reply(res, 403, 'Sign-in refused', cleared);
+        !code || !/^[a-f0-9]{64}$/.test(code)) return refuseCallback(res);
     pending.delete(state!);
     const exchanged = await exchangeAppSignInCode({
       authUrl: config.kernelBaseUrl, appDid: config.agentDid, code, state: state!,
       sign: dependencies.sign, fetchImpl,
     });
     const session = { token: exchanged.token, actingAs: binding.actingAs, expires: Date.now() + SESSION_MS };
-    if (!await authorize(session)) return reply(res, 403, 'Control UI access refused', cleared);
+    if (!await authorize(session)) return refuseCallback(res);
     sweep();
-    if (sessions.size >= MAX_SESSIONS) return reply(res, 429, 'Try later', cleared);
+    if (sessions.size >= MAX_SESSIONS) return refuseCallback(res);
     const id = hex();
     sessions.set(id, session);
     reply(res, 302, 'Control UI', {
@@ -186,7 +192,8 @@ export function createControlProxy(config: ControlProxyConfig, dependencies: {
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = requestUrl(req);
     if (url.pathname === '/_imajin/login') return login(req, res, url);
-    if (url.pathname === '/_imajin/callback') return callback(req, res, url);
+    if (url.pathname === '/_imajin/callback') return callback(req, res, url).catch(() => refuseCallback(res));
+    if (url.pathname === '/_imajin/refused') return reply(res, 403, 'Control UI access refused');
     if (!['GET', 'HEAD'].includes(req.method ?? '') && req.headers.origin !== config.publicOrigin) {
       return reply(res, 403, 'Origin refused');
     }

@@ -138,7 +138,9 @@ describe('Control UI proxy', () => {
   it('refuses a signed-in DID without a grant and never creates a session', async () => {
     admitted = false;
     const result = await finish();
-    expect(result.status).toBe(403);
+    expect(result.status).toBe(302);
+    expect(result.headers.location).toBe('/_imajin/refused');
+    expect((await call('/_imajin/refused')).status).toBe(403);
     expect(result.text).toBe('Control UI access refused');
     expect(result.headers['set-cookie']).toHaveLength(1);
     expect(incoming).toHaveLength(0);
@@ -157,20 +159,20 @@ describe('Control UI proxy', () => {
     fetchImpl.mockResolvedValueOnce(Response.json({ did: 'forged' }));
     expect((await call('/', { cookie })).status).toBe(403);
     fetchImpl.mockResolvedValueOnce(Response.json({}, { status: 401 }));
-    expect((await finish()).status).toBe(503);
+    expect((await finish()).headers.location).toBe('/_imajin/refused');
     expect(incoming).toHaveLength(0);
   });
   it('requires matching, unexpired, single-use browser state and a valid code', async () => {
     const { state, stateCookie } = await begin();
     const path = `/_imajin/callback?state=${state}&code=${opaque()}`;
-    expect((await call(path)).status).toBe(403);
-    expect((await call(path, { cookie: `${stateCookie}; ${stateCookie}` })).status).toBe(403);
-    expect((await call(`/_imajin/callback?state=${state}&code=bad`, { cookie: stateCookie })).status).toBe(403);
+    expect((await call(path)).headers.location).toBe('/_imajin/refused');
+    expect((await call(path, { cookie: `${stateCookie}; ${stateCookie}` })).headers.location).toBe('/_imajin/refused');
+    expect((await call(`/_imajin/callback?state=${state}&code=bad`, { cookie: stateCookie })).headers.location).toBe('/_imajin/refused');
     expect((await call(path, { cookie: stateCookie })).status).toBe(302);
-    expect((await call(path, { cookie: stateCookie })).status).toBe(403);
+    expect((await call(path, { cookie: stateCookie })).headers.location).toBe('/_imajin/refused');
     const expired = await begin();
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_001);
-    expect((await call(`/_imajin/callback?state=${expired.state}&code=${opaque()}`, { cookie: expired.stateCookie })).status).toBe(403);
+    expect((await call(`/_imajin/callback?state=${expired.state}&code=${opaque()}`, { cookie: expired.stateCookie })).headers.location).toBe('/_imajin/refused');
   });
   it('refuses expired sessions even when the kernel would still allow the DID', async () => {
     const cookie = await session();
