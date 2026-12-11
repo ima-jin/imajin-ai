@@ -29,7 +29,7 @@ vi.mock('../connector-owner-did', () => ({
 }));
 import { connectors } from '@/src/db/schemas/connectors';
 import { delegationGrants, delegationGrantCapabilities } from '@/src/db/schemas/auth';
-import { issueGrant, addGrantCapability, listGrantsForDelegator, listGrantDetailsForDelegator } from '../../auth/grants';
+import { issueGrant, addGrantCapability, introspectGrant, listGrantsForAgent, listGrantsForDelegator, listGrantDetailsForDelegator, renewGrant } from '../../auth/grants';
 import { validateConnectionPins, resolveGrantConnectionPin } from '../grant-connection-pins';
 import { withToolConnection } from '../../mcp/connection-selector';
 import { currentConnectionSlot, withConnectorConnection } from '../connector-connection-context';
@@ -94,6 +94,35 @@ function transport() {
 const context = () => ({ did: h.owner, appDid: h.agent!, scopes: new Set(['github:read']) });
 
 describe('grant pin lifecycle', () => {
+  it.each(['did:imajin:human', 'did:imajin:org'])('expires a pinned grant for %s without losing its pin on read or renewal', async owner => {
+    h.owner = owner;
+    await slot();
+    const id = await grant();
+    const params = { agentDid: h.agent!, delegatorDid: owner, capability: 'github:read', grantId: id };
+    expect(await introspectGrant(params)).toMatchObject({ authorized: true, grantId: id });
+    expect(await resolveGrantConnectionPin(owner, h.agent, 'github')).toBe('work');
+
+    await harness.db.update(delegationGrants).set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(delegationGrants.id, id));
+    for (const read of [listGrantsForDelegator, listGrantDetailsForDelegator]) {
+      expect(await read(owner)).toEqual([
+        expect.objectContaining({ grantId: id, status: 'expired', connectionPins: { github: 'work' } }),
+      ]);
+    }
+    expect(await listGrantsForAgent(h.agent!)).toEqual([]);
+    expect(await listGrantsForAgent(h.agent!, true)).toEqual([
+      expect.objectContaining({ grantId: id, status: 'expired', renewable: true }),
+    ]);
+    expect(await introspectGrant(params)).toMatchObject({ authorized: false });
+    expect(await resolveGrantConnectionPin(owner, h.agent, 'github')).toBeUndefined();
+
+    expect(await renewGrant({ grantId: id, requestedBy: owner, ttlMs: 30 * 86400000 })).not.toHaveProperty('error');
+    expect(await listGrantsForDelegator(owner)).toEqual([
+      expect.objectContaining({ grantId: id, status: 'active', connectionPins: { github: 'work' } }),
+    ]);
+    expect(await introspectGrant(params)).toMatchObject({ authorized: true, grantId: id });
+    expect(await resolveGrantConnectionPin(owner, h.agent, 'github')).toBe('work');
+  });
   it.each(['did:imajin:human', 'did:imajin:org'])('persists and signs pins for %s through issue and add routes', async owner => {
     h.owner = owner;
     h.principal.mockResolvedValue({ identity: { id: 'did:imajin:human', actingAs: owner } });
