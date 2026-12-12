@@ -18,5 +18,5 @@ export async function boxAccessKeys(ownerDid: string, agentDid: string, reader: 
   const live = await reader.select({ did: identities.id }).from(identities)
     .where(and(inArray(identities.id, candidates), isNull(identities.suspendedAt)));
   const keys = await Promise.all(live.map(identity => listProfileSshKeys(identity.did, reader)));
-  return [...new Set(keys.flat().map(key => key.publicKey))].sort();
+  return [...new Set(keys.flat().map(key => key.publicKey))].sort((a, b) => a.localeCompare(b, 'en'));
 }

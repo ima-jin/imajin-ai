@@ -15,7 +15,7 @@ async function owned(path, directory) {
 /** Full replacement, including an empty set; never retain bootstrap or removed keys. */
 export async function syncAuthorizedKeys(stateDir, keys) {
   if (!Array.isArray(keys) || keys.length > 1024) throw new Error('Invalid SSH public key set');
-  const normalized = [...new Set(keys.map(key => parseProfileSshKey(key).publicKey))].sort();
+  const normalized = [...new Set(keys.map(key => parseProfileSshKey(key).publicKey))].sort((a, b) => a.localeCompare(b, 'en'));
   const content = normalized.length ? normalized.join('\n') + '\n' : '';
   const directory = join(stateDir, '.ssh');
   await mkdir(directory, { recursive: true, mode: 0o700 });

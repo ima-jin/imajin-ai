@@ -50,7 +50,7 @@ it('replaces exactly, deduplicates, removes missing keys on redeploy, empties th
   const path = join(directory, '.ssh/authorized_keys');
   await writeFile(path, 'bootstrap key\n');
   expect(await syncAuthorizedKeys(directory, [a, b, a])).toBe(true);
-  expect(await readFile(path, 'utf8')).toBe([a, b].sort().join('\n') + '\n');
+  expect(await readFile(path, 'utf8')).toBe([a, b].sort((left, right) => left.localeCompare(right, 'en')).join('\n') + '\n');
   expect((await stat(path)).mode & 0o777).toBe(0o600);
   expect((await stat(join(directory, '.ssh'))).mode & 0o777).toBe(0o700);
   const before = (await stat(path)).mtimeMs;

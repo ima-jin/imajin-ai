@@ -61,8 +61,9 @@ export async function changeProfileSshKey(did: string, actorDid: string, action:
     throw new ProfileSshKeyError('Invalid SSH key fingerprint', 400);
   }
   const fingerprint = key?.fingerprint ?? value as string;
-  return db.transaction(async tx => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`profile-ssh:${did}`}, 0))`);
+  return await db.transaction(async tx => {
+    const lockKey = `profile-ssh:${did}`;
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
     const rows = await history(did, tx);
     const keys = project(rows);
     const exists = keys.some(item => item.fingerprint === fingerprint);

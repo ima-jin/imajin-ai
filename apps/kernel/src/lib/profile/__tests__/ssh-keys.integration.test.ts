@@ -175,10 +175,10 @@ async function accessFixture() {
 }
 it('pulls only current owner and named runtime operator keys; profile removal is immediately visible', async () => {
   const keys = await accessFixture();
-  expect(await boxAccessKeys(ORG, AGENT)).toEqual([...keys].sort());
+  expect(await boxAccessKeys(ORG, AGENT)).toEqual([...keys].sort((a, b) => a.localeCompare(b, 'en')));
   const operator = (await listProfileSshKeys(OPERATOR))[0];
   await changeProfileSshKey(OPERATOR, OPERATOR, 'remove', operator.fingerprint);
-  expect(await boxAccessKeys(ORG, AGENT)).toEqual(keys.slice(0, 2).sort());
+  expect(await boxAccessKeys(ORG, AGENT)).toEqual(keys.slice(0, 2).sort((a, b) => a.localeCompare(b, 'en')));
 });
 it.each(['expired', 'revoked', 'capability', 'audience', 'suspended'])('excludes a %s operator on the next pull', async failure => {
   const keys = await accessFixture();
@@ -187,14 +187,14 @@ it.each(['expired', 'revoked', 'capability', 'audience', 'suspended'])('excludes
   if (failure === 'capability') await database.update(delegationGrantCapabilities).set({ status: 'revoked' });
   if (failure === 'audience') await database.update(delegationGrants).set({ audience: { type: 'dids', values: [HUMAN] } });
   if (failure === 'suspended') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, OPERATOR));
-  expect(await boxAccessKeys(ORG, AGENT)).toEqual(keys.slice(0, 2).sort());
+  expect(await boxAccessKeys(ORG, AGENT)).toEqual(keys.slice(0, 2).sort((a, b) => a.localeCompare(b, 'en')));
 });
 it.each(['removed', 'member', 'restricted'])('excludes a %s owner membership on the next pull', async failure => {
   const keys = await accessFixture();
   if (failure === 'removed') await database.update(identityMembers).set({ removedAt: new Date() });
   if (failure === 'member') await database.update(identityMembers).set({ role: 'member' });
   if (failure === 'restricted') await database.update(identityMembers).set({ allowedServices: ['pay'] });
-  expect(await boxAccessKeys(ORG, AGENT)).toEqual([keys[0], keys[2]].sort());
+  expect(await boxAccessKeys(ORG, AGENT)).toEqual([keys[0], keys[2]].sort((a, b) => a.localeCompare(b, 'en')));
 });
 it('advertises all owner key operations in the profile spec', async () => {
   const spec = parse(await readFile('apps/kernel/api-spec/profile.yaml', 'utf8'));

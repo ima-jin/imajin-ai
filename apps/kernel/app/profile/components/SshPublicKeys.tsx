@@ -40,8 +40,8 @@ export function SshPublicKeys({ did, personalDid, transport = defaultTransport }
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'SSH key update refused');
       setKeys(result.keys); setInput('');
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Unable to update SSH keys');
+    } catch (error_) {
+      setError(error_ instanceof Error ? error_.message : 'Unable to update SSH keys');
     } finally { setBusy(false); }
   }
 
@@ -60,7 +60,7 @@ export function SshPublicKeys({ did, personalDid, transport = defaultTransport }
       Changes apply on the next redeploy. Never paste a private key.</p>
     <p className="break-all text-xs text-gray-500">Profile: {did}</p>
     {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-    {busy && <p role="status" className="text-sm text-gray-400">Loading or updating SSH public keys…</p>}
+    {busy && <output className="text-sm text-gray-400">Loading or updating SSH public keys…</output>}
     {ready && keys.length === 0 && <p className="text-sm text-gray-400">No SSH public keys added.</p>}
     <ul className="space-y-2">{keys.map(key => <li key={key.fingerprint} className="rounded border border-gray-700 p-3">
       <p className="text-sm text-gray-300">{key.algorithm}</p>
