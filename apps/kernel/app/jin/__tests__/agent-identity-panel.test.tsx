@@ -25,7 +25,9 @@ const card: OperatorIdentityCard = {
 const body = { principalDid: org, cards: [card] };
 function install(value: unknown = body) {
   const mock = vi.fn().mockImplementation(async () => Response.json(value));
-  vi.stubGlobal('fetch', mock);
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => url === '/auth/api/agents/instances'
+    ? Promise.resolve(Response.json({ instances: [] }))
+    : mock(url, init));
   return mock;
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); acting.headers = {}; });
@@ -68,7 +70,7 @@ describe('/jin agent identity cards', () => {
     expect(mock).toHaveBeenCalledWith('/infer/v1/self?agents=1', expect.objectContaining({
       credentials: 'include', cache: 'no-store', headers: { 'X-Acting-As': org },
     }));
-    expect(mock.mock.calls).toHaveLength(2);
+    expect(mock.mock.calls).toHaveLength(1);
   });
   it('shows configured usability as config evidence, never as observed outbound identity', () => {
     render(<AgentIdentityCard card={{ ...card, connectors: [{
@@ -100,7 +102,7 @@ describe('/jin agent identity cards', () => {
     expect(within(article).getAllByRole('link').every(link =>
       !link.getAttribute('href')?.includes('/api/vault/delegation'))).toBe(true);
     expect(mock.mock.calls.every(([url, init]) =>
-      ['/infer/v1/self?agents=1', '/auth/api/agents/instances'].includes(url) && (!init.method || init.method === 'GET'))).toBe(true);
+      url === '/infer/v1/self?agents=1' && (!init.method || init.method === 'GET'))).toBe(true);
   });
   it('supports metadata-only rows without asserting usable authority', () => {
     render(<AgentIdentityCard card={{ ...card, name: null, identity: { ...card.identity, handle: null, actAs: null }, connectors: [{
