@@ -25,7 +25,9 @@ const card: OperatorIdentityCard = {
 const body = { principalDid: org, cards: [card] };
 function install(value: unknown = body) {
   const mock = vi.fn().mockImplementation(async () => Response.json(value));
-  vi.stubGlobal('fetch', mock);
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => url === '/auth/api/agents/instances'
+    ? Promise.resolve(Response.json({ instances: [] }))
+    : mock(url, init));
   return mock;
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); acting.headers = {}; });

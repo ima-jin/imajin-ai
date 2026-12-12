@@ -1,0 +1,143 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readFile, stat, writeFile, symlink, chmod } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { parse } from 'yaml';
+import { crypto } from '../../packages/auth/src/index';
+import { deriveXKeypairFromEd25519, sealSecret, wrapFieldKey } from '../../packages/vault-core/src/index';
+import { runClaim, openDelivery, validateConfig, writePrivateFile } from '../../deploy/owner-box/runner.mjs';
+import { renderCloudInit } from '../../deploy/owner-box/cloud-init.mjs';
+
+const origin = 'https://kernel.test';
+const instanceId = 'inst_runner';
+const code = 'ABCDEF123456';
+async function config() {
+  const stateDir = await mkdtemp(join(tmpdir(), 'box-claim-'));
+  return { kernelOrigin: origin, instanceId, stateDir, keypairPath: join(stateDir, 'agent-keypair.json') };
+}
+function delivery(boxPublicKey, agent = crypto.generateKeypair()) {
+  const sender = deriveXKeypairFromEd25519(crypto.generateKeypair().privateKey, 'runner-test');
+  const fieldKey = randomBytes(32);
+  return { instanceId, agentDid: `did:imajin:${agent.publicKey.slice(0, 16)}`, publicKey: agent.publicKey,
+    sealed: sealSecret(agent.privateKey, fieldKey), wrappedKey: wrapFieldKey(fieldKey, boxPublicKey, sender.privateKey),
+    senderPublicKey: sender.publicKey };
+}
+afterEach(() => vi.restoreAllMocks());
+
+it('cloud-init installs a non-root hardened runner and contains only public configuration and source', () => {
+  const rendered = renderCloudInit(origin, instanceId);
+  const yaml = parse(rendered);
+  expect(yaml.packages).toContain('nodejs');
+  expect(yaml.users[1]).toMatchObject({ name: 'imajin-runner', system: true, shell: '/usr/sbin/nologin' });
+  const service = yaml.write_files.find(file => file.path.endsWith('.service')).content;
+  for (const setting of ['User=imajin-runner', 'UMask=0077', 'StateDirectoryMode=0700', 'NoNewPrivileges=true', 'LimitCORE=0']) expect(service).toContain(setting);
+  expect(JSON.parse(yaml.write_files.find(file => file.path.endsWith('.json')).content)).toMatchObject({
+    kernelOrigin: origin, instanceId, keypairPath: '/var/lib/imajin-runner/agent-keypair.json',
+  });
+  expect(yaml.write_files.every(file => file.permissions === '0644')).toBe(true);
+  expect(service).not.toContain('privateKey');
+  expect(yaml.runcmd.at(-1)).toEqual(['systemctl', 'enable', '--now', 'imajin-box-claim.service']);
+});
+
+it('issues, prints only the display code, polls, decrypts and atomically writes the runner-owned 0600 plugin keypair', async () => {
+  const cfg = await config();
+  const agent = crypto.generateKeypair();
+  const token = randomBytes(32).toString('hex');
+  const print = vi.fn();
+  const sleep = vi.fn();
+  let boxPublicKey;
+  let polls = 0;
+  const transport = vi.fn(async (url, init) => {
+    expect(init.redirect).toBe('error');
+    const body = JSON.parse(init.body);
+    expect(init.body).not.toContain(agent.privateKey);
+    if (!url.endsWith('/exchange')) {
+      boxPublicKey = body.boxPublicKey;
+      return Response.json({ claimId: 'bclaim_fixture', code, agentDid: `did:imajin:${agent.publicKey.slice(0, 16)}`, exchangeToken: token, expiresAt: Date.now() + 60_000 });
+    }
+    expect(body).toEqual({ instanceId, claimId: 'bclaim_fixture', exchangeToken: token });
+    if (polls++ === 0) return new Response(null, { status: 428 });
+    return Response.json(delivery(boxPublicKey, agent));
+  });
+  await runClaim(cfg, { transport, print, sleep });
+  expect(JSON.parse(await readFile(cfg.keypairPath, 'utf8'))).toEqual(agent);
+  for (const path of [cfg.keypairPath, join(cfg.stateDir, 'claim.json')]) {
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    expect((await stat(path)).uid).toBe(process.getuid());
+  }
+  expect((await stat(cfg.stateDir)).mode & 0o777).toBe(0o700);
+  expect(JSON.stringify(print.mock.calls)).toContain(code);
+  for (const secret of [agent.privateKey, token]) expect(JSON.stringify(print.mock.calls)).not.toContain(secret);
+  expect(await readFile(join(cfg.stateDir, 'claim.json'), 'utf8')).not.toContain(agent.privateKey);
+  expect(sleep).toHaveBeenCalledWith(5000);
+  transport.mockClear();
+  await runClaim(cfg, { transport, print, sleep });
+  expect(transport).not.toHaveBeenCalled();
+});
+
+it('resumes the same pending claim after restart without reissuing or exposing its box private key', async () => {
+  const cfg = await config();
+  const transport = vi.fn().mockResolvedValueOnce(Response.json({ claimId: 'fixture', code,
+    exchangeToken: randomBytes(32).toString('hex'), expiresAt: Date.now() + 60_000 })).mockRejectedValue(new Error('offline'));
+  await expect(runClaim(cfg, { transport, print: vi.fn() })).rejects.toThrow();
+  const state = JSON.parse(await readFile(join(cfg.stateDir, 'claim.json'), 'utf8'));
+  const box = deriveXKeypairFromEd25519(crypto.generateKeypair().privateKey, 'wrong-box');
+  const next = vi.fn().mockResolvedValue(Response.json(delivery(box.publicKey)));
+  await expect(runClaim(cfg, { transport: next, print: vi.fn() })).rejects.toThrow();
+  expect(next.mock.calls[0][0]).toBe(`${origin}/auth/api/agents/box-claims/exchange`);
+  expect(next.mock.calls[0][1].body).not.toContain(state.boxPrivateKey);
+  expect(await stat(cfg.keypairPath).catch(() => null)).toBeNull();
+});
+
+it('rejects a wrong box, changed ciphertext, foreign instance and mismatching identity', () => {
+  const box = deriveXKeypairFromEd25519(crypto.generateKeypair().privateKey, 'box');
+  const sealed = delivery(box.publicKey);
+  expect(openDelivery(sealed, box.privateKey, instanceId, sealed.agentDid).publicKey).toBe(sealed.publicKey);
+  expect(() => openDelivery(sealed, box.privateKey, 'inst_foreign', sealed.agentDid)).toThrow();
+  expect(() => openDelivery({ ...sealed, publicKey: crypto.generateKeypair().publicKey }, box.privateKey, instanceId, sealed.agentDid)).toThrow();
+  expect(() => openDelivery({ ...sealed, agentDid: 'did:imajin:foreign' }, box.privateKey, instanceId, sealed.agentDid)).toThrow();
+  expect(() => openDelivery({ ...sealed, sealed: { ...sealed.sealed, encrypted: randomBytes(80).toString('base64') } }, box.privateKey, instanceId, sealed.agentDid)).toThrow();
+});
+
+describe('runner refusals', () => {
+  it.each([
+    { kernelOrigin: 'http://kernel.test' }, { kernelOrigin: 'https://kernel.test/path' },
+    { kernelOrigin: 'https://user:pass@kernel.test' }, { instanceId: 'bad' },
+    { stateDir: 'relative' }, { keypairPath: '/tmp/outside/keypair' },
+  ])('refuses unsafe public configuration %j', async patch => {
+    const cfg = await config();
+    expect(() => validateConfig({ ...cfg, ...patch })).toThrow();
+  });
+  it('never overwrites an existing file or symlink', async () => {
+    const cfg = await config();
+    const target = join(cfg.stateDir, 'target');
+    await writeFile(target, 'untouched');
+    await symlink(target, cfg.keypairPath);
+    await expect(writePrivateFile(cfg.keypairPath, {})).rejects.toThrow();
+    expect(await readFile(target, 'utf8')).toBe('untouched');
+    await expect(runClaim(cfg, { transport: vi.fn() })).rejects.toThrow('Unsafe runner file');
+  });
+  it('refuses unsafe existing permissions instead of trusting a leaked key', async () => {
+    const cfg = await config();
+    await writeFile(cfg.keypairPath, '{}');
+    await chmod(cfg.keypairPath, 0o644);
+    await expect(runClaim(cfg)).rejects.toThrow('Unsafe runner file');
+  });
+  it('refuses a symlink directory', async () => {
+    const cfg = await config();
+    const dir = `${cfg.stateDir}-link`;
+    await symlink(cfg.stateDir, dir);
+    await expect(runClaim({ ...cfg, stateDir: dir, keypairPath: `${dir}/agent-keypair.json` })).rejects.toThrow();
+  });
+  it('refuses expired claims and refusal bodies without logging their contents', async () => {
+    const cfg = await config();
+    const print = vi.fn();
+    const token = randomBytes(32).toString('hex');
+    const transport = vi.fn().mockResolvedValue(Response.json({ code, exchangeToken: token, expiresAt: Date.now() - 1 }));
+    await expect(runClaim(cfg, { transport, print })).rejects.toThrow('Claim expired');
+    expect(JSON.stringify(print.mock.calls)).not.toContain(token);
+    const fresh = await config();
+    await expect(runClaim(fresh, { transport: vi.fn().mockResolvedValue(new Response(token, { status: 503 })), print })).rejects.toThrow('Claim refused');
+  });
+});

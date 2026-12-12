@@ -711,6 +711,107 @@ components:
         error_description: { type: string, example: "This app is not registered with the kernel, or its registration has been revoked." }
 
 paths:
+  /api/agents/box-claims:
+    post:
+      tags: [auth]
+      operationId: issueOwnerBoxClaim
+      summary: First-boot box requests an instance-bound approval code
+      description: |
+        Unauthenticated bootstrap only. Body has exactly instanceId and
+        boxPublicKey (64 lowercase hex X25519 public key, low-order points refused).
+        Existing live owner-box business instance required; no new agent identity.
+        Returns 201 {claimId,code,exchangeToken,agentDid,expiresAt,pollInterval:5}.
+        Display only the 12-character uppercase hex code. Keep the independent
+        256-bit exchangeToken and box private key on the box, never in args/logs.
+        Ten-minute TTL. Only code/token hashes are retained in signed history.
+        At most five live requests per instance; issuance never invalidates an
+        already printed code. A consumed instance cannot be claimed again.
+        All responses are private no-store. No CORS, redirect or cookie authority.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [instanceId, boxPublicKey]
+              properties:
+                instanceId: { type: string, pattern: '^inst_[a-zA-Z0-9_-]{1,100}$' }
+                boxPublicKey: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        "201": { description: Code and independent exchange credential returned once }
+        "400": { description: Malformed input or unusable box key }
+        "403": { description: Suspended or non-business owner }
+        "404": { description: Unknown instance }
+        "409": { description: Destroyed, hosted or already claimed instance }
+        "429": { description: IP admission or pending-instance limit }
+        "503": { description: Storage or signing unavailable }
+  /api/agents/box-claims/exchange:
+    post:
+      tags: [auth]
+      operationId: exchangeOwnerBoxClaim
+      summary: Consume an approved claim and deliver ciphertext only to its bound box
+      description: |
+        Body has exactly {instanceId,claimId,exchangeToken}. No caller-selected
+        recipient, owner, agent or replacement key. The display code alone is
+        not an exchange credential. Checks live instance and vault custody,
+        authenticated signed claim history and expiry under the owner row lock.
+        Atomically appends instance.claim.consumed with sealed delivery; a
+        signing/storage/unseal failure returns no delivery and rolls back.
+        Success returns {instanceId,agentDid,publicKey,sealed:{encrypted,nonce},
+        wrappedKey:{encryptedKey,nonce},senderPublicKey}. Vault-core sealSecret
+        and wrapFieldKey grammar: X25519/HKDF-SHA256 (salt imajin-vault,
+        info vault-delegation-v2), AES-256-GCM; base64 tag||ciphertext.
+        The runner unwraps on the box and checks the Ed25519 public key/DID.
+        No plaintext agent key is returned, logged, persisted in claim history
+        or included in cloud-init. Generic vault key fetch remains forbidden.
+        A dropped success response is not replayable: fail closed, never
+        silently reissue. Tier 1 custody is unsupported and fails closed.
+        All responses private no-store; admission limited to 60/IP/minute.
+      security: []
+      responses:
+        "200": { description: One box-bound sealed delivery }
+        "400": { description: Malformed JSON, unknown fields or invalid identifiers/token }
+        "403": { description: Suspended owner }
+        "404": { description: Unknown claim, wrong token or foreign instance }
+        "409": { description: Instance no longer claimable }
+        "410": { description: Expired or consumed claim }
+        "428": { description: Owner approval pending; poll after five seconds }
+        "429": { description: Admission limited }
+        "503": { description: Custody, signing or storage unavailable; no key delivered }
+  /api/agents/instances/{id}/claim:
+    post:
+      tags: [auth]
+      operationId: approveOwnerBoxClaim
+      summary: Human business owner signs approval of the code printed on their box
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: X-Acting-As, in: header, schema: { type: string } }
+      description: |
+        /jin agent identity card control. Auth-scoped requireGrantPrincipal,
+        verified acting business ownership; personal context never falls back
+        to a business. Rechecks current human owner membership under lock.
+        Admins, ordinary members, agent delegation and suspended humans refused.
+        Body exactly {code,decidedAt,operatorSignature:{keyId,alg:ed25519,sig}}.
+        decidedAt must be within 60 seconds. Reuses operator countersignature
+        verification against the human's CURRENT registered key. Signature
+        covers canonical {contentHash,decision:"approve",decidedAt}, where
+        contentHash is canonical JSON {purpose:"owner-box.claim",instanceId,
+        codeHash:SHA256(code),ownerDid}. All canonical keys sorted; no device key is uploaded.
+        Appends signed instance.claim.approved containing actor DID and proof,
+        not the plaintext code/token/key. Approval gives no authority to run
+        templates or change delegation capabilities. All responses no-store.
+      responses:
+        "200": { description: '{status: approved, instanceId}; no secret reveal' }
+        "400": { description: Malformed input or missing/stale signature }
+        "401": { description: Authentication required }
+        "403": { description: Non-owner, denied act-as, revoked key or invalid signature }
+        "404": { description: Foreign instance, personal context or unknown code }
+        "409": { description: Already approved/consumed or instance no longer claimable }
+        "410": { description: Code expired }
+        "503": { description: Storage/signing unavailable }
   /api/agents/control-access:
     get:
       tags: [auth]

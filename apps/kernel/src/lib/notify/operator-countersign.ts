@@ -84,12 +84,13 @@ export async function verifyOperatorCountersignature(
   operatorDid: string,
   fields: OperatorCountersignFields,
   signature: OperatorCountersignature,
+  executor: Parameters<typeof createDbResolver>[0] = db,
 ): Promise<OperatorCountersignVerification> {
   if (signature.alg !== 'ed25519') {
     return { ok: false, error: 'Unsupported operator signature algorithm' };
   }
 
-  const resolver = createDbResolver(db, identities);
+  const resolver = createDbResolver(executor, identities);
   const resolved = await resolver(operatorDid);
   if (!resolved?.publicKey) {
     return { ok: false, error: 'Could not resolve the operator DID to a registered public key' };

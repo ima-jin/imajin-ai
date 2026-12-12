@@ -1,0 +1,64 @@
+import { readFileSync } from 'node:fs';
+import process from 'node:process';
+import console from 'node:console';
+import { resolve } from 'node:path';
+import { pathToFileURL, URL } from 'node:url';
+import { validateConfig } from './runner.mjs';
+
+const SERVICE = `[Unit]
+Description=Imajin owner-box identity claim
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+User=imajin-runner
+Group=imajin-runner
+StateDirectory=imajin-runner
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/node /usr/local/lib/imajin/runner.mjs
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+LimitCORE=0
+ReadWritePaths=/var/lib/imajin-runner
+TimeoutStartSec=700
+StandardOutput=journal+console
+[Install]
+WantedBy=multi-user.target`;
+
+function cloudFile(path, permissions, content) {
+  const indented = content.trimEnd().split('\n').map(line => '      ' + line).join('\n');
+  return `  - path: ${path}\n    owner: root:root\n    permissions: '${permissions}'\n    content: |\n${indented}\n`;
+}
+
+export function renderCloudInit(kernelOrigin, instanceId) {
+  const config = validateConfig({ kernelOrigin, instanceId,
+    stateDir: '/var/lib/imajin-runner', keypairPath: '/var/lib/imajin-runner/agent-keypair.json' });
+  const runner = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
+  const files = [
+    cloudFile('/usr/local/lib/imajin/runner.mjs', '0644', runner),
+    cloudFile('/etc/imajin/box-claim.json', '0644', JSON.stringify(config)),
+    cloudFile('/etc/systemd/system/imajin-box-claim.service', '0644', SERVICE),
+  ].join('');
+  return `#cloud-config
+package_update: true
+packages: [nodejs]
+users:
+  - default
+  - name: imajin-runner
+    system: true
+    homedir: /var/lib/imajin-runner
+    shell: /usr/sbin/nologin
+write_files:
+${files}runcmd:
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, imajin-box-claim.service]
+`;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try { process.stdout.write(renderCloudInit(process.argv[2], process.argv[3])); }
+  catch { console.error('Usage: node cloud-init.mjs https://kernel-origin inst_ID'); process.exitCode = 1; }
+}

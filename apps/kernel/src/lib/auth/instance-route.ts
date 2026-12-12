@@ -14,10 +14,10 @@ export async function instanceRoute(request: Request, action: (ownerDid: string,
     });
   } catch (error) {
     if (error instanceof InstanceError || error instanceof MintAgentIdentityError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+      return NextResponse.json({ error: error.message }, { status: error.status, headers: { 'Cache-Control': 'private, no-store' } });
     }
     // Never include exception text: seal/storage failures may contain sensitive data.
-    return NextResponse.json({ error: 'Instance operation unavailable' }, { status: 503 });
+    return NextResponse.json({ error: 'Instance operation unavailable' }, { status: 503, headers: { 'Cache-Control': 'private, no-store' } });
   }
 }
 
