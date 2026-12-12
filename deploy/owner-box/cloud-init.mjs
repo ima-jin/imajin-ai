@@ -5,22 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL, URL } from 'node:url';
 import { validateConfig } from './runner.mjs';
 
-export function renderCloudInit(kernelOrigin, instanceId) {
-  const config = validateConfig({ kernelOrigin, instanceId,
-    stateDir: '/var/lib/imajin-runner', keypairPath: '/var/lib/imajin-runner/agent-keypair.json' });
-  const runner = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
-  const file = (path, permissions, content) => `  - path: ${path}\n    owner: root:root\n    permissions: '${permissions}'\n    content: |\n${content.trimEnd().split('\n').map(line => `      ${line}`).join('\n')}\n`;
-  return `#cloud-config
-package_update: true
-packages: [nodejs]
-users:
-  - default
-  - name: imajin-runner
-    system: true
-    homedir: /var/lib/imajin-runner
-    shell: /usr/sbin/nologin
-write_files:
-${file('/usr/local/lib/imajin/runner.mjs', '0644', runner)}${file('/etc/imajin/box-claim.json', '0644', JSON.stringify(config))}${file('/etc/systemd/system/imajin-box-claim.service', '0644', `[Unit]
+const SERVICE = `[Unit]
 Description=Imajin owner-box identity claim
 Wants=network-online.target
 After=network-online.target
@@ -41,7 +26,33 @@ ReadWritePaths=/var/lib/imajin-runner
 TimeoutStartSec=700
 StandardOutput=journal+console
 [Install]
-WantedBy=multi-user.target`)}runcmd:
+WantedBy=multi-user.target`;
+
+function cloudFile(path, permissions, content) {
+  const indented = content.trimEnd().split('\n').map(line => '      ' + line).join('\n');
+  return `  - path: ${path}\n    owner: root:root\n    permissions: '${permissions}'\n    content: |\n${indented}\n`;
+}
+
+export function renderCloudInit(kernelOrigin, instanceId) {
+  const config = validateConfig({ kernelOrigin, instanceId,
+    stateDir: '/var/lib/imajin-runner', keypairPath: '/var/lib/imajin-runner/agent-keypair.json' });
+  const runner = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
+  const files = [
+    cloudFile('/usr/local/lib/imajin/runner.mjs', '0644', runner),
+    cloudFile('/etc/imajin/box-claim.json', '0644', JSON.stringify(config)),
+    cloudFile('/etc/systemd/system/imajin-box-claim.service', '0644', SERVICE),
+  ].join('');
+  return `#cloud-config
+package_update: true
+packages: [nodejs]
+users:
+  - default
+  - name: imajin-runner
+    system: true
+    homedir: /var/lib/imajin-runner
+    shell: /usr/sbin/nologin
+write_files:
+${files}runcmd:
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, imajin-box-claim.service]
 `;

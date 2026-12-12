@@ -84,7 +84,7 @@ async function requireLiveOwner(tx: Transaction, ownerDid: string, actorDid: str
   }
 }
 
-export async function issueBoxClaim(raw: unknown) {
+export function issueBoxClaim(raw: unknown) {
   const input = claimObject(raw, ['instanceId', 'boxPublicKey']);
   const instanceId = claimString(input.instanceId, INSTANCE_ID);
   const boxPublicKey = claimString(input.boxPublicKey, /^[a-f0-9]{64}$/);
@@ -107,7 +107,7 @@ export async function issueBoxClaim(raw: unknown) {
   });
 }
 
-export async function approveBoxClaim(ownerDid: string, actorDid: string, instanceId: string, raw: unknown) {
+export function approveBoxClaim(ownerDid: string, actorDid: string, instanceId: string, raw: unknown) {
   const input = claimObject(raw, ['code', 'decidedAt', 'operatorSignature']);
   const code = claimString(input.code, CLAIM_CODE);
   const decidedAt = claimString(input.decidedAt, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
@@ -139,7 +139,7 @@ export async function approveBoxClaim(ownerDid: string, actorDid: string, instan
   });
 }
 
-export async function exchangeBoxClaim(raw: unknown) {
+export function exchangeBoxClaim(raw: unknown) {
   const input = claimObject(raw, ['instanceId', 'claimId', 'exchangeToken']);
   const instanceId = claimString(input.instanceId, INSTANCE_ID);
   const claimId = claimString(input.claimId, /^bclaim_[a-f0-9]{32}$/);

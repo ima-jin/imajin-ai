@@ -68,7 +68,7 @@ export function BoxClaimControl({ agentDid, transport = browserTransport }: Read
     <h4 className="font-semibold text-amber-300">Claim owner box</h4>
     <p className="text-gray-400">Only approve the code printed by the box you control. Expires after 10 minutes.</p>
     <p className="break-all text-gray-400">Owner: {instance.ownerDid} · Instance: {instance.instanceId}</p>
-    <label className="block">One-time box code
+    <label className="block">One-time box code{' '}
       <input value={code} onChange={event => setCode(event.target.value.replaceAll(/[\s-]/g, '').toUpperCase())}
         autoComplete="off" maxLength={12} pattern="[A-F0-9]{12}" required
         className="ml-2 min-h-11 max-w-full rounded border border-gray-700 bg-black px-2 font-mono" />

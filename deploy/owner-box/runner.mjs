@@ -73,6 +73,16 @@ async function post(origin, path, body, transport) {
   return response.json();
 }
 
+async function waitForDelivery(config, state, transport, sleep) {
+  if (Date.now() >= state.expiresAt) throw new Error('Claim expired');
+  const delivery = await post(config.kernelOrigin, '/auth/api/agents/box-claims/exchange', {
+    instanceId: config.instanceId, claimId: state.claimId, exchangeToken: state.exchangeToken,
+  }, transport);
+  if (delivery) return delivery;
+  await sleep(5_000);
+  return waitForDelivery(config, state, transport, sleep);
+}
+
 export async function runClaim(rawConfig, { transport = globalThis.fetch, print = console.log, sleep = ms => new Promise(done => setTimeout(done, ms)) } = {}) {
   const config = validateConfig(rawConfig);
   await mkdir(config.stateDir, { recursive: true, mode: 0o700 });
@@ -98,18 +108,9 @@ export async function runClaim(rawConfig, { transport = globalThis.fetch, print 
   }
   if (!/^[A-F0-9]{12}$/.test(state.code)) throw new Error('Invalid claim code');
   print(`Approve box code ${state.code} on the agent card in ${config.kernelOrigin}/jin (10 minute expiry).`);
-  while (Date.now() < state.expiresAt) {
-    const delivery = await post(config.kernelOrigin, '/auth/api/agents/box-claims/exchange', {
-      instanceId: config.instanceId, claimId: state.claimId, exchangeToken: state.exchangeToken,
-    }, transport);
-    if (delivery) {
-      await writePrivateFile(config.keypairPath, openDelivery(delivery, state.boxPrivateKey, config.instanceId, state.agentDid));
-      print('Agent identity installed (0600). Configure the plugin keypairPath to this runner-owned file.');
-      return;
-    }
-    await sleep(5_000);
-  }
-  throw new Error('Claim expired');
+  const delivery = await waitForDelivery(config, state, transport, sleep);
+  await writePrivateFile(config.keypairPath, openDelivery(delivery, state.boxPrivateKey, config.instanceId, state.agentDid));
+  print('Agent identity installed (0600). Configure the plugin keypairPath to this runner-owned file.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
