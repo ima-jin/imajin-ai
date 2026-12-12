@@ -1239,6 +1239,51 @@ paths:
         "401": { description: Missing or incorrect cron bearer; no writes. }
         "503": { description: Cron secret unavailable from the vault; no writes. }
         "500": { description: Tick failed and rolled back; generic error only. }
+  /api/admin/registry/apps/{appId}/reinstate:
+    post:
+      tags: [jin, apps]
+      servers:
+        - url: https://{node}.imajin.ai
+          variables:
+            node: { default: jin }
+        - url: http://localhost:3000
+      summary: Propose restoring a revoked registered app (node operator only)
+      description: >-
+        Self-only operator approval rail; acting-as and delegated identities are
+        refused. No request body. Creates a pending apps:reinstate Inbox card,
+        never changes the app at proposal time. Detail binds appId, appDid and
+        revokedAt to the retained row. A matching current registry.app.revoked
+        receipt is referenced by revocationId. Without one, revocationId is null
+        and revocationNote is "legacy revocation, no signed record"; no revoke
+        receipt is invented or backfilled. The row must still have revoked_at.
+        The existing operator decision endpoint requires a valid countersignature
+        over this proposal's content hash, regardless of the generic flag.
+        Apply rechecks the current revocation timestamp and receipt (or its
+        absence), then atomically sets the same row active, clears revoked_at
+        and records a node-signed registry.app.reinstated attestation carrying
+        the proposal detail and authorizedBy reference. App identity, claim,
+        declarations and history are retained. A changed revocation or newly
+        arrived receipt requires a fresh proposal. Signing/storage failures
+        roll back the entire apply. The UI displays the route's error reason.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: appId, in: path, required: true, schema: { type: string } }
+      responses:
+        "201":
+          description: Pending proposal only; countersign in Inbox to apply.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, proposalId]
+                properties:
+                  status: { type: string, const: pending }
+                  proposalId: { type: string }
+        "401": { description: Authentication required. }
+        "403": { description: Self-only node operator required; act-as is refused. }
+        "404": { description: App not found. }
+        "409": { description: App must be revoked, or revocation timestamp required. No writes. }
+        "503": { description: Reinstatement proposal unavailable; no app state change. }
   /jin/api/registered-apps:
     get:
       tags: [jin, apps]

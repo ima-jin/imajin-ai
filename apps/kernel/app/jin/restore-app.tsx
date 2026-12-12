@@ -4,9 +4,17 @@ import { useEffect, useRef, useState } from 'react';
 import type { RegisteredApp } from '@/src/lib/apps/registered-apps';
 import { approvalCardAnchorId, requestApprovalsRefresh } from './approval-anchor';
 
+const RESTORE_ERROR = 'Restore could not be proposed. Refresh before trying again.';
+
+async function restoreFailure(response: Response): Promise<string> {
+  const body: unknown = await response.json().catch(() => null);
+  return body && typeof body === 'object' && 'error' in body
+    && typeof body.error === 'string' && body.error.trim() ? body.error : RESTORE_ERROR;
+}
+
 export function RestoreApp({ app, onUnauthorized }: Readonly<{ app: RegisteredApp; onUnauthorized: () => void }>) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
   const [proposalId, setProposalId] = useState('');
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -15,14 +23,19 @@ export function RestoreApp({ app, onUnauthorized }: Readonly<{ app: RegisteredAp
     if (!globalThis.confirm(`Restore ${app.name}? This proposes reinstating the same app identity. Nothing changes until you countersign in Operator approvals. Its history will be kept.`)) return;
     const controller = new AbortController();
     request.current = controller;
-    setBusy(true); setError(false);
+    setBusy(true); setError('');
     try {
       const response = await fetch(`/api/admin/registry/apps/${encodeURIComponent(app.id)}/reinstate`, {
         method: 'POST', credentials: 'include', signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      if (response.status === 401 || response.status === 403) { onUnauthorized(); return; }
-      if (!response.ok) throw new Error('Proposal unavailable');
+      if (!response.ok) {
+        const reason = await restoreFailure(response);
+        if (controller.signal.aborted) return;
+        setError(reason);
+        if (response.status === 401 || response.status === 403) onUnauthorized();
+        return;
+      }
       const body: unknown = await response.json();
       if (controller.signal.aborted) return;
       if (!body || typeof body !== 'object' || !('proposalId' in body)
@@ -30,7 +43,7 @@ export function RestoreApp({ app, onUnauthorized }: Readonly<{ app: RegisteredAp
       setProposalId(body.proposalId);
       requestApprovalsRefresh();
     } catch {
-      if (!controller.signal.aborted) setError(true);
+      if (!controller.signal.aborted) setError(RESTORE_ERROR);
     } finally {
       if (!controller.signal.aborted) { request.current = null; setBusy(false); }
     }
@@ -44,6 +57,6 @@ export function RestoreApp({ app, onUnauthorized }: Readonly<{ app: RegisteredAp
       Proposal pending — nothing changes until you countersign in{' '}
       <a className="underline" href={`#${approvalCardAnchorId(proposalId)}`}>Operator approvals</a>.
     </output>}
-    {error && <p role="alert" className="text-red-400">Restore could not be proposed. Refresh before trying again.</p>}
+    {error && <p role="alert" className="text-red-400">{error}</p>}
   </div>;
 }

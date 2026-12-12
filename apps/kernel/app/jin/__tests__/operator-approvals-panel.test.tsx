@@ -44,6 +44,17 @@ interface ApprovalFixture {
 }
 
 describe('registered-app restoration approval', () => {
+  it('shows the legacy absence and recorded revoked_at in Inbox before signing', async () => {
+    installFetch([{ isOperator: true, approvals: [approval({
+      source: 'apps', kind: 'apps:reinstate', summary: 'Restore legacy app',
+      detail: { appId: 'app_legacy', appDid: 'did:imajin:legacy-app', revocationId: null,
+        revokedAt: '2026-12-04T17:37:00.000Z', revocationNote: 'legacy revocation, no signed record' },
+    })] }]);
+    render(<OperatorApprovalsPanel />);
+    expect(await screen.findByText('Reinstates revoke · legacy revocation, no signed record')).toBeDefined();
+    expect(screen.getByText('Revoked at · 2026-12-04T17:37:00.000Z')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Sign restoration' })).toBeDefined();
+  });
   it('shows the revoke pairing and signs restoration, never provisioning', async () => {
     installFetch([{ isOperator: true, approvals: [approval({
       source: 'apps', kind: 'apps:reinstate', summary: 'Restore registered app Fixture',

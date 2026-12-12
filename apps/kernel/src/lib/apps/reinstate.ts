@@ -4,7 +4,7 @@ import { prepareMechanicalAttestation } from '../auth/emit-mechanical-attestatio
 import { getOperatorDid } from '../notify/operator-approvals';
 import type { OperatorApprovalCard } from '../notify/operator-approvals-service';
 import { resolveVaultAuthorization } from '../vault/authorization';
-import { APPS_REINSTATE_KIND } from './reinstate-kind';
+import { APPS_REINSTATE_KIND, LEGACY_REVOCATION_NOTE } from './reinstate-kind';
 
 /** Match the retained row's current revocation, not an arbitrary historical Clear. */
 export async function currentAppRevocation(app: { id: string; appDid: string; revokedAt: Date | null }) {
@@ -20,11 +20,16 @@ export async function currentAppRevocation(app: { id: string; appDid: string; re
 }
 
 function reinstateDetail(detail: Record<string, unknown> | null) {
-  if (!detail || !['appId', 'appDid', 'revocationId', 'revokedAt'].every(
+  if (!detail || !['appId', 'appDid', 'revokedAt'].every(
     key => typeof detail[key] === 'string' && detail[key].length > 0,
   )) return null;
-  const { appId, appDid, revocationId, revokedAt } = detail as Record<string, string>;
+  const { appId, appDid, revokedAt } = detail as Record<string, string>;
   if (!Number.isFinite(Date.parse(revokedAt))) return null;
+  if (detail.revocationId === null && detail.revocationNote === LEGACY_REVOCATION_NOTE) {
+    return { appId, appDid, revokedAt, revocationId: null, revocationNote: LEGACY_REVOCATION_NOTE };
+  }
+  const { revocationId } = detail;
+  if (typeof revocationId !== 'string' || !revocationId) return null;
   return { appId, appDid, revocationId, revokedAt };
 }
 
@@ -60,11 +65,13 @@ export async function executeAppReinstateApproval(card: OperatorApprovalCard): P
       )).for('update');
       if (!app) throw new Error('App revocation changed');
       const [revoke] = await tx.select({ id: attestations.id }).from(attestations).where(and(
-        eq(attestations.id, detail.revocationId), eq(attestations.type, 'registry.app.revoked'),
+        eq(attestations.type, 'registry.app.revoked'),
         eq(attestations.subjectDid, app.appDid), eq(attestations.contextId, app.id),
         eq(attestations.contextType, 'registry_app'), eq(attestations.issuedAt, new Date(detail.revokedAt)),
-      ));
-      if (!revoke) throw new Error('Revocation receipt changed');
+      )).orderBy(desc(attestations.id)).limit(1);
+      // Legacy approval binds the absence of a signed record as well as revoked_at.
+      // A receipt arriving after proposal requires a fresh, receipt-paired approval.
+      if ((revoke?.id ?? null) !== detail.revocationId) throw new Error('Revocation receipt changed');
       const receipt = await prepareMechanicalAttestation({
         subjectDid: app.appDid, type: 'registry.app.reinstated', contextId: app.id, contextType: 'registry_app',
         payload: { ...detail, authorizedBy },

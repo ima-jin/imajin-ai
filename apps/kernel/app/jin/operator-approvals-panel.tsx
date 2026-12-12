@@ -762,7 +762,9 @@ const APPS_RENDERER: SourceRenderer = {
       return <div className="space-y-1 text-sm text-gray-200">
         <p>{approval.summary}</p>
         <p className="font-mono text-xs">App DID · {detailString(approval.detail, 'appDid', '—')}</p>
-        <p className="font-mono text-xs">Reinstates revoke · {detailString(approval.detail, 'revocationId', '—')}</p>
+        <p className="font-mono text-xs">Reinstates revoke · {detailString(approval.detail, 'revocationNote',
+          detailString(approval.detail, 'revocationId', '—'))}</p>
+        <p className="font-mono text-xs">Revoked at · {detailString(approval.detail, 'revokedAt', '—')}</p>
         <p className="text-xs text-gray-500">Restores the same app identity and retained claim and declarations. History is kept.</p>
       </div>;
     }
