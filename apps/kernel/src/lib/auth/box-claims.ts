@@ -120,8 +120,9 @@ export async function approveBoxClaim(ownerDid: string, actorDid: string, instan
   return db.transaction(async tx => {
     await lockInstance(tx, instanceId, ownerDid);
     await requireLiveOwner(tx, ownerDid, actorDid);
+    const contentHash = boxClaimContent(instanceId, code, ownerDid);
     const check = await verifyOperatorCountersignature(actorDid, {
-      contentHash: boxClaimContent(instanceId, code, ownerDid), decision: 'approve', decidedAt,
+      contentHash, decision: 'approve', decidedAt,
     }, signature, tx);
     if (!check.ok) throw new InstanceError('Invalid owner signature', 403);
     const history = await claims(tx, instanceId);
@@ -133,7 +134,7 @@ export async function approveBoxClaim(ownerDid: string, actorDid: string, instan
       || history.some(row => row.contextId === issued.contextId && row.type === 'instance.claim.approved')) {
       throw new InstanceError('Claim already approved or consumed', 409);
     }
-    await audit(tx, issued.contextId!, 'instance.claim.approved', data, { actorDid, decidedAt, operatorSignature: signature });
+    await audit(tx, issued.contextId!, 'instance.claim.approved', data, { actorDid, decidedAt, contentHash, operatorSignature: signature });
     return { status: 'approved', instanceId };
   });
 }

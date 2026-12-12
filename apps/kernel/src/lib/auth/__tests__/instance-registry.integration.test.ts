@@ -67,6 +67,10 @@ import { countersignedMessage } from '@/src/lib/notify/operator-countersign-fiel
 import { deriveXKeypairFromEd25519, unsealSecret, unwrapFieldKey } from '@imajin/vault-core';
 import { randomBytes } from 'node:crypto';
 import { rateLimit } from '@imajin/config';
+import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runClaim } from '../../../../../../deploy/owner-box/runner.mjs';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -487,7 +491,41 @@ describe('owner-box claim ceremony', () => {
     const stored = JSON.stringify([rows, h.log.mock.calls]);
     expect(stored).not.toContain(claim.code);
     expect(stored).not.toContain(claim.exchangeToken);
+    const proof = rows.find(row => row.type === 'instance.claim.approved')!.payload as {
+      contentHash: string; decidedAt: string; operatorSignature: { sig: string };
+    };
+    expect(crypto.verifySync(proof.operatorSignature.sig, countersignedMessage({
+      contentHash: proof.contentHash, decision: 'approve', decidedAt: proof.decidedAt,
+    }), humanKeys.publicKey)).toBe(true);
     expect(h.seeds).toHaveLength(1);
+  });
+  it('runs the shipped first-boot runner against the real issue/approve/exchange routes into a 0600 keypair file', async () => {
+    const { instance } = await created();
+    await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
+    await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
+    const stateDir = await mkdtemp(join(tmpdir(), 'claim-real-routes-'));
+    let printedCode = '';
+    await runClaim({
+      instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test',
+      stateDir, keypairPath: join(stateDir, 'agent-keypair.json'),
+    }, {
+      transport: async (url: string, init: RequestInit) => url.endsWith('/exchange')
+        ? exchangeClaim(new Request(url, init)) : issueClaim(new Request(url, init)),
+      print: (message: string) => {
+        const match = /Approve box code ([A-F0-9]{12})/.exec(message);
+        if (match) printedCode = match[1];
+        h.log(message);
+      },
+      sleep: async () => {
+        expect((await approveClaim(post(approval(instance.instanceId, printedCode)), context(instance.instanceId))).status).toBe(200);
+      },
+    });
+    const path = join(stateDir, 'agent-keypair.json');
+    const installed = JSON.parse(await readFile(path, 'utf8'));
+    expect(installed.privateKey).toBe(h.seeds[0]);
+    expect(crypto.getPublicKey(installed.privateKey)).toBe(installed.publicKey);
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    expect((await stat(path)).uid).toBe(process.getuid());
   });
   it('serializes simultaneous exchange attempts to one delivery', async () => {
     const { instance, claim } = await fixture();

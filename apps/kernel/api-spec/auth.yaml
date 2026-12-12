@@ -799,7 +799,7 @@ paths:
         verification against the human's CURRENT registered key. Signature
         covers canonical {contentHash,decision:"approve",decidedAt}, where
         contentHash is canonical JSON {purpose:"owner-box.claim",instanceId,
-        code,ownerDid}. All canonical keys sorted; no device key is uploaded.
+        codeHash:SHA256(code),ownerDid}. All canonical keys sorted; no device key is uploaded.
         Appends signed instance.claim.approved containing actor DID and proof,
         not the plaintext code/token/key. Approval gives no authority to run
         templates or change delegation capabilities. All responses no-store.
