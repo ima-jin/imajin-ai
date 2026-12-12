@@ -24,6 +24,7 @@ vi.mock('@imajin/auth', async original => {
     return keys;
   } };
 });
+
 vi.mock('@imajin/bus', () => ({ publish: h.publish }));
 vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: vi.fn() }));
 vi.mock('@imajin/logger', () => ({
@@ -58,11 +59,20 @@ import { createInstance, validateInstanceInput } from '../instance-registry';
 import { getKernelSigningKeyDocument } from '../kernel-signing-key';
 import { instanceBindings } from '../instance-bindings';
 import { mintSealedAgentIdentity } from '../agent-identity';
+import { POST as issueClaim } from '@/app/auth/api/agents/box-claims/route';
+import { POST as exchangeClaim } from '@/app/auth/api/agents/box-claims/exchange/route';
+import { POST as approveClaim } from '@/app/auth/api/agents/instances/[id]/claim/route';
+import { boxClaimContent, BOX_CLAIM_TTL_MS } from '../box-claim-contract';
+import { countersignedMessage } from '@/src/lib/notify/operator-countersign-fields';
+import { deriveXKeypairFromEd25519, unsealSecret, unwrapFieldKey } from '@imajin/vault-core';
+import { randomBytes } from 'node:crypto';
+import { rateLimit } from '@imajin/config';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
 const OTHER = 'did:imajin:instance-other';
 const nodeKeys = generateKeypair();
+const humanKeys = generateKeypair();
 const tables = [identities, identityMembers, attestations, channelLinks, registryApps,
   delegationGrants, vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests];
 let client: PGlite;
@@ -143,6 +153,7 @@ beforeEach(async () => {
   h.auth = { identity: { id: HUMAN, scope: 'actor', subtype: 'human', handle: 'personal', actingAs: ORG, actingAsRole: 'owner' } };
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   const persisted = await Promise.all(tables.map(table => database.select().from(table)));
   const visible = JSON.stringify([responses, persisted, h.vault, h.log.mock.calls, h.publish.mock.calls]);
   expect(h.seeds.some(seed => visible.includes(seed)), 'Agent private material escaped custody').toBe(false);
@@ -419,5 +430,181 @@ describe('business agent instance registry', () => {
     expect(() => projectInstance([event, started, started])).toThrow();
     const duplicate = (await next({}, 'created')).event;
     expect(() => projectInstance([event, duplicate])).toThrow('Duplicate instance genesis');
+  });
+});
+
+describe('owner-box claim ceremony', () => {
+  const box = () => deriveXKeypairFromEd25519(crypto.generateKeypair().privateKey, 'owner-box-test');
+  const post = (body: unknown, path = '/auth/api/agents/box-claims') => new Request(`https://kernel.test${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': randomBytes(16).toString('hex') },
+    body: JSON.stringify(body),
+  });
+  async function fixture(overrides = {}) {
+    const { instance } = await created(overrides);
+    await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
+    await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
+    const keys = box();
+    const response = await issueClaim(post({ instanceId: instance.instanceId, boxPublicKey: keys.publicKey }));
+    expect(response.status).toBe(201);
+    const claim = await json(response);
+    return { instance, keys, claim };
+  }
+  function approval(instanceId: string, code: string, patch = {}) {
+    const decidedAt = new Date(Date.now()).toISOString();
+    return { code, decidedAt, operatorSignature: {
+      alg: 'ed25519', keyId: humanKeys.publicKey,
+      sig: crypto.signSync(countersignedMessage({
+        contentHash: boxClaimContent(instanceId, code, ORG), decision: 'approve', decidedAt,
+      }), humanKeys.privateKey),
+    }, ...patch };
+  }
+  function exchangeBody(instanceId: string, claim: Record<string, unknown>) {
+    return { instanceId, claimId: claim.claimId, exchangeToken: claim.exchangeToken };
+  }
+
+  it('delivers only box-sealed existing identity once, with signed retained transitions and no secret in logs/history', async () => {
+    const { instance, keys, claim } = await fixture();
+    const body = exchangeBody(instance.instanceId, claim);
+    expect((await exchangeClaim(post(body))).status).toBe(428);
+    const approved = await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId));
+    expect(approved.status).toBe(200);
+    expect(await json(approved)).toEqual({ status: 'approved', instanceId: instance.instanceId });
+    const response = await exchangeClaim(post(body));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    const delivery = await json(response);
+    const fieldKey = unwrapFieldKey(delivery.wrappedKey, delivery.senderPublicKey, keys.privateKey);
+    const seed = unsealSecret(delivery.sealed, fieldKey);
+    expect(crypto.getPublicKey(seed)).toBe(delivery.publicKey);
+    expect(seed).toBe(h.seeds[0]);
+    expect(delivery.agentDid).toBe(instance.agentDid);
+    expect(() => unwrapFieldKey(delivery.wrappedKey, delivery.senderPublicKey, box().privateKey)).toThrow();
+    expect((await exchangeClaim(post(body))).status).toBe(410);
+    expect((await issueClaim(post({ instanceId: instance.instanceId, boxPublicKey: keys.publicKey }))).status).toBe(409);
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(409);
+    const rows = (await database.select().from(attestations)).filter(row => row.contextType === 'agent.box-claim');
+    expect(rows.map(row => row.type).sort()).toEqual(['instance.claim.approved', 'instance.claim.consumed', 'instance.claim.issued']);
+    const stored = JSON.stringify([rows, h.log.mock.calls]);
+    expect(stored).not.toContain(claim.code);
+    expect(stored).not.toContain(claim.exchangeToken);
+    expect(h.seeds).toHaveLength(1);
+  });
+  it('serializes simultaneous exchange attempts to one delivery', async () => {
+    const { instance, claim } = await fixture();
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(200);
+    const results = await Promise.all([1, 2].map(() => exchangeClaim(post(exchangeBody(instance.instanceId, claim)))));
+    expect(results.map(result => result.status).sort()).toEqual([200, 410]);
+  });
+  it('refuses expired approval and exchange without consuming or unsealing', async () => {
+    const { instance, claim } = await fixture();
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + BOX_CLAIM_TTL_MS + 1);
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(410);
+    expect((await exchangeClaim(post(exchangeBody(instance.instanceId, claim)))).status).toBe(410);
+  });
+  it('refuses a foreign instance, foreign owner, guessed token and changed approval intent without spending the rightful claim', async () => {
+    const { instance, claim } = await fixture();
+    const other = (await created({ handle: 'second-jin' })).instance;
+    expect((await exchangeClaim(post(exchangeBody(other.instanceId, claim)))).status).toBe(404);
+    expect((await exchangeClaim(post({ ...exchangeBody(instance.instanceId, claim), exchangeToken: randomBytes(32).toString('hex') }))).status).toBe(404);
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(other.instanceId))).status).toBe(403);
+    h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner' } };
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(404);
+    h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'owner' } };
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(200);
+  });
+  it.each([
+    { error: 'Unauthenticated', status: 401 }, { error: 'Denied act-as', status: 403 },
+    { identity: { id: HUMAN, subtype: 'human' } },
+    { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'member' } },
+    { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'agent' } },
+    { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'owner', subtype: 'agent' } },
+    { identity: { id: HUMAN, actingFor: ORG } },
+  ])('refuses non-owner principal context %j', async auth => {
+    const { instance, claim } = await fixture();
+    h.auth = auth;
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status)
+      .toBe('status' in auth ? auth.status : ('actingAs' in auth.identity || 'actingFor' in auth.identity ? 403 : 404));
+  });
+  it.each(['admin', 'member'])('rechecks live membership, refusing a stored %s despite stale owner session', async role => {
+    const { instance, claim } = await fixture();
+    await database.update(identityMembers).set({ role });
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(403);
+  });
+  it('refuses missing, revoked, wrong-key, tampered or stale signatures', async () => {
+    const { instance, claim } = await fixture();
+    const good = approval(instance.instanceId, claim.code);
+    for (const patch of [
+      { operatorSignature: undefined }, { operatorSignature: {} }, { decidedAt: 'invalid' },
+      { decidedAt: new Date(Date.now() - 120_000).toISOString() }, { extra: true },
+    ]) expect((await approveClaim(post({ ...good, ...patch }), context(instance.instanceId))).status).toBe(400);
+    const wrong = generateKeypair();
+    const bad = { ...good, operatorSignature: { ...good.operatorSignature, keyId: wrong.publicKey } };
+    expect((await approveClaim(post(bad), context(instance.instanceId))).status).toBe(403);
+    expect((await approveClaim(post({ ...good, code: '123456ABCDEF' }), context(instance.instanceId))).status).toBe(403);
+    await database.update(identities).set({ publicKey: wrong.publicKey }).where(eq(identities.id, HUMAN));
+    expect((await approveClaim(post(good), context(instance.instanceId))).status).toBe(403);
+  });
+  it('refuses destroyed/hosted instances and unknown ids before issuing', async () => {
+    const { instance, keys } = await fixture();
+    await change(instance.instanceId, 'destroy');
+    expect((await issueClaim(post({ instanceId: instance.instanceId, boxPublicKey: keys.publicKey }))).status).toBe(409);
+    const hosted = (await created({ handle: 'hosted-jin', target: 'imajin-ml' })).instance;
+    expect((await issueClaim(post({ instanceId: hosted.instanceId, boxPublicKey: keys.publicKey }))).status).toBe(409);
+    expect((await issueClaim(post({ instanceId: 'inst_unknown', boxPublicKey: keys.publicKey }))).status).toBe(404);
+  });
+  it.each([null, [], {}, { instanceId: 'bad' }, { instanceId: 'inst_unknown', boxPublicKey: 'no' },
+    { instanceId: 'inst_unknown', boxPublicKey: '0'.repeat(64) },
+    { instanceId: 'inst_unknown', boxPublicKey: 'f'.repeat(64), ownerDid: ORG },
+  ])('rejects malformed issuance input %j', async body => {
+    expect((await issueClaim(post(body))).status).toBe(400);
+  });
+  it.each([null, [], {}, { instanceId: 'bad' },
+    { instanceId: 'inst_unknown', claimId: 'bad', exchangeToken: 'bad' },
+    { instanceId: 'inst_unknown', claimId: `bclaim_${'a'.repeat(32)}`, exchangeToken: 'bad' },
+    { instanceId: 'inst_unknown', claimId: `bclaim_${'a'.repeat(32)}`, exchangeToken: 'a'.repeat(64), extra: true },
+  ])('rejects malformed exchange input %j', async body => {
+    expect((await exchangeClaim(post(body))).status).toBe(400);
+  });
+  it('refuses malformed JSON and applies admission limits before any storage work', async () => {
+    expect((await issueClaim(new Request('https://kernel.test', { method: 'POST', body: '{' }))).status).toBe(400);
+    const request = post({});
+    for (let i = 0; i < 60; i++) rateLimit(`owner-box:${new URL(request.url).pathname}:${request.headers.get('x-forwarded-for')}`, 60, 60_000);
+    expect((await issueClaim(request)).status).toBe(429);
+  });
+  it('bounds pending claim spam without invalidating the owner code already printed', async () => {
+    const { instance, keys, claim } = await fixture();
+    for (let i = 0; i < 4; i++) expect((await issueClaim(post({ instanceId: instance.instanceId, boxPublicKey: keys.publicKey }))).status).toBe(201);
+    expect((await issueClaim(post({ instanceId: instance.instanceId, boxPublicKey: keys.publicKey }))).status).toBe(429);
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(200);
+  });
+  it('rolls consumption back on vault/signing failures and redacts diagnostics', async () => {
+    const { instance, claim } = await fixture();
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(200);
+    const spy = vi.spyOn(await import('@/src/lib/vault/agent-key-delivery'), 'sealAgentKeyToBox');
+    spy.mockRejectedValueOnce(new Error(h.seeds[0]));
+    const response = await exchangeClaim(post(exchangeBody(instance.instanceId, claim)));
+    expect(response.status).toBe(503);
+    await json(response);
+    spy.mockRestore();
+    const signing = vi.spyOn(await import('../emit-mechanical-attestation'), 'prepareMechanicalAttestation');
+    signing.mockRejectedValueOnce(new Error(h.seeds[0]));
+    expect((await exchangeClaim(post(exchangeBody(instance.instanceId, claim)))).status).toBe(503);
+    signing.mockRestore();
+    expect((await exchangeClaim(post(exchangeBody(instance.instanceId, claim)))).status).toBe(200);
+  });
+  it.each(['inactive', 'expired', 'wrong-purpose', 'suspended', 'tier1', 'missing-entry', 'tampered-entry'])('refuses unavailable custody: %s', async failure => {
+    const { instance, claim } = await fixture();
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(200);
+    if (failure === 'inactive') await database.update(vaultDelegationGrants).set({ status: 'revoked' });
+    if (failure === 'expired') await database.update(vaultDelegationGrants).set({ expiresAt: new Date(0) });
+    if (failure === 'wrong-purpose') await database.update(vaultDelegationGrants).set({ purpose: 'wrong' });
+    if (failure === 'suspended') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, instance.agentDid));
+    if (failure === 'tier1') { vi.stubEnv('VAULT_OWNER_X_PUB', nodeKeys.publicKey); vi.stubEnv('VAULT_OWNER_ED_PUB', nodeKeys.publicKey); }
+    if (failure === 'missing-entry') h.vault.entries = [];
+    if (failure === 'tampered-entry') h.vault.entries[0].nonce = 'tampered';
+    expect((await exchangeClaim(post(exchangeBody(instance.instanceId, claim)))).status).toBe(503);
+    const rows = await database.select().from(attestations);
+    expect(rows.some(row => row.type === 'instance.claim.consumed')).toBe(false);
   });
 });
