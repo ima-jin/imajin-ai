@@ -6,7 +6,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const OPENCLAW_VERSION = '2026.11.6';
+export const OPENCLAW_VERSION = '2026.12.1';
 export const OPENCLAW_DIRECTORY = '/opt/imajin-openclaw/lib/node_modules/openclaw';
 const FAILURE = 'Sealed runner identity unavailable';
 

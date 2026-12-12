@@ -12,5 +12,5 @@ printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status
 install -d -m 0755 /opt/imajin-node /opt/imajin-openclaw
 tar -xJf "$archive" --strip-components=1 -C /opt/imajin-node
 export PATH="/opt/imajin-node/bin:$PATH"
-npm install --global --prefix /opt/imajin-openclaw --ignore-scripts --omit=optional openclaw@2026.11.6
+npm install --global --prefix /opt/imajin-openclaw --ignore-scripts --omit=optional openclaw@2026.12.1
 /opt/imajin-node/bin/node /opt/imajin-openclaw/lib/node_modules/openclaw/openclaw.mjs --version

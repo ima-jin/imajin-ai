@@ -40,7 +40,7 @@ it('cloud-init installs a non-root hardened runner and contains only public conf
   expect(yaml.runcmd[0]).toEqual(['sh', '/usr/local/lib/imajin/bootstrap-runtime.sh']);
   const bootstrap = yaml.write_files.find(file => file.path.endsWith('bootstrap-runtime.sh')).content;
   expect(bootstrap).toContain('node-v24.16.0');
-  expect(bootstrap).toContain('openclaw@2026.11.6');
+  expect(bootstrap).toContain('openclaw@2026.12.1');
   expect(bootstrap).toContain('sha256sum --check --status');
   expect(yaml.packages).toContain('dbus-user-session');
   expect(yaml.runcmd).toContainEqual(['loginctl', 'enable-linger', 'imajin-runner']);

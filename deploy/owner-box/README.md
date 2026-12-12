@@ -12,7 +12,7 @@ only), then supply the resulting file as Ubuntu 24.04 VM user-data:
 node deploy/owner-box/cloud-init.mjs https://jin.imajin.ai inst_INSTANCE > /tmp/imajin-cloud-init.yaml
 ```
 
-Cloud-init bootstraps Node 24.16.0 and OpenClaw 2026.11.6 in the root-owned
+Cloud-init bootstraps Node 24.16.0 and OpenClaw 2026.12.1 in the root-owned
 `/opt/imajin-node` and `/opt/imajin-openclaw` package trees before starting the non-login `imajin-runner`
 system account's service. This core installation is a custody prerequisite;
 the template still owns gateway/plugin/model setup. The installer refuses
@@ -49,7 +49,7 @@ without another exchange or store write. Poll failures after custody commit
 cannot lose the delivered identity.
 
 OpenClaw's local `secret` kind is a protected, write-only store API, not a
-promise of cryptographic encryption at rest: 2026.11.6 stores values inside
+promise of cryptographic encryption at rest: 2026.12.1 stores values inside
 its private SQLite state database. Protect the runner's entire state directory
 and disk/backups accordingly. No runner seed is persisted outside that store.
 
