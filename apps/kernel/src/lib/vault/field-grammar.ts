@@ -48,6 +48,12 @@ export const SSH_CA_NAMESPACE = 'vault-ssh-ca';
 export const BANK_DETAILS_NAMESPACE = 'bank-details';
 /** Member credentials are usable only by the kernel's outbound MCP transport. */
 export const EXTERNAL_MCP_NAMESPACE = 'external-mcp-key';
+/** Instance agent seeds never leave the kernel through generic vault routes. */
+export const AGENT_KEY_NAMESPACE = 'agent-key';
+
+export function isAgentKeyField(field: string): boolean {
+  return vaultFieldNamespace(field) === AGENT_KEY_NAMESPACE;
+}
 
 export function isExternalMcpField(field: string): boolean {
   return vaultFieldNamespace(field) === EXTERNAL_MCP_NAMESPACE;
@@ -69,7 +75,8 @@ export function isSshCaField(field: string): boolean {
 
 /** Fields whose plaintext and lifecycle belong exclusively to an in-process rail. */
 export function isPrivateCustodyField(field: string): boolean {
-  return isGroupKeyField(field) || isSshCaField(field) || isBankDetailsField(field) || isExternalMcpField(field);
+  return isGroupKeyField(field) || isSshCaField(field) || isBankDetailsField(field)
+    || isExternalMcpField(field) || isAgentKeyField(field);
 }
 
 export function isGroupKeyField(field: string): boolean {

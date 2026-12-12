@@ -1,3 +1,28 @@
+export type InstanceLifecycleType = 'instance.created' | 'instance.started' | 'instance.stopped' | 'instance.destroyed';
+
+/** Node-signed desired lifecycle; runtime execution belongs to provisioners. */
+export interface InstanceLifecycleData {
+  eventId: string;
+  instanceId: string;
+  ownerDid: string;
+  actorDid: string;
+  agentDid: string;
+  handle: string;
+  name: string;
+  template: string;
+  target: 'imajin-ml' | 'owner-box';
+  harness: 'nanoclaw' | 'openclaw';
+  sequence: number;
+  previousEventId: string | null;
+  at: string;
+  context_id: string;
+  context_type: 'agent.instance';
+}
+
+export interface InstanceLifecyclePayload extends InstanceLifecycleData, Record<string, unknown> {
+  signature: ReceiptSignature;
+}
+
 export interface ReceiptSignature {
   keyId: string;
   alg: 'ed25519';
@@ -161,6 +186,10 @@ export type StripePlatformRelayPayload = {
 
 /** Type-safe event payloads — compiler catches bad call sites */
 export interface BusEventMap {
+  'instance.created': InstanceLifecyclePayload;
+  'instance.started': InstanceLifecyclePayload;
+  'instance.stopped': InstanceLifecyclePayload;
+  'instance.destroyed': InstanceLifecyclePayload;
   'identity.created': {
     did?: string;
     scope: string;

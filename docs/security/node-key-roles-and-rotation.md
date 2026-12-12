@@ -652,6 +652,8 @@ file: ``- `path` — role``.
 - `apps/kernel/app/auth/.well-known/kernel-signing-key/route.ts` — S2
 - `apps/corpus/src/middleware/access-claim.ts` — S2 (verifier; public keys only)
 - `apps/kernel/src/lib/auth/emit-mechanical-attestation.ts` — S3
+- `apps/kernel/src/lib/auth/instance-event-signing.ts` — S3/S5 (node-signed instance lifecycle envelopes and atomic attestations; owner business and real controller are payload subjects, never impersonated signers; retained envelopes carry their signing public key for historical verification)
+- `apps/kernel/src/lib/auth/agent-identity.ts` — D2/D3 (sealed instance-agent keys use business-subject, node-recipient vault grants; no plaintext return or generic fetch/rotation export; node-root rotation requires restoring the existing custody through the reviewed root-rotation procedure, never silently minting a replacement agent key)
 - `apps/kernel/src/lib/auth/revoke-agreement.ts` — S3 (requires configured node signing; prepares a canonical node-witnessed `agreement.revoked` event atomically with the retained agreement tombstone)
 - `apps/kernel/src/lib/domains/signing.ts` — S3 (DNS domain verification/revocation; organization issuance uses its own vault-granted key)
 - `apps/kernel/src/lib/auth/emit-recovery-attestation.ts` — S3

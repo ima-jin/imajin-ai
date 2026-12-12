@@ -721,7 +721,8 @@ paths:
         no session, static app headers or app-service token fallback. The
         authenticated app DID selects the agent; there are no body, owner or
         visitor DID selectors. Requires an active registry app, active agent,
-        one non-retired OpenClaw provision with matching registry owner, and
+        one non-retired OpenClaw provision (or, without a legacy provision,
+        one signed started OpenClaw instance binding) with matching registry owner, and
         live app.authorized consent. The verified effective DID (personal or
         X-Acting-As with current auth-service controller permission) must be
         that owner or hold its active runtime:operate delegation capability
@@ -746,6 +747,127 @@ paths:
         "401": { description: Short-lived app token required }
         "403": { description: Scope, acting identity, owner, consent or operator grant refused }
         "503": { description: Authorization unavailable; fail closed }
+  /api/agents/instances:
+    description: |
+      Business-DID instance registry. Uses requireGrantPrincipal with auth-scoped
+      x-acting-as; only the verified business principal may manage its instances.
+      Owner/admin controllers are admitted; personal/community/family contexts,
+      delegated agents and denied act-as are refused without personal fallback.
+      Ownership and default handle derive from the acting business, not the human.
+      No kernel-to-runtime RPC. Provisioners consume signed lifecycle events.
+    post:
+      tags: [auth]
+      operationId: createAgentInstance
+      summary: Mint a business-owned agent and append signed instance.created
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: x-acting-as, in: header, schema: { type: string }, description: Verified business DID }
+      description: |
+        Key generation, profile-owned vault grant, agent app registration and
+        lifecycle attestation commit together. Tier 0 custody only; Tier 1 fails
+        closed with 503. No keypair, private key, sealed blob or vault reference
+        is returned. The kernel-only agent-key namespace blocks generic fetch.
+        serviceOf is a read-only signed-instance projection, never an org
+        role=agent membership or delegation capability. Grant issuance and
+        runtime provisioning remain separate ceremonies.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, template, target, harness]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                handle: { type: string, minLength: 3, maxLength: 64, pattern: '^[a-z0-9_-]+-jin$', description: Defaults to the stored business handle plus -jin; conflicts return 409 }
+                template: { type: string, maxLength: 512, description: "owner/repo@ref:path; relative path and ref without empty or dot/traversal segments", example: "artifactadsinc/artifact-jin@main:templates/staff-jin" }
+                target: { type: string, enum: [imajin-ml, owner-box] }
+                harness: { type: string, enum: [openclaw, nanoclaw] }
+      responses:
+        "201": { description: "Private no-store {instance,event}; distinct agentDid and serviceOf [ownerDid], signed instance.created" }
+        "400": { description: Invalid JSON, name, handle, template, target, harness or unknown field }
+        "401": { description: Authentication required }
+        "403": { description: Active business principal and owner/admin control required }
+        "409": { description: Agent handle already taken }
+        "503": { description: Custody, storage or signing unavailable; no unsigned instance committed }
+    get:
+      tags: [auth]
+      operationId: listAgentInstances
+      summary: Fold signed events into the acting business's visible instances
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Returns private no-store {instances:[]}. Destroyed instances are hidden,
+        never deleted. Fields: instanceId, ownerDid, agentDid, serviceOf, handle,
+        name, template, target, harness, state, sequence. State is desired lifecycle
+        (created/started/stopped/destroyed), NOT proof that runtime work finished.
+      responses:
+        "200": { description: Own active instance projections }
+        "401": { description: Authentication required }
+        "403": { description: Business owner/admin principal required }
+        "503": { description: Storage or signed history unavailable }
+  /api/agents/instances/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [auth]
+      operationId: getAgentInstance
+      summary: Read own instance and complete ordered signed history, including destroyed
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Returns private no-store {instance,events}. Each event has type
+        instance.created/started/stopped/destroyed, issuer (kernel node DID),
+        subject (agent DID), scope instance, and payload containing eventId,
+        instanceId, ownerDid, actorDid (real controller), agentDid, handle, name,
+        template, target, harness, sequence, previousEventId, at, context_id and
+        context_type agent.instance. payload.signature is {keyId:publicKey,
+        alg:ed25519,sig}; verify over canonical JSON of {type,issuer,subject,scope,
+        payload} with signature omitted from payload. Pin keyId and issuer to
+        the current key published by /auth/.well-known/kernel-signing-key;
+        never trust a public key only because the envelope embeds it. Require
+        context_type agent.instance and context_id equal to instanceId.
+        The same envelope is
+        published after commit; signature covers all placement fields.
+        Consumers dedupe eventId and sequence; GET history is the replay source
+        after bus delivery failure. Generic attestation ingest refuses instance.*
+        to prevent forged lifecycle records. No runtime callback lives here.
+      responses:
+        "200": { description: Own retained projection and ordered events }
+        "401": { description: Authentication required }
+        "403": { description: Business owner/admin principal required }
+        "404": { description: Unknown instance or owned by another business }
+        "503": { description: Signed history unavailable or invalid }
+    post:
+      tags: [auth]
+      operationId: changeAgentInstance
+      summary: Append a signed desired start, stop or destroy lifecycle event
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Same principal gate as create. Serializes on the owning business row.
+        start accepts created/stopped; stop requires started; destroy accepts any
+        non-destroyed state and is terminal. A repeated current state republishes
+        its original signed event without appending a duplicate. No rows are
+        deleted, and every transition retains template, target and harness.
+        Returns private no-store {instance,event}; runtime execution and
+        progress/failure observations belong to the provisioner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { type: string, enum: [start, stop, destroy] }
+      responses:
+        "200": { description: Signed transition committed or same-state retry republished }
+        "400": { description: Invalid JSON, action or extra fields }
+        "401": { description: Authentication required }
+        "403": { description: Business owner/admin principal required }
+        "404": { description: Unknown instance or owned by another business }
+        "409": { description: Invalid lifecycle transition or terminal destroyed instance }
+        "503": { description: Storage or signing unavailable; no unsigned transition }
   /corpus/api/sync-config:
     post:
       tags: [corpus]

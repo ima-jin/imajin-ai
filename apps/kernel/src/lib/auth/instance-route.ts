@@ -1,0 +1,27 @@
+import { NextResponse } from 'next/server';
+import { authErrorResponse, resolveActingDid } from '@imajin/auth';
+import { requireGrantPrincipal } from './grant-principal';
+import { MintAgentIdentityError } from './agent-identity';
+import { InstanceError } from './instance-registry';
+
+/** Auth-scoped principal gate preserves the real actor and verified business context. */
+export async function instanceRoute(request: Request, action: (ownerDid: string, actorDid: string) => Promise<unknown>, status = 200) {
+  const auth = await requireGrantPrincipal(request);
+  if ('error' in auth) return authErrorResponse(auth);
+  try {
+    return NextResponse.json(await action(resolveActingDid(auth.identity), auth.identity.id), {
+      status, headers: { 'Cache-Control': 'private, no-store' },
+    });
+  } catch (error) {
+    if (error instanceof InstanceError || error instanceof MintAgentIdentityError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    // Never include exception text: seal/storage failures may contain sensitive data.
+    return NextResponse.json({ error: 'Instance operation unavailable' }, { status: 503 });
+  }
+}
+
+export async function instanceJson(request: Request): Promise<unknown> {
+  try { return await request.json(); }
+  catch { throw new InstanceError('Invalid JSON', 400); }
+}

@@ -42,7 +42,7 @@ import { VaultDelegationError } from './errors';
 import { isInternalSecretField } from './internal-secret';
 import { rotateInternalSecret } from './internal-secret-rotate';
 import { reissueFieldGrants } from './shared-internal-secret';
-import { isBankDetailsField, isCloudflareImportedKeyField, isDeploymentReadImportedKeyField, isExternalMcpField, isPrivateCustodyField, isSshCaField } from './field-grammar';
+import { isAgentKeyField, isBankDetailsField, isCloudflareImportedKeyField, isDeploymentReadImportedKeyField, isExternalMcpField, isPrivateCustodyField, isSshCaField } from './field-grammar';
 import { isCloudflarePurpose } from '@/src/lib/cloudflare/contract';
 import { forEachSequential, mapWithConcurrency } from '@/src/lib/async/sequential';
 
@@ -1757,7 +1757,7 @@ export async function fetchGrantSecret(params: {
   if (isDeploymentReadGrant(grant) && !params.deploymentReadDelivery) {
     return { status: 'not_grantee' };
   }
-  if (isSshCaField(grant.field) || (!params.kernelCredentialUse && (isExternalMcpField(grant.field) || isBankDetailsField(grant.field) || isCloudflarePurpose(grant.purpose) || isCloudflareImportedKeyField(grant.field)))) {
+  if (isSshCaField(grant.field) || isAgentKeyField(grant.field) || (!params.kernelCredentialUse && (isExternalMcpField(grant.field) || isBankDetailsField(grant.field) || isCloudflarePurpose(grant.purpose) || isCloudflareImportedKeyField(grant.field)))) {
     return { status: 'not_grantee' };
   }
   if (grant.status !== 'active') {

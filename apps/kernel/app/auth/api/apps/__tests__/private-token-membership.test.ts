@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle, type PgliteDatabase } from 'drizzle-orm/pglite';
 import { NextRequest } from 'next/server';
-import { generateKeypair, crypto as authCrypto } from '@imajin/auth';
+import { canonicalize, generateKeypair, crypto as authCrypto } from '@imajin/auth';
 import { readFileSync } from 'node:fs';
 
 const h = vi.hoisted(() => ({
@@ -73,7 +73,9 @@ beforeAll(async () => {
   await client.exec(`
     CREATE SCHEMA IF NOT EXISTS auth;
     CREATE SCHEMA registry;
-    CREATE TABLE auth.identities (id text PRIMARY KEY, scope text, subtype text);
+    CREATE TABLE auth.identities (
+      id text PRIMARY KEY, scope text, subtype text, handle text, name text, suspended_at timestamptz
+    );
     CREATE TABLE auth.agent_provisions (id text, agent_did text, serving_did text, status text);
     CREATE TABLE auth.identity_members (identity_did text, member_did text, removed_at timestamptz);
     CREATE TABLE registry.apps (
@@ -488,6 +490,40 @@ describe('passthrough provision ownership SQL boundary', () => {
     expect(await authorizePassthroughAgent(releaseRequest())).toBe(200);
     await client.exec(sql);
     expect(await authorizePassthroughAgent(releaseRequest())).toBe(403);
+  });
+  it('binds a real signed instance to the source delegator and refuses foreign or destroyed history', async () => {
+    const keys = generateKeypair();
+    vi.stubEnv('AUTH_PRIVATE_KEY', keys.privateKey);
+    try {
+      await client.exec('TRUNCATE auth.agent_provisions');
+      const payload = {
+        eventId: 'instance-created', instanceId: 'instance-sql', agentDid: 'app-did',
+        ownerDid: 'owner', actorDid: 'person', name: 'SQL instance', handle: 'sql-jin',
+        template: 'ima-jin/template@main:staff', target: 'owner-box', harness: 'openclaw',
+        sequence: 0, previousEventId: null as string | null, at: new Date().toISOString(),
+        context_type: 'agent.instance', context_id: 'instance-sql',
+      };
+      const issuer = `did:imajin:${keys.publicKey.slice(0, 16)}`;
+      async function append(type: string, data: typeof payload) {
+        const unsigned = { type, issuer, subject: 'app-did', scope: 'instance', payload: data };
+        await client.query(`INSERT INTO auth.attestations
+          (id,issuer_did,subject_did,type,context_id,context_type,payload)
+          VALUES ($1,$2,'app-did',$3,'instance-sql','agent.instance',$4)`,
+        [data.eventId, issuer, type, JSON.stringify({ ...data, signature: {
+          keyId: keys.publicKey, alg: 'ed25519', sig: authCrypto.signSync(canonicalize(unsigned), keys.privateKey),
+        } })]);
+      }
+      await append('instance.created', payload);
+      expect(await authorizePassthroughAgent(releaseRequest())).toBe(200);
+      await client.exec("UPDATE auth.attestations SET delegator_did = 'other' WHERE id = 'grant'");
+      expect(await authorizePassthroughAgent(releaseRequest())).toBe(403);
+      await client.exec("UPDATE auth.attestations SET delegator_did = 'owner' WHERE id = 'grant'");
+      await append('instance.destroyed', { ...payload, eventId: 'instance-destroyed',
+        sequence: 1, previousEventId: payload.eventId });
+      expect(await authorizePassthroughAgent(releaseRequest())).toBe(403);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it('refuses service tokens and tokens referencing a different source grant', async () => {
     h.appAuth.isServiceToken = true;

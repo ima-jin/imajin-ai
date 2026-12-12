@@ -68,6 +68,9 @@ export { isBrokerRelease, isBrokerRejection } from './types';
 export { mutualReachConsentReactor } from './reactors/mutual-reach-consent';
 export { intersectionScopeReactor } from './reactors/intersection-scope';
 export type {
+  InstanceLifecycleData,
+  InstanceLifecyclePayload,
+  InstanceLifecycleType,
   BusEvent,
   FeeReceiptPayload,
   BusEventMap,

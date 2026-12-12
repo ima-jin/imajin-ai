@@ -17,6 +17,8 @@ import { didFromPublicKey } from '@/src/lib/auth/crypto';
 import { authorizeAgentApp } from './agent-app';
 import { agentHandleError } from './agent-handle';
 
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 export interface MintAgentIdentityInput {
   handle: string;
   displayName?: string | null;
@@ -55,6 +57,53 @@ function isHandleCollision(error: unknown): boolean {
   const constraint = failure.constraint ?? failure.constraint_name ?? '';
   return (failure.code === '23505' && ['identities_handle_unique', 'identities_handle_key'].includes(constraint))
     || isHandleCollision(failure.cause);
+}
+
+async function insertAgentIdentity(
+  input: MintAgentIdentityInput,
+  keypair: { privateKey: string; publicKey: string },
+  tx: Transaction,
+) {
+  const agentDid = didFromPublicKey(keypair.publicKey);
+  const displayName = input.displayName?.trim().slice(0, 100) || null;
+  const metadata: Record<string, unknown> = {};
+  if (input.bio && typeof input.bio === 'string') metadata.bio = input.bio.trim().slice(0, 500);
+  await tx.insert(identities).values({
+    id: agentDid, scope: 'actor', subtype: 'agent', publicKey: keypair.publicKey,
+    handle: input.handle, name: displayName, tier: 'preliminary', metadata,
+  });
+  await authorizeAgentApp({
+    agentDid, ...keypair, ownerDid: input.actingDid, name: displayName ?? input.handle,
+  }, tx);
+  return { did: agentDid, handle: input.handle, displayName, createdAt: new Date().toISOString() };
+}
+
+/**
+ * Instance-only custody rail. Caller holds the business row lock and commits
+ * instance.created on the same transaction. No membership authority is minted.
+ * The private key never leaves this primitive, including on partial failure.
+ */
+export async function mintSealedAgentIdentity(input: MintAgentIdentityInput, tx: Transaction) {
+  validateHandle(input.handle);
+  const [owner] = await tx.select({ scope: identities.scope }).from(identities)
+    .where(and(eq(identities.id, input.actingDid), isNull(identities.suspendedAt))).limit(1);
+  if (owner?.scope !== 'business') throw new MintAgentIdentityError('Business DID required', 403);
+  const { sealAndGrantStaticSecret, vaultService } = await import('@/src/lib/vault');
+  const { getNodeSigningIdentity } = await import('@/src/lib/vault/sealing');
+  const keypair = generateKeypair();
+  const did = didFromPublicKey(keypair.publicKey);
+  const field = `agent-key:${input.actingDid}:${did}`;
+  const sealed = await sealAndGrantStaticSecret(field, keypair.privateKey, {
+    principalDid: input.actingDid, granteeDid: getNodeSigningIdentity().senderDid,
+    purpose: `agent-instance:${did}`, oneTime: false, tx,
+  });
+  const agent = await insertAgentIdentity(input, keypair, tx).catch((error: unknown) => {
+    if (isHandleCollision(error)) throw new MintAgentIdentityError('Agent handle is already taken', 409);
+    throw error;
+  });
+  // A rollback can leave only inaccessible ciphertext at this unique field.
+  await vaultService.set(sealed.entry);
+  return { ...agent, publicKey: keypair.publicKey };
 }
 
 /**
@@ -96,11 +145,6 @@ export async function mintAgentIdentity(input: MintAgentIdentityInput): Promise<
   const { privateKey, publicKey } = generateKeypair();
   const agentDid = didFromPublicKey(publicKey);
 
-  const metadata: Record<string, unknown> = {};
-  if (input.bio && typeof input.bio === 'string') {
-    metadata.bio = input.bio.trim().slice(0, 500);
-  }
-
   await db.transaction(async (tx) => {
     if (isOrganization) {
       const [provision] = await tx.select({ id: agentProvisions.id }).from(agentProvisions)
@@ -110,21 +154,7 @@ export async function mintAgentIdentity(input: MintAgentIdentityInput): Promise<
       // Bind before commit: a crash cannot leave an untracked org identity.
       await tx.update(agentProvisions).set({ agentDid }).where(eq(agentProvisions.id, provision.id));
     }
-    await tx.insert(identities).values({
-      id: agentDid,
-      scope: 'actor',
-      subtype: 'agent',
-      publicKey,
-      handle,
-      name: trimmedDisplayName,
-      tier: 'preliminary',
-      metadata: Object.keys(metadata).length > 0 ? metadata : {},
-    });
-
-    await authorizeAgentApp({
-      agentDid, publicKey, ownerDid: input.actingDid,
-      name: trimmedDisplayName ?? handle, privateKey,
-    }, tx);
+    await insertAgentIdentity(input, { privateKey, publicKey }, tx);
 
     if (isOrganization) return;
 
