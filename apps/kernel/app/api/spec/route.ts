@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
+import { cardRegistry } from "@/src/lib/cards";
 export const dynamic = "force-dynamic";
 
 const spec = `openapi: "3.1.0"
@@ -73,6 +74,13 @@ export function GET() {
     ...root,
     paths: { ...root.paths, ...warp.paths },
     components: warp.components,
+    "x-imajin-cards": {
+      version: 1,
+      state: "Resolved live under the viewer session; never supplied by a placement or stored as step state.",
+      actions: "Run under the human session, never the placing agent.",
+      renderer: "React component kit; OpenUI adapter pending ima-jin/jin#4.",
+      kinds: cardRegistry.describe(),
+    },
   }), {
     headers: { "Content-Type": "text/yaml" },
   });
