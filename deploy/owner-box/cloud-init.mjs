@@ -55,7 +55,7 @@ WantedBy=timers.target`),
   ].join('');
   return `#cloud-config
 package_update: true
-packages: [nodejs, git, util-linux]
+packages: [nodejs, git, util-linux, dbus-user-session]
 users:
   - default
   - name: imajin-runner
@@ -65,6 +65,8 @@ users:
 write_files:
 ${files}runcmd:
   - [systemctl, daemon-reload]
+  - [loginctl, enable-linger, imajin-runner]
+  - [sh, -c, 'systemctl start user@$(id -u imajin-runner).service']
   - [systemctl, enable, --now, imajin-box-install.timer]
   - [systemctl, enable, --now, imajin-box-claim.service]
 `;

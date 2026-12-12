@@ -29,6 +29,10 @@ it('cloud-init installs a non-root hardened runner and contains only public conf
   const rendered = renderCloudInit(origin, instanceId);
   const yaml = parse(rendered);
   expect(yaml.packages).toContain('nodejs');
+  expect(yaml.packages).toContain('dbus-user-session');
+  expect(yaml.runcmd).toContainEqual(['loginctl', 'enable-linger', 'imajin-runner']);
+  expect(yaml.runcmd).toContainEqual(['sh', '-c', 'systemctl start user@$(id -u imajin-runner).service']);
+  expect(yaml.runcmd).toContainEqual(['systemctl', 'enable', '--now', 'imajin-box-install.timer']);
   expect(yaml.users[1]).toMatchObject({ name: 'imajin-runner', system: true, shell: '/usr/sbin/nologin' });
   const service = yaml.write_files.find(file => file.path.endsWith('.service')).content;
   for (const setting of ['User=imajin-runner', 'UMask=0077', 'StateDirectoryMode=0700', 'NoNewPrivileges=true', 'LimitCORE=0']) expect(service).toContain(setting);

@@ -12,7 +12,8 @@ const execute = promisify(execFile);
 const randomId = () => randomBytes(16).toString('hex');
 const cleanEnvironment = stateDir => ({
   PATH: '/usr/local/bin:/usr/bin:/bin', HOME: stateDir,
-  XDG_CONFIG_HOME: join(stateDir, 'config'), XDG_CACHE_HOME: join(stateDir, 'cache'),
+  XDG_CONFIG_HOME: join(stateDir, '.config'), XDG_CACHE_HOME: join(stateDir, '.cache'),
+  XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`,
 });
 
 /** Steps are intentionally serial: later steps must not run after any refusal. */

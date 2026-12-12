@@ -60,6 +60,16 @@ configuration. The generic renderer does not install OpenClaw or grant authority
 Templates must be safe to retry after interruption; completion is not recorded
 until every step and the signed deployment report have been acknowledged.
 
+Cloud-init enables lingering and starts the runner's systemd user manager.
+The template's runtime step must install/enable its unit under
+`$XDG_CONFIG_HOME/systemd/user`, run `systemctl --user daemon-reload`, and start
+or restart it with `systemctl --user`. `XDG_RUNTIME_DIR` identifies that manager's
+private bus. This keeps the runtime outside the install oneshot's cgroup and
+starts it again after reboot, even when an unchanged template is an install
+no-op. Do not merely background the gateway under the installer: systemd stops
+the installer cgroup when its oneshot finishes. The template owns its runtime
+unit's hardening, restart policy and final health check.
+
 The runner obtains a short-lived app token by proof of possession and fetches
 only the selected repository through `/github/git/<owner>/<repo>.git`.
 An existing live `github:read` app authorization and agent delegation bound to

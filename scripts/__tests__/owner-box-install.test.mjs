@@ -3,6 +3,7 @@ import { mkdtemp, readFile, writeFile, symlink, stat, rename } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateKeyPairSync, randomBytes, verify } from 'node:crypto';
+import process from 'node:process';
 import { runInstall, installSigner, fetchTemplate, validateSteps } from '../../deploy/owner-box/install.mjs';
 import { installMessage, parseTemplate } from '../../deploy/owner-box/install-contract.mjs';
 import { writePrivateFile } from '../../deploy/owner-box/runner.mjs';
@@ -121,7 +122,8 @@ it('does not pass inherited credentials, key contents or captured output to temp
   expect(JSON.stringify([exec.mock.calls, f.reports])).not.toContain(pair.privateKey);
   expect(exec.mock.calls[0][2].env).toEqual({
     PATH: '/usr/local/bin:/usr/bin:/bin', HOME: f.cfg.stateDir,
-    XDG_CONFIG_HOME: join(f.cfg.stateDir, 'config'), XDG_CACHE_HOME: join(f.cfg.stateDir, 'cache'),
+    XDG_CONFIG_HOME: join(f.cfg.stateDir, '.config'), XDG_CACHE_HOME: join(f.cfg.stateDir, '.cache'),
+    XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`,
     IMAJIN_INSTALL_CONTEXT: expect.any(String), IMAJIN_RENDERED_DIR: expect.any(String),
   });
   expect(exec.mock.calls[0][2]).not.toHaveProperty('stdio', 'inherit');
