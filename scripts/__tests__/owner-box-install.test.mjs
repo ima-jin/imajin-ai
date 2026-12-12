@@ -109,6 +109,7 @@ it.each(['fetch', 'script', 'signature', 'manifest', 'escape', 'envelope'])('fai
   await expect(runInstall(f.cfg, f)).rejects.toThrow('Template install failed');
   expect(f.reports.at(-1).status).toBe('failed');
   expect(f.reports.some(item => item.status === 'deployed')).toBe(false);
+  if (failure === 'script') expect(f.reports.some(item => item.step === 'health')).toBe(false);
   await expect(readFile(join(f.cfg.stateDir, 'installed.json'))).rejects.toThrow();
 });
 

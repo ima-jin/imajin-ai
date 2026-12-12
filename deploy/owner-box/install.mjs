@@ -15,6 +15,13 @@ const cleanEnvironment = stateDir => ({
   XDG_CONFIG_HOME: join(stateDir, 'config'), XDG_CACHE_HOME: join(stateDir, 'cache'),
 });
 
+/** Steps are intentionally serial: later steps must not run after any refusal. */
+async function forEachSequential(items, action, index = 0) {
+  if (index >= items.length) return;
+  await action(items[index]);
+  return forEachSequential(items, action, index + 1);
+}
+
 async function jsonRequest(config, path, body, transport) {
   const response = await transport(`${config.kernelOrigin}${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -75,7 +82,7 @@ async function containedFile(root, path) {
 }
 
 export function validateSteps(manifest) {
-  if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.steps)
+  if (manifest?.version !== 1 || !Array.isArray(manifest.steps)
     || manifest.steps.length < 1 || manifest.steps.length > 32
     || Object.keys(manifest).some(key => !['version', 'steps'].includes(key))) throw new Error('Invalid install manifest');
   const names = new Set();
@@ -90,14 +97,14 @@ export function validateSteps(manifest) {
 
 async function renderFiles(config, selected, directory) {
   if (!Array.isArray(selected.files) || selected.files.length > 64) throw new Error('Invalid rendered envelope');
-  for (const file of selected.files) {
+  await forEachSequential(selected.files, async file => {
     if (typeof file.relativePath !== 'string' || !/^(openclaw|envelope)\/[A-Za-z0-9_./-]+$/.test(file.relativePath)
       || file.relativePath.split('/').some(part => part === '.' || part === '..' || !part)
       || typeof file.content !== 'string' || file.content.length > 1024 * 1024) throw new Error('Unsafe envelope file');
     const path = join(directory, file.relativePath);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     await writeFile(path, file.content, { mode: 0o600, flag: 'wx' });
-  }
+  });
   // Pass the existing private path, never its contents, to the template.
   await writePrivateFile(join(directory, 'instance.json'), {
     instanceId: config.instanceId, agentDid: selected.agentDid, ownerDid: selected.ownerDid,
@@ -107,7 +114,10 @@ async function renderFiles(config, selected, directory) {
 
 async function marker(path) {
   try { await privateFile(path); return JSON.parse(await readFile(path, 'utf8')); }
-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
 }
 
 /** Run under the systemd/flock boundary; templates own deployment, not this runner. */
@@ -151,7 +161,7 @@ export async function runInstall(rawConfig, {
     const rendered = await mkdtemp(join(config.stateDir, 'rendered-'));
     await renderFiles(config, selected, rendered);
     await report(step, 'ok');
-    for (const item of steps) {
+    await forEachSequential(steps, async item => {
       step = item.name;
       await report(step, 'started');
       // Output is never inherited, persisted or returned: a script may accidentally print a secret.
@@ -161,7 +171,7 @@ export async function runInstall(rawConfig, {
           IMAJIN_RENDERED_DIR: rendered },
       });
       await report(step, 'ok');
-    }
+    });
     await report('install', 'deployed');
     const pending = `${markerPath}.${runId}`;
     await writePrivateFile(pending, { template: selected.template, requestId: selected.requestId });

@@ -48,7 +48,7 @@ function selection(rows: Awaited<ReturnType<typeof history>>, template: string) 
   return { template: latest ? String(latest.payload!.template) : template, requestId: latest?.id ?? 'initial' };
 }
 
-export async function requestInstall(ownerDid: string, actorDid: string, instanceId: string, raw: unknown) {
+export function requestInstall(ownerDid: string, actorDid: string, instanceId: string, raw: unknown) {
   const input = claimObject(raw, ['template']);
   return db.transaction(async tx => {
     const instance = await requireClaimedInstance(tx, instanceId, ownerDid);
@@ -112,7 +112,7 @@ function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: Inst
 }
 
 /** Possession proof is verified against the recorded agent, never a caller key. */
-export async function boxInstall(instanceId: string, raw: unknown, kernelOrigin: string) {
+export function boxInstall(instanceId: string, raw: unknown, kernelOrigin: string) {
   const input = parseInput(raw, instanceId);
   return db.transaction(async tx => {
     const instance = await requireClaimedInstance(tx, instanceId);
