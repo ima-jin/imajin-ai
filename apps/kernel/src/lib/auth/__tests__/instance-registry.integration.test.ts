@@ -1,3 +1,4 @@
+import { memoryStore } from '../../../../../../scripts/__tests__/fixtures/owner-box-store.mjs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -67,10 +68,15 @@ import { countersignedMessage } from '@/src/lib/notify/operator-countersign-fiel
 import { deriveXKeypairFromEd25519, unsealSecret, unwrapFieldKey } from '@imajin/vault-core';
 import { randomBytes } from 'node:crypto';
 import { rateLimit } from '@imajin/config';
-import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runClaim } from '../../../../../../deploy/owner-box/runner.mjs';
+import { installMessage } from '../../../../../../deploy/owner-box/install-contract.mjs';
+import { POST as redeployInstall } from '@/app/auth/api/agents/instances/[id]/install/route';
+import { POST as reportInstall } from '@/app/auth/api/agents/instances/[id]/install/report/route';
+import { boxInstall, requestInstall } from '../box-install';
+import { runInstall } from '../../../../../../deploy/owner-box/install.mjs';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -466,6 +472,125 @@ describe('owner-box claim ceremony', () => {
     return { instanceId, claimId: claim.claimId, exchangeToken: claim.exchangeToken };
   }
 
+  const pinned = `artifactadsinc/artifact-jin@${'a'.repeat(40)}:templates/staff-jin`;
+  async function installFixture() {
+    const f = await fixture({ template: pinned });
+    expect((await approveClaim(post(approval(f.instance.instanceId, f.claim.code)), context(f.instance.instanceId))).status).toBe(200);
+    expect((await exchangeClaim(post(exchangeBody(f.instance.instanceId, f.claim)))).status).toBe(200);
+    return f;
+  }
+  function installProof(id: string, patch: Record<string, unknown> = {}, seed = h.seeds[0]) {
+    const input = { instanceId: id, template: pinned, requestId: 'initial', runId: 'a'.repeat(32),
+      step: 'fetch', status: 'started', at: new Date().toISOString(), nonce: randomBytes(16).toString('hex'), ...patch };
+    return { ...input, signature: crypto.signSync(installMessage(input), seed) };
+  }
+  const installReport = (id: string, body: unknown) => reportInstall(post(body), context(id));
+
+  it('retains agent-signed step events on the instance, acknowledges exact retries and renders the business envelope', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    const poll = await installReport(id, installProof(id, { status: 'poll', step: 'install', template: '' }));
+    expect(poll.status).toBe(200);
+    const selected = await json(poll);
+    expect(selected).toMatchObject({ instanceId: id, template: pinned, requestId: 'initial', ownerDid: ORG, agentDid: instance.agentDid });
+    const config = selected.files.find((file: { relativePath: string }) => file.relativePath === 'openclaw/openclaw.json');
+    expect(JSON.parse(config.content).plugins.entries.imajin.config.agents.main.actAs).toBe(ORG);
+    const first = installProof(id);
+    await boxInstall(id, first, 'https://kernel.test');
+    expect((await installReport(id, first)).status).toBe(200);
+    expect((await installReport(id, first)).status).toBe(200);
+    for (const [step, status] of [['fetch', 'ok'], ['render', 'started'], ['render', 'ok'],
+      ['runtime', 'started'], ['runtime', 'ok'], ['install', 'deployed']]) {
+      expect((await installReport(id, installProof(id, { step, status }))).status).toBe(200);
+    }
+    const result = await json(await detail(request(undefined, 'GET'), context(id)));
+    expect(result.installEvents).toHaveLength(7);
+    const [agent] = await database.select().from(identities).where(eq(identities.id, instance.agentDid));
+    for (const row of result.installEvents) {
+      expect(row.contextId).toBe(id);
+      expect(crypto.verifySync(row.payload.signature, installMessage(row.payload), agent.publicKey)).toBe(true);
+    }
+    expect(result.instance.state).toBe('created'); // observed deployment never forges desired lifecycle
+    expect((await installReport(id, installProof(id))).status).toBe(409);
+  });
+
+  it('records explicit signed redeploy/ref selection with the real actor and refuses changed sources', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    const nextTemplate = pinned.replace('a'.repeat(40), 'b'.repeat(40));
+    const next = await requestInstall(ORG, HUMAN, id, { template: nextTemplate });
+    expect(next).toMatchObject({ template: nextTemplate, requestId: expect.stringMatching(/^att_/) });
+    const poll = await json(await installReport(id, installProof(id, { status: 'poll' })));
+    expect(poll.template).toBe(nextTemplate);
+    expect(poll.requestId).toBe(next.requestId);
+    expect((await installReport(id, installProof(id))).status).toBe(409);
+    expect((await installReport(id, installProof(id, { template: nextTemplate, requestId: next.requestId }))).status).toBe(200);
+    const again = await json(await redeployInstall(request({}), context(id)));
+    expect(again.template).toBe(nextTemplate);
+    expect(again.requestId).not.toBe(next.requestId);
+    for (const template of [pinned.replace('artifact-jin', 'other'), pinned.replace('staff-jin', 'other'), input.template]) {
+      expect((await redeployInstall(request({ template }), context(id))).status).toBe(400);
+    }
+    const result = await json(await detail(request(undefined, 'GET'), context(id)));
+    expect(result.installEvents.find((row: { type: string }) => row.type === 'instance.install.requested').payload)
+      .toMatchObject({ ownerDid: ORG, actorDid: HUMAN, template: nextTemplate, generation: 1 });
+  });
+
+  it('refuses unsigned, foreign, suspended, unclaimed and destroyed install reporters', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    expect((await installReport(id, { ...installProof(id), signature: undefined })).status).toBe(400);
+    expect((await installReport(id, installProof(id, {}, crypto.generateKeypair().privateKey))).status).toBe(403);
+    expect((await installReport(id, installProof('inst_foreign'))).status).toBe(403);
+    await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, instance.agentDid));
+    expect((await installReport(id, installProof(id))).status).toBe(403);
+    await database.update(identities).set({ suspendedAt: null }).where(eq(identities.id, instance.agentDid));
+    await change(id, 'destroy');
+    expect((await installReport(id, installProof(id))).status).toBe(409);
+    const fresh = await created({ template: pinned, handle: 'unclaimed-jin' });
+    expect((await installReport(fresh.instance.instanceId, installProof(fresh.instance.instanceId))).status).toBe(409);
+  });
+
+  it.each([
+    { status: 'unknown' }, { step: '../bad' }, { runId: 'bad' }, { nonce: 'bad' },
+    { requestId: 'foreign' }, { at: 'invalid' }, { at: '2000-01-01T00:00:00.000Z' },
+    { extra: true }, { instanceId: 'bad' }, { template: 'a'.repeat(513) },
+  ])('refuses invalid install proof %j', async patch => {
+    const { instance } = await installFixture();
+    expect((await installReport(instance.instanceId, installProof(instance.instanceId, patch))).status).toBe(400);
+  });
+
+  it('refuses out-of-order/incomplete deployment, conflicting retries and deployment after a failure', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    for (const patch of [{ status: 'ok' }, { step: 'install', status: 'deployed' }, { step: 'runtime' }, { step: 'render' }]) {
+      expect((await installReport(id, installProof(id, patch))).status).toBe(409);
+    }
+    const first = installProof(id);
+    expect((await installReport(id, first)).status).toBe(200);
+    expect((await installReport(id, installProof(id, { nonce: first.nonce, status: 'ok' }))).status).toBe(409);
+    expect((await installReport(id, installProof(id, { step: 'render' }))).status).toBe(409);
+    expect((await installReport(id, installProof(id, { status: 'failed' }))).status).toBe(200);
+    expect((await installReport(id, installProof(id, { step: 'install', status: 'deployed' }))).status).toBe(409);
+  });
+
+  it('enforces personal, business, member and delegated-agent boundaries for redeploy', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    h.auth = { identity: { id: HUMAN, subtype: 'human', scope: 'actor' } };
+    expect((await redeployInstall(request({}), context(id))).status).toBe(404);
+    h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner' } };
+    expect((await redeployInstall(request({}), context(id))).status).toBe(404);
+    for (const actingAsRole of ['member', 'agent']) {
+      h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole } };
+      expect((await redeployInstall(request({}), context(id))).status).toBe(403);
+    }
+    h.auth = { identity: { id: instance.agentDid, subtype: 'agent', actingFor: ORG } };
+    expect((await redeployInstall(request({}), context(id))).status).toBe(403);
+    h.auth = { error: 'Not authenticated', status: 401 };
+    expect((await redeployInstall(request({}), context(id))).status).toBe(401);
+  });
+
   it('delivers only box-sealed existing identity once, with signed retained transitions and no secret in logs/history', async () => {
     const { instance, keys, claim } = await fixture();
     const body = exchangeBody(instance.instanceId, claim);
@@ -499,16 +624,19 @@ describe('owner-box claim ceremony', () => {
     }), humanKeys.publicKey)).toBe(true);
     expect(h.seeds).toHaveLength(1);
   });
-  it('runs the shipped first-boot runner against the real issue/approve/exchange routes into a 0600 keypair file', async () => {
-    const { instance } = await created();
+  it.each(['success', 'write', 'resolve'])('continues real claim routes into signed store %s without copying the key', async outcome => {
+    const { instance } = await created({ template: pinned });
     await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
     await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
     const stateDir = await mkdtemp(join(tmpdir(), 'claim-real-routes-'));
     let printedCode = '';
-    await runClaim({
+    const store = memoryStore();
+    if (outcome !== 'success') store[outcome as 'write' | 'resolve'].mockRejectedValue(new Error('private upstream diagnostics'));
+    const identity = await runClaim({
       instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test',
-      stateDir, keypairPath: join(stateDir, 'agent-keypair.json'),
+      stateDir,
     }, {
+      store,
       transport: async (url: string, init: RequestInit) => url.endsWith('/exchange')
         ? exchangeClaim(new Request(url, init)) : issueClaim(new Request(url, init)),
       print: (message: string) => {
@@ -520,12 +648,35 @@ describe('owner-box claim ceremony', () => {
         expect((await approveClaim(post(approval(instance.instanceId, printedCode)), context(instance.instanceId))).status).toBe(200);
       },
     });
-    const path = join(stateDir, 'agent-keypair.json');
-    const installed = JSON.parse(await readFile(path, 'utf8'));
-    expect(installed.privateKey).toBe(h.seeds[0]);
+    expect(await stat(join(stateDir, 'agent-keypair.json')).catch(() => null)).toBeNull();
+    expect(identity.did).toBe(instance.agentDid);
+    const checkout = await mkdtemp(join(stateDir, 'template-'));
+    await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: 'health' }] }));
+    await writeFile(join(checkout, 'install'), 'test -f "$IMAJIN_RENDERED_DIR/openclaw/openclaw.json"\n');
+    const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir };
+    const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
+    const options = { identity, store, fetchSource, getUid: () => 1000, transport: async (_url: string, init: RequestInit) =>
+      installReport(instance.instanceId, JSON.parse(init.body as string)) };
+    if (outcome !== 'success') {
+      await expect(runInstall(cfg, options)).rejects.toThrow('Template install failed');
+      expect(fetchSource).not.toHaveBeenCalled();
+      const failed = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
+      expect(failed.installEvents.at(-1).payload).toMatchObject({ step: 'fetch', status: 'failed' });
+      expect(JSON.stringify(failed)).not.toContain(h.seeds[0]);
+      await expect(readFile(join(stateDir, 'installed.json'))).rejects.toThrow();
+      return;
+    }
+    expect(await runInstall(cfg, options)).toEqual({ changed: true });
+    expect(await runInstall(cfg, options)).toEqual({ changed: false });
+    expect(fetchSource).toHaveBeenCalledTimes(1);
+    const result = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
+    expect(result.installEvents.at(-1).payload.status).toBe('deployed');
+    expect(store.write).toHaveBeenCalledTimes(1);
+    const metadata = await readFile(join(stateDir, 'identity.json'), 'utf8');
+    expect(metadata).not.toContain(h.seeds[0]);
+    const installed = JSON.parse(store.values.get(identity.keypair.id));
+    expect(crypto.getPublicKey(installed.privateKey)).toBe(crypto.getPublicKey(h.seeds[0]));
     expect(crypto.getPublicKey(installed.privateKey)).toBe(installed.publicKey);
-    expect((await stat(path)).mode & 0o777).toBe(0o600);
-    expect((await stat(path)).uid).toBe(process.getuid());
   });
   it('serializes simultaneous exchange attempts to one delivery', async () => {
     const { instance, claim } = await fixture();

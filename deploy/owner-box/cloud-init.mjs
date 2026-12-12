@@ -6,7 +6,7 @@ import { pathToFileURL, URL } from 'node:url';
 import { validateConfig } from './runner.mjs';
 
 const SERVICE = `[Unit]
-Description=Imajin owner-box identity claim
+Description=Imajin owner-box claim and template install
 Wants=network-online.target
 After=network-online.target
 [Service]
@@ -16,14 +16,15 @@ Group=imajin-runner
 StateDirectory=imajin-runner
 StateDirectoryMode=0700
 UMask=0077
-ExecStart=/usr/bin/node /usr/local/lib/imajin/runner.mjs
+RuntimeDirectory=imajin-runner
+ExecStart=/usr/bin/flock -n /run/imajin-runner/install.lock /opt/imajin-node/bin/node /usr/local/lib/imajin/runner.mjs
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 LimitCORE=0
 ReadWritePaths=/var/lib/imajin-runner
-TimeoutStartSec=700
+TimeoutStartSec=22000
 StandardOutput=journal+console
 [Install]
 WantedBy=multi-user.target`;
@@ -34,17 +35,26 @@ function cloudFile(path, permissions, content) {
 }
 
 export function renderCloudInit(kernelOrigin, instanceId) {
-  const config = validateConfig({ kernelOrigin, instanceId,
-    stateDir: '/var/lib/imajin-runner', keypairPath: '/var/lib/imajin-runner/agent-keypair.json' });
+  const config = validateConfig({ kernelOrigin, instanceId, stateDir: '/var/lib/imajin-runner' });
   const runner = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
   const files = [
     cloudFile('/usr/local/lib/imajin/runner.mjs', '0644', runner),
+    ...['install.mjs', 'install-contract.mjs', 'identity.mjs', 'bootstrap-runtime.sh'].map(name =>
+      cloudFile(`/usr/local/lib/imajin/${name}`, '0644', readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'))),
     cloudFile('/etc/imajin/box-claim.json', '0644', JSON.stringify(config)),
     cloudFile('/etc/systemd/system/imajin-box-claim.service', '0644', SERVICE),
+    cloudFile('/etc/systemd/system/imajin-box-install.timer', '0644', `[Unit]
+Description=Poll owner-box template selection
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=60
+Unit=imajin-box-claim.service
+[Install]
+WantedBy=timers.target`),
   ].join('');
   return `#cloud-config
 package_update: true
-packages: [nodejs]
+packages: [curl, ca-certificates, xz-utils, git, util-linux, dbus-user-session]
 users:
   - default
   - name: imajin-runner
@@ -53,7 +63,11 @@ users:
     shell: /usr/sbin/nologin
 write_files:
 ${files}runcmd:
+  - [sh, /usr/local/lib/imajin/bootstrap-runtime.sh]
   - [systemctl, daemon-reload]
+  - [loginctl, enable-linger, imajin-runner]
+  - [sh, -c, 'systemctl start user@$(id -u imajin-runner).service']
+  - [systemctl, enable, --now, imajin-box-install.timer]
   - [systemctl, enable, --now, imajin-box-claim.service]
 `;
 }

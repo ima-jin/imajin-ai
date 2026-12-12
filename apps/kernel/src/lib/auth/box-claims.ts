@@ -73,6 +73,14 @@ async function lockInstance(tx: Transaction, instanceId: string, expectedOwner?:
   return event.payload;
 }
 
+export async function requireClaimedInstance(tx: Transaction, instanceId: string, expectedOwner?: string) {
+  const instance = await lockInstance(tx, instanceId, expectedOwner);
+  if (!(await claims(tx, instanceId)).some(row => row.type === 'instance.claim.consumed')) {
+    throw new InstanceError('Instance has not been claimed', 409);
+  }
+  return instance;
+}
+
 async function requireLiveOwner(tx: Transaction, ownerDid: string, actorDid: string) {
   const [membership] = await tx.select().from(identityMembers).where(and(
     eq(identityMembers.identityDid, ownerDid), eq(identityMembers.memberDid, actorDid), isNull(identityMembers.removedAt),

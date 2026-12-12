@@ -72,7 +72,7 @@ describe('JinPage', () => {
     const panel = await screen.findByRole('region', { name: 'App secrets' });
     expect(panel.parentElement?.tagName).toBe('MAIN');
     expect(panel.getAttribute('data-needs-action')).toBe('true');
-    expect(panel.querySelector('details')!.open).toBe(true);
+    await waitFor(() => expect(panel.querySelector('details')!.open).toBe(true));
     for (const name of ['Generate', 'Set', 'Rotate', 'Revoke']) {
       expect(within(panel).getByRole('button', { name })).toBeDefined();
     }
