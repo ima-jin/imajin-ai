@@ -15,6 +15,7 @@
  *   GET  /healthz                              — break-glass + passthrough-liveness observability (imajin-ai#1922 guardrail, #2453), shared by every format
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { realpathSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { loadConfig, resolveDirectApiKey } from './config.js';
@@ -345,8 +346,9 @@ export function startServer(config: ProxyConfig = loadConfig()): ReturnType<type
   return server;
 }
 
-// Only auto-start when run directly (tsx src/server.ts), not when imported by tests.
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+// Node resolves import.meta.url, but argv keeps the promoted current symlink.
+// Only auto-start when run directly, not when imported by tests.
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
 if (isMain) {
   installGracefulShutdown(startServer());
 }

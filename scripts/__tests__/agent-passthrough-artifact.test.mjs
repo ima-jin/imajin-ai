@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
@@ -7,8 +7,9 @@ import { createServer } from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 
-it('prebuilt artifact boots without dependencies and discovers models with caller auth', async () => {
+it('prebuilt artifact imports without starting and boots through current symlink with caller auth', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'imajin-artifact-'));
   const kernel = createServer((request, response) => {
     expect(request.url).toBe('/infer/v1/models/usable');
@@ -30,7 +31,18 @@ it('prebuilt artifact boots without dependencies and discovers models with calle
     const artifact = await readFile(join(root, 'data/infer-passthrough', `${sha}.mjs.gz`));
     const metadata = JSON.parse(await readFile(join(root, 'data/infer-passthrough', `${sha}.json`), 'utf8'));
     expect(metadata.sha256).toBe(createHash('sha256').update(artifact).digest('hex'));
-    await writeFile(join(directory, 'server.mjs'), gunzipSync(artifact));
+    const releaseDirectory = join(directory, 'releases', sha);
+    await mkdir(releaseDirectory, { recursive: true });
+    await writeFile(join(releaseDirectory, 'server.mjs'), gunzipSync(artifact));
+    await symlink(releaseDirectory, join(directory, 'current'), 'junction');
+    const entrypoint = join(directory, 'current', 'server.mjs');
+    for (const argv of ['delete process.argv[1]', 'process.argv[1] = process.execPath']) {
+      const output = execFileSync(process.execPath, ['--input-type=module', '-e',
+        `${argv}; await import(${JSON.stringify(pathToFileURL(entrypoint).href)}); console.log('imported');`], {
+        cwd: directory, encoding: 'utf8', timeout: 10_000,
+      });
+      expect(output.trim()).toBe('imported');
+    }
     kernel.listen(0, '127.0.0.1');
     await once(kernel, 'listening');
     const portProbe = createServer();
@@ -38,8 +50,8 @@ it('prebuilt artifact boots without dependencies and discovers models with calle
     await once(portProbe, 'listening');
     const port = portProbe.address().port;
     await new Promise(resolve => portProbe.close(resolve));
-    child = spawn(process.execPath, [join(directory, 'server.mjs')], {
-      cwd: directory, stdio: ['ignore', 'pipe', 'pipe'],
+    child = spawn(process.execPath, [entrypoint], {
+      cwd: join(directory, 'current'), stdio: ['ignore', 'pipe', 'pipe'],
       env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH,
         INFER_PROXY_AUTH_MODE: 'agent', INFER_PROXY_HOST: '127.0.0.1', INFER_PROXY_PORT: String(port),
         KERNEL_BASE_URL: `http://127.0.0.1:${kernel.address().port}` },
@@ -49,13 +61,18 @@ it('prebuilt artifact boots without dependencies and discovers models with calle
     const origin = `http://127.0.0.1:${port}`;
     let healthy = false;
     for (let attempt = 0; attempt < 50; attempt += 1) {
+      expect(child.exitCode, diagnostics).toBeNull();
+      let response;
       try {
-        const response = await fetch(`${origin}/health`);
-        const body = await response.json();
-        expect(body).toMatchObject({ ok: true, authMode: 'agent', credentialRequired: true });
-        healthy = true;
-        break;
-      } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+        response = await fetch(`${origin}/health`);
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        continue;
+      }
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, authMode: 'agent', credentialRequired: true });
+      healthy = true;
+      break;
     }
     expect(healthy, diagnostics).toBe(true);
     expect((await fetch(`${origin}/healthz`)).status).toBe(200);
