@@ -8,6 +8,7 @@ import * as ed from '@noble/ed25519';
 import { buildPublicUrl, profilePath } from '@imajin/config';
 import { useIdentity } from '../context/IdentityContext';
 import { ImageUpload } from '../components/ImageUpload';
+import { SshPublicKeys } from '../components/SshPublicKeys';
 import type { FeatureToggles } from '@/src/db/schemas/profile';
 import { mergeFeatureToggles } from '@/src/lib/profile/feature-toggles-merge';
 import { isAppEnabled } from '@/src/lib/profile/feature-toggles-compat';
@@ -15,6 +16,7 @@ import { fireAndForget } from '@/src/lib/async/fire-and-forget';
 import { loadRegistryAppOptions } from '@/src/lib/profile/app-options';
 import type { LauncherEntry } from '@/src/lib/kernel/launcher';
 import { usePublicFormToken } from '@/src/hooks/use-public-form-token';
+import { getActingAsHeaders } from '@imajin/ui/server';
 
 interface Profile {
   did: string;
@@ -56,7 +58,7 @@ function EditProfileContent() {
   const searchParams = useSearchParams();
   const { did: sessionDid, isLoggedIn, isLoading: identityLoading, refreshProfile } = useIdentity();
   // Allow ?did= param to edit a different identity (e.g. acting-as)
-  const did = searchParams.get('did') || sessionDid;
+  const did = searchParams.get('did') || getActingAsHeaders()['X-Acting-As'] || sessionDid;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -608,6 +610,8 @@ function EditProfileContent() {
             </button>
           </div>
         </form>
+
+        {did && <SshPublicKeys key={did} did={did} personalDid={sessionDid} />}
 
         {/* Keys & Security — only show for own profile */}
         {did === sessionDid && (
