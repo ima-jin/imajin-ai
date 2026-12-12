@@ -55,6 +55,8 @@ import { prepareInstanceEvent } from '../instance-event-signing';
 import { ceremonyAttestationRejection } from '../ceremony-attestation-types';
 import { isPrivateCustodyField } from '@/src/lib/vault/field-grammar';
 import { createInstance, validateInstanceInput } from '../instance-registry';
+import { getKernelSigningKeyDocument } from '../kernel-signing-key';
+import { instanceBindings } from '../instance-bindings';
 import { mintSealedAgentIdentity } from '../agent-identity';
 
 const HUMAN = 'did:imajin:instance-human';
@@ -334,6 +336,50 @@ describe('business agent instance registry', () => {
     const history = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
     expect(history.events).toHaveLength(1);
     expect(verifyInstanceEvent(history.events[0])).toBe(true);
+    await change(instance.instanceId, 'start');
+    const failures = h.log.mock.calls.filter(call => call[1] === 'Instance event delivery failed; replay signed history');
+    expect(failures).toHaveLength(2);
+    expect(failures[1][0].deliveryFailures).toBe(failures[0][0].deliveryFailures + 1);
+  });
+  it('pins verification to the published current node identity, never a self-certified key', async () => {
+    const { event } = await created();
+    const document = getKernelSigningKeyDocument()!;
+    expect(event.payload.signature.keyId).toBe(document.keys.find(key => key.kid === document.current)!.publicKey);
+    const other = crypto.generateKeypair();
+    for (const issuer of [event.issuer, `did:imajin:${other.publicKey.slice(0, 16)}`]) {
+      const unsigned = { ...instanceEventProof(event).unsigned, issuer };
+      const sig = crypto.signSync(canonicalize(unsigned), other.privateKey);
+      expect(crypto.verifySync(sig, canonicalize(unsigned), other.publicKey)).toBe(true);
+      const forged = { ...unsigned, payload: { ...unsigned.payload,
+        signature: { keyId: other.publicKey, alg: 'ed25519' as const, sig } } };
+      expect(verifyInstanceEvent(forged)).toBe(false);
+      expect(() => projectInstance([forged])).toThrow('Invalid instance signature');
+    }
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    expect(verifyInstanceEvent(event)).toBe(false);
+  });
+  it.each([
+    { context_type: 'agent.other' }, { context_id: 'other-instance' },
+  ])('refuses valid node signatures with the wrong context %j', async patch => {
+    const { event } = await created();
+    const unsigned = instanceEventProof(event).unsigned;
+    Object.assign(unsigned.payload, patch);
+    const signed = { ...unsigned, payload: { ...unsigned.payload, signature: {
+      keyId: nodeKeys.publicKey, alg: 'ed25519' as const,
+      sig: crypto.signSync(canonicalize(unsigned), nodeKeys.privateKey),
+    } } };
+    expect(verifyInstanceEvent(signed)).toBe(false);
+  });
+  it('projects live harness and state from signed bindings and removes destroyed instances', async () => {
+    const { instance } = await created();
+    const binding = () => instanceBindings({ agentDid: instance.agentDid });
+    expect(await binding()).toMatchObject([{ ownerDid: ORG, harness: 'openclaw', state: 'created' }]);
+    await change(instance.instanceId, 'start');
+    expect(await binding()).toMatchObject([{ state: 'started' }]);
+    await change(instance.instanceId, 'stop');
+    expect(await binding()).toMatchObject([{ state: 'stopped' }]);
+    await change(instance.instanceId, 'destroy');
+    expect(await binding()).toEqual([]);
   });
   it('refuses signing/storage failure without publishing or unsigned lifecycle state', async () => {
     vi.spyOn(await import('../emit-mechanical-attestation'), 'prepareMechanicalAttestation').mockRejectedValueOnce(new Error('signing failed'));

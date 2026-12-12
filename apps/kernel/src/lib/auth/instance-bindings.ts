@@ -29,6 +29,7 @@ export async function instanceBindings(selector: { ownerDid: string } | { agentD
     return [{
       did: latest.payload.agentDid, ownerDid: latest.payload.ownerDid,
       handle: group.handle, name: group.name, servingSince: genesis.payload.at,
+      harness: latest.payload.harness, state: latest.type.slice('instance.'.length),
     }];
   });
 }

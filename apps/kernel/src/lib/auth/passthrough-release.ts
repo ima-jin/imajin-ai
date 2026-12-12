@@ -6,6 +6,7 @@ import { requireAppAuth } from '@imajin/auth';
 import { db, identities, agentProvisions, attestations } from '@/src/db';
 import { tryGetInstallationToken } from '@/src/lib/github/org-provisioning';
 import { isLiveAppAuthorization } from './live-app-authorization';
+import { instanceBindings } from './instance-bindings';
 
 const API = 'https://api.github.com/repos/ima-jin/imajin-ai';
 export const RELEASE_PATH = '/auth/api/agents/passthrough/release';
@@ -43,7 +44,9 @@ export async function authorizePassthroughAgent(request: Request) {
     .where(and(eq(agentProvisions.agentDid, agent.id),
       eq(agentProvisions.servingDid, grant.delegatorDid),
       ne(agentProvisions.status, 'revoked'))).limit(1);
-  return provision ? 200 : 403;
+  if (provision) return 200;
+  const bindings = await instanceBindings({ agentDid: agent.id });
+  return bindings.length === 1 && bindings[0].ownerDid === grant.delegatorDid ? 200 : 403;
 }
 
 async function githubList(

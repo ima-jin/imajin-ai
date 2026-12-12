@@ -50,6 +50,23 @@ the complete bus envelope. They describe requested lifecycle state, not successf
 runtime deployment. Provisioners execute from the events; the registry never
 contacts a runtime. Same-state action retries replay the original signed event.
 The history endpoint retains replayable events if bus delivery is unavailable.
+Verification pins both issuer and signature key to the current key published by
+`GET /auth/.well-known/kernel-signing-key`, not to a key claimed by the event.
+The signed `context_type` must be `agent.instance` and `context_id` must equal
+`instanceId`. An unconfigured signing document fails closed; retired keys are not
+implicitly trusted by the instance verifier.
+
+Instance agents do not need an `agent_provisions` row. Control-access resolves
+their owner through `instanceBindings` when no legacy provision exists, requiring
+one signed, non-destroyed, `started` OpenClaw binding matching the registry app's
+owner. Existing legacy provisions, including retired ones, remain authoritative
+for that path. Live visitor consent and owner or agent-scoped `runtime:operate`
+delegation are still required; membership and desired state do not prove runtime
+deployment or grant authority. The passthrough release lookup also accepts one
+live instance binding matching the self-token authorization's delegator, including
+`created` instances so provisioning can fetch its artifact before starting.
+Destroyed instances lose both lookups; missing/ambiguous or invalid history never
+admits a caller. Passthrough source authorization remains mandatory.
 
 Not part of the view, by design:
 

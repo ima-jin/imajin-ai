@@ -721,7 +721,8 @@ paths:
         no session, static app headers or app-service token fallback. The
         authenticated app DID selects the agent; there are no body, owner or
         visitor DID selectors. Requires an active registry app, active agent,
-        one non-retired OpenClaw provision with matching registry owner, and
+        one non-retired OpenClaw provision (or, without a legacy provision,
+        one signed started OpenClaw instance binding) with matching registry owner, and
         live app.authorized consent. The verified effective DID (personal or
         X-Acting-As with current auth-service controller permission) must be
         that owner or hold its active runtime:operate delegation capability
@@ -821,7 +822,11 @@ paths:
         template, target, harness, sequence, previousEventId, at, context_id and
         context_type agent.instance. payload.signature is {keyId:publicKey,
         alg:ed25519,sig}; verify over canonical JSON of {type,issuer,subject,scope,
-        payload} with signature omitted from payload. The same envelope is
+        payload} with signature omitted from payload. Pin keyId and issuer to
+        the current key published by /auth/.well-known/kernel-signing-key;
+        never trust a public key only because the envelope embeds it. Require
+        context_type agent.instance and context_id equal to instanceId.
+        The same envelope is
         published after commit; signature covers all placement fields.
         Consumers dedupe eventId and sequence; GET history is the replay source
         after bus delivery failure. Generic attestation ingest refuses instance.*

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
 
-const { auth, select, read, limit, where, token } = vi.hoisted(() => ({
-  auth: vi.fn(), select: vi.fn(), read: vi.fn(), limit: vi.fn(), where: vi.fn(), token: vi.fn(),
+const { auth, select, read, limit, where, token, bindings } = vi.hoisted(() => ({
+  auth: vi.fn(), select: vi.fn(), read: vi.fn(), limit: vi.fn(), where: vi.fn(), token: vi.fn(), bindings: vi.fn(),
 }));
+vi.mock('../instance-bindings', () => ({ instanceBindings: bindings }));
 vi.mock('@/src/lib/github/org-provisioning', () => ({ tryGetInstallationToken: token }));
 vi.mock('@imajin/auth', () => ({ requireAppAuth: auth }));
 vi.mock('node:fs/promises', () => ({ readFile: read }));
@@ -43,6 +44,7 @@ beforeEach(async () => {
   vi.resetModules();
   vi.resetAllMocks();
   token.mockResolvedValue(null);
+  bindings.mockResolvedValue([]);
   release = await import('../passthrough-release');
   ({ GET } = await import('@/app/auth/api/agents/passthrough/release/route'));
   ({ GET: artifactGET } = await import('@/app/auth/api/agents/passthrough/release/[sha]/artifact/route'));
@@ -146,6 +148,26 @@ describe('production lookup cache', () => {
 });
 
 describe('provisioned-agent release boundary', () => {
+  it('admits an instance agent bound to its signed authorization delegator', async () => {
+    authorizeWith(agentGrant, []);
+    bindings.mockResolvedValue([{ ownerDid: agentGrant.delegatorDid }]);
+    expect((await GET(request())).status).toBe(200);
+    expect(bindings).toHaveBeenCalledWith({ agentDid: agentAuth.appDid });
+  });
+  it.each([[], [{ ownerDid: 'did:imajin:other' }], [{ ownerDid: agentGrant.delegatorDid }, { ownerDid: agentGrant.delegatorDid }]])(
+    'refuses destroyed, foreign or ambiguous instance bindings %j', async (...rows) => {
+      authorizeWith(agentGrant, []);
+      bindings.mockResolvedValue(rows);
+      expect((await GET(request())).status).toBe(403);
+      expect(read).not.toHaveBeenCalled();
+    },
+  );
+  it('fails closed when instance history verification is unavailable', async () => {
+    authorizeWith(agentGrant, []);
+    bindings.mockRejectedValue(new Error('invalid instance signature'));
+    await expect(GET(request())).rejects.toThrow('invalid instance signature');
+    expect(read).not.toHaveBeenCalled();
+  });
   it('returns 401 without agent Authorization and never reads authority or files', async () => {
     const response = await GET(new Request('https://kernel.example'));
     expect(response.status).toBe(401);

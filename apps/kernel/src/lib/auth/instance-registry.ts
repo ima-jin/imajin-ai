@@ -10,6 +10,7 @@ import { prepareInstanceEvent } from './instance-event-signing';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const log = createLogger('kernel');
+let deliveryFailures = 0;
 
 export class InstanceError extends Error {
   constructor(message: string, public status: number) { super(message); }
@@ -76,7 +77,10 @@ export function instanceView(event: InstanceEvent) {
 async function announce(event: InstanceEvent) {
   // The signed durable history is replayable if a subscriber/bus is unavailable.
   try { await publish(event.type, { issuer: event.issuer, subject: event.subject, scope: event.scope, payload: structuredClone(event.payload) }); }
-  catch { log.error({ eventId: event.payload.eventId }, 'Instance event delivery failed; replay signed history'); }
+  catch {
+    deliveryFailures += 1;
+    log.error({ eventId: event.payload.eventId, deliveryFailures }, 'Instance event delivery failed; replay signed history');
+  }
 }
 
 export async function createInstance(ownerDid: string, actorDid: string, input: CreateInstanceInput) {

@@ -1,5 +1,6 @@
 import { canonicalize, crypto as authCrypto } from '@imajin/auth';
 import type { InstanceLifecyclePayload, InstanceLifecycleType } from '@imajin/bus';
+import { getKernelSigningKeyDocument } from './kernel-signing-key';
 
 export const INSTANCE_TYPES = ['instance.created', 'instance.started', 'instance.stopped', 'instance.destroyed'] as const;
 export type InstanceState = 'created' | 'started' | 'stopped' | 'destroyed';
@@ -22,11 +23,15 @@ export function verifyInstanceEvent(event: InstanceEvent): boolean {
   try {
     const { signature, unsigned } = instanceEventProof(event);
     const payload = unsigned.payload;
-    return INSTANCE_TYPES.includes(event.type)
+    const document = getKernelSigningKeyDocument();
+    const trustedKey = document?.keys.find(key => key.kid === document.current)?.publicKey;
+    return !!trustedKey && INSTANCE_TYPES.includes(event.type)
       && event.scope === 'instance' && event.subject === payload.agentDid
-      && event.issuer === `did:imajin:${signature.keyId.slice(0, 16)}`
+      && payload.context_type === 'agent.instance' && payload.context_id === payload.instanceId
+      && event.issuer === `did:imajin:${trustedKey.slice(0, 16)}`
+      && signature.keyId === trustedKey
       && signature.alg === 'ed25519'
-      && authCrypto.verifySync(signature.sig, canonicalize(unsigned), signature.keyId);
+      && authCrypto.verifySync(signature.sig, canonicalize(unsigned), trustedKey);
   } catch {
     return false;
   }
