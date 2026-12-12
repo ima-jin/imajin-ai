@@ -4,6 +4,10 @@ import console from 'node:console';
 import { resolve } from 'node:path';
 import { pathToFileURL, URL } from 'node:url';
 import { validateConfig } from './runner.mjs';
+import { OPENCLAW_VERSION } from './identity.mjs';
+
+const NODE_VERSION = '24.22.1';
+const RUNTIME = '/opt/imajin-runtime';
 
 const SERVICE = `[Unit]
 Description=Imajin owner-box claim and template install
@@ -17,7 +21,7 @@ StateDirectory=imajin-runner
 StateDirectoryMode=0700
 UMask=0077
 RuntimeDirectory=imajin-runner
-ExecStart=/usr/bin/flock -n /run/imajin-runner/install.lock /usr/bin/node /usr/local/lib/imajin/runner.mjs
+ExecStart=/usr/bin/flock -n /run/imajin-runner/install.lock /opt/imajin-runtime/node_modules/node/bin/node /usr/local/lib/imajin/runner.mjs
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -36,11 +40,11 @@ function cloudFile(path, permissions, content) {
 
 export function renderCloudInit(kernelOrigin, instanceId) {
   const config = validateConfig({ kernelOrigin, instanceId,
-    stateDir: '/var/lib/imajin-runner', keypairPath: '/var/lib/imajin-runner/agent-keypair.json' });
+    stateDir: '/var/lib/imajin-runner' });
   const runner = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
   const files = [
     cloudFile('/usr/local/lib/imajin/runner.mjs', '0644', runner),
-    ...['install.mjs', 'install-contract.mjs'].map(name =>
+    ...['install.mjs', 'install-contract.mjs', 'identity.mjs'].map(name =>
       cloudFile(`/usr/local/lib/imajin/${name}`, '0644', readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'))),
     cloudFile('/etc/imajin/box-claim.json', '0644', JSON.stringify(config)),
     cloudFile('/etc/systemd/system/imajin-box-claim.service', '0644', SERVICE),
@@ -55,7 +59,7 @@ WantedBy=timers.target`),
   ].join('');
   return `#cloud-config
 package_update: true
-packages: [nodejs, git, util-linux, dbus-user-session]
+packages: [nodejs, npm, git, util-linux, dbus-user-session]
 users:
   - default
   - name: imajin-runner
@@ -64,6 +68,8 @@ users:
     shell: /usr/sbin/nologin
 write_files:
 ${files}runcmd:
+  - [npm, install, --prefix, ${RUNTIME}, --no-audit, --no-fund, node@${NODE_VERSION}]
+  - [env, 'PATH=${RUNTIME}/node_modules/node/bin:/usr/bin:/bin', npm, install, --prefix, ${RUNTIME}, --no-audit, --no-fund, openclaw@${OPENCLAW_VERSION}]
   - [systemctl, daemon-reload]
   - [loginctl, enable-linger, imajin-runner]
   - [sh, -c, 'systemctl start user@$(id -u imajin-runner).service']

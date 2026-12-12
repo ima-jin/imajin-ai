@@ -1,3 +1,4 @@
+import { memoryStore } from '../../../../../../scripts/__tests__/fixtures/owner-box-store.mjs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -623,16 +624,19 @@ describe('owner-box claim ceremony', () => {
     }), humanKeys.publicKey)).toBe(true);
     expect(h.seeds).toHaveLength(1);
   });
-  it('continues real first-boot claim/approval/exchange into signed template execution without copying the key', async () => {
+  it.each(['success', 'write', 'resolve'])('continues real claim routes into signed store %s without copying the key', async outcome => {
     const { instance } = await created({ template: pinned });
     await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
     await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
     const stateDir = await mkdtemp(join(tmpdir(), 'claim-real-routes-'));
     let printedCode = '';
-    await runClaim({
+    const store = memoryStore();
+    if (outcome !== 'success') store[outcome as 'write' | 'resolve'].mockRejectedValue(new Error('private upstream diagnostics'));
+    const identity = await runClaim({
       instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test',
-      stateDir, keypairPath: join(stateDir, 'agent-keypair.json'),
+      stateDir,
     }, {
+      store,
       transport: async (url: string, init: RequestInit) => url.endsWith('/exchange')
         ? exchangeClaim(new Request(url, init)) : issueClaim(new Request(url, init)),
       print: (message: string) => {
@@ -644,25 +648,35 @@ describe('owner-box claim ceremony', () => {
         expect((await approveClaim(post(approval(instance.instanceId, printedCode)), context(instance.instanceId))).status).toBe(200);
       },
     });
-    const path = join(stateDir, 'agent-keypair.json');
-    const installed = JSON.parse(await readFile(path, 'utf8'));
-    expect(installed.privateKey).toBe(h.seeds[0]);
-    expect(crypto.getPublicKey(installed.privateKey)).toBe(installed.publicKey);
-    expect((await stat(path)).mode & 0o777).toBe(0o600);
-    expect((await stat(path)).uid).toBe(process.getuid());
+    expect(await stat(join(stateDir, 'agent-keypair.json')).catch(() => null)).toBeNull();
+    expect(identity.did).toBe(instance.agentDid);
     const checkout = await mkdtemp(join(stateDir, 'template-'));
     await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: 'health' }] }));
     await writeFile(join(checkout, 'install'), 'test -f "$IMAJIN_RENDERED_DIR/openclaw/openclaw.json"\n');
-    const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir, keypairPath: path };
+    const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir };
     const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
-    const options = { fetchSource, getUid: () => 1000, transport: async (_url: string, init: RequestInit) =>
+    const options = { identity, store, fetchSource, getUid: () => 1000, transport: async (_url: string, init: RequestInit) =>
       installReport(instance.instanceId, JSON.parse(init.body as string)) };
+    if (outcome !== 'success') {
+      await expect(runInstall(cfg, options)).rejects.toThrow('Template install failed');
+      expect(fetchSource).not.toHaveBeenCalled();
+      const failed = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
+      expect(failed.installEvents.at(-1).payload).toMatchObject({ step: 'fetch', status: 'failed' });
+      expect(JSON.stringify(failed)).not.toContain(h.seeds[0]);
+      await expect(readFile(join(stateDir, 'installed.json'))).rejects.toThrow();
+      return;
+    }
     expect(await runInstall(cfg, options)).toEqual({ changed: true });
     expect(await runInstall(cfg, options)).toEqual({ changed: false });
     expect(fetchSource).toHaveBeenCalledTimes(1);
     const result = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
     expect(result.installEvents.at(-1).payload.status).toBe('deployed');
-    expect(await readFile(path, 'utf8')).toContain(installed.publicKey);
+    expect(store.write).toHaveBeenCalledTimes(1);
+    const metadata = await readFile(join(stateDir, 'identity.json'), 'utf8');
+    expect(metadata).not.toContain(h.seeds[0]);
+    const installed = JSON.parse(store.values.get(identity.keypair.id));
+    expect(installed.privateKey === h.seeds[0]).toBe(true);
+    expect(crypto.getPublicKey(installed.privateKey) === installed.publicKey).toBe(true);
   });
   it('serializes simultaneous exchange attempts to one delivery', async () => {
     const { instance, claim } = await fixture();

@@ -12,8 +12,12 @@ only), then supply the resulting file as Ubuntu 24.04 VM user-data:
 node deploy/owner-box/cloud-init.mjs https://jin.imajin.ai inst_INSTANCE > /tmp/imajin-cloud-init.yaml
 ```
 
-Cloud-init installs Ubuntu's Node.js package and the dependency-free runner in a
-non-login `imajin-runner` system account. The serialized oneshot service prints the
+Cloud-init bootstraps Node 24.22.1 and OpenClaw 2026.11.6 in the root-owned
+`/opt/imajin-runtime` package tree before starting the non-login `imajin-runner`
+system account's service. This core installation is a custody prerequisite;
+the template still owns gateway/plugin/model setup. The installer refuses
+unavailable or mismatched tooling before requesting or consuming a claim.
+The serialized oneshot service prints the
 12-character code to the VM console and systemd journal. On `/jin`, select the
 business identity, find the agent's identity card, enter that code and press
 **Sign & approve box** within ten minutes. The current human owner signs; admin
@@ -22,12 +26,32 @@ or ordinary membership is not key-export authority.
 The independent exchange credential and ephemeral box private key remain in
 `/var/lib/imajin-runner/claim.json` (0600). They never appear in console output,
 cloud-init user-data, command arguments or the owner's browser. Only the box can
-decrypt the one exchange's ciphertext. The final plugin-format `{privateKey,
-publicKey}` is atomically published as
-`/var/lib/imajin-runner/agent-keypair.json`, 0600 inside a 0700 runner-owned
-directory. The existing passthrough/plugin `keypairPath` must point to that exact
-file, and its process must run as `imajin-runner`; do not copy the key or widen
-permissions. The template consumes this path without exporting the key.
+decrypt the one exchange's ciphertext. The installer decrypts the seed in memory,
+validates its Ed25519 public key and self-certifying DID, and pipes JSON
+`{did,publicKey,privateKey}` to
+`openclaw secrets store set <NAME> --value-file - --kind secret`. No plaintext
+keypair file is created, and the value never enters argv, environment or logs.
+Explicit `--kind secret` is mandatory: the deterministic `_KEYPAIR` name is
+not automatically classified as secret by OpenClaw.
+
+Before any template code runs, the installer resolves the store entry using
+the public `openclaw/plugin-sdk/secret-ref-runtime` API used by the plugin and
+checks the private/public/DID relationship again. It publishes only public
+identity metadata and a SecretRef in `identity.json` (0600), then discards
+the consumed claim's bootstrap credentials before any install poll. Later polls resolve that reference;
+they never reclaim/export the key or rewrite the entry on a no-op install.
+A failed store write or verification stops execution and records a signed
+`fetch:failed` event while the claim signer is still in memory.
+If the store write committed but verification or metadata publication was
+interrupted, a restart resolves the deterministic reference using the existing
+claim's public DID, validates it, and finishes public metadata publication
+without another exchange or store write. Poll failures after custody commit
+cannot lose the delivered identity.
+
+OpenClaw's local `secret` kind is a protected, write-only store API, not a
+promise of cryptographic encryption at rest: 2026.11.6 stores values inside
+its private SQLite state database. Protect the runner's entire state directory
+and disk/backups accordingly. No runner seed is persisted outside that store.
 
 ## Template contract
 An installable selection is `owner/repo@<40 lowercase hex commit SHA>:path`.
@@ -52,9 +76,29 @@ does not grant general sudo, root shell access or a Docker socket.
 Each invocation receives a clean environment with `HOME` inside the private
 runner state directory, `IMAJIN_RENDERED_DIR` pointing to the non-secret
 `renderOpenClaw` output, and `IMAJIN_INSTALL_CONTEXT` pointing to JSON containing
-`instanceId`, `agentDid`, `ownerDid`, `kernelOrigin`, `stateDir` and `keypairPath`.
-The template must configure the real runtime/plugin and brain, keep the key
-inside that state directory, preserve mutable agent memory on redeploy, and
+`instanceId`, `agentDid`, `ownerDid`, `kernelOrigin`, `stateDir` and `keypair`.
+`keypair` is an opaque plugin keypair SecretRef with exactly `source`, `provider`
+and `id`: `source` is `store` **or** `exec`, and `provider`/`id` are nonempty
+strings naming a configured provider and its resolvable entry. Templates must
+accept either source without reading, copying, unsealing or branching on it.
+Assign it unchanged to
+`plugins.entries.imajin.config.agents.<agentId>.keypair`, set that entry's `did`
+to `agentDid` and `actAs` to `ownerDid`, and select it with `gatewayAgent`.
+There is no key-file handoff or fallback.
+
+This installer currently emits
+`{"source":"store","provider":"default","id":"IMAJIN_AGENT_<SHA256(agentDid), uppercase hex>_KEYPAIR"}`.
+The value resolves privately to `{did,publicKey,privateKey}`; those fields
+are **not** part of the template context. The kernel-vault exec-provider
+follow-up is [#3525](https://github.com/ima-jin/imajin-ai/issues/3525); it must
+change only the installer/provider setup, not this template contract.
+
+Every invocation also receives `OPENCLAW_STATE_DIR` set to
+`<stateDir>/.openclaw`. The gateway must use that exact state directory and
+`HOME`, under the same `imajin-runner` OS account and pinned core installation
+as the CLI and SDK verifier. Preserve the built-in default store provider;
+do not replace its alias/defaults in gateway config. The template must configure
+the real runtime/plugin and brain, preserve mutable agent memory on redeploy, and
 make its final health step check a running chat connection, not merely a copied
 configuration. The generic renderer does not install OpenClaw or grant authority.
 Templates must be safe to retry after interruption; completion is not recorded
@@ -118,7 +162,9 @@ Expiry, a lost exchange response or interruption after the kernel consumed the
 claim fails closed. There is deliberately no automatic identity replacement or
 second export. An expired unconsumed bootstrap can be retried on a fresh VM
 after the pending request expires; preserve the abandoned VM's history. A
-consumed/lost identity requires an explicit future recovery ceremony.
+consumed/lost identity requires an explicit future recovery ceremony. A crash or
+store refusal after the one-time exchange but before the first store commit
+also fails closed; it never saves a plaintext recovery key or repeats an export.
 
 The kernel uses existing Tier 0 vault custody and transient in-process
 decryption before resealing. This is not zero-custody. Tier 1, suspended
