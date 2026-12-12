@@ -1,4 +1,5 @@
 import { memoryStore } from '../../../../../../scripts/__tests__/fixtures/owner-box-store.mjs';
+import { fictionalSteps } from '../../../../../../scripts/__tests__/fixtures/fictional-install-steps.mjs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -88,7 +89,7 @@ const tables = [identities, identityMembers, attestations, channelLinks, registr
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let responses: unknown[];
-const input = { name: 'Staff Jin', template: 'artifactadsinc/artifact-jin@main:templates/staff-jin', target: 'owner-box', harness: 'openclaw' };
+const input = { name: 'Sample Jin', template: 'example-org/fictional-jin@main:templates/sample-jin', target: 'owner-box', harness: 'openclaw' };
 const context = (id: string) => ({ params: Promise.resolve({ id }) });
 const request = (body: unknown = input, method = 'POST') => new Request('https://kernel.test/auth/api/agents/instances', {
   method, headers: { 'content-type': 'application/json', 'x-acting-as': ORG },
@@ -472,7 +473,7 @@ describe('owner-box claim ceremony', () => {
     return { instanceId, claimId: claim.claimId, exchangeToken: claim.exchangeToken };
   }
 
-  const pinned = `artifactadsinc/artifact-jin@${'a'.repeat(40)}:templates/staff-jin`;
+  const pinned = `example-org/fictional-jin@${'a'.repeat(40)}:templates/sample-jin`;
   async function installFixture() {
     const f = await fixture({ template: pinned });
     expect((await approveClaim(post(approval(f.instance.instanceId, f.claim.code)), context(f.instance.instanceId))).status).toBe(200);
@@ -485,6 +486,89 @@ describe('owner-box claim ceremony', () => {
     return { ...input, signature: crypto.signSync(installMessage(input), seed) };
   }
   const installReport = (id: string, body: unknown) => reportInstall(post(body), context(id));
+
+  it('retains the full signed fictional declaration before any template steps, with authenticated owner-only reads', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    expect((await installReport(id, installProof(id))).status).toBe(200);
+    const proof = installProof(id, { status: 'ok', steps: fictionalSteps });
+    expect((await installReport(id, proof)).status).toBe(200);
+    expect((await installReport(id, proof)).status).toBe(200);
+    const response = await detail(request(undefined, 'GET'), context(id));
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    const result = await json(response);
+    expect(result.installEvents).toHaveLength(2);
+    const declaration = result.installEvents.find((row: { payload: { steps?: unknown } }) => row.payload.steps);
+    expect(declaration.payload).toEqual(proof);
+    const [agent] = await database.select().from(identities).where(eq(identities.id, instance.agentDid));
+    expect(crypto.verifySync(declaration.payload.signature, installMessage(declaration.payload), agent.publicKey)).toBe(true);
+    expect(declaration.subjectDid).toBe(instance.agentDid);
+    // The declaration is not a step outcome, grant or readiness claim.
+    expect(result.instance.state).toBe('created');
+    expect(JSON.stringify(result.installEvents)).not.toContain('"met"');
+    h.auth = { identity: { id: HUMAN, subtype: 'human', scope: 'actor' } };
+    expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(403);
+    h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner' } };
+    expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(404);
+    h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'member' } };
+    expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(403);
+    h.auth = { identity: { id: instance.agentDid, subtype: 'agent', actingFor: ORG } };
+    expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(403);
+    h.auth = { error: 'Not authenticated', status: 401 };
+    expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(401);
+  });
+
+  it('rejects unsigned additions, tampered declarations and malformed metadata at the route boundary', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    expect((await installReport(id, installProof(id))).status).toBe(200);
+    const proof = installProof(id, { status: 'ok', steps: fictionalSteps });
+    const changed = structuredClone(proof) as typeof proof & { steps: typeof fictionalSteps };
+    changed.steps[1].label = 'Altered';
+    expect((await installReport(id, changed)).status).toBe(403);
+    const oldProof = installProof(id, { status: 'ok' });
+    expect((await installReport(id, { ...oldProof, steps: fictionalSteps })).status).toBe(403);
+    for (const steps of [null, [], [{ name: 'sample', check: { kind: 'shell' } }]]) {
+      // Deliberately no signing helper: malformed declaration must return 400,
+      // rather than leak exception text or attempt a signature over invalid data.
+      expect((await installReport(id, { ...proof, steps })).status).toBe(400);
+    }
+    expect((await installReport(id, installProof(id, { steps: fictionalSteps }))).status).toBe(400);
+    expect((await installReport(id, installProof(id, { status: 'poll', steps: fictionalSteps }))).status).toBe(400);
+    expect((await installReport(id, proof)).status).toBe(200);
+    const conflict = installProof(id, { status: 'ok', steps: fictionalSteps.slice(0, 2), nonce: proof.nonce });
+    expect((await installReport(id, conflict)).status).toBe(409);
+    const result = await json(await detail(request(undefined, 'GET'), context(id)));
+    expect(result.installEvents).toHaveLength(2);
+  });
+
+  it('requires every declared step before deployment and refuses undeclared observations', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    const report = async (patch: Record<string, unknown>, status = 200) =>
+      expect((await installReport(id, installProof(id, patch))).status).toBe(status);
+    await report({});
+    await report({ status: 'ok', steps: fictionalSteps });
+    await report({ step: 'render' });
+    await report({ step: 'render', status: 'ok' });
+    await report({ step: 'unknown' }, 409);
+    await report({ step: 'health', status: 'ok', steps: fictionalSteps }, 400);
+    for (const step of fictionalSteps) {
+      await report({ step: 'install', status: 'deployed' }, 409);
+      await report({ step: step.name });
+      await report({ step: step.name, status: 'ok' });
+    }
+    await report({ step: 'install', status: 'deployed' });
+  });
+
+  it('binds a run ID to its request even when a redeploy keeps the same template', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    expect((await installReport(id, installProof(id))).status).toBe(200);
+    const { requestId } = await requestInstall(ORG, HUMAN, id, {});
+    expect((await installReport(id, installProof(id, { requestId, status: 'ok', steps: fictionalSteps }))).status).toBe(409);
+    expect((await installReport(id, installProof(id, { requestId, runId: 'b'.repeat(32) }))).status).toBe(200);
+  });
 
   it('retains agent-signed step events on the instance, acknowledges exact retries and renders the business envelope', async () => {
     const { instance } = await installFixture();
@@ -528,7 +612,7 @@ describe('owner-box claim ceremony', () => {
     const again = await json(await redeployInstall(request({}), context(id)));
     expect(again.template).toBe(nextTemplate);
     expect(again.requestId).not.toBe(next.requestId);
-    for (const template of [pinned.replace('artifact-jin', 'other'), pinned.replace('staff-jin', 'other'), input.template]) {
+    for (const template of [pinned.replace('fictional-jin', 'other'), pinned.replace('sample-jin', 'other'), input.template]) {
       expect((await redeployInstall(request({ template }), context(id))).status).toBe(400);
     }
     const result = await json(await detail(request(undefined, 'GET'), context(id)));

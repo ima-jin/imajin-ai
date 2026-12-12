@@ -76,7 +76,8 @@ does not grant general sudo, root shell access or a Docker socket.
 Each invocation receives a clean environment with `HOME` inside the private
 runner state directory, `IMAJIN_RENDERED_DIR` pointing to the non-secret
 `renderOpenClaw` output, and `IMAJIN_INSTALL_CONTEXT` pointing to JSON containing
-`instanceId`, `agentDid`, `ownerDid`, `kernelOrigin`, `stateDir` and `keypair`.
+`instanceId`, `agentDid`, `ownerDid`, `kernelOrigin`, `stateDir`, `keypair`,
+`steps` and `stepDeclaration`.
 `keypair` is an opaque plugin keypair SecretRef with exactly `source`, `provider`
 and `id`: `source` is `store` **or** `exec`, and `provider`/`id` are nonempty
 strings naming a configured provider and its resolvable entry. Templates must
@@ -85,6 +86,90 @@ Assign it unchanged to
 `plugins.entries.imajin.config.agents.<agentId>.keypair`, set that entry's `did`
 to `agentDid` and `actAs` to `ownerDid`, and select it with `gatewayAgent`.
 There is no key-file handoff or fallback.
+
+### Optional readiness metadata
+The template, not the kernel or card, owns the list. Version 1 manifests may
+add `label`, `check`, `fix` and `who` to each step. `{ "name": "runtime" }`
+remains valid and means a plain step, **not** a live readiness requirement.
+All metadata is non-secret display/observation data; never put credentials,
+shell commands, private keys or secret-bearing URLs in it. A fictional example:
+
+```json
+{
+  "version": 1,
+  "steps": [
+    { "name": "runtime" },
+    {
+      "name": "health",
+      "label": "Gateway responds",
+      "check": { "kind": "step-status", "step": "health", "maxAgeSeconds": 300 },
+      "fix": { "action": "instance.redeploy" },
+      "who": "kernel"
+    },
+    {
+      "name": "profile",
+      "label": "Owner profile configured",
+      "fix": { "href": "/profile/edit" },
+      "who": "owner"
+    }
+  ]
+}
+```
+
+- `label`: nonblank plain text, up to 160 characters, with no control characters.
+  Consumers must render it as text, never HTML.
+- `who`: `owner`, `Jin`, `kernel`, or a DID (`did:<method>:<identifier>`,
+  identifier up to 200 ASCII letters/digits/`._:%-`). `owner` means the
+  instance's verified owning/acting DID, never a viewer-supplied or personal
+  session default. Declaring an actor grants no authority.
+- `fix`: exactly one of `href` or `action`, and requires `who`.
+  `href` is a root-relative page link or absolute HTTPS URL, up to 512
+  characters; whitespace, control characters, backslashes, protocol-relative
+  URLs and URL credentials are refused, including percent-encoded forms.
+  Owners must get a page link to an actual control. Template authors own link
+  correctness; the validator does not request URLs. `action` is a named
+  reference up to 100 characters: lowercase alphanumeric segments starting
+  with a letter, separated by `.`, `:` or `-`. It is **not** a shell command.
+  A consumer must dispatch only its own allowlisted actions under the
+  authorized human session; unsupported actions stay unavailable.
+- `check`: the only supported kind is `step-status`. It requires `step`
+  naming a step in this same manifest and integer `maxAgeSeconds` (1–86400).
+  Its meaning is: the latest authenticated observation for that step in the
+  current instance/template/request/run has status `ok`, and its `at` is not
+  in the future or older than `maxAgeSeconds`. Missing, stale, failed, started,
+  old-selection or unverified observations are **pending/unmet**, never met.
+  The interpreter must discard prior-run observations when a new run starts;
+  `deployed` and desired `instance.started` do not satisfy a step check.
+  This is an observation reference, not an HTTP probe, expression or script.
+  New behavior requires a reviewed fixed check kind, not executable metadata.
+
+The installer validates the complete list before running any template step.
+The kernel uses the **same** validator. Unknown keys/kinds, invalid nested
+values, duplicate names, dangling check references and more than 32 steps
+are refused. Optional fields may be omitted independently (except a fix needs
+an actor); omission never creates a synthetic check, fix or successful state.
+All declared names remain install-script invocations, including steps whose
+metadata describes owner work: templates must handle such steps safely and
+must not report readiness merely because they emitted an instruction.
+
+After fetching the pinned source, the runner sends the entire validated list
+as `steps` on its signed `fetch:ok` report, before rendering or executing the
+template. A refusal stops installation. The local 0600 context includes the
+same list as `steps` and the full original signed report as `stepDeclaration`.
+That proof binds the instance, template SHA, request, run, timestamp and list.
+It is an agent observation, not an independent kernel verification of the
+template contents. The kernel retains and countersigns it with the other
+install observations; owner-authorized detail reads include it in
+`installEvents`. Consumers can therefore enumerate even not-yet-started steps.
+For declared runs, unknown step names and deployment missing any declared
+step's `ok` report refuse. A run ID cannot cross template/request selections.
+
+No check or fix is executed by this metadata transport. A fresh signed health
+observation and its freshness interpretation still need a consumer/producer;
+this extension alone does not monitor post-update liveness. Access checks
+whose providers have not landed remain pending. An unchanged installed
+selection remains a no-op: existing installs acquire a declaration on the next
+explicit redeploy, not by exporting keys or rewriting historical receipts.
 
 This installer currently emits
 `{"source":"store","provider":"default","id":"IMAJIN_AGENT_<SHA256(agentDid), uppercase hex>_KEYPAIR"}`.
@@ -126,9 +211,16 @@ bounded in memory and discarded, not forwarded into the journal or events.
 ## Signed reporting and redeploy
 `POST /auth/api/agents/instances/<instanceId>/install/report` accepts the closed
 fields `instanceId`, `template`, `requestId`, `runId`, `step`, `status`, `at`,
-`nonce`, `signature`. The signature is Ed25519 over the fixed-order JSON tuple
+`nonce`, `signature`, plus optional `steps` on `fetch:ok` only. The signature is Ed25519 over the fixed-order JSON tuple
 in `install-contract.mjs`, signed by the claimed agent key; no human session or
 caller-supplied verification key is accepted. Proofs expire after 60 seconds.
+Without `steps`, the existing `imajin.owner-box.install.v1` tuple is unchanged.
+With `steps`, the prefix is `imajin.owner-box.install.v2` and the final tuple
+element is the normalized list, after `nonce`. Normalization uses manifest
+order and step keys `name`, `label`, `check`, `who`, `fix` (omitted when absent);
+check keys `kind`, `step`, `maxAgeSeconds`; fix has its single `href` or `action`
+key. Both sides use `validateSteps`, so reordered JSON object keys/JSONB cannot
+invalidate or bypass the signature. All legacy reports remain readable.
 `poll` returns the effective template selection and rendered envelope. Other
 statuses are `started`, `ok`, `failed`, and terminal `deployed`; incomplete,
 out-of-order, stale-selection and foreign reports refuse. Exact accepted
