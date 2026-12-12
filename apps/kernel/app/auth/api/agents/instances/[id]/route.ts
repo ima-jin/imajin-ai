@@ -1,10 +1,14 @@
 import { getInstance, transitionInstance, InstanceError } from '@/src/lib/auth/instance-registry';
 import { instanceJson, instanceRoute } from '@/src/lib/auth/instance-route';
+import { installHistory } from '@/src/lib/auth/box-install';
 
 type Context = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, context: Context) {
-  return instanceRoute(request, async ownerDid => getInstance(ownerDid, (await context.params).id));
+  return instanceRoute(request, async ownerDid => {
+    const id = (await context.params).id;
+    return { ...await getInstance(ownerDid, id), installEvents: await installHistory(id) };
+  });
 }
 
 /** Desired lifecycle only. A provisioner consumes signed events, never kernel RPC. */

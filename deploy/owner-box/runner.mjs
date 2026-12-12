@@ -21,7 +21,7 @@ export function validateConfig(config) {
   return config;
 }
 
-async function privateFile(path) {
+export async function privateFile(path) {
   const stat = await lstat(path);
   if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o600) {
     throw new Error('Unsafe runner file');
@@ -114,6 +114,11 @@ export async function runClaim(rawConfig, { transport = globalThis.fetch, print 
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  try { await runClaim(JSON.parse(await readFile('/etc/imajin/box-claim.json', 'utf8'))); }
-  catch { console.error('Owner-box claim failed. Check approval and public configuration; no key material was logged.'); process.exitCode = 1; }
+  try {
+    const config = JSON.parse(await readFile('/etc/imajin/box-claim.json', 'utf8'));
+    await runClaim(config);
+    const { runInstall } = await import('./install.mjs');
+    await runInstall(config);
+  }
+  catch { console.error('Owner-box claim/install failed. Inspect signed instance steps; no key material was logged.'); process.exitCode = 1; }
 }
