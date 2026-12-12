@@ -67,7 +67,7 @@ import { countersignedMessage } from '@/src/lib/notify/operator-countersign-fiel
 import { deriveXKeypairFromEd25519, unsealSecret, unwrapFieldKey } from '@imajin/vault-core';
 import { randomBytes } from 'node:crypto';
 import { rateLimit } from '@imajin/config';
-import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runClaim } from '../../../../../../deploy/owner-box/runner.mjs';
@@ -75,6 +75,7 @@ import { installMessage } from '../../../../../../deploy/owner-box/install-contr
 import { POST as redeployInstall } from '@/app/auth/api/agents/instances/[id]/install/route';
 import { POST as reportInstall } from '@/app/auth/api/agents/instances/[id]/install/report/route';
 import { boxInstall, requestInstall } from '../box-install';
+import { runInstall } from '../../../../../../deploy/owner-box/install.mjs';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -622,8 +623,8 @@ describe('owner-box claim ceremony', () => {
     }), humanKeys.publicKey)).toBe(true);
     expect(h.seeds).toHaveLength(1);
   });
-  it('runs the shipped first-boot runner against the real issue/approve/exchange routes into a 0600 keypair file', async () => {
-    const { instance } = await created();
+  it('continues real first-boot claim/approval/exchange into signed template execution without copying the key', async () => {
+    const { instance } = await created({ template: pinned });
     await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
     await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
     const stateDir = await mkdtemp(join(tmpdir(), 'claim-real-routes-'));
@@ -649,6 +650,19 @@ describe('owner-box claim ceremony', () => {
     expect(crypto.getPublicKey(installed.privateKey)).toBe(installed.publicKey);
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect((await stat(path)).uid).toBe(process.getuid());
+    const checkout = await mkdtemp(join(stateDir, 'template-'));
+    await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: 'health' }] }));
+    await writeFile(join(checkout, 'install'), 'test -f "$IMAJIN_RENDERED_DIR/openclaw/openclaw.json"\n');
+    const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir, keypairPath: path };
+    const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
+    const options = { fetchSource, getUid: () => 1000, transport: async (_url: string, init: RequestInit) =>
+      installReport(instance.instanceId, JSON.parse(init.body as string)) };
+    expect(await runInstall(cfg, options)).toEqual({ changed: true });
+    expect(await runInstall(cfg, options)).toEqual({ changed: false });
+    expect(fetchSource).toHaveBeenCalledTimes(1);
+    const result = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
+    expect(result.installEvents.at(-1).payload.status).toBe('deployed');
+    expect(await readFile(path, 'utf8')).toContain(installed.publicKey);
   });
   it('serializes simultaneous exchange attempts to one delivery', async () => {
     const { instance, claim } = await fixture();

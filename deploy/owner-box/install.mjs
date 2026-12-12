@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import { privateFile, validateConfig, writePrivateFile } from './runner.mjs';
 import { installMessage, parseTemplate } from './install-contract.mjs';
@@ -32,15 +32,14 @@ export async function installSigner(config) {
     format: 'der', type: 'pkcs8' });
   const publicKey = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
   if (publicKey !== pair.publicKey) throw new Error('Agent key mismatch');
-  return { agentDid: `did:imajin:${publicKey.slice(0, 16)}`,
+  return { publicKey,
     sign: message => sign(null, Buffer.from(message), key).toString('hex') };
 }
 
 /** Existing app-token PoP contract; the short-lived bearer stays in memory/env only. */
-async function gitToken(config, signer, transport) {
+async function gitToken(config, signer, did, transport) {
   const nonce = randomId();
   const timestamp = new Date().toISOString();
-  const did = signer.agentDid;
   const result = await jsonRequest(config, '/auth/api/apps/token', {
     appDid: did, principalDid: did, nonce, timestamp,
     signature: signer.sign(`${did}:${did}:${nonce}:${timestamp}`),
@@ -51,7 +50,7 @@ async function gitToken(config, signer, transport) {
 
 export async function fetchTemplate(config, selected, signer, transport, exec = execute) {
   const template = parseTemplate(selected.template);
-  const token = await gitToken(config, signer, transport);
+  const token = await gitToken(config, signer, selected.agentDid, transport);
   const checkout = await mkdtemp(join(config.stateDir, 'source-'));
   const env = { ...cleanEnvironment(config.stateDir), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '3',
@@ -81,7 +80,7 @@ export function validateSteps(manifest) {
     || Object.keys(manifest).some(key => !['version', 'steps'].includes(key))) throw new Error('Invalid install manifest');
   const names = new Set();
   for (const step of manifest.steps) {
-    if (!step || !/^[a-z][a-z0-9-]{0,63}$/.test(step.name) || names.has(step.name)
+    if (!step || typeof step.name !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(step.name) || names.has(step.name)
       || ['fetch', 'render', 'install'].includes(step.name)
       || Object.keys(step).some(key => key !== 'name')) throw new Error('Invalid install step');
     names.add(step.name);
@@ -113,10 +112,14 @@ async function marker(path) {
 
 /** Run under the systemd/flock boundary; templates own deployment, not this runner. */
 export async function runInstall(rawConfig, {
-  transport = globalThis.fetch, fetchSource = fetchTemplate, exec = execute,
+  transport = globalThis.fetch, fetchSource = fetchTemplate, exec = execute, getUid = process.getuid,
 } = {}) {
   const config = validateConfig(rawConfig);
-  if (process.getuid() === 0) throw new Error('Install requires the non-root runner');
+  if (getUid() === 0) throw new Error('Install requires the non-root runner');
+  const directory = await lstat(config.stateDir);
+  if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o777) !== 0o700) {
+    throw new Error('Unsafe install directory');
+  }
   const signer = await installSigner(config);
   const runId = randomId();
   let selected = { template: '', requestId: 'initial' };
@@ -128,7 +131,8 @@ export async function runInstall(rawConfig, {
   };
   selected = await report('install', 'poll');
   const markerPath = join(config.stateDir, 'installed.json');
-  if (selected.instanceId !== config.instanceId || selected.agentDid !== signer.agentDid
+  if (selected.instanceId !== config.instanceId || selected.publicKey !== signer.publicKey
+    || typeof selected.agentDid !== 'string' || !/^did:imajin:[A-Za-z0-9]+$/.test(selected.agentDid)
     || selected.harness !== 'openclaw') throw new Error('Foreign or unsupported install');
   const installed = await marker(markerPath);
   if (installed?.template === selected.template && installed?.requestId === selected.requestId) return { changed: false };

@@ -1,6 +1,7 @@
-# Owner-box identity claim
-This is the first-boot identity claim only. Template install, gateway setup,
-delegation capabilities and SSH/access provisioning are separate operations.
+# Owner-box claim and template install
+The first-boot runner claims its identity, then installs the instance's pinned
+template. The template owns gateway/plugin/model setup; delegation capabilities
+must already be granted. SSH/access provisioning is a separate operation.
 The business instance must already exist with target `owner-box`. Discover its
 ID under the verified business context at `/auth/api/agents/instances`.
 
@@ -12,7 +13,7 @@ node deploy/owner-box/cloud-init.mjs https://jin.imajin.ai inst_INSTANCE > /tmp/
 ```
 
 Cloud-init installs Ubuntu's Node.js package and the dependency-free runner in a
-non-login `imajin-runner` system account. The oneshot service prints the
+non-login `imajin-runner` system account. The serialized oneshot service prints the
 12-character code to the VM console and systemd journal. On `/jin`, select the
 business identity, find the agent's identity card, enter that code and press
 **Sign & approve box** within ten minutes. The current human owner signs; admin
@@ -26,7 +27,81 @@ publicKey}` is atomically published as
 `/var/lib/imajin-runner/agent-keypair.json`, 0600 inside a 0700 runner-owned
 directory. The existing passthrough/plugin `keypairPath` must point to that exact
 file, and its process must run as `imajin-runner`; do not copy the key or widen
-permissions. The later template install consumes this path.
+permissions. The template consumes this path without exporting the key.
+
+## Template contract
+An installable selection is `owner/repo@<40 lowercase hex commit SHA>:path`.
+Floating branches and tags are refused, including `main`; the runner never
+resolves a floating name and calls it pinned. An existing floating selection
+can be advanced explicitly through the install request below.
+
+In that exact repository commit, `path/install.json` declares named steps:
+
+```json
+{"version":1,"steps":[{"name":"runtime"},{"name":"plugin"},{"name":"health"}]}
+```
+
+`path/install` is a POSIX shell script invoked once per declared name as
+`/bin/sh <script> <step-name>`. Deployment code lives there, never in this runner.
+Names are unique lowercase slugs, at most 64 characters; `fetch`, `render` and
+`install` are reserved. There must be 1–32 steps. Unknown fields, root/sudo
+declarations, traversal and scripts escaping the checkout are refused. This
+version deliberately supports only unprivileged OpenClaw templates: cloud-init
+does not grant general sudo, root shell access or a Docker socket.
+
+Each invocation receives a clean environment with `HOME` inside the private
+runner state directory, `IMAJIN_RENDERED_DIR` pointing to the non-secret
+`renderOpenClaw` output, and `IMAJIN_INSTALL_CONTEXT` pointing to JSON containing
+`instanceId`, `agentDid`, `ownerDid`, `kernelOrigin`, `stateDir` and `keypairPath`.
+The template must configure the real runtime/plugin and brain, keep the key
+inside that state directory, preserve mutable agent memory on redeploy, and
+make its final health step check a running chat connection, not merely a copied
+configuration. The generic renderer does not install OpenClaw or grant authority.
+Templates must be safe to retry after interruption; completion is not recorded
+until every step and the signed deployment report have been acknowledged.
+
+The runner obtains a short-lived app token by proof of possession and fetches
+only the selected repository through `/github/git/<owner>/<repo>.git`.
+An existing live `github:read` app authorization and agent delegation bound to
+the owner's GitHub PAT are required by that proxy; claim approval does not
+create them. There is no GitHub-token fallback on the box. Git hooks, global
+configuration and HTTP redirects are disabled. The fetched commit is compared
+to the selection before any template file executes. Script stdout/stderr is
+bounded in memory and discarded, not forwarded into the journal or events.
+
+## Signed reporting and redeploy
+`POST /auth/api/agents/instances/<instanceId>/install/report` accepts the closed
+fields `instanceId`, `template`, `requestId`, `runId`, `step`, `status`, `at`,
+`nonce`, `signature`. The signature is Ed25519 over the fixed-order JSON tuple
+in `install-contract.mjs`, signed by the claimed agent key; no human session or
+caller-supplied verification key is accepted. Proofs expire after 60 seconds.
+`poll` returns the effective template selection and rendered envelope. Other
+statuses are `started`, `ok`, `failed`, and terminal `deployed`; incomplete,
+out-of-order, stale-selection and foreign reports refuse. Exact accepted
+nonce/proof retries return the same acknowledgement without another row.
+
+Reports are retained as `instance.install.step` attestations in context
+`agent.instance.install`, keyed to the same instance, with the original agent
+signature plus a kernel-signed receipt. They are returned as `installEvents`
+on the existing owner-authorized instance detail GET. They are observations,
+not forged `instance.started` desired-state transitions. A fetch, execution or
+report refusal stops install; if the reporting endpoint is reachable the box
+signs a `failed` report. An unreachable endpoint cannot acknowledge a failure,
+and the box never records a successful local marker in that case.
+
+The systemd timer checks every minute, without re-claiming the existing key.
+`installed.json` (0600) records the acknowledged template and request ID.
+An unchanged selection performs one signed read only: no fetch, script,
+rendered-file rewrite, marker rewrite or new lifecycle record.
+
+Under the verified business owner/admin context (`x-acting-as: <business DID>`),
+`POST /auth/api/agents/instances/<instanceId>/install` with `{}` requests an
+explicit redeploy of the same ref; `{"template":"owner/repo@<full SHA>:path"}`
+advances the ref. Repository and template path cannot change. The response is
+201 with `{requestId, template}` and a retained node-signed
+`instance.install.requested` record naming the real human actor and business.
+Any new request ID triggers install even at the same ref. Personal sessions,
+ordinary members, delegated agents and another business cannot request it.
 
 Restarts preserve pending approval and do not reclaim an installed identity.
 Expiry, a lost exchange response or interruption after the kernel consumed the

@@ -916,7 +916,9 @@ paths:
       summary: Read own instance and complete ordered signed history, including destroyed
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       description: |
-        Returns private no-store {instance,events}. Each event has type
+        Returns private no-store {instance,events,installEvents}. installEvents
+        contains retained install request/step receipts (see /install/report).
+        Each desired lifecycle event has type
         instance.created/started/stopped/destroyed, issuer (kernel node DID),
         subject (agent DID), scope instance, and payload containing eventId,
         instanceId, ownerDid, actorDid (real controller), agentDid, handle, name,
@@ -969,6 +971,94 @@ paths:
         "404": { description: Unknown instance or owned by another business }
         "409": { description: Invalid lifecycle transition or terminal destroyed instance }
         "503": { description: Storage or signing unavailable; no unsigned transition }
+  /api/agents/instances/{id}/install:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [auth]
+      operationId: requestOwnerBoxInstall
+      summary: Request a signed owner-box redeploy or advance the pinned template ref
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: x-acting-as, in: header, required: true, schema: { type: string }, description: Verified owning business DID }
+      description: |
+        Uses the instance principal gate. Only owner/admin control of the
+        owning active business is admitted; personal, delegated agent and
+        ordinary member contexts cannot request install. Requires consumed
+        box claim and a non-destroyed owner-box instance. An empty object
+        requests another deployment at the current selection. A template
+        advances only the full commit SHA, never the original repository/path.
+        Appends instance.install.requested under agent.instance.install with
+        instance context ID, real actor, business owner and monotonic generation.
+        No runtime RPC, key reveal, automatic capability grant or deleted row.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                template: { type: string, maxLength: 512, description: "owner/repo@40-lowercase-hex-commit-SHA:path; omitted to redeploy current selection" }
+      responses:
+        "201": { description: "Private no-store {requestId,template}; new request ID even for the same ref" }
+        "400": { description: Malformed body, unknown field, floating ref or changed source }
+        "401": { description: Authentication required }
+        "403": { description: Principal authority refused }
+        "404": { description: Unknown instance or foreign/personal owner context }
+        "409": { description: Unclaimed, non-owner-box or destroyed instance }
+        "503": { description: Storage or signed history unavailable }
+  /api/agents/instances/{id}/install/report:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [auth]
+      operationId: reportOwnerBoxInstall
+      summary: Poll selected template or retain a step signed by the instance agent
+      security: []
+      description: |
+        No session or arbitrary public-key authentication. Requires the recorded
+        active agent's signature and consumed box claim. Ed25519 signature over
+        JSON tuple ["imajin.owner-box.install.v1",instanceId,template,requestId,
+        runId,step,status,at,nonce], UTF-8, with fields in exactly this order.
+        Request instanceId must equal route id. Proofs must be within 60 seconds.
+        Poll returns {instanceId,agentDid,publicKey,ownerDid,harness,template,requestId,files}
+        with non-secret renderOpenClaw files; it appends no record.
+        Reports require the current selected template/request ID. Sequence is
+        fetch started/ok, render started/ok, named steps started/ok, install
+        deployed; failed ends the run and no later deployed report is accepted.
+        Accepted reports return {accepted:true}. Exact nonce/proof retries are
+        idempotent even after expiry; conflicting reuse refuses.
+        Each record retains the original agent proof plus a kernel-signed
+        receipt, type instance.install.step, context agent.instance.install,
+        context ID equal to instance ID. No script output or key material.
+        Generic attestation ingress refuses these reserved instance.* types.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [instanceId, template, requestId, runId, step, status, at, nonce, signature]
+              properties:
+                instanceId: { type: string }
+                template: { type: string, maxLength: 512 }
+                requestId: { type: string, description: initial or current install request ID }
+                runId: { type: string, pattern: '^[a-f0-9]{32}$' }
+                step: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
+                status: { type: string, enum: [poll, started, ok, failed, deployed] }
+                at: { type: string, format: date-time }
+                nonce: { type: string, pattern: '^[a-f0-9]{32}$' }
+                signature: { type: string, pattern: '^[a-f0-9]{128}$' }
+      responses:
+        "200": { description: Private no-store selection/envelope or accepted receipt }
+        "400": { description: Malformed fields or stale proof }
+        "403": { description: Foreign instance, invalid signature or suspended agent }
+        "404": { description: Unknown instance }
+        "409": { description: Unclaimed/destroyed instance, stale selection, conflicting retry or invalid step order }
+        "429": { description: Admission limit exceeded }
+        "503": { description: Storage or signing unavailable; no unsigned receipt }
   /corpus/api/sync-config:
     post:
       tags: [corpus]

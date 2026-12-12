@@ -1,9 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, writeFile, symlink, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, symlink, stat, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateKeyPairSync, randomBytes, verify } from 'node:crypto';
-import process from 'node:process';
 import { runInstall, installSigner, fetchTemplate, validateSteps } from '../../deploy/owner-box/install.mjs';
 import { installMessage, parseTemplate } from '../../deploy/owner-box/install-contract.mjs';
 import { writePrivateFile } from '../../deploy/owner-box/runner.mjs';
@@ -23,7 +22,8 @@ async function fixture() {
   const checkout = await mkdtemp(join(stateDir, 'fixture-'));
   await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: 'runtime' }, { name: 'health' }] }));
   await writeFile(join(checkout, 'install'), '#!/bin/sh\nset -eu\nprintf "%s\\n" "$1" >> "$HOME/executed"\n');
-  const selected = { template, requestId: 'initial', instanceId: cfg.instanceId, agentDid: signer.agentDid,
+  const selected = { template, requestId: 'initial', instanceId: cfg.instanceId,
+    agentDid: `did:imajin:${signer.publicKey.slice(0, 16)}`, publicKey: signer.publicKey,
     ownerDid: 'did:imajin:business', harness: 'openclaw', files: [{ relativePath: 'openclaw/USER.md', content: 'owner' }] };
   const reports = [];
   const transport = vi.fn(async (url, init) => {
@@ -35,7 +35,7 @@ async function fixture() {
     return Response.json({ accepted: true });
   });
   const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
-  return { cfg, signer, selected, reports, transport, fetchSource, checkout };
+  return { cfg, signer, selected, reports, transport, fetchSource, checkout, getUid: () => 1000 };
 }
 afterEach(() => vi.restoreAllMocks());
 
@@ -71,7 +71,7 @@ it('fetches only the instance repo at the exact SHA, through the kernel proxy wi
   const transport = vi.fn(async (url, init) => {
     expect(url).toBe(`${origin}/auth/api/apps/token`);
     const body = JSON.parse(init.body);
-    expect(body.appDid).toBe(f.signer.agentDid);
+    expect(body.appDid).toBe(f.selected.agentDid);
     return Response.json({ token });
   });
   const exec = vi.fn(async (_command, args) => ({ stdout: args.includes('rev-parse') ? `${sha}\n` : '' }));
@@ -97,8 +97,8 @@ it.each(['fetch', 'script', 'signature', 'manifest', 'escape', 'envelope'])('fai
     const outside = join(f.cfg.stateDir, 'outside');
     await writeFile(outside, '{}');
     // Followed symlinks may not escape the fetched code tree.
-    await symlink(outside, join(f.checkout, 'elsewhere'));
-    await writeFile(join(f.checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: '../bad' }] }));
+    await rename(join(f.checkout, 'install'), join(f.checkout, 'install.saved'));
+    await symlink(outside, join(f.checkout, 'install'));
   }
   if (failure === 'envelope') f.selected.files[0].relativePath = 'openclaw/../../outside';
   if (failure === 'signature') {
@@ -132,7 +132,8 @@ it.each(['ima-jin/template@main:staff', `ima-jin/template@${sha}:../staff`,
   expect(() => parseTemplate(value)).toThrow();
 });
 
-it.each([null, {}, { version: 1, steps: [] }, { version: 1, steps: [{ name: 'runtime', root: true }] },
+it.each([null, {}, { version: 1, steps: [] }, { version: 1, steps: [{}] }, { version: 1, steps: [[]] },
+  { version: 1, steps: [{ name: 'runtime', root: true }] },
   { version: 1, steps: [{ name: 'runtime' }, { name: 'runtime' }] },
   { version: 1, steps: [{ name: 'install' }] }, { version: 1, steps: [{ name: 'bad\nstep' }] },
   { version: 1, steps: [{ name: 'fetch' }], extra: true }])('rejects invalid/root/duplicate step declarations %j', manifest => {
@@ -141,10 +142,8 @@ it.each([null, {}, { version: 1, steps: [] }, { version: 1, steps: [{ name: 'run
 
 it('refuses root execution, unsafe private files and foreign poll results before fetching', async () => {
   const f = await fixture();
-  const getuid = vi.spyOn(process, 'getuid').mockReturnValue(0);
-  await expect(runInstall(f.cfg, f)).rejects.toThrow('non-root');
-  getuid.mockRestore();
-  f.selected.agentDid = 'did:imajin:foreign';
+  await expect(runInstall(f.cfg, { ...f, getUid: () => 0 })).rejects.toThrow('non-root');
+  f.selected.publicKey = randomBytes(32).toString('hex');
   await expect(runInstall(f.cfg, f)).rejects.toThrow('Foreign');
   expect(f.fetchSource).not.toHaveBeenCalled();
 });

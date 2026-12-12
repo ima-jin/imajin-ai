@@ -34,7 +34,7 @@ async function history(tx: Transaction | typeof db, instanceId: string) {
         context_type: row.contextType, payload: row.payload, issued_at: row.issuedAt.getTime(),
       }), node.senderPubkey)) throw new Error('Invalid install history');
   }
-  return rows;
+  return rows.map(row => ({ ...row, payload: row.payload as Record<string, unknown> }));
 }
 
 export async function installHistory(instanceId: string) {
@@ -88,7 +88,7 @@ function parseInput(raw: unknown, instanceId: string): InstallInput {
 
 function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: InstallInput) {
   const run = rows.filter(row => row.type === 'instance.install.step'
-    && row.payload?.runId === input.runId).map(row => row.payload as InstallInput);
+    && row.payload.runId === input.runId).map(row => row.payload as unknown as InstallInput);
   const has = (step: string, status: string) => run.some(item => item.step === step && item.status === status);
   const pending = run.filter(item => item.status === 'started' && !has(item.step, 'ok'));
   if (run.some(item => item.status === 'failed' || item.status === 'deployed')) {
@@ -137,7 +137,7 @@ export async function boxInstall(instanceId: string, raw: unknown, kernelOrigin:
           brain: { placement: 'hosted', provider: 'anthropic:claude', via: 'kernel-passthrough' },
           purpose: `Agent serving ${instance.ownerDid}` },
       });
-      return { ...current, instanceId, agentDid: instance.agentDid, ownerDid: instance.ownerDid,
+      return { ...current, instanceId, agentDid: instance.agentDid, publicKey: agent.publicKey, ownerDid: instance.ownerDid,
         harness: instance.harness, files: renderOpenClaw(envelope, { kernelBaseUrl: kernelOrigin }).files };
     }
     if (input.template !== current.template || input.requestId !== current.requestId) {
