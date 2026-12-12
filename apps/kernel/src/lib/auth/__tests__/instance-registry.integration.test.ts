@@ -675,8 +675,8 @@ describe('owner-box claim ceremony', () => {
     const metadata = await readFile(join(stateDir, 'identity.json'), 'utf8');
     expect(metadata).not.toContain(h.seeds[0]);
     const installed = JSON.parse(store.values.get(identity.keypair.id));
-    expect(installed.privateKey === h.seeds[0]).toBe(true);
-    expect(crypto.getPublicKey(installed.privateKey) === installed.publicKey).toBe(true);
+    expect(crypto.getPublicKey(installed.privateKey)).toBe(crypto.getPublicKey(h.seeds[0]));
+    expect(crypto.getPublicKey(installed.privateKey)).toBe(installed.publicKey);
   });
   it('serializes simultaneous exchange attempts to one delivery', async () => {
     const { instance, claim } = await fixture();
