@@ -531,6 +531,15 @@ describe('owner-box claim ceremony', () => {
     await database.update(identityMembers).set({ role });
     expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(403);
   });
+  it.each(['removed', 'service-restricted', 'suspended-human'])('refuses stale owner standing at approval and exchange: %s', async failure => {
+    const { instance, claim } = await fixture();
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(200);
+    if (failure === 'removed') await database.update(identityMembers).set({ removedAt: new Date() });
+    if (failure === 'service-restricted') await database.update(identityMembers).set({ allowedServices: ['pay'] });
+    if (failure === 'suspended-human') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, HUMAN));
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(403);
+    expect((await exchangeClaim(post(exchangeBody(instance.instanceId, claim)))).status).toBe(403);
+  });
   it('refuses missing, revoked, wrong-key, tampered or stale signatures', async () => {
     const { instance, claim } = await fixture();
     const good = approval(instance.instanceId, claim.code);

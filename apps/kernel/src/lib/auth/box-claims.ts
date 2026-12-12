@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { canonicalize, crypto } from '@imajin/auth';
 import { wrapFieldKey } from '@imajin/vault-core';
 import { db, attestations, identities, identityMembers } from '@/src/db';
@@ -73,6 +73,17 @@ async function lockInstance(tx: Transaction, instanceId: string, expectedOwner?:
   return event.payload;
 }
 
+async function requireLiveOwner(tx: Transaction, ownerDid: string, actorDid: string) {
+  const [membership] = await tx.select().from(identityMembers).where(and(
+    eq(identityMembers.identityDid, ownerDid), eq(identityMembers.memberDid, actorDid), isNull(identityMembers.removedAt),
+  )).for('share');
+  const [human] = await tx.select().from(identities).where(eq(identities.id, actorDid)).for('share');
+  if (membership?.role !== 'owner' || (membership.allowedServices && !membership.allowedServices.includes('auth'))
+    || !human || human.suspendedAt || human.subtype !== 'human') {
+    throw new InstanceError('Current human owner required', 403);
+  }
+}
+
 export async function issueBoxClaim(raw: unknown) {
   const input = claimObject(raw, ['instanceId', 'boxPublicKey']);
   const instanceId = claimString(input.instanceId, INSTANCE_ID);
@@ -92,7 +103,7 @@ export async function issueBoxClaim(raw: unknown) {
     const data: ClaimData = { instanceId, ownerDid: instance.ownerDid, agentDid: instance.agentDid,
       boxPublicKey, codeHash: hash(code), tokenHash: hash(exchangeToken), expiresAt: Date.now() + BOX_CLAIM_TTL_MS };
     await audit(tx, claimId, 'instance.claim.issued', data);
-    return { claimId, code, exchangeToken, expiresAt: data.expiresAt, pollInterval: 5 };
+    return { claimId, code, exchangeToken, agentDid: instance.agentDid, expiresAt: data.expiresAt, pollInterval: 5 };
   });
 }
 
@@ -108,14 +119,7 @@ export async function approveBoxClaim(ownerDid: string, actorDid: string, instan
   const signature = parsed.value;
   return db.transaction(async tx => {
     await lockInstance(tx, instanceId, ownerDid);
-    // Live owner-only check; admins and ordinary members cannot export custody.
-    const [membership] = await tx.select().from(identityMembers).where(and(
-      eq(identityMembers.identityDid, ownerDid), eq(identityMembers.memberDid, actorDid),
-    )).for('share');
-    const [human] = await tx.select().from(identities).where(eq(identities.id, actorDid)).for('share');
-    if (membership?.role !== 'owner' || !human || human.suspendedAt || human.subtype !== 'human') {
-      throw new InstanceError('Current human owner required', 403);
-    }
+    await requireLiveOwner(tx, ownerDid, actorDid);
     const check = await verifyOperatorCountersignature(actorDid, {
       contentHash: boxClaimContent(instanceId, code, ownerDid), decision: 'approve', decidedAt,
     }, signature, tx);
@@ -147,9 +151,11 @@ export async function exchangeBoxClaim(raw: unknown) {
     const data = verified(issued);
     if (data.expiresAt <= Date.now()) throw new InstanceError('Claim expired', 410);
     if (history.some(row => row.type === 'instance.claim.consumed')) throw new InstanceError('Claim consumed', 410);
-    if (!history.some(row => row.contextId === claimId && row.type === 'instance.claim.approved')) {
+    const approval = history.find(row => row.contextId === claimId && row.type === 'instance.claim.approved');
+    if (!approval) {
       throw new InstanceError('Approval pending', 428);
     }
+    await requireLiveOwner(tx, data.ownerDid, (approval.payload as { actorDid: string }).actorDid);
     const sealed = await sealAgentKeyToBox(tx, data.ownerDid, data.agentDid, data.boxPublicKey);
     if (data.expiresAt <= Date.now()) throw new InstanceError('Claim expired', 410);
     await audit(tx, claimId, 'instance.claim.consumed', data);

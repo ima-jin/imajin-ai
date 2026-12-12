@@ -68,7 +68,7 @@ describe('/jin agent identity cards', () => {
     expect(mock).toHaveBeenCalledWith('/infer/v1/self?agents=1', expect.objectContaining({
       credentials: 'include', cache: 'no-store', headers: { 'X-Acting-As': org },
     }));
-    expect(mock.mock.calls).toHaveLength(1);
+    expect(mock.mock.calls).toHaveLength(2);
   });
   it('shows configured usability as config evidence, never as observed outbound identity', () => {
     render(<AgentIdentityCard card={{ ...card, connectors: [{
@@ -100,7 +100,7 @@ describe('/jin agent identity cards', () => {
     expect(within(article).getAllByRole('link').every(link =>
       !link.getAttribute('href')?.includes('/api/vault/delegation'))).toBe(true);
     expect(mock.mock.calls.every(([url, init]) =>
-      url === '/infer/v1/self?agents=1' && (!init.method || init.method === 'GET'))).toBe(true);
+      ['/infer/v1/self?agents=1', '/auth/api/agents/instances'].includes(url) && (!init.method || init.method === 'GET'))).toBe(true);
   });
   it('supports metadata-only rows without asserting usable authority', () => {
     render(<AgentIdentityCard card={{ ...card, name: null, identity: { ...card.identity, handle: null, actAs: null }, connectors: [{
