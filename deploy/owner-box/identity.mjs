@@ -7,12 +7,12 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const OPENCLAW_VERSION = '2026.11.6';
-export const OPENCLAW_DIRECTORY = '/opt/imajin-runtime/node_modules/openclaw';
+export const OPENCLAW_DIRECTORY = '/opt/imajin-openclaw/lib/node_modules/openclaw';
 const FAILURE = 'Sealed runner identity unavailable';
 
 export function runnerEnvironment(stateDir) {
   return {
-    PATH: '/opt/imajin-runtime/node_modules/node/bin:/opt/imajin-runtime/node_modules/.bin:/usr/local/bin:/usr/bin:/bin', HOME: stateDir,
+    PATH: '/opt/imajin-node/bin:/opt/imajin-openclaw/bin:/usr/local/bin:/usr/bin:/bin', HOME: stateDir,
     OPENCLAW_STATE_DIR: join(stateDir, '.openclaw'),
     XDG_CONFIG_HOME: join(stateDir, '.config'), XDG_CACHE_HOME: join(stateDir, '.cache'),
     XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`,

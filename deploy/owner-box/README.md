@@ -12,8 +12,8 @@ only), then supply the resulting file as Ubuntu 24.04 VM user-data:
 node deploy/owner-box/cloud-init.mjs https://jin.imajin.ai inst_INSTANCE > /tmp/imajin-cloud-init.yaml
 ```
 
-Cloud-init bootstraps Node 24.22.1 and OpenClaw 2026.11.6 in the root-owned
-`/opt/imajin-runtime` package tree before starting the non-login `imajin-runner`
+Cloud-init bootstraps Node 24.16.0 and OpenClaw 2026.11.6 in the root-owned
+`/opt/imajin-node` and `/opt/imajin-openclaw` package trees before starting the non-login `imajin-runner`
 system account's service. This core installation is a custody prerequisite;
 the template still owns gateway/plugin/model setup. The installer refuses
 unavailable or mismatched tooling before requesting or consuming a claim.

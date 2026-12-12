@@ -97,7 +97,8 @@ async function renderFiles(config, selected, directory, identity) {
     let content = file.content;
     if (file.relativePath === 'openclaw/openclaw.json') {
       const rendered = JSON.parse(content);
-      const plugin = rendered.plugins.entries.imajin.config;
+      const plugin = rendered.plugins?.entries?.imajin?.config;
+      if (!plugin?.agents?.main || plugin.agents.main.did !== selected.agentDid) throw new Error('Foreign rendered identity');
       delete plugin.keypairPath;
       plugin.agents.main.keypair = identity.keypair;
       content = JSON.stringify(rendered, null, 2) + '\n';

@@ -36,10 +36,12 @@ afterEach(() => vi.restoreAllMocks());
 it('cloud-init installs a non-root hardened runner and contains only public configuration and source', () => {
   const rendered = renderCloudInit(origin, instanceId);
   const yaml = parse(rendered);
-  expect(yaml.packages).toContain('nodejs');
-  expect(yaml.packages).toContain('npm');
-  expect(JSON.stringify(yaml.runcmd.slice(0, 2))).toContain('node@24.22.1');
-  expect(JSON.stringify(yaml.runcmd.slice(0, 2))).toContain('openclaw@2026.11.6');
+  expect(yaml.packages).toContain('curl');
+  expect(yaml.runcmd[0]).toEqual(['sh', '/usr/local/lib/imajin/bootstrap-runtime.sh']);
+  const bootstrap = yaml.write_files.find(file => file.path.endsWith('bootstrap-runtime.sh')).content;
+  expect(bootstrap).toContain('node-v24.16.0');
+  expect(bootstrap).toContain('openclaw@2026.11.6');
+  expect(bootstrap).toContain('sha256sum --check --status');
   expect(yaml.packages).toContain('dbus-user-session');
   expect(yaml.runcmd).toContainEqual(['loginctl', 'enable-linger', 'imajin-runner']);
   expect(yaml.runcmd).toContainEqual(['sh', '-c', 'systemctl start user@$(id -u imajin-runner).service']);
@@ -52,7 +54,7 @@ it('cloud-init installs a non-root hardened runner and contains only public conf
   });
   expect(yaml.write_files.every(file => file.permissions === '0644')).toBe(true);
   expect(service).not.toContain('privateKey');
-  expect(service).toContain('/opt/imajin-runtime/node_modules/node/bin/node');
+  expect(service).toContain('/opt/imajin-node/bin/node');
   expect(yaml.runcmd.at(-1)).toEqual(['systemctl', 'enable', '--now', 'imajin-box-claim.service']);
 });
 
