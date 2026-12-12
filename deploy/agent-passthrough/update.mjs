@@ -306,8 +306,12 @@ export async function promote(config, release, artifact, {
   let phase = 'candidate_unhealthy';
   try {
     checkContinue();
+    // Probe the same symlink/server.mjs path shape used by the promoted unit.
+    const candidatePath = join(state, 'candidate');
+    await rm(candidatePath, { force: true });
+    await symlink(target, candidatePath, 'junction');
     candidateStarted = true;
-    await candidate(target);
+    await candidate(candidatePath);
     await check(8788);
     checkContinue();
     ctl('is-active', '--quiet', 'infer-passthrough-candidate.service');

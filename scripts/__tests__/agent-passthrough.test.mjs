@@ -155,6 +155,17 @@ describe('agent bundle install and updater', () => {
     expect(deps.candidate).not.toHaveBeenCalled();
   });
 
+  it('cannot replace a candidate directory and leaves the live service untouched', async () => {
+    await mkdir(join(deps.state, 'candidate'), { recursive: true });
+    await writeFile(join(deps.state, 'candidate', 'retained'), 'not a link');
+    await writeFile(join(deps.units, SERVICE), 'prior agent unit');
+    await expect(promote(config, release, artifact, deps)).rejects.toMatchObject({ reason: 'candidate_unhealthy' });
+    expect(deps.candidate).not.toHaveBeenCalled();
+    expect(deps.ctl).not.toHaveBeenCalledWith('restart', SERVICE);
+    expect(await readFile(join(deps.units, SERVICE), 'utf8')).toBe('prior agent unit');
+    expect(await readFile(join(deps.state, 'candidate', 'retained'), 'utf8')).toBe('not a link');
+  });
+
   it('agent-mode health uses fixed loopback with redirects refused', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true, authMode: 'agent', credentialRequired: true }));
     vi.stubGlobal('fetch', fetch);
@@ -236,9 +247,23 @@ describe('agent bundle install and updater', () => {
   });
 
   it('promotes a prebuilt candidate and pins agent-mode loopback service', async () => {
+    const candidatePath = join(deps.state, 'candidate');
+    const target = join(deps.state, 'releases', sha);
+    await mkdir(deps.state);
+    // A previous attempt's link must be replaced, not followed or reused.
+    await symlink(join(root, 'stale-release'), candidatePath, 'junction');
+    deps.candidate.mockImplementation(async directory => {
+      expect(directory).toBe(candidatePath);
+      expect(await readlink(directory)).toBe(target);
+      expect(await readFile(join(directory, 'server.mjs'), 'utf8')).toContain('prebuilt');
+    });
     await expect(promote(config, release, artifact, deps)).resolves.toBe('promoted');
+    expect(deps.candidate).toHaveBeenCalledWith(candidatePath);
+    expect(await readlink(join(deps.state, 'current'))).toBe(target);
     expect(deps.check.mock.calls).toEqual([[8788], [8787]]);
     const unit = await readFile(join(deps.units, SERVICE), 'utf8');
+    expect(unit).toContain(`WorkingDirectory=${join(deps.state, 'current')}`);
+    expect(unit).toContain(`ExecStart=/usr/bin/node ${join(deps.state, 'current', 'server.mjs')}`);
     expect(unit).toContain('INFER_PROXY_AUTH_MODE=agent');
     expect(unit).toContain('INFER_PROXY_HOST=127.0.0.1');
     expect(unit).not.toMatch(/EnvironmentFile|PRIVATE_KEY|TOKEN|pnpm|turbo/);
