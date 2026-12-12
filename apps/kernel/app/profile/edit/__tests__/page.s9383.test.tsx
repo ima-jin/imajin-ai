@@ -50,6 +50,7 @@ function jsonResponse(body: unknown, init: { ok?: boolean; status?: number } = {
 }
 
 afterEach(() => {
+  searchParams.delete('did');
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -59,6 +60,7 @@ describe('profile load on mount', () => {
   it('loads the profile into the form', async () => {
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith('/ssh-keys')) return jsonResponse({ keys: [] });
       if (url === '/auth/api/session') return jsonResponse({ tier: 'verified' });
       if (url === `/profile/api/profile/${DID}`) {
         return jsonResponse({ did: DID, displayName: 'Alice', bio: 'hi', handle: 'alice' });
@@ -72,6 +74,22 @@ describe('profile load on mount', () => {
     const field = (await screen.findByLabelText('Display Name *')) as HTMLInputElement;
     expect(field.value).toBe('Alice');
     expect(fetchSpy).toHaveBeenCalledWith(`/profile/api/profile/${DID}`);
+    expect(await screen.findByRole('region', { name: 'SSH public keys' })).toBeTruthy();
+  });
+
+  it('places SSH key controls on the selected org profile rather than the personal session', async () => {
+    const org = 'did:imajin:business';
+    searchParams.set('did', org);
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/ssh-keys')) return jsonResponse({ keys: [] });
+      if (String(input) === '/auth/api/session') return jsonResponse({ tier: 'verified' });
+      return jsonResponse({ did: org, displayName: 'Business', handle: 'business' });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<EditProfilePage />);
+    await screen.findByText(`Profile: ${org}`);
+    expect(fetchSpy).toHaveBeenCalledWith(`/profile/api/profile/${encodeURIComponent(org)}/ssh-keys`,
+      expect.objectContaining({ headers: { 'X-Acting-As': org } }));
   });
 
   it('logs through fireAndForget instead of rejecting when loadProfile itself throws', async () => {

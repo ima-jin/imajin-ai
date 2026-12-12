@@ -119,9 +119,9 @@ function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: Inst
   }
   if (input.status === 'failed' && !has(input.step, 'started')) throw new InstanceError('Step was not started', 409);
   if (input.status === 'deployed' && (input.step !== 'install' || pending.length > 0
-    || !has('fetch', 'ok') || !has('render', 'ok')
+    || !has('fetch', 'ok') || !has('render', 'ok') || !has('ssh-keys', 'ok')
     || declared?.some(step => !has(step.name, 'ok'))
-    || !run.some(item => !['fetch', 'render'].includes(item.step) && item.status === 'ok'))) {
+    || !run.some(item => !['fetch', 'render', 'ssh-keys'].includes(item.step) && item.status === 'ok'))) {
     throw new InstanceError('Install is incomplete', 409);
   }
 }
