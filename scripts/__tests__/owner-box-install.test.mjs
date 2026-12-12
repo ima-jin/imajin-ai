@@ -75,8 +75,12 @@ it('executes named template steps, signs every phase, preserves the sole key, an
   expect(await readFile(join(f.cfg.stateDir, 'executed'), 'utf8')).toBe('runtime\nhealth\n'.repeat(3));
 });
 
-it('removes retired renderer fields and publishes only the verified reference', async () => {
+it.each(['store', 'exec'])('removes retired renderer fields and passes a %s reference unchanged', async source => {
   const f = await fixture();
+  if (source === 'exec') {
+    f.keypair = { source, provider: 'imajin-vault', id: 'owner-box-identity' };
+    f.seal.mockResolvedValue({ did: f.identity.did, publicKey: f.identity.publicKey, keypair: f.keypair });
+  }
   f.selected.files.push({ relativePath: 'openclaw/openclaw.json', content: JSON.stringify({
     plugins: { entries: { imajin: { config: { keypairPath: '/retired/path',
       agents: { main: { did: f.identity.did, keypair: { source: 'file', id: '/retired/path' } } } } } } },
@@ -87,6 +91,7 @@ it('removes retired renderer fields and publishes only the verified reference', 
   const config = await readFile(join(rendered, 'openclaw/openclaw.json'), 'utf8');
   expect(config).not.toContain('keypairPath');
   expect(JSON.parse(config).plugins.entries.imajin.config.agents.main.keypair).toEqual(f.keypair);
+  expect(JSON.parse(await readFile(join(rendered, 'instance.json'), 'utf8')).keypair).toEqual(f.keypair);
   expect(await readFile(join(rendered, 'openclaw/SETUP.md'), 'utf8')).not.toContain('keypairPath');
 });
 
