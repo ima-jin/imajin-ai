@@ -76,6 +76,7 @@ import { POST as redeployInstall } from '@/app/auth/api/agents/instances/[id]/in
 import { POST as reportInstall } from '@/app/auth/api/agents/instances/[id]/install/report/route';
 import { boxInstall, requestInstall } from '../box-install';
 import { runInstall } from '../../../../../../deploy/owner-box/install.mjs';
+import { sealIdentity } from '../../../../../../deploy/owner-box/identity.mjs';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -629,9 +630,9 @@ describe('owner-box claim ceremony', () => {
     await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
     const stateDir = await mkdtemp(join(tmpdir(), 'claim-real-routes-'));
     let printedCode = '';
-    await runClaim({
+    const installed = await runClaim({
       instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test',
-      stateDir, keypairPath: join(stateDir, 'agent-keypair.json'),
+      stateDir,
     }, {
       transport: async (url: string, init: RequestInit) => url.endsWith('/exchange')
         ? exchangeClaim(new Request(url, init)) : issueClaim(new Request(url, init)),
@@ -644,25 +645,37 @@ describe('owner-box claim ceremony', () => {
         expect((await approveClaim(post(approval(instance.instanceId, printedCode)), context(instance.instanceId))).status).toBe(200);
       },
     });
-    const path = join(stateDir, 'agent-keypair.json');
-    const installed = JSON.parse(await readFile(path, 'utf8'));
     expect(installed.privateKey).toBe(h.seeds[0]);
     expect(crypto.getPublicKey(installed.privateKey)).toBe(installed.publicKey);
-    expect((await stat(path)).mode & 0o777).toBe(0o600);
-    expect((await stat(path)).uid).toBe(process.getuid());
+    expect(await stat(join(stateDir, 'agent-keypair.json')).catch(() => null)).toBeNull();
     const checkout = await mkdtemp(join(stateDir, 'template-'));
     await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: 'health' }] }));
     await writeFile(join(checkout, 'install'), 'test -f "$IMAJIN_RENDERED_DIR/openclaw/openclaw.json"\n');
-    const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir, keypairPath: path };
+    const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir };
     const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
-    const options = { fetchSource, getUid: () => 1000, transport: async (_url: string, init: RequestInit) =>
+    let stored: unknown;
+    const seal = vi.fn((config, pair) => sealIdentity(config, pair, {
+      write: async (_ref, value) => { stored = structuredClone(value); },
+      resolve: async () => stored,
+    }));
+    const options = { identity: installed, seal, fetchSource, getUid: () => 1000, transport: async (_url: string, init: RequestInit) =>
       installReport(instance.instanceId, JSON.parse(init.body as string)) };
+    await expect(runInstall(cfg, { ...options, seal: async () => { throw new Error('store unavailable'); } }))
+      .rejects.toThrow('Template install failed');
+    const failed = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
+    expect(failed.installEvents.at(-1).payload).toMatchObject({ step: 'render', status: 'failed' });
+    expect(failed.installEvents.some((event: { payload: { status: string } }) => event.payload.status === 'deployed')).toBe(false);
+    expect(await stat(join(stateDir, 'identity.json')).catch(() => null)).toBeNull();
+    fetchSource.mockClear();
     expect(await runInstall(cfg, options)).toEqual({ changed: true });
     expect(await runInstall(cfg, options)).toEqual({ changed: false });
     expect(fetchSource).toHaveBeenCalledTimes(1);
     const result = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
     expect(result.installEvents.at(-1).payload.status).toBe('deployed');
-    expect(await readFile(path, 'utf8')).toContain(installed.publicKey);
+    const metadata = await readFile(join(stateDir, 'identity.json'), 'utf8');
+    expect(JSON.parse(metadata).keypair.source).toBe('store');
+    expect(metadata).not.toContain(installed.privateKey);
+    expect(seal).toHaveBeenCalledOnce();
   });
   it('serializes simultaneous exchange attempts to one delivery', async () => {
     const { instance, claim } = await fixture();

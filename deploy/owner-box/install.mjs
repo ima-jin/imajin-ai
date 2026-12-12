@@ -1,5 +1,4 @@
-import { createPrivateKey, createPublicKey, randomBytes, sign } from 'node:crypto';
-import { Buffer } from 'node:buffer';
+import { randomBytes } from 'node:crypto';
 import process from 'node:process';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -7,14 +6,11 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'no
 import { dirname, join, sep } from 'node:path';
 import { privateFile, validateConfig, writePrivateFile } from './runner.mjs';
 import { installMessage, parseTemplate } from './install-contract.mjs';
+import { identityPath, identitySigner, readIdentity, runtimeEnvironment, sealIdentity } from './identity.mjs';
 
 const execute = promisify(execFile);
 const randomId = () => randomBytes(16).toString('hex');
-const cleanEnvironment = stateDir => ({
-  PATH: '/usr/local/bin:/usr/bin:/bin', HOME: stateDir,
-  XDG_CONFIG_HOME: join(stateDir, '.config'), XDG_CACHE_HOME: join(stateDir, '.cache'),
-  XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`,
-});
+const cleanEnvironment = runtimeEnvironment;
 
 /** Steps are intentionally serial: later steps must not run after any refusal. */
 async function forEachSequential(items, action, index = 0) {
@@ -30,18 +26,6 @@ async function jsonRequest(config, path, body, transport) {
   });
   if (!response.ok) throw new Error('Install request refused');
   return response.json();
-}
-
-export async function installSigner(config) {
-  await privateFile(config.keypairPath);
-  const pair = JSON.parse(await readFile(config.keypairPath, 'utf8'));
-  if (!/^[a-f0-9]{64}$/.test(pair.privateKey)) throw new Error('Invalid agent key');
-  const key = createPrivateKey({ key: Buffer.from(`302e020100300506032b657004220420${pair.privateKey}`, 'hex'),
-    format: 'der', type: 'pkcs8' });
-  const publicKey = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
-  if (publicKey !== pair.publicKey) throw new Error('Agent key mismatch');
-  return { publicKey,
-    sign: message => sign(null, Buffer.from(message), key).toString('hex') };
 }
 
 /** Existing app-token PoP contract; the short-lived bearer stays in memory/env only. */
@@ -96,7 +80,7 @@ export function validateSteps(manifest) {
   return manifest.steps;
 }
 
-async function renderFiles(config, selected, directory) {
+async function renderFiles(config, selected, directory, keypair) {
   if (!Array.isArray(selected.files) || selected.files.length > 64) throw new Error('Invalid rendered envelope');
   await forEachSequential(selected.files, async file => {
     if (typeof file.relativePath !== 'string' || !/^(openclaw|envelope)\/[A-Za-z0-9_./-]+$/.test(file.relativePath)
@@ -104,12 +88,22 @@ async function renderFiles(config, selected, directory) {
       || typeof file.content !== 'string' || file.content.length > 1024 * 1024) throw new Error('Unsafe envelope file');
     const path = join(directory, file.relativePath);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    await writeFile(path, file.content, { mode: 0o600, flag: 'wx' });
+    let content = file.content;
+    if (file.relativePath === 'openclaw/openclaw.json') {
+      const rendered = JSON.parse(content);
+      const plugin = rendered.plugins?.entries?.imajin?.config;
+      if (!plugin?.agents?.main || plugin.agents.main.did !== selected.agentDid) throw new Error('Foreign rendered identity');
+      delete plugin.keypairPath;
+      plugin.agents.main.keypair = keypair;
+      content = JSON.stringify(rendered, null, 2) + '\n';
+    }
+    // SETUP describes the generic manual-file bootstrap, not this automated contract.
+    if (file.relativePath === 'openclaw/SETUP.md') content = 'Use the owner-box install context keypair SecretRef; identity is already sealed and verified.\n';
+    await writeFile(path, content, { mode: 0o600, flag: 'wx' });
   });
-  // Pass the existing private path, never its contents, to the template.
   await writePrivateFile(join(directory, 'instance.json'), {
     instanceId: config.instanceId, agentDid: selected.agentDid, ownerDid: selected.ownerDid,
-    kernelOrigin: config.kernelOrigin, keypairPath: config.keypairPath, stateDir: config.stateDir,
+    kernelOrigin: config.kernelOrigin, keypair, stateDir: config.stateDir,
   });
 }
 
@@ -124,6 +118,7 @@ async function marker(path) {
 /** Run under the systemd/flock boundary; templates own deployment, not this runner. */
 export async function runInstall(rawConfig, {
   transport = globalThis.fetch, fetchSource = fetchTemplate, exec = execute, getUid = process.getuid,
+  identity, loadIdentity = config => readIdentity(config, privateFile), seal = sealIdentity,
 } = {}) {
   const config = validateConfig(rawConfig);
   if (getUid() === 0) throw new Error('Install requires the non-root runner');
@@ -131,7 +126,8 @@ export async function runInstall(rawConfig, {
   if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o777) !== 0o700) {
     throw new Error('Unsafe install directory');
   }
-  const signer = await installSigner(config);
+  const pair = identity ?? await loadIdentity(config);
+  const signer = identitySigner(pair);
   const runId = randomId();
   let selected = { template: '', requestId: 'initial' };
   const report = async (step, status) => {
@@ -144,7 +140,7 @@ export async function runInstall(rawConfig, {
   const markerPath = join(config.stateDir, 'installed.json');
   if (selected.instanceId !== config.instanceId || selected.publicKey !== signer.publicKey
     || typeof selected.agentDid !== 'string' || !/^did:imajin:[A-Za-z0-9]+$/.test(selected.agentDid)
-    || selected.harness !== 'openclaw') throw new Error('Foreign or unsupported install');
+    || selected.agentDid !== pair.did || selected.harness !== 'openclaw') throw new Error('Foreign or unsupported install');
   const installed = await marker(markerPath);
   if (installed?.template === selected.template && installed?.requestId === selected.requestId) return { changed: false };
   let step = 'fetch';
@@ -159,8 +155,11 @@ export async function runInstall(rawConfig, {
     await report(step, 'ok');
     step = 'render';
     await report(step, 'started');
+    const metadata = await marker(identityPath(config));
+    const sealed = metadata ?? await seal(config, pair);
+    if (!metadata) await writePrivateFile(identityPath(config), sealed);
     const rendered = await mkdtemp(join(config.stateDir, 'rendered-'));
-    await renderFiles(config, selected, rendered);
+    await renderFiles(config, selected, rendered, sealed.keypair);
     await report(step, 'ok');
     await forEachSequential(steps, async item => {
       step = item.name;

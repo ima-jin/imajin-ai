@@ -12,7 +12,11 @@ only), then supply the resulting file as Ubuntu 24.04 VM user-data:
 node deploy/owner-box/cloud-init.mjs https://jin.imajin.ai inst_INSTANCE > /tmp/imajin-cloud-init.yaml
 ```
 
-Cloud-init installs Ubuntu's Node.js package and the dependency-free runner in a
+Cloud-init bootstraps Node 24.16.0 (official x64/arm64 archives with pinned SHA-256)
+and OpenClaw 2026.11.6 before starting the runner. These root-owned runtimes live
+under `/opt/imajin-node` and `/opt/imajin-openclaw`; npm lifecycle scripts and
+optional dependencies are disabled. The claim/install runner uses Node's standard
+library plus OpenClaw's public SecretRef SDK and runs in a
 non-login `imajin-runner` system account. The serialized oneshot service prints the
 12-character code to the VM console and systemd journal. On `/jin`, select the
 business identity, find the agent's identity card, enter that code and press
@@ -22,12 +26,16 @@ or ordinary membership is not key-export authority.
 The independent exchange credential and ephemeral box private key remain in
 `/var/lib/imajin-runner/claim.json` (0600). They never appear in console output,
 cloud-init user-data, command arguments or the owner's browser. Only the box can
-decrypt the one exchange's ciphertext. The final plugin-format `{privateKey,
-publicKey}` is atomically published as
-`/var/lib/imajin-runner/agent-keypair.json`, 0600 inside a 0700 runner-owned
-directory. The existing passthrough/plugin `keypairPath` must point to that exact
-file, and its process must run as `imajin-runner`; do not copy the key or widen
-permissions. The template consumes this path without exporting the key.
+decrypt the one exchange's ciphertext. The delivered seed is decrypted in memory,
+validated against its Ed25519 public key and self-certifying DID, then written as
+`{did, publicKey, privateKey}` directly into OpenClaw's local secret store using
+`openclaw secrets store set <NAME> --kind secret --value-file -`. Only stdin
+carries the value; child stdout/stderr are discarded. No plaintext keypair file
+is created. The runner resolves the entry through the same public
+`resolveSecretRefValues` SDK used by the plugin and verifies DID, public/private
+correspondence and exact readback before publishing public `identity.json`
+metadata. Store write or resolution failure stops before template execution,
+with a signed `render:failed` event when reporting is reachable.
 
 ## Template contract
 An installable selection is `owner/repo@<40 lowercase hex commit SHA>:path`.
@@ -52,9 +60,34 @@ does not grant general sudo, root shell access or a Docker socket.
 Each invocation receives a clean environment with `HOME` inside the private
 runner state directory, `IMAJIN_RENDERED_DIR` pointing to the non-secret
 `renderOpenClaw` output, and `IMAJIN_INSTALL_CONTEXT` pointing to JSON containing
-`instanceId`, `agentDid`, `ownerDid`, `kernelOrigin`, `stateDir` and `keypairPath`.
-The template must configure the real runtime/plugin and brain, keep the key
-inside that state directory, preserve mutable agent memory on redeploy, and
+`instanceId`, `agentDid`, `ownerDid`, `kernelOrigin`, `stateDir` and `keypair`.
+`keypair` is exactly a plugin SecretRef with nonempty `provider` and `id`:
+
+```json
+{"source":"store","provider":"default","id":"IMAJIN_AGENT_<SHA256_AGENT_DID_UPPERCASE_HEX>_KEYPAIR"}
+```
+
+The installer currently uses the local `store` source; the template **must also
+accept `source: "exec"`** with the same `{source, provider, id}` shape. Copy the
+reference unchanged into
+`plugins.entries.imajin.config.agents.<agentId>.keypair`, set that entry's `did`
+to `agentDid` and `actAs` to `ownerDid`, and select that exact entry with
+`gatewayAgent`. Do not branch on the source, synthesize provider/id values, read
+a private file, or use a file/env/inline fallback. The private resolved value is
+`{did, publicKey, privateKey}`; it is not template input. The kernel-vault exec
+provider follow-up is [#3525](https://github.com/ima-jin/imajin-ai/issues/3525)
+and changes installer provisioning only, not this template contract.
+
+Run the runtime/plugin as `imajin-runner`, preserving the supplied `HOME`,
+`OPENCLAW_STATE_DIR`, `XDG_CONFIG_HOME` and `PATH` in its user unit. The local
+store profile is `stateDir/.openclaw`; using another profile will not resolve
+the handed reference. The built-in default store provider is used. Preserve the
+store and mutable agent memory on redeploy; do not recreate or export the key.
+The renderer's legacy manual-bootstrap instructions and file selector are
+removed from this owner-box handoff.
+
+The template must configure the real runtime/plugin and brain, preserve mutable
+agent memory on redeploy, and
 make its final health step check a running chat connection, not merely a copied
 configuration. The generic renderer does not install OpenClaw or grant authority.
 Templates must be safe to retry after interruption; completion is not recorded
@@ -113,9 +146,12 @@ advances the ref. Repository and template path cannot change. The response is
 Any new request ID triggers install even at the same ref. Personal sessions,
 ordinary members, delegated agents and another business cannot request it.
 
-Restarts preserve pending approval and do not reclaim an installed identity.
+Restarts preserve pending approval and resolve installed identity metadata
+through the same store; unchanged selection does not rewrite the store.
+Legacy file-based installations are not automatically migrated or trusted.
 Expiry, a lost exchange response or interruption after the kernel consumed the
-claim fails closed. There is deliberately no automatic identity replacement or
+claim but before verified store publication fails closed, including a store
+write failure. There is deliberately no automatic identity replacement or
 second export. An expired unconsumed bootstrap can be retried on a fresh VM
 after the pending request expires; preserve the abandoned VM's history. A
 consumed/lost identity requires an explicit future recovery ceremony.

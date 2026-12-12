@@ -3,28 +3,35 @@ import { mkdtemp, readFile, writeFile, symlink, stat, rename } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateKeyPairSync, randomBytes, verify } from 'node:crypto';
-import process from 'node:process';
-import { runInstall, installSigner, fetchTemplate, validateSteps } from '../../deploy/owner-box/install.mjs';
+import { runInstall, fetchTemplate, validateSteps } from '../../deploy/owner-box/install.mjs';
 import { installMessage, parseTemplate } from '../../deploy/owner-box/install-contract.mjs';
 import { writePrivateFile } from '../../deploy/owner-box/runner.mjs';
+import { identityPath, identitySigner, keypairReference, publicKeyDid, runtimeEnvironment, sealIdentity } from '../../deploy/owner-box/identity.mjs';
 
 const origin = 'https://kernel.test';
 const sha = 'a'.repeat(40);
 const template = `ima-jin/template@${sha}:staff`;
 async function fixture() {
   const stateDir = await mkdtemp(join(tmpdir(), 'box-install-'));
-  const cfg = { stateDir, keypairPath: join(stateDir, 'keypair.json'), kernelOrigin: origin, instanceId: 'inst_install' };
+  const cfg = { stateDir, kernelOrigin: origin, instanceId: 'inst_install' };
   const keys = generateKeyPairSync('ed25519');
-  await writePrivateFile(cfg.keypairPath, {
+  const identity = {
     privateKey: keys.privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32).toString('hex'),
     publicKey: keys.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex'),
-  });
-  const signer = await installSigner(cfg);
+  };
+  identity.did = publicKeyDid(identity.publicKey);
+  const signer = identitySigner(identity);
+  const keypair = keypairReference(identity.did);
+  let stored;
+  const seal = vi.fn((config, pair) => sealIdentity(config, pair, {
+    write: async (_ref, value) => { stored = structuredClone(value); },
+    resolve: async () => stored,
+  }));
   const checkout = await mkdtemp(join(stateDir, 'fixture-'));
   await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: 'runtime' }, { name: 'health' }] }));
   await writeFile(join(checkout, 'install'), '#!/bin/sh\nset -eu\nprintf "%s\\n" "$1" >> "$HOME/executed"\n');
   const selected = { template, requestId: 'initial', instanceId: cfg.instanceId,
-    agentDid: `did:imajin:${signer.publicKey.slice(0, 16)}`, publicKey: signer.publicKey,
+    agentDid: identity.did, publicKey: signer.publicKey,
     ownerDid: 'did:imajin:business', harness: 'openclaw', files: [{ relativePath: 'openclaw/USER.md', content: 'owner' }] };
   const reports = [];
   const transport = vi.fn(async (url, init) => {
@@ -36,13 +43,12 @@ async function fixture() {
     return Response.json({ accepted: true });
   });
   const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
-  return { cfg, signer, selected, reports, transport, fetchSource, checkout, getUid: () => 1000 };
+  return { cfg, identity, seal, signer, keypair, selected, reports, transport, fetchSource, checkout, getUid: () => 1000 };
 }
 afterEach(() => vi.restoreAllMocks());
 
 it('executes named template steps, signs every phase, preserves the sole key, and no-ops the same selection', async () => {
   const f = await fixture();
-  const keyBefore = await readFile(f.cfg.keypairPath);
   await expect(runInstall(f.cfg, f)).resolves.toEqual({ changed: true });
   expect(await readFile(join(f.cfg.stateDir, 'executed'), 'utf8')).toBe('runtime\nhealth\n');
   expect(f.reports.map(item => `${item.step}:${item.status}`)).toEqual([
@@ -58,12 +64,39 @@ it('executes named template steps, signs every phase, preserves the sole key, an
   expect(f.reports).toEqual([]);
   expect((await stat(marker)).mtimeMs).toBe(before.mtimeMs);
   expect((await stat(marker)).mode & 0o777).toBe(0o600);
-  expect(await readFile(f.cfg.keypairPath)).toEqual(keyBefore);
+  expect(f.seal).toHaveBeenCalledTimes(1);
+  const metadata = await readFile(identityPath(f.cfg), 'utf8');
+  expect(metadata).not.toContain(f.identity.privateKey);
+  expect(JSON.parse(metadata).keypair).toEqual(f.keypair);
   f.selected.template = template.replace(sha, 'b'.repeat(40));
   await expect(runInstall(f.cfg, f)).resolves.toEqual({ changed: true });
   f.selected.requestId = 'att_redeploy';
   await expect(runInstall(f.cfg, f)).resolves.toEqual({ changed: true });
   expect(await readFile(join(f.cfg.stateDir, 'executed'), 'utf8')).toBe('runtime\nhealth\n'.repeat(3));
+});
+
+it('removes retired renderer fields and publishes only the verified reference', async () => {
+  const f = await fixture();
+  f.selected.files.push({ relativePath: 'openclaw/openclaw.json', content: JSON.stringify({
+    plugins: { entries: { imajin: { config: { keypairPath: '/retired/path',
+      agents: { main: { did: f.identity.did, keypair: { source: 'file', id: '/retired/path' } } } } } } },
+  }) }, { relativePath: 'openclaw/SETUP.md', content: 'retired keypairPath manual instructions' });
+  const exec = vi.fn(async () => ({}));
+  await runInstall(f.cfg, { ...f, exec });
+  const rendered = exec.mock.calls[0][2].env.IMAJIN_RENDERED_DIR;
+  const config = await readFile(join(rendered, 'openclaw/openclaw.json'), 'utf8');
+  expect(config).not.toContain('keypairPath');
+  expect(JSON.parse(config).plugins.entries.imajin.config.agents.main.keypair).toEqual(f.keypair);
+  expect(await readFile(join(rendered, 'openclaw/SETUP.md'), 'utf8')).not.toContain('keypairPath');
+});
+
+it('resolves the existing stored identity for polling after restart instead of re-sealing', async () => {
+  const f = await fixture();
+  await writePrivateFile(identityPath(f.cfg), { did: f.identity.did, publicKey: f.identity.publicKey, keypair: f.keypair });
+  const loadIdentity = vi.fn(async () => f.identity);
+  await runInstall(f.cfg, { ...f, identity: undefined, loadIdentity });
+  expect(loadIdentity).toHaveBeenCalledWith(f.cfg);
+  expect(f.seal).not.toHaveBeenCalled();
 });
 
 it('fetches only the instance repo at the exact SHA, through the kernel proxy without credential argv', async () => {
@@ -89,7 +122,7 @@ it('fetches only the instance repo at the exact SHA, through the kernel proxy wi
     vi.fn(async () => new Response(null, { status: 403 })), exec)).rejects.toThrow('refused');
 });
 
-it.each(['fetch', 'script', 'signature', 'manifest', 'escape', 'envelope'])('fails closed on %s errors with a signed failure and no installed marker', async failure => {
+it.each(['fetch', 'script', 'signature', 'manifest', 'escape', 'envelope', 'store'])('fails closed on %s errors with a signed failure and no installed marker', async failure => {
   const f = await fixture();
   if (failure === 'fetch') f.fetchSource.mockRejectedValue(new Error('private upstream diagnostics'));
   if (failure === 'script') await writeFile(join(f.checkout, 'install'), 'exit 1\n');
@@ -102,6 +135,7 @@ it.each(['fetch', 'script', 'signature', 'manifest', 'escape', 'envelope'])('fai
     await symlink(outside, join(f.checkout, 'install'));
   }
   if (failure === 'envelope') f.selected.files[0].relativePath = 'openclaw/../../outside';
+  if (failure === 'store') f.seal.mockRejectedValue(new Error(f.identity.privateKey));
   if (failure === 'signature') {
     const transport = f.transport;
     f.transport = vi.fn(async (url, init) => JSON.parse(init.body).status === 'ok'
@@ -111,6 +145,12 @@ it.each(['fetch', 'script', 'signature', 'manifest', 'escape', 'envelope'])('fai
   expect(f.reports.at(-1).status).toBe('failed');
   expect(f.reports.some(item => item.status === 'deployed')).toBe(false);
   if (failure === 'script') expect(f.reports.some(item => item.step === 'health')).toBe(false);
+  if (failure === 'store') {
+    expect(f.reports.at(-1).step).toBe('render');
+    expect(f.reports.some(item => item.step === 'runtime')).toBe(false);
+    expect(JSON.stringify(f.reports)).not.toContain(f.identity.privateKey);
+    await expect(readFile(identityPath(f.cfg))).rejects.toThrow();
+  }
   await expect(readFile(join(f.cfg.stateDir, 'installed.json'))).rejects.toThrow();
 });
 
@@ -118,15 +158,16 @@ it('does not pass inherited credentials, key contents or captured output to temp
   const f = await fixture();
   const exec = vi.fn(async () => ({ stdout: randomBytes(32).toString('hex') }));
   await runInstall(f.cfg, { ...f, exec });
-  const pair = JSON.parse(await readFile(f.cfg.keypairPath, 'utf8'));
-  expect(JSON.stringify([exec.mock.calls, f.reports])).not.toContain(pair.privateKey);
+  expect(JSON.stringify([exec.mock.calls, f.reports])).not.toContain(f.identity.privateKey);
   expect(exec.mock.calls[0][2].env).toEqual({
-    PATH: '/usr/local/bin:/usr/bin:/bin', HOME: f.cfg.stateDir,
-    XDG_CONFIG_HOME: join(f.cfg.stateDir, '.config'), XDG_CACHE_HOME: join(f.cfg.stateDir, '.cache'),
-    XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`,
+    ...runtimeEnvironment(f.cfg.stateDir),
     IMAJIN_INSTALL_CONTEXT: expect.any(String), IMAJIN_RENDERED_DIR: expect.any(String),
   });
   expect(exec.mock.calls[0][2]).not.toHaveProperty('stdio', 'inherit');
+  const context = JSON.parse(await readFile(exec.mock.calls[0][2].env.IMAJIN_INSTALL_CONTEXT, 'utf8'));
+  expect(context.keypair).toEqual(f.keypair);
+  expect(context).not.toHaveProperty('keypairPath');
+  expect(JSON.stringify(context)).not.toContain(f.identity.privateKey);
 });
 
 it.each(['ima-jin/template@main:staff', `ima-jin/template@${sha}:../staff`,

@@ -5,8 +5,9 @@ import console from 'node:console';
 import { setTimeout } from 'node:timers';
 import { constants } from 'node:fs';
 import { chmod, link, lstat, mkdir, open, readFile, unlink } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { pathToFileURL, URL } from 'node:url';
+import { identityPath, publicKeyDid, readIdentity } from './identity.mjs';
 
 const X_PRIVATE_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex');
 const X_PUBLIC_PREFIX = Buffer.from('302a300506032b656e032100', 'hex');
@@ -17,7 +18,7 @@ export function validateConfig(config) {
   if (origin.protocol !== 'https:' || origin.origin !== config.kernelOrigin || origin.username || origin.password
     || !/^inst_[a-zA-Z0-9_-]{1,100}$/.test(config.instanceId)) throw new Error('Invalid public configuration');
   if (!config.stateDir || resolve(config.stateDir) !== config.stateDir
-    || dirname(config.keypairPath) !== config.stateDir) throw new Error('Keypair must be inside the private runner directory');
+    || config.keypairPath !== undefined) throw new Error('Invalid private runner directory');
   return config;
 }
 
@@ -59,7 +60,8 @@ export function openDelivery(delivery, boxPrivateKey, instanceId, agentDid) {
     const ed = createPrivateKey({ key: Buffer.concat([ED_PRIVATE_PREFIX, Buffer.from(seed, 'hex')]), format: 'der', type: 'pkcs8' });
     const derived = createPublicKey(ed).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
     if (derived !== delivery.publicKey) throw new Error('Agent key mismatch');
-    return { privateKey: seed, publicKey: derived };
+    if (publicKeyDid(derived) !== agentDid) throw new Error('Agent DID mismatch');
+    return { did: agentDid, privateKey: seed, publicKey: derived };
   } finally { fieldKey.fill(0); wrappingKey.fill(0); shared.fill(0); }
 }
 
@@ -83,13 +85,14 @@ async function waitForDelivery(config, state, transport, sleep) {
   return waitForDelivery(config, state, transport, sleep);
 }
 
-export async function runClaim(rawConfig, { transport = globalThis.fetch, print = console.log, sleep = ms => new Promise(done => setTimeout(done, ms)) } = {}) {
+export async function runClaim(rawConfig, { transport = globalThis.fetch, print = console.log,
+  sleep = ms => new Promise(done => setTimeout(done, ms)), loadIdentity = readIdentity } = {}) {
   const config = validateConfig(rawConfig);
   await mkdir(config.stateDir, { recursive: true, mode: 0o700 });
   const dir = await lstat(config.stateDir);
   if (!dir.isDirectory() || dir.uid !== process.getuid()) throw new Error('Unsafe runner directory');
   await chmod(config.stateDir, 0o700);
-  try { await privateFile(config.keypairPath); return; }
+  try { await privateFile(identityPath(config)); return await loadIdentity(config, privateFile); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   const statePath = `${config.stateDir}/claim.json`;
   let state;
@@ -109,16 +112,17 @@ export async function runClaim(rawConfig, { transport = globalThis.fetch, print 
   if (!/^[A-F0-9]{12}$/.test(state.code)) throw new Error('Invalid claim code');
   print(`Approve box code ${state.code} on the agent card in ${config.kernelOrigin}/jin (10 minute expiry).`);
   const delivery = await waitForDelivery(config, state, transport, sleep);
-  await writePrivateFile(config.keypairPath, openDelivery(delivery, state.boxPrivateKey, config.instanceId, state.agentDid));
-  print('Agent identity installed (0600). Configure the plugin keypairPath to this runner-owned file.');
+  const identity = openDelivery(delivery, state.boxPrivateKey, config.instanceId, state.agentDid);
+  print('Agent claim decrypted in memory; sealed-store installation pending.');
+  return identity;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const config = JSON.parse(await readFile('/etc/imajin/box-claim.json', 'utf8'));
-    await runClaim(config);
+    const identity = await runClaim(config);
     const { runInstall } = await import('./install.mjs');
-    await runInstall(config);
+    await runInstall(config, { identity });
   }
   catch { console.error('Owner-box claim/install failed. Inspect signed instance steps; no key material was logged.'); process.exitCode = 1; }
 }
