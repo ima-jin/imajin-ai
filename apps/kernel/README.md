@@ -91,6 +91,9 @@ Reauthorization applies to each HTTP request and periodically to open WebSockets
 revocation or kernel outage fails closed. Only the HTTPS proxy is public;
 gateway ports stay loopback-only. Browser identity headers are rebuilt, not
 trusted, and device pairing still needs deliberate approval.
+The proxy's current installer uses an existing protected agent key file; it
+does not resolve the owner-box store reference. These are separate deployment
+contracts, not permission to export a claimed instance key to bridge them.
 
 ## Connectors and inference
 

@@ -135,6 +135,8 @@ WebSockets recheck every fifteen seconds with a ten-second timeout and disconnec
 on revocation/outage. HTTPS ingress targets the proxy, never public gateway ports.
 Identity headers are rebuilt; loopback trust includes local processes, and device
 pairing remains an explicit operator action.
+Its current setup uses an existing protected key file, not the claimed box's
+SecretRef; do not export an instance key to bridge these separate installers.
 
 ### Build an app
 

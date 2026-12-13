@@ -350,7 +350,7 @@ complete entrypoint/config/DB example and follow-up adoption inventory.
 ## Framework-independent sign-in
 
 Node server integrations without Next.js can use `matchesSignInState` and
-`exchangeAppSignInCode` from the root entry. They reuse the same kernel app
+`exchangeAppSignInCode` from `@ima-jin/auth-client/sign-in`. They reuse the same kernel app
 code/state exchange, not another login protocol. Preserve an isolated state
 cookie, verify it before exchanging, and supply the registered app DID and a
 signer for its Ed25519 key. The helper refuses redirects, bounds the request,
