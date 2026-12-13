@@ -28,6 +28,7 @@ async function fixture() {
   await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: 'runtime' }, { name: 'health' }] }));
   await writeFile(join(checkout, 'install'), '#!/bin/sh\nset -eu\nprintf "%s\\n" "$1" >> "$HOME/executed"\n');
   const selected = { template, requestId: 'initial', instanceId: cfg.instanceId,
+    sshPublicKeys: [],
     agentDid: pair.did, publicKey: signer.publicKey,
     ownerDid: 'did:imajin:business', harness: 'openclaw', files: [{ relativePath: 'openclaw/USER.md', content: 'owner' }] };
   const reports = [];
@@ -87,6 +88,7 @@ it('executes named template steps, signs every phase, preserves the sole key, an
   expect(await readFile(join(f.cfg.stateDir, 'executed'), 'utf8')).toBe('runtime\nhealth\n');
   expect(f.reports.map(item => `${item.step}:${item.status}`)).toEqual([
     'fetch:started', 'fetch:ok', 'render:started', 'render:ok',
+    'ssh-keys:started', 'ssh-keys:ok',
     'runtime:started', 'runtime:ok', 'health:started', 'health:ok', 'install:deployed',
   ]);
   const marker = join(f.cfg.stateDir, 'installed.json');
@@ -252,6 +254,7 @@ it.each([null, {}, { version: 1, steps: [] }, { version: 1, steps: [{}] }, { ver
   { version: 1, steps: [{ name: 'runtime', root: true }] },
   { version: 1, steps: [{ name: 'runtime' }, { name: 'runtime' }] },
   { version: 1, steps: [{ name: 'install' }] }, { version: 1, steps: [{ name: 'bad\nstep' }] },
+  { version: 1, steps: [{ name: 'ssh-keys' }] },
   { version: 1, steps: [{ name: 'fetch' }], extra: true }])('rejects invalid/root/duplicate step declarations %j', manifest => {
   expect(() => validateSteps(manifest)).toThrow();
 });

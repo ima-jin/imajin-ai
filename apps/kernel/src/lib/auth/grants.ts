@@ -620,15 +620,15 @@ export async function introspectGrant(params: {
 }
 
 /** List a delegator's own grants, most recently issued first. */
-export async function listGrantsForDelegator(delegatorDid: string): Promise<(DelegationGrant & { status: GrantStatusLabel })[]> {
-  const grantRows = await db
+export async function listGrantsForDelegator(delegatorDid: string, reader: Pick<typeof db, 'select'> = db): Promise<(DelegationGrant & { status: GrantStatusLabel })[]> {
+  const grantRows = await reader
     .select()
     .from(delegationGrants)
     .where(eq(delegationGrants.delegatorDid, delegatorDid));
 
   if (grantRows.length === 0) return [];
 
-  const capabilityRows = await db
+  const capabilityRows = await reader
     .select({
       grantId: delegationGrantCapabilities.grantId,
       capability: delegationGrantCapabilities.capability,

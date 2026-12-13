@@ -8,6 +8,7 @@ import { privateFile, validateConfig, writePrivateFile } from './runner.mjs';
 import { installMessage, parseTemplate, validateSteps } from './install-contract.mjs';
 import { openClawStore, runnerEnvironment, storedIdentity } from './identity.mjs';
 import { reportTailnet, ensureTailnet } from './tailnet.mjs';
+import { syncAuthorizedKeys } from './authorized-keys.mjs';
 
 export { validateSteps } from './install-contract.mjs';
 
@@ -162,6 +163,10 @@ export async function runInstall(rawConfig, {
     await report(step, 'started');
     const rendered = await mkdtemp(join(config.stateDir, 'rendered-'));
     await renderFiles(config, selected, rendered, identity, declaration);
+    await report(step, 'ok');
+    step = 'ssh-keys';
+    await report(step, 'started');
+    await syncAuthorizedKeys(config.stateDir, selected.sshPublicKeys);
     await report(step, 'ok');
     await forEachSequential(steps, async item => {
       step = item.name;

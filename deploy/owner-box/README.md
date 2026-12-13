@@ -2,7 +2,8 @@
 The first-boot runner claims its identity, then installs the instance's pinned
 template. The template owns gateway/plugin/model setup; delegation capabilities
 must already be granted. Tailnet enrollment and local SSH readiness are observed
-by the runner; profile SSH keys and SSH certificates have separate contracts.
+by the runner. Profile SSH public keys are pulled with the authenticated install
+selection; tailnet admission, interactive SSH access and SSH certificates remain separate contracts.
 The business instance must already exist with target `owner-box`. Discover its
 ID under the verified business context at `/auth/api/agents/instances`.
 
@@ -195,7 +196,7 @@ In that exact repository commit, `path/install.json` declares named steps:
 `path/install` is a POSIX shell script invoked once per declared name as
 `/bin/sh <script> <step-name>`. Deployment code lives there, never in this runner.
 Names are unique lowercase slugs, at most 64 characters; `fetch`, `render` and
-`install` are reserved. There must be 1–32 steps. Unknown fields, root/sudo
+`install` and `ssh-keys` are reserved. There must be 1–32 steps. Unknown fields, root/sudo
 declarations, traversal and scripts escaping the checkout are refused. This
 version deliberately supports only unprivileged OpenClaw templates: cloud-init
 does not grant general sudo, root shell access or a Docker socket.
@@ -354,7 +355,8 @@ order and step keys `name`, `label`, `check`, `who`, `fix` (omitted when absent)
 check keys `kind`, `step`, `maxAgeSeconds`; fix has its single `href` or `action`
 key. Both sides use `validateSteps`, so reordered JSON object keys/JSONB cannot
 invalidate or bypass the signature. All legacy reports remain readable.
-`poll` returns the effective template selection and rendered envelope. Other
+`poll` returns the effective template selection, rendered envelope and
+`sshPublicKeys` (canonical OpenSSH public-key strings only). Other
 statuses are `started`, `ok`, `failed`, and terminal `deployed`; incomplete,
 out-of-order, stale-selection and foreign reports refuse. Exact accepted
 nonce/proof retries return the same acknowledgement without another row.
@@ -372,6 +374,35 @@ The systemd timer checks every minute, without re-claiming the existing key.
 `installed.json` (0600) records the acknowledged template and request ID.
 An unchanged selection performs one signed read only: no fetch, script,
 rendered-file rewrite, marker rewrite or new lifecycle record.
+
+## Profile SSH public keys
+Owners manage keys on `/profile/edit` (or `/profile/edit?did=<business DID>`
+under that business's verified owner context). The dedicated
+`/profile/api/profile/<DID>/ssh-keys` route lists, adds and removes current
+keys. Only one OpenSSH Ed25519, ECDSA nistp256/384/521, or RSA 3072–16384-bit
+public key is accepted per addition. Options, certificates, private-key-shaped
+input and multiple lines refuse; comments are discarded. Signed add/remove
+attestations retain history without deleting rows. Only the current set is
+projected to profile controls and the installer.
+
+The box pulls the owner organization's keys, its live owners' profile keys,
+and named operators' keys through existing unexpired, unrevoked
+`runtime:operate` grants issued by that owner for this agent (or all targets).
+Removed memberships, restricted owner auth-service access, suspended identities,
+expired grants, wrong audiences and revoked capabilities do not contribute keys.
+No caller-supplied owner/operator list or inbound SSH is accepted.
+
+After render and before template execution, the runner atomically replaces
+`/var/lib/imajin-runner/.ssh/authorized_keys` with exactly that deduplicated set,
+including an empty file when all keys are removed. Directory/file modes are
+0700/0600; symlinks, non-owned paths and invalid/missing key sets refuse rather
+than treating a failed lookup as an empty set. Bootstrap keys are not preserved.
+Identical contents are not rewritten. Explicit redeploy re-reads the profiles,
+so removed keys disappear on the next redeploy, even at the same template ref.
+The signed `ssh-keys` step must succeed before the kernel accepts deployment.
+This configures keys for the runner account's existing home; it does not open
+public port 22, alter the non-login shell, or grant a new interactive access
+policy. Tailnet/account admission belongs to the access train.
 
 Under the verified business owner/admin context (`x-acting-as: <business DID>`),
 `POST /auth/api/agents/instances/<instanceId>/install` with `{}` requests an

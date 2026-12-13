@@ -27,6 +27,13 @@ components:
       type: http
       scheme: bearer
   schemas:
+    ProfileSshKey:
+      type: object
+      required: [publicKey, algorithm, fingerprint]
+      properties:
+        publicKey: { type: string, description: Canonical OpenSSH public key without options or comments }
+        algorithm: { type: string }
+        fingerprint: { type: string, description: OpenSSH SHA256 fingerprint }
     Profile:
       type: object
       properties:
@@ -46,6 +53,86 @@ components:
         error: { type: string }
 
 paths:
+  /api/profile/{id}/ssh-keys:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: Exact profile DID; must equal the verified effective identity.
+      - name: X-Acting-As
+        in: header
+        schema: { type: string }
+        description: Business/org DID when acting as its owner; profile service access is required.
+    get:
+      tags: [profile]
+      operationId: listProfileSshKeys
+      summary: List current SSH public keys (profile owner only)
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Current keys only; removed history is retained privately as signed attestations.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProfileSshKey" }
+        "401": { description: Not authenticated }
+        "403": { description: Not the effective profile owner, agent delegation, or denied service access }
+        "404": { description: Profile not found }
+        "503": { description: Storage or signing unavailable }
+    post:
+      tags: [profile]
+      operationId: addProfileSshKey
+      summary: Add an SSH public key (profile owner only, idempotent by fingerprint)
+      description: Accepts one OpenSSH ed25519, ecdsa nistp256/384/521, or RSA 3072–16384 bit public key. Rejects private-key-shaped input, certificates, authorized_keys options, malformed wire data, and multiple lines. Comments are discarded; only canonical public material is retained. At most 32 active keys. Owner-boxes pull current keys on install/redeploy, never via inbound SSH.
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [publicKey]
+              properties:
+                publicKey: { type: string, maxLength: 8192 }
+      responses:
+        "200": { description: Current keys in a keys array of ProfileSshKey objects }
+        "400": { description: Invalid JSON, fields, public key, or private-key-shaped input }
+        "401": { description: Not authenticated }
+        "403": { description: Profile owner required }
+        "404": { description: Profile not found }
+        "409": { description: Active key limit reached }
+        "503": { description: Storage or signing unavailable; no state change }
+    delete:
+      tags: [profile]
+      operationId: removeProfileSshKey
+      summary: Remove an active SSH key by fingerprint, retaining signed history
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fingerprint]
+              properties:
+                fingerprint: { type: string }
+      responses:
+        "200": { description: Current keys in a keys array; already absent is an idempotent success }
+        "400": { description: Invalid fingerprint or request }
+        "401": { description: Not authenticated }
+        "403": { description: Profile owner required }
+        "404": { description: Profile not found }
+        "503": { description: Storage or signing unavailable; no state change }
   /api/health:
     get:
       tags: [profile]

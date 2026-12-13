@@ -84,6 +84,8 @@ import { POST as reportTailnet } from '@/app/auth/api/agents/instances/[id]/tail
 import { POST as confirmTailnet } from '@/app/auth/api/agents/instances/[id]/tailnet/confirm/route';
 import { parseTailnetObservation } from '../box-tailnet-observation';
 import { tailnetMessage, tailnetReadinessDeclaration } from '../../../../../../deploy/owner-box/tailnet-contract.mjs';
+import { publicSshKey } from '../../../../../../scripts/__tests__/fixtures/ssh-public.mjs';
+import { changeProfileSshKey } from '@/src/lib/profile/ssh-keys';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -730,6 +732,9 @@ describe('owner-box claim ceremony', () => {
       await report({ step: step.name });
       await report({ step: step.name, status: 'ok' });
     }
+    await report({ step: 'install', status: 'deployed' }, 409);
+    await report({ step: 'ssh-keys' });
+    await report({ step: 'ssh-keys', status: 'ok' });
     await report({ step: 'install', status: 'deployed' });
   });
 
@@ -756,11 +761,12 @@ describe('owner-box claim ceremony', () => {
     expect((await installReport(id, first)).status).toBe(200);
     expect((await installReport(id, first)).status).toBe(200);
     for (const [step, status] of [['fetch', 'ok'], ['render', 'started'], ['render', 'ok'],
+      ['ssh-keys', 'started'], ['ssh-keys', 'ok'],
       ['runtime', 'started'], ['runtime', 'ok'], ['install', 'deployed']]) {
       expect((await installReport(id, installProof(id, { step, status }))).status).toBe(200);
     }
     const result = await json(await detail(request(undefined, 'GET'), context(id)));
-    expect(result.installEvents).toHaveLength(7);
+    expect(result.installEvents).toHaveLength(9);
     const [agent] = await database.select().from(identities).where(eq(identities.id, instance.agentDid));
     for (const row of result.installEvents) {
       expect(row.contextId).toBe(id);
@@ -768,6 +774,16 @@ describe('owner-box claim ceremony', () => {
     }
     expect(result.instance.state).toBe('created'); // observed deployment never forges desired lifecycle
     expect((await installReport(id, installProof(id))).status).toBe(409);
+  });
+
+  it('refuses deployment without the SSH key sync even after template health succeeds', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    for (const [step, status] of [['fetch', 'started'], ['fetch', 'ok'], ['render', 'started'], ['render', 'ok'],
+      ['health', 'started'], ['health', 'ok']]) {
+      expect((await installReport(id, installProof(id, { step, status }))).status).toBe(200);
+    }
+    expect((await installReport(id, installProof(id, { step: 'install', status: 'deployed' }))).status).toBe(409);
   });
 
   it('records explicit signed redeploy/ref selection with the real actor and refuses changed sources', async () => {
@@ -913,7 +929,7 @@ describe('owner-box claim ceremony', () => {
     expect(await stat(join(stateDir, 'agent-keypair.json')).catch(() => null)).toBeNull();
     expect(identity.did).toBe(instance.agentDid);
     const checkout = await mkdtemp(join(stateDir, 'template-'));
-    await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: 'health' }] }));
+    await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: fictionalSteps }));
     await writeFile(join(checkout, 'install'), 'test -f "$IMAJIN_RENDERED_DIR/openclaw/openclaw.json"\n');
     const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir };
     const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
@@ -935,15 +951,26 @@ describe('owner-box claim ceremony', () => {
       await expect(readFile(join(stateDir, 'installed.json'))).rejects.toThrow();
       return;
     }
+    const publicKey = publicSshKey();
+    const added = await changeProfileSshKey(ORG, HUMAN, 'add', publicKey);
     expect(await runInstall(cfg, options)).toEqual({ changed: true });
+    const authorizedPath = join(stateDir, '.ssh/authorized_keys');
+    expect(await readFile(authorizedPath, 'utf8')).toBe(publicKey + '\n');
     expect(await runInstall(cfg, options)).toEqual({ changed: false });
     if (settings) {
       expect(joinTailnet).toHaveBeenCalledTimes(2);
       expect(identity).not.toHaveProperty('tailnet');
     }
     expect(fetchSource).toHaveBeenCalledTimes(1);
+    await changeProfileSshKey(ORG, HUMAN, 'remove', added.keys[0].fingerprint);
+    expect((await redeployInstall(request({}), context(instance.instanceId))).status).toBe(201);
+    expect(await runInstall(cfg, options)).toEqual({ changed: true });
+    expect(await readFile(authorizedPath, 'utf8')).toBe('');
     const result = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
     expect(result.installEvents.at(-1).payload.status).toBe('deployed');
+    const declarations = result.installEvents.filter((row: { payload: { steps?: unknown } }) => row.payload.steps);
+    expect(declarations).toHaveLength(2);
+    for (const declaration of declarations) expect(declaration.payload.steps).toEqual(fictionalSteps);
     expect(store.write).toHaveBeenCalledTimes(1);
     const metadata = await readFile(join(stateDir, 'identity.json'), 'utf8');
     expect(metadata).not.toContain(h.seeds[0]);

@@ -8,6 +8,7 @@ import { claimObject, claimString, INSTANCE_ID, requireClaimedInstance } from '.
 import { InstanceError } from './instance-registry';
 import { installMessage, parseTemplate, validateSteps } from '../../../../../deploy/owner-box/install-contract.mjs';
 import { latestTailnetConfig, tailnetHistory } from './box-tailnet-history';
+import { boxAccessKeys } from './box-access-keys';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const CONTEXT = 'agent.instance.install';
@@ -101,7 +102,7 @@ function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: Inst
   }
   const has = (step: string, status: string) => run.some(item => item.step === step && item.status === status);
   const declared = run.find(item => item.steps)?.steps;
-  if (declared && !['fetch', 'render', 'install'].includes(input.step)
+  if (declared && !['fetch', 'render', 'install', 'ssh-keys'].includes(input.step)
     && !declared.some(step => step.name === input.step)) throw new InstanceError('Undeclared install step', 409);
   const pending = run.filter(item => item.status === 'started' && !has(item.step, 'ok'));
   if (run.some(item => item.status === 'failed' || item.status === 'deployed')) {
@@ -118,9 +119,9 @@ function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: Inst
   }
   if (input.status === 'failed' && !has(input.step, 'started')) throw new InstanceError('Step was not started', 409);
   if (input.status === 'deployed' && (input.step !== 'install' || pending.length > 0
-    || !has('fetch', 'ok') || !has('render', 'ok')
+    || !has('fetch', 'ok') || !has('render', 'ok') || !has('ssh-keys', 'ok')
     || declared?.some(step => !has(step.name, 'ok'))
-    || !run.some(item => !['fetch', 'render'].includes(item.step) && item.status === 'ok'))) {
+    || !run.some(item => !['fetch', 'render', 'ssh-keys'].includes(item.step) && item.status === 'ok'))) {
     throw new InstanceError('Install is incomplete', 409);
   }
 }
@@ -153,6 +154,7 @@ export function boxInstall(instanceId: string, raw: unknown, kernelOrigin: strin
       });
       const tailnet = latestTailnetConfig(await tailnetHistory(tx, instanceId));
       return { ...current, ...(tailnet ? { tailnet } : {}), instanceId, agentDid: instance.agentDid, publicKey: agent.publicKey, ownerDid: instance.ownerDid,
+        sshPublicKeys: await boxAccessKeys(instance.ownerDid, instance.agentDid, tx),
         harness: instance.harness, files: renderOpenClaw(envelope, { kernelBaseUrl: kernelOrigin }).files };
     }
     if (input.template !== current.template || input.requestId !== current.requestId) {
