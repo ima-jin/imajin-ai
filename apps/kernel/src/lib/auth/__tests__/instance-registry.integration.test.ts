@@ -900,8 +900,8 @@ describe('owner-box claim ceremony', () => {
     const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir };
     const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
     const joinTailnet = vi.fn(async (_config, _selected, credential) => {
-      if (joinTailnet.mock.calls.length === 1) expect(credential?.authKey === settings?.authKey).toBe(true);
-      else expect(credential).toBeUndefined();
+      if (joinTailnet.mock.calls.length > 1) expect(credential).toBeUndefined();
+      else if (credential?.authKey !== settings?.authKey) throw new Error('Claim credential mismatch');
       return { status: 'ok', joined: true, tagApplied: true, tailnet: 'fixture.example',
         ips: ['100.100.1.2'], dnsName: 'box.fixture.ts.net.', sshdListening: true };
     });

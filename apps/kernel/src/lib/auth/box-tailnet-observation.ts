@@ -66,7 +66,7 @@ export function observeTailnet(instanceId: string, raw: unknown) {
     }
     const rows = await tailnetHistory(tx, instanceId);
     const config = latestTailnetConfig(rows);
-    if (!config || config.configId !== input.configId || (input.tailnet !== null && config.tailnet !== input.tailnet)) {
+    if (config?.configId !== input.configId || (input.tailnet !== null && config.tailnet !== input.tailnet)) {
       throw new InstanceError('Foreign tailnet configuration', 409);
     }
     const existing = rows.find(row => row.id === `tnobs_${input.nonce}`);
@@ -102,10 +102,10 @@ export function projectTailnetReadiness(rows: Awaited<ReturnType<typeof tailnetH
   const value = observation?.payload as TailnetObservation | undefined;
   const invalidations = rows.filter(row => row.type === 'instance.tailnet.observed'
     && value && connectivity(row.payload as TailnetObservation) !== connectivity(value)).length;
-  const confirmation = rows.filter(row => row.type === 'instance.tailnet.confirmed'
+  const confirmation = rows.findLast(row => row.type === 'instance.tailnet.confirmed'
     && Date.now() - row.issuedAt.getTime() < CONFIRM_MS
     && row.payload && (row.payload as { invalidations: number }).invalidations === invalidations
-    && (row.payload as { connectivity: string }).connectivity === (value ? connectivity(value) : null)).at(-1);
+    && (row.payload as { connectivity: string }).connectivity === (value ? connectivity(value) : null));
   const ready = localReady(observation);
   return { configured: true, config, observation: observation ?? null,
     check: { id: 'owner-tailnet-ssh', status: ready && confirmation ? 'passed' : 'pending',
@@ -122,7 +122,7 @@ export function confirmTailnet(ownerDid: string, actorDid: string, instanceId: s
     await requireLiveOwner(tx, ownerDid, actorDid);
     const rows = await tailnetHistory(tx, instanceId);
     const observation = latestObservation(rows);
-    if (!observation || observation.id !== observationId || !localReady(observation)) {
+    if (observation?.id !== observationId || !localReady(observation)) {
       throw new InstanceError('Refresh the local readiness check before confirming', 409);
     }
     await recordTailnet(tx, instance, 'instance.tailnet.confirmed', {

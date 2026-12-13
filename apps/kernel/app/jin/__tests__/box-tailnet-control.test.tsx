@@ -50,7 +50,7 @@ it('uses a password field, requires both attestations, posts only to the kernel 
   expect(JSON.parse(init!.body as string)).toMatchObject({ tailnet: 'fixture.example', tag: 'tag:fixture-box',
     tagged: true, preauthorized: true });
   expect(screen.queryByLabelText('Tailnet auth key')).toBeNull();
-  expect(localStorage.length).toBe(0);
+  expect(localStorage).toHaveLength(0);
 });
 
 it.each([403, 409, 503])('clears the secret on refusal %s without rendering provider diagnostics', async status => {

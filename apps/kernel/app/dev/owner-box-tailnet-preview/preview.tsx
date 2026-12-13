@@ -13,7 +13,7 @@ export function TailnetPreview() {
     let sealed = scenario !== 'seal' && scenario !== 'refused';
     return {
       readKey: () => { throw new Error('No signing key is needed by this fixture'); },
-      fetch: async (url, init) => {
+      fetch: (url, init) => Promise.resolve().then(() => {
         if (init?.method === 'POST') {
           if (scenario === 'refused') return Response.json({}, { status: 403 });
           if (String(url).endsWith('/confirm')) confirmed = true;
@@ -23,13 +23,14 @@ export function TailnetPreview() {
         return Response.json({ configured: sealed,
           ...(sealed ? {
             config: { tailnet: 'fixture.example', tag: 'tag:fixture-box' },
-            observation: { payload: { joined: true, tagApplied: true, ips: ['100.100.1.2'],
+            // RFC 5737 documentation address: the isolated UI fixture never probes it.
+            observation: { payload: { joined: true, tagApplied: true, ips: ['192.0.2.10'],
               dnsName: 'box.fixture.ts.net.', sshdListening: scenario !== 'no-ssh' } },
             check: { status: confirmed ? 'passed' : 'pending', verification: 'owner-confirmed',
               locallyReady: scenario !== 'no-ssh', observationId: `tnobs_${'a'.repeat(32)}`,
               confirmedAt: confirmed ? new Date().toISOString() : null, fix: tailnetPolicyFix('tag:fixture-box') },
           } : {}) });
-      },
+      }),
     };
   }, [scenario]);
   return <main className="min-h-screen space-y-4 bg-[#0a0a0a] p-6 text-gray-100">

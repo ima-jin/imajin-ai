@@ -35,5 +35,5 @@ it('renders the real seal, joined, missing-listener and owner-refused fixture st
       }
     }
   }
-  expect(localStorage.length).toBe(0);
+  expect(localStorage).toHaveLength(0);
 });
