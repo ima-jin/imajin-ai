@@ -293,7 +293,7 @@ describe('imajin_get_scope_manifest', () => {
       statusEndpoint: '/warp/api/scope-manifest',
       ingestionPattern: 'static-secret',
     });
-    expect(warp.grantableScopes.map((s: { name: string }) => s.name)).toEqual(['warp:dispatch']);
+    expect(warp.grantableScopes.map((s: { name: string }) => s.name)).toEqual(['warp:dispatch', 'warp:billing']);
   });
 
   /**

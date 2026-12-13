@@ -41,7 +41,7 @@ vi.mock('@/src/lib/warp/scope-manifest', () => ({
   findWarpManifestAsset: vi.fn(),
   warpKeySealed: keySealed,
   warpKeyPending: keyPending,
-  VALID_WARP_SCOPES: ['warp:dispatch'],
+  VALID_WARP_SCOPES: ['warp:dispatch', 'warp:billing'],
 }));
 
 // ─── Subjects ────────────────────────────────────────────────────────────────
@@ -81,7 +81,7 @@ describe('/warp/api/scope-manifest', () => {
       { name: string; validScopes: readonly string[] },
     ];
     expect(opts.name).toBe('Warp');
-    expect(opts.validScopes).toEqual(['warp:dispatch']);
+    expect(opts.validScopes).toEqual(['warp:dispatch', 'warp:billing']);
   });
 
   it('reports whether a key is sealed so the connector card can render state', async () => {
