@@ -7,6 +7,7 @@ import { dirname, join, sep } from 'node:path';
 import { privateFile, validateConfig, writePrivateFile } from './runner.mjs';
 import { installMessage, parseTemplate, validateSteps } from './install-contract.mjs';
 import { openClawStore, runnerEnvironment, storedIdentity } from './identity.mjs';
+import { reportTailnet, ensureTailnet } from './tailnet.mjs';
 
 export { validateSteps } from './install-contract.mjs';
 
@@ -114,7 +115,7 @@ async function marker(path) {
 /** Run under the systemd/flock boundary; templates own deployment, not this runner. */
 export async function runInstall(rawConfig, {
   transport = globalThis.fetch, fetchSource = fetchTemplate, exec = execute, getUid = process.getuid,
-  identity: suppliedIdentity, store = openClawStore,
+  identity: suppliedIdentity, store = openClawStore, joinTailnet = ensureTailnet,
 } = {}) {
   const config = validateConfig(rawConfig);
   if (getUid() === 0) throw new Error('Install requires the non-root runner');
@@ -141,6 +142,10 @@ export async function runInstall(rawConfig, {
     || typeof selected.agentDid !== 'string' || !/^did:imajin:[A-Za-z0-9]+$/.test(selected.agentDid)
     || selected.agentDid !== identity.did || selected.harness !== 'openclaw') throw new Error('Foreign or unsupported install');
   const installed = await marker(markerPath);
+  if (selected.tailnet) await reportTailnet(config, selected.tailnet, identity, transport, async (...args) => {
+    await identity.persist(metadata => writePrivateFile(join(config.stateDir, 'identity.json'), metadata));
+    return joinTailnet(...args);
+  });
   if (installed?.template === selected.template && installed?.requestId === selected.requestId) return { changed: false };
   let step = 'fetch';
   try {

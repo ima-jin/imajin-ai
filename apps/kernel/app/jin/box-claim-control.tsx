@@ -5,6 +5,7 @@ import { crypto } from '@imajin/auth';
 import { getActingAsHeaders } from '@imajin/ui/server';
 import { boxClaimContent } from '@/src/lib/auth/box-claim-contract';
 import { countersignedMessage } from '@/src/lib/notify/operator-countersign-fields';
+import { BoxTailnetControl } from './box-tailnet-control';
 
 type Instance = { instanceId: string; ownerDid: string; agentDid: string; target: string };
 export interface BoxClaimTransport {
@@ -64,7 +65,9 @@ export function BoxClaimControl({ agentDid, transport = browserTransport }: Read
   }
 
   if (!instance) return null;
-  return <form onSubmit={approve} className="space-y-2 rounded border border-amber-800 p-3" aria-label="Approve owner box">
+  return <div className="space-y-3">
+    <BoxTailnetControl key={instance.instanceId} instanceId={instance.instanceId} ownerDid={instance.ownerDid} transport={transport} />
+    <form onSubmit={approve} className="space-y-2 rounded border border-amber-800 p-3" aria-label="Approve owner box">
     <h4 className="font-semibold text-amber-300">Claim owner box</h4>
     <p className="text-gray-400">Only approve the code printed by the box you control. Expires after 10 minutes.</p>
     <p className="break-all text-gray-400">Owner: {instance.ownerDid} · Instance: {instance.instanceId}</p>
@@ -78,5 +81,5 @@ export function BoxClaimControl({ agentDid, transport = browserTransport }: Read
       {busy ? 'Signing approval…' : 'Sign & approve box'}
     </button>
     {notice && <p role={failed ? 'alert' : 'status'} className={failed ? 'text-red-300' : 'text-green-300'}>{notice}</p>}
-  </form>;
+  </form></div>;
 }

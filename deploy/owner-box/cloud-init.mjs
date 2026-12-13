@@ -17,13 +17,14 @@ StateDirectory=imajin-runner
 StateDirectoryMode=0700
 UMask=0077
 RuntimeDirectory=imajin-runner
+RuntimeDirectoryMode=0700
 ExecStart=/usr/bin/flock -n /run/imajin-runner/install.lock /opt/imajin-node/bin/node /usr/local/lib/imajin/runner.mjs
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 LimitCORE=0
-ReadWritePaths=/var/lib/imajin-runner
+ReadWritePaths=/var/lib/imajin-runner /run/imajin-runner
 TimeoutStartSec=22000
 StandardOutput=journal+console
 [Install]
@@ -39,7 +40,7 @@ export function renderCloudInit(kernelOrigin, instanceId) {
   const runner = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
   const files = [
     cloudFile('/usr/local/lib/imajin/runner.mjs', '0644', runner),
-    ...['install.mjs', 'install-contract.mjs', 'identity.mjs', 'bootstrap-runtime.sh'].map(name =>
+    ...['install.mjs', 'install-contract.mjs', 'identity.mjs', 'tailnet.mjs', 'tailnet-contract.mjs', 'bootstrap-tailnet.sh', 'bootstrap-runtime.sh'].map(name =>
       cloudFile(`/usr/local/lib/imajin/${name}`, '0644', readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'))),
     cloudFile('/etc/imajin/box-claim.json', '0644', JSON.stringify(config)),
     cloudFile('/etc/systemd/system/imajin-box-claim.service', '0644', SERVICE),
@@ -54,7 +55,7 @@ WantedBy=timers.target`),
   ].join('');
   return `#cloud-config
 package_update: true
-packages: [curl, ca-certificates, xz-utils, git, util-linux, dbus-user-session]
+packages: [curl, ca-certificates, xz-utils, git, util-linux, dbus-user-session, openssh-server]
 users:
   - default
   - name: imajin-runner
@@ -64,6 +65,7 @@ users:
 write_files:
 ${files}runcmd:
   - [sh, /usr/local/lib/imajin/bootstrap-runtime.sh]
+  - [sh, /usr/local/lib/imajin/bootstrap-tailnet.sh]
   - [systemctl, daemon-reload]
   - [loginctl, enable-linger, imajin-runner]
   - [sh, -c, 'systemctl start user@$(id -u imajin-runner).service']

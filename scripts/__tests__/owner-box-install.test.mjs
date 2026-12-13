@@ -108,6 +108,26 @@ it('executes named template steps, signs every phase, preserves the sole key, an
   expect(await readFile(join(f.cfg.stateDir, 'executed'), 'utf8')).toBe('runtime\nhealth\n'.repeat(3));
 });
 
+it('does not spend tailnet enrollment when the runner identity cannot be durably sealed, and signs the refusal', async () => {
+  const f = await fixture();
+  f.selected.tailnet = { configId: `tnet_${'a'.repeat(32)}` };
+  f.store.write.mockRejectedValue(new Error('fixture store unavailable'));
+  const joinTailnet = vi.fn();
+  const transport = async (url, init) => {
+    if (url.endsWith('/tailnet/report')) {
+      const body = JSON.parse(init.body);
+      expect(body.status).toBe('failed');
+      expect(body.joined).toBe(false);
+      expect(body.signature).toMatch(/^[a-f0-9]{128}$/);
+      return Response.json({ accepted: true });
+    }
+    return f.transport(url, init);
+  };
+  await expect(runInstall(f.cfg, { ...f, transport, joinTailnet })).rejects.toThrow('Tailnet readiness unavailable');
+  expect(joinTailnet).not.toHaveBeenCalled();
+  expect(f.fetchSource).not.toHaveBeenCalled();
+});
+
 it.each(['store', 'exec'])('passes an opaque %s SecretRef unchanged to the template and rendered map', async source => {
   const f = await fixture();
   const ref = { source, provider: 'configured-provider', id: 'opaque-identity' };
