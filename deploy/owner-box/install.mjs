@@ -142,7 +142,10 @@ export async function runInstall(rawConfig, {
     || typeof selected.agentDid !== 'string' || !/^did:imajin:[A-Za-z0-9]+$/.test(selected.agentDid)
     || selected.agentDid !== identity.did || selected.harness !== 'openclaw') throw new Error('Foreign or unsupported install');
   const installed = await marker(markerPath);
-  if (selected.tailnet) await reportTailnet(config, selected.tailnet, identity, transport, joinTailnet);
+  if (selected.tailnet) await reportTailnet(config, selected.tailnet, identity, transport, async (...args) => {
+    await identity.persist(metadata => writePrivateFile(join(config.stateDir, 'identity.json'), metadata));
+    return joinTailnet(...args);
+  });
   if (installed?.template === selected.template && installed?.requestId === selected.requestId) return { changed: false };
   let step = 'fetch';
   try {
