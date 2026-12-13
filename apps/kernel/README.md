@@ -34,6 +34,64 @@ Create and Provision show the stored acting owner's `@<owner>-jin` prefix and an
 
 Owner-authorized revocation releases the handle by renaming the identity to reserved `~revoked-<full SHA-256 of DID>`. The DID, key and signed history remain; public identity resolution reports it revoked. Both direct and provisioned agents use the verified acting owner, with the human retained as audit actor. Permanent deletion is a narrow bootstrap-only exception: the owner-only eligibility check and locked write recheck require absence of authentication history and of signed history beyond genesis, otherwise return 409. New agents already have signed app-registration/consent history and are not eligible merely because they have never booted. A successful deletion retains the provision attempt and signed `agent.deleted` record; never delete history manually.
 
+## Business instances and owner boxes
+
+The business instance registry mints a distinct agent DID and seals its key in
+business-subject Tier 0 vault custody, never in a creation response or bundle.
+Verified human owner/admin business context controls desired lifecycle transitions;
+personal, ordinary-member and delegated-agent contexts cannot substitute. Signed,
+sequence-linked created/started/stopped/destroyed history is replayable; `serviceOf`
+describes a binding, not membership authority. Destroy hides the instance from the
+active list while retaining its DID, encrypted key and history. A requested start
+is not evidence that a runtime deployed.
+
+For `owner-box` OpenClaw instances, the [owner-box runbook](../../deploy/owner-box/README.md)
+defines cloud-init, claim, installation and access. The current human business
+owner approves the ten-minute console code on `/jin`; owner/admin install authority
+does not confer claim-key export authority. Only the bound box can decrypt the
+one-time exchange. The runner commits the agent to OpenClaw's local SecretRef store
+before install polling; template context contains only `{source, provider, id}`,
+never a private key or `keypairPath`. The local store API is write-only but its
+SQLite value is not cryptographically encrypted at rest. Protect disk and backups.
+Loss before custody commit fails closed without a second export.
+
+Installation fetches the selected repository through PAT-bound GitHub authority
+at a full commit SHA. The template owns its unprivileged script and declared
+steps; claim approval grants neither repository access nor runtime capabilities.
+Signed box observations and kernel receipts bind the instance, template,
+request and run. An unchanged selection does not rerun the template; an explicit
+redeploy or ref change does, without replacing the identity or erasing history.
+
+`/jin` → **Owner-box provisioning** resolves the `staff-jin-box` card from verified
+history and current observations, not stored progress bits. Template
+`label/check/fix/who` metadata drives rows; name-only steps remain **Step**, not
+Ready. Fresh current-run checks may become Ready; missing, failed, future or stale
+checks stay Pending. Identity changes clear the prior projection, and failed reads
+do not preserve old readiness. Fix links target declared owner controls; only the
+allowlisted redeploy action dispatches an install request. Public `/spec` discovery
+exposes card-kind metadata, not private state; rendering currently uses React,
+not OpenUI or a general-purpose action executor.
+
+Owners manage SSH public keys on `/profile/edit`, including their selected
+business profile. The runner replaces its exact current authorized-key set,
+including removals on redeploy; signed add/remove history remains. Tailnet
+enrollment is sealed before claim approval, delivered only to the bound box and
+used through an ephemeral private file, never argv or environment. Imajin does
+not edit tailnet policy. Local SSH listening is not owner ingress: **I can connect**
+records an expiring owner confirmation. Signed `ssh-keys`, `tailnet-join` and
+`ssh-reachable` observations plus the live expiring provider drive access readiness;
+historical success or deployment alone cannot. This does not change the runner's
+non-login shell, open public port 22, or supply SSH certificates. Fresh-VM chat
+and interactive access still need their own deployment verification.
+
+The separate [OpenClaw Control UI ingress](../../deploy/openclaw/README.md)
+uses Imajin sign-in with single-use code/state exchange and live owner or
+audience-scoped `runtime:operate` authority. Consent alone is insufficient.
+Reauthorization applies to each HTTP request and periodically to open WebSockets;
+revocation or kernel outage fails closed. Only the HTTPS proxy is public;
+gateway ports stay loopback-only. Browser identity headers are rebuilt, not
+trusted, and device pairing still needs deliberate approval.
+
 ## Connectors and inference
 
 People connect providers on their profiles. Apps inspect safe connected state and invoke scoped kernel operations; provider keys remain in kernel custody.
@@ -92,7 +150,7 @@ Legal-entity reads apply per-field disclosure through `getLegalEntity`. Bank ide
 
 `/jin` is summary-first: needs-action sections open, healthy details stay collapsed and available. Inbox and Runs lead; failed or blocked runs precede healthy rows. Agent cards distinguish the signing DID from the represented `actAs` DID.
 
-Registered-app views retain expandable expired and revoked provenance. Clear uses the registry revocation rail and retains consent history; it does not delete rows. The configured human node operator in personal context can choose **Restore** on a revoked row, then **Sign restoration** in Inbox. Restore only stages an `apps:reinstate` proposal pinned to the current signed revoke; nothing activates before a verified operator countersignature, even when generic countersigning is disabled. Application restores the same app id/DID, key, slug and declarations and records `registry.app.reinstated` linked to the retained revoke and approval. Non-operators, delegates and org overlays are refused; active/expired apps, stale revokes and duplicate application cannot restore. DCR expiry applies only to eligible unused registrations, not protected provisions or claims.
+Registered-app views retain expandable expired and revoked provenance. Clear uses the registry revocation rail and retains consent history; it does not delete rows. The configured human node operator in personal context can choose **Restore** on a revoked row, then **Sign restoration** in Inbox. Restore only stages an `apps:reinstate` proposal pinned to the current signed revoke, or to `revocationId: null`, the recorded `revokedAt` and the explicit note **legacy revocation, no signed record** when no matching receipt exists. Missing timestamps refuse; no historical signature is fabricated. Nothing activates before a verified operator countersignature, even when generic countersigning is disabled. Application rechecks that evidence and restores the same app id/DID, key, slug and declarations, recording `registry.app.reinstated` with the approval and retained signed or legacy evidence. Non-operators, delegates and org overlays are refused; active/expired apps, stale revokes and duplicate application cannot restore. Restore displays the route's refusal reason. DCR expiry applies only to eligible unused registrations, not protected provisions or claims.
 
 Record reads personal or authorized organization history and distinguishes the actor from the subject. Grant and approval links require their own access. Switching identity clears loaded views and stale requests; absent provenance is displayed as unknown rather than inferred.
 

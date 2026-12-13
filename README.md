@@ -1,5 +1,4 @@
 # Imajin
-<!-- Docs replay in progress; Refs #2028. -->
 
 **identity and authority for AI agents.**
 
@@ -45,6 +44,9 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Run a kernel and compose identity, profile, connection, messaging and media services.
 - Connect an agent through the [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [local bundle setup](docs/agents/openclaw-first-boot.md), or build a registered app with the published SDK.
 - Create an agent using the acting owner's base handle and optional suffix, with explicit collision handling; personal creation and organization provisioning have separate authority checks. Fresh Local provisioning blocks completion until the separate one-time key download and saved-file acknowledgment.
+- Register a business-owned agent instance with signed desired lifecycle history; claim an owner box through its one-time console code and box-encrypted exchange, then install a pinned template without downloading its private key.
+- Inspect template-declared readiness and signed access observations on `/jin` → Owner-box provisioning; manage profile SSH public keys and owner-confirmed tailnet access through the [owner-box runbook](deploy/owner-box/README.md). Install success is not proof of owner ingress or live chat.
+- Put Imajin sign-in in front of an OpenClaw Control UI with live owner or scoped operator admission; keep gateway ports loopback-only and device pairing enabled.
 - Revoke an agent to release its handle through a retained-DID tombstone; permanent deletion is limited to zero-history bootstrap identities.
 - Act as an organization under live role and allowed-service checks, keeping the human controller and acting DID separate.
 - Connect providers, discover usable models and authorize scoped operations without giving apps raw provider keys. Billing and inference use distinct credentials.
@@ -57,7 +59,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Send mail as an org's verified custom domain through the node's Postal server, configured under Organization settings on `/jin` ([guide](docs/guide/domain-ownership.md#mail-domains)).
 - Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history; requesting signers can retire their own unapplied proposals without forging a human decision. Org session-reset decisions require an explicitly granted human controller and purpose-bound org signing custody.
 - Find newly created collecting documents in the creator's and each signer's lists, with separate personal and acting-org author views.
-- Restore a cleared app as the personal node operator through a revoke-bound proposal and mandatory countersignature; manage declaration slots and separately approved values through `/jin` → App secrets.
+- Restore a cleared app as the personal node operator through a revoke-bound proposal and mandatory countersignature; legacy unsigned revocations bind their recorded time and an explicit missing-record note, never a fabricated receipt. Manage declaration slots and separately approved values through `/jin` → App secrets.
 - Triage guarded public intake on `/jin` in personal-operator context: show suspected spam, mark it or delete selected Alpha requests while retaining signed audit history.
 - Inspect an agent's own delegation grants through the [kernel's metadata-only projection](apps/kernel/README.md#identity-and-app-integration).
 - Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation, with scheduled sync, verified GitHub webhooks and decision-filtered evidence; source removal hides content while retaining signed history.
@@ -138,7 +140,7 @@ The external plugin, envelope, provisioner, channel, transport, reflex guard and
 | Workspace package | What it provides | External availability |
 |---|---|---|
 | [`@imajin/claw-envelope`](packages/claw-envelope/package.json) | Harness-neutral context envelopes and agent identity bootstrap | Workspace-only (not on public npm) |
-| [`@imajin/claw-provisioner`](packages/claw-provisioner/package.json) | Operator-executed provision-record and envelope runner | Workspace-only (not on public npm) |
+| [`@imajin/claw-provisioner`](packages/claw-provisioner/package.json) | Operator-executed provision-record runner and owner-box Control UI proxy | Workspace-only (not on public npm) |
 | [`@imajin/nanoclaw-imajin-channel`](packages/nanoclaw-imajin-channel/package.json) | DID-addressed chat bridge and token/usage sidecars | Workspace-only (not on public npm) |
 | [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference, MCP and PAT-bound GitHub transport; isolated non-agent host compatibility | Workspace-only (not on public npm) |
 | [`@imajin/openclaw-reflex-guard`](packages/openclaw-reflex-guard/package.json) | Deterministic outbound instruction checks and reflex scaffold | Workspace-only (not on public npm) |

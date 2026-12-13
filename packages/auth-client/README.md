@@ -347,6 +347,18 @@ or log caught provider errors. See
 [`docs/app-self-secrets-author.md`](../../docs/app-self-secrets-author.md) for the
 complete entrypoint/config/DB example and follow-up adoption inventory.
 
+## Framework-independent sign-in
+
+Node server integrations without Next.js can use `matchesSignInState` and
+`exchangeAppSignInCode` from the root entry. They reuse the same kernel app
+code/state exchange, not another login protocol. Preserve an isolated state
+cookie, verify it before exchanging, and supply the registered app DID and a
+signer for its Ed25519 key. The helper refuses redirects, bounds the request,
+and returns only the kernel-verified `subjectDid`, `attestationId` and `token`.
+These helpers are server-only; do not place signing keys in browser code.
+The [OpenClaw Control UI proxy](../../deploy/openclaw/README.md) is a concrete
+consumer and adds its own live admission, cookie and ingress boundaries.
+
 ## Part of Imajin
 
 [Imajin](https://imajin.ai) — sovereign technology infrastructure. Open source.

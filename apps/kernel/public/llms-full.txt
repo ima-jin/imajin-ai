@@ -91,6 +91,51 @@ The [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) uses ma
 
 Before privileged passthrough install, the scripts, release metadata and all ancestors must be root-owned, non-symlink and not writable by non-root users, including dry-run source checks. Installed updater/config/units normalize to root:root 0644 and managed directories to 0755. The updater mints with the agent as both app and principal; release access matches its exact live self-authorization's recorded delegator to a non-revoked provision's serving owner. Non-agent/service/foreign/revoked authority cannot borrow an owner or header fallback. Candidate/live health and rollback gates remain. Failures report allowlisted codes and recognized HTTP/token refusals only, never arbitrary bodies, exceptions or journal text; the installer uses the exact invocation's validated diagnostic or `initial_update_failed`.
 
+### Business-owned instances and owner boxes
+
+The business instance registry projects sequence-linked signed lifecycle history,
+with a distinct agent DID and business-subject Tier 0 key custody. Human
+owner/admin business context controls desired lifecycle; a requested start is
+not proof of deployment and `serviceOf` is not a grant. Destroy hides the active
+instance but retains identity, encrypted key and history. Generic vault fetch
+does not export instance keys.
+
+The current human business owner signs the box's ten-minute console code on
+`/jin`; only the bound box can decrypt its one-time exchange. The runner commits
+the identity through stdin into OpenClaw's local store before install polling.
+The store's SQLite value is not cryptographically encrypted at rest: protect the
+disk and backups. Lost delivery before custody commit cannot be retried as a
+second export. Templates receive only an opaque `store` or `exec` SecretRef,
+copied unchanged into the plugin identity map, never key material or a key path.
+
+The runner fetches the selected template at a full commit SHA under existing
+PAT-bound GitHub grants. The template owns unprivileged installation steps;
+agent-signed observations and kernel receipts bind the same selection/request/run.
+Unchanged selections do not rerun scripts; explicit redeploy/ref changes do.
+`/jin` owner-box cards derive readiness from signed `label/check/fix/who`
+declarations and fresh observations. Plain steps are not Ready; stale, failed,
+future or missing checks are Pending. A new run invalidates prior success.
+Public `/spec` advertises kinds, not private resolved state or action authority;
+the current renderer is React, not OpenUI.
+
+Profile SSH keys are replaced as an exact current set on redeploy, retaining
+signed add/remove history. Tailnet enrollment is sealed before claim approval,
+box-encrypted and consumed through a private temporary file, never argv/env.
+Imajin does not edit tailnet policy. Signed access steps plus the live expiring
+provider require owner-confirmed ingress; a local SSH banner or historical `ok`
+is insufficient. This does not open public port 22, change the runner's non-login
+shell or provide SSH certificates. Follow the
+[owner-box runbook](https://github.com/ima-jin/imajin-ai/blob/main/deploy/owner-box/README.md);
+source support is not fresh-VM/chat or owner-login acceptance.
+
+The separate [Control UI proxy](https://github.com/ima-jin/imajin-ai/blob/main/deploy/openclaw/README.md)
+uses Imajin's code/state sign-in and live owner or scoped `runtime:operate`
+admission. Consent alone does not authorize access. HTTP reauthorizes per request;
+WebSockets recheck every fifteen seconds with a ten-second timeout and disconnect
+on revocation/outage. HTTPS ingress targets the proxy, never public gateway ports.
+Identity headers are rebuilt; loopback trust includes local processes, and device
+pairing remains an explicit operator action.
+
 ### Build an app
 
 Start with the [registered-app contract](https://github.com/ima-jin/imajin-ai/blob/main/docs/REGISTRATION.md) and [app template](https://github.com/ima-jin/imajin-app-template). Use published `@ima-jin/*` SDKs externally; `@imajin/*` is the workspace scope, and `private: true` is not publication evidence.
@@ -99,7 +144,7 @@ Begin sign-in in the app's own handler, preserve isolated callback state and exc
 
 Use user-delegated tokens for consented user operations and operator-approved app-service tokens only for their documented machine operations. Neither substitutes for a human session where required. Manifest secret sync creates slots only: signed Generate or masked Set plus countersignature activates approved material. The operator's App secrets card on `/jin` stays discoverable; available Sync actions expand it even when existing secrets are healthy. Metadata errors show a generic alert without stale mutation controls and retry by polling; unauthorized sessions see no card. Load vault credentials into typed server-only memory before DB/server imports, never into client bundles or `process.env`.
 
-The configured human node operator in personal context can Restore a cleared registration from revoked history, then Sign restoration in Inbox. The proposal binds the current signed revoke and changes nothing before a cryptographically verified countersignature, regardless of the generic countersign flag. Execution restores the same app id/DID, public key, slug and declarations and adds `registry.app.reinstated` evidence linked to the retained revoke and approval. Org overlays, delegates and non-operators are refused; active/expired apps, stale revokes and duplicate application cannot restore. Secret grants are not silently reactivated.
+The configured human node operator in personal context can Restore a cleared registration from revoked history, then Sign restoration in Inbox. The proposal binds the current signed revoke or explicit legacy evidence: `revocationId: null`, the recorded revocation time and **legacy revocation, no signed record**. Missing timestamps refuse; no receipt is fabricated. Nothing changes before a cryptographically verified countersignature, regardless of the generic countersign flag. Execution rechecks the evidence, restores the same app id/DID, public key, slug and declarations and adds `registry.app.reinstated` evidence retaining the signed or legacy detail and approval. Org overlays, delegates and non-operators are refused; active/expired apps, stale revokes and duplicate application cannot restore. Secret grants are not silently reactivated.
 
 ### Discover models and connector authority
 
