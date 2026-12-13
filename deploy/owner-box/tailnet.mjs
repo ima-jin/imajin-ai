@@ -16,9 +16,9 @@ const RUNTIME = '/run/imajin-runner';
 const FAILURE = 'Tailnet readiness unavailable';
 
 /** Observes a local SSH banner, never owner-to-box network permission. */
-export function sshListening(host) {
+export function sshListening(host, port = 22) {
   return new Promise(resolve => {
-    const socket = createConnection({ host, port: 22 });
+    const socket = createConnection({ host, port });
     let banner = '';
     const done = value => { socket.destroy(); resolve(value); };
     socket.setTimeout(2000, () => done(false));
@@ -71,6 +71,7 @@ export async function ensureTailnet(config, selected, credential, {
     let status = JSON.parse((await cli(['status', '--json'])).stdout);
     // Stopped, expired and foreign machines must never be silently re-authenticated.
     if (status.BackendState === 'NeedsLogin') {
+      if (status.Self?.ID || status.Self?.TailscaleIPs?.length) throw new Error(FAILURE);
       if (!credential || credential.configId !== selected.configId
         || credential.ownerDid !== selected.ownerDid || credential.instanceId !== config.instanceId
         || credential.tailnet !== selected.tailnet || credential.tag !== selected.tag

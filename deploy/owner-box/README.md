@@ -1,7 +1,8 @@
 # Owner-box claim and template install
 The first-boot runner claims its identity, then installs the instance's pinned
 template. The template owns gateway/plugin/model setup; delegation capabilities
-must already be granted. SSH/access provisioning is a separate operation.
+must already be granted. Tailnet enrollment and local SSH readiness are observed
+by the runner; profile SSH keys and SSH certificates have separate contracts.
 The business instance must already exist with target `owner-box`. Discover its
 ID under the verified business context at `/auth/api/agents/instances`.
 
@@ -52,6 +53,111 @@ OpenClaw's local `secret` kind is a protected, write-only store API, not a
 promise of cryptographic encryption at rest: 2026.12.1 stores values inside
 its private SQLite state database. Protect the runner's entire state directory
 and disk/backups accordingly. No runner seed is persisted outside that store.
+
+## Tailnet enrollment and owner-confirmed access
+On the agent card in `/jin`, select the owning business identity, expand
+**Tailnet access**, and seal a **tagged, pre-approved** Tailscale enrollment key
+before pressing **Sign & approve box**. Enter the exact Tailscale tailnet name
+and the tag carried by that key (for example `tag:jin`). The two confirmations
+are owner declarations: an opaque auth key cannot be inspected offline for its
+provider-side settings. The box subsequently verifies the actual tailnet and
+applied tag, and refuses an unapproved, untagged or wrong-tailnet join. API tokens,
+OAuth client secrets and policy-write credentials are not accepted or requested.
+The UI clears its password input after every submission and never stores the
+key in browser storage. Nothing in Imajin writes a tailnet policy.
+
+The current human owner is rechecked against live membership under the verified
+acting business DID, not the personal session DID. Sealing stores a unique
+immutable `box-tailnet-key` vault field and a node-signed metadata attestation.
+Generic fetch, grant, rotation, export and plaintext APIs refuse that namespace.
+Approval binds the selected version into signed claim history; a credential
+cannot be changed after approval. The one-time exchange reseals the auth key
+to the same ephemeral X25519 box public key as the runner seed. A foreign,
+expired or consumed claim gets no credential. No shared or hardcoded tailnet
+is used. Existing instances without sealed tailnet configuration keep their
+existing install behavior; configure enrollment before the first claim approval.
+
+Cloud-init installs checksum-pinned Tailscale **1.106.5** for amd64/arm64 and
+starts its root-owned daemon. The non-root runner gets only Tailscale's **local
+daemon operator** role, not sudo or tailnet administration. `up.go` in the
+[pinned source](https://github.com/tailscale/tailscale/blob/v1.106.5/cmd/tailscale/cli/up.go)
+implements `--auth-key=file:`; the runner checks the actual CLI version.
+The auth key exists only in kernel-vault custody and box process memory, plus
+a runner-owned **0600 tmpfs file** while `tailscale up` reads it. The runner
+checks filesystem type/ownership/mode, uses exclusive no-follow creation in a
+private randomized directory under `/run/imajin-runner`, and removes the file
+in `finally` immediately after the join command, including refusal/timeouts.
+Systemd removes the private runtime directory on service termination, including
+abnormal exits. The key is never in command arguments, environment, captured
+diagnostics, rendered template context or lifecycle events. CLI stdout/stderr
+are bounded in memory and never forwarded. No auth key is persisted for retry.
+
+An already joined machine is inspected, not reauthenticated: the requested
+tailnet and tag must match. Stopped, previously enrolled/expired, foreign and
+approval-pending states refuse rather than consume another key. No `--reset`
+or `--force-reauth` path exists. A lost one-time exchange response, crash before
+join, rejected join, or loss of the in-memory credential before enrollment
+fails closed; there is no hidden plaintext cache or second claim export.
+Preserve its history and use an explicitly provisioned new instance/box rather
+than recovering a key by hand. An already completed join survives process
+restart through tailscaled's normal machine state and does not need the auth key.
+The agent signer is durably sealed before tailnet handling so a failure can
+be reported without losing the runtime identity.
+
+Every install poll, including an unchanged-template no-op, submits a fresh
+Ed25519-signed observation to
+`POST /auth/api/agents/instances/<id>/tailnet/report`. The signed fields are:
+`{instanceId,configId,status,joined,tagApplied,tailnet,ips,dnsName,sshdListening,at,nonce,signature}`.
+The exact fixed-order tuple is `tailnetMessage` in `tailnet-contract.mjs`.
+`status` is `ok` or `failed`; failures contain only closed boolean/null/empty
+fields, never exception text. The kernel verifies the claimed agent, current
+configuration, freshness and nonce, then retains the original proof inside a
+node-signed `instance.tailnet.observed` attestation. Exact retries acknowledge
+the same receipt, never refresh it. With no agent signer yet, or an unreachable
+kernel, no signed/acknowledged failure can be fabricated; no success is recorded.
+
+The box can determine joined/tagged state and its tailnet IP/MagicDNS name.
+`sshdListening` means a local TCP connection to port 22 on one of those tailnet
+addresses received an SSH banner; it does **not** prove owner-to-box network
+permission or a successful user login. Fresh local readiness expires after
+150 seconds. The card polls the metadata-only GET
+`/auth/api/agents/instances/<id>/tailnet` every ten seconds while expanded.
+Its `check` has `id: owner-tailnet-ssh`, `verification: owner-confirmed`,
+`locallyReady`, `status: pending|passed`, `observationId`, timestamps and
+`fix: {who: owner, href, snippet}` for the provisioning card to consume.
+
+**The owner tests SSH from their own device and taps “I can connect”.**
+`POST .../tailnet/confirm` takes only `{observationId}` and rechecks the current
+human owner and a fresh local observation. A node-signed
+`instance.tailnet.confirmed` receipt binds that human to the observed connectivity.
+Confirmation expires after fifteen minutes and is invalidated by changed local
+connectivity or a failure. This is explicitly owner-confirmed, never described
+as an inbound probe by the box/kernel. The box cannot determine the owner's
+source device, firewall, ACL grant or user-key login from its own listener.
+
+Under Tailscale's default allow-all network policy no policy change is required.
+If the owner's test fails, the card links
+`https://login.tailscale.com/admin/acls`, names the owner-provided tailnet to
+select, and shows the exact merge fragment below (using their selected tag).
+The owner may narrow the source to their own Tailscale user instead of all
+members; add `tagOwners` only if needed. Never replace an existing policy.
+These are native Tailscale selectors, not Imajin DIDs.
+
+```json
+{
+  "tagOwners": { "tag:jin": ["autogroup:admin"] },
+  "grants": [
+    { "src": ["autogroup:member"], "dst": ["tag:jin"], "ip": ["tcp:22"] }
+  ]
+}
+```
+
+This uses ordinary OpenSSH over the tailnet, not Tailscale SSH. Profile-key
+installation belongs to #3527 and access-step card integration to #3518;
+the CA follow-up is #3529. A passing local observation is not a claim that
+those independently managed login grants exist. Keep public port 22 closed
+in the machine/cloud firewall except an explicit time-boxed bootstrap allowance.
+The bootstrap does not alter cloud firewall policy.
 
 ## Template contract
 An installable selection is `owner/repo@<40 lowercase hex commit SHA>:path`.

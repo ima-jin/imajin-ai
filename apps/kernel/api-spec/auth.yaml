@@ -764,6 +764,12 @@ paths:
         and wrapFieldKey grammar: X25519/HKDF-SHA256 (salt imajin-vault,
         info vault-delegation-v2), AES-256-GCM; base64 tag||ciphertext.
         The runner unwraps on the box and checks the Ed25519 public key/DID.
+        When an owner sealed tailnet configuration before approval, approval
+        binds its immutable configId. Delivery additionally includes tailnet:
+        {sealed,wrappedKey,senderPublicKey}, encrypted to that same box key.
+        Its plaintext exists only inside the box process and contains
+        {configId,instanceId,ownerDid,tailnet,tag,generation,authKey}. It is never
+        returned through generic vault APIs or the owner's browser.
         No plaintext agent key is returned, logged, persisted in claim history
         or included in cloud-init. Generic vault key fetch remains forbidden.
         A dropped success response is not replayable: fail closed, never
@@ -812,6 +818,110 @@ paths:
         "409": { description: Already approved/consumed or instance no longer claimable }
         "410": { description: Code expired }
         "503": { description: Storage/signing unavailable }
+  /api/agents/instances/{id}/tailnet:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [auth]
+      operationId: sealOwnerBoxTailnet
+      summary: Owner seals a tagged pre-authorized enrollment key before claim approval
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Verified acting business DID with current human owner membership;
+        personal/foreign contexts, admins, agents and removed owners refuse.
+        Body has exactly {tailnet,tag,authKey,tagged:true,preauthorized:true}.
+        The tailnet is a 1-253 character alphanumeric/dot/@/underscore/hyphen
+        name; tag matches tag:[a-z][a-z0-9-]{0,62}; authKey accepts only the
+        bounded tskey-auth enrollment grammar. These confirmations are owner
+        declarations, not remote provider introspection. No Tailscale API or
+        OAuth credential is requested, and no policy is ever written.
+        Transactional Tier 0 vault custody only. Unique immutable version and
+        signed instance.tailnet.sealed receipt; no schema changes or deleted rows.
+        Any approved/consumed claim prevents resealing. Key input is TLS body
+        only, never URL, argv, environment, response or log. Responses no-store.
+      responses:
+        "201": { description: "Metadata only: configId,instanceId,ownerDid,tailnet,tag,generation,sealed:true" }
+        "400": { description: Invalid JSON, fields, selectors, enrollment-key grammar or confirmations }
+        "401": { description: Authentication required }
+        "403": { description: Current human owner required }
+        "404": { description: Foreign or personal-context instance }
+        "409": { description: Claim already approved/consumed or instance cannot be claimed }
+        "503": { description: Vault or signing unavailable; no plaintext diagnostics }
+    get:
+      tags: [auth]
+      operationId: ownerBoxTailnetReadiness
+      summary: Read fresh signed local observations and explicitly owner-confirmed inbound readiness
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Instance owner/admin read gate with verified acting DID. No-store.
+        Returns configured:false, or configured:true with config, observation
+        (original agent proof within node-signed receipt), and check.
+        check: {id:"owner-tailnet-ssh",status:"pending"|"passed",
+        verification:"owner-confirmed",locallyReady,observationId,confirmedAt,
+        freshForMs:150000,confirmationForMs:900000,fix:{who:"owner",
+        href:"https://login.tailscale.com/admin/acls",control,snippet}}.
+        The fix names the owner-provided tailnet to select and supplies a
+        merge-only tagOwners entry plus autogroup:member to the selected tag
+        on tcp:22. The box never claims it observed an inbound owner login.
+      responses:
+        "200": { description: Metadata-only readiness projection, never an auth key }
+        "401": { description: Authentication required }
+        "403": { description: Business owner/admin required }
+        "404": { description: Foreign instance }
+        "503": { description: Invalid/unavailable signed history }
+  /api/agents/instances/{id}/tailnet/report:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [auth]
+      operationId: observeOwnerBoxTailnet
+      summary: Record claimed-agent signed local readiness or sanitized failure
+      security: []
+      description: |
+        Body exactly {instanceId,configId,status,joined,tagApplied,tailnet,ips,
+        dnsName,sshdListening,at,nonce,signature}. status is ok or failed.
+        Booleans are literal; successful join requires tailnet, tag and IPs.
+        At most eight tailnet IPs; nullable bounded DNS/tailnet names.
+        Nonce is 32 lowercase hex, signature 128 lowercase hex, at is ISO UTC
+        within 60 seconds. Signature covers tailnetMessage's fixed-order JSON
+        tuple (domain imajin.owner-box.tailnet.v1). Verification key is the
+        claimed agent's current recorded key, never a caller-supplied key.
+        Current immutable tailnet configuration and live agent required.
+        Exact accepted retries acknowledge the same row without refreshing it;
+        conflicting retries refuse. Retains instance.tailnet.observed with
+        original proof inside a node-signed receipt. Failure has no diagnostic
+        or arbitrary-text surface. Local SSH means an SSH banner on a local
+        tailnet-address port 22, not end-user authentication or inbound ACL proof.
+      responses:
+        "200": { description: "Private no-store {accepted:true}" }
+        "400": { description: Invalid or stale proof }
+        "403": { description: Invalid claimed-agent signature or foreign instance }
+        "409": { description: Unclaimed/destroyed instance, config mismatch or conflicting replay }
+        "429": { description: Admission limit }
+        "503": { description: Signing/storage unavailable }
+  /api/agents/instances/{id}/tailnet/confirm:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [auth]
+      operationId: confirmOwnerBoxTailnetReachability
+      summary: Current human owner confirms they tested an inbound SSH connection
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Body exactly {observationId}. Live human owner under verified acting
+        business DID required. The latest joined/tagged/local-SSH observation
+        must be fresh (150 seconds). Retains node-signed instance.tailnet.confirmed
+        naming the real actor and connectivity snapshot. Expires after fifteen
+        minutes; changed/failed/stale observations cannot show passed.
+        This is owner testimony, not a kernel/box probe or policy mutation.
+      responses:
+        "200": { description: "Private no-store {confirmed:true,verification:owner-confirmed}" }
+        "400": { description: Malformed body or observation ID }
+        "401": { description: Authentication required }
+        "403": { description: Current human owner required }
+        "404": { description: Foreign or personal-context instance }
+        "409": { description: No fresh matching local readiness observation }
+        "503": { description: Signing/storage unavailable }
   /api/agents/control-access:
     get:
       tags: [auth]

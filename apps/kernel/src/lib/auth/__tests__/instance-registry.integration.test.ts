@@ -78,8 +78,12 @@ import { POST as redeployInstall } from '@/app/auth/api/agents/instances/[id]/in
 import { POST as reportInstall } from '@/app/auth/api/agents/instances/[id]/install/report/route';
 import { boxInstall, requestInstall } from '../box-install';
 import { runInstall } from '../../../../../../deploy/owner-box/install.mjs';
-import { POST as sealTailnet } from '@/app/auth/api/agents/instances/[id]/tailnet/route';
+import { POST as sealTailnet, GET as readTailnet } from '@/app/auth/api/agents/instances/[id]/tailnet/route';
 import { parseTailnetSettings } from '../box-tailnet-settings';
+import { POST as reportTailnet } from '@/app/auth/api/agents/instances/[id]/tailnet/report/route';
+import { POST as confirmTailnet } from '@/app/auth/api/agents/instances/[id]/tailnet/confirm/route';
+import { parseTailnetObservation } from '../box-tailnet-observation';
+import { tailnetMessage } from '../../../../../../deploy/owner-box/tailnet-contract.mjs';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -536,6 +540,93 @@ describe('owner-box claim ceremony', () => {
     expect((await database.select().from(attestations)).some(row => row.type === 'instance.claim.consumed')).toBe(false);
   });
 
+  async function tailnetFixture() {
+    const f = await fixture();
+    const config = await json(await sealTailnet(request(tailnetInput()), context(f.instance.instanceId)));
+    expect((await approveClaim(post(approval(f.instance.instanceId, f.claim.code)), context(f.instance.instanceId))).status).toBe(200);
+    expect((await exchangeClaim(post(exchangeBody(f.instance.instanceId, f.claim)))).status).toBe(200);
+    return { ...f, config };
+  }
+  function observation(instanceId: string, configId: string, patch: Record<string, unknown> = {}, seed = h.seeds[0]) {
+    const input = { instanceId, configId, status: 'ok', joined: true, tagApplied: true, tailnet: 'fixture.example',
+      ips: ['100.100.1.2'], dnsName: 'box.fixture.ts.net.', sshdListening: true,
+      at: new Date(Date.now()).toISOString(), nonce: randomBytes(16).toString('hex'), ...patch };
+    return { ...input, signature: crypto.signSync(tailnetMessage(input), seed) };
+  }
+  it('retains signed observations but never infers inbound reachability; owner confirmation expires and failures reset it', async () => {
+    const { instance, config } = await tailnetFixture();
+    const id = instance.instanceId;
+    const body = observation(id, config.configId);
+    expect((await reportTailnet(post(body), context(id))).status).toBe(200);
+    expect((await reportTailnet(post(body), context(id))).status).toBe(200);
+    const read = () => readTailnet(request(undefined, 'GET'), context(id));
+    const before = await json(await read());
+    expect(before.check).toMatchObject({ status: 'pending', verification: 'owner-confirmed', locallyReady: true,
+      fix: { who: 'owner', href: 'https://login.tailscale.com/admin/acls' } });
+    expect(JSON.parse(before.check.fix.snippet)).toEqual({
+      tagOwners: { [config.tag]: ['autogroup:admin'] },
+      grants: [{ src: ['autogroup:member'], dst: [config.tag], ip: ['tcp:22'] }],
+    });
+    expect(crypto.verifySync(before.observation.payload.signature, tailnetMessage(before.observation.payload),
+      crypto.getPublicKey(h.seeds[0]))).toBe(true);
+    const confirm = () => confirmTailnet(request({ observationId: before.check.observationId }), context(id));
+    expect((await confirm()).status).toBe(200);
+    expect((await json(await read())).check.status).toBe('passed');
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 151_000);
+    expect((await json(await read())).check.status).toBe('pending');
+    expect((await confirm()).status).toBe(409);
+    vi.spyOn(Date, 'now').mockReturnValue(now + 16 * 60_000);
+    expect((await reportTailnet(post(observation(id, config.configId)), context(id))).status).toBe(200);
+    const expired = await json(await read());
+    expect(expired.check.locallyReady).toBe(true);
+    expect(expired.check.status).toBe('pending');
+    expect((await confirmTailnet(request({ observationId: expired.check.observationId }), context(id))).status).toBe(200);
+    vi.spyOn(Date, 'now').mockReturnValue(now + 16 * 60_000 + 1);
+    const failed = observation(id, config.configId, { status: 'failed', joined: false, tagApplied: false,
+      tailnet: null, ips: [], dnsName: null, sshdListening: false });
+    expect((await reportTailnet(post(failed), context(id))).status).toBe(200);
+    expect((await json(await read())).check).toMatchObject({ status: 'pending', locallyReady: false });
+    vi.spyOn(Date, 'now').mockReturnValue(now + 16 * 60_000 + 2);
+    expect((await reportTailnet(post(observation(id, config.configId)), context(id))).status).toBe(200);
+    expect((await json(await read())).check).toMatchObject({ status: 'pending', locallyReady: true });
+  });
+  it('refuses foreign, forged, stale and conflicting observation proofs; refuses personal and removed-owner confirmations', async () => {
+    const { instance, config } = await tailnetFixture();
+    const id = instance.instanceId;
+    const send = (body: unknown) => reportTailnet(post(body), context(id));
+    expect((await send(observation('inst_foreign', config.configId))).status).toBe(403);
+    expect((await send(observation(id, `tnet_${'a'.repeat(32)}`))).status).toBe(409);
+    expect((await send(observation(id, config.configId, {}, generateKeypair().privateKey))).status).toBe(403);
+    expect((await send(observation(id, config.configId, { tailnet: 'foreign.example' }))).status).toBe(409);
+    expect((await send(observation(id, config.configId, { at: '2000-01-01T00:00:00.000Z' }))).status).toBe(400);
+    const body = observation(id, config.configId);
+    expect((await send(body)).status).toBe(200);
+    expect((await send(observation(id, config.configId, { nonce: body.nonce, sshdListening: false }))).status).toBe(409);
+    const confirmation = { observationId: `tnobs_${body.nonce}` };
+    h.auth = { identity: { id: HUMAN, subtype: 'human' } };
+    expect((await confirmTailnet(request(confirmation), context(id))).status).toBe(404);
+    expect((await readTailnet(request(undefined, 'GET'), context(id))).status).toBe(403);
+    h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner' } };
+    expect((await confirmTailnet(request(confirmation), context(id))).status).toBe(404);
+    h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'owner' } };
+    await database.update(identityMembers).set({ removedAt: new Date() });
+    expect((await confirmTailnet(request(confirmation), context(id))).status).toBe(403);
+    await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, instance.agentDid));
+    expect((await send(observation(id, config.configId))).status).toBe(403);
+  });
+  it.each([
+    { instanceId: 'bad' }, { configId: 'bad' }, { nonce: 'bad' }, { signature: 'bad' }, { at: 'bad' },
+    { status: 'unknown' }, { joined: 'yes' }, { tagApplied: null }, { sshdListening: 1 },
+    { tailnet: 'bad/path' }, { dnsName: '<script>' }, { ips: 'bad' }, { ips: ['not-an-ip'] },
+    { ips: ['1.1.1.1'] }, { ips: ['100.1.1.1'] }, { ips: Array(9).fill('100.100.1.2') }, { ips: [] },
+    { joined: false }, { tagApplied: false }, { tailnet: null }, { extra: true },
+  ])('rejects each observation validation boundary %j', patch => {
+    expect(() => parseTailnetObservation({
+      ...observation('inst_validation', `tnet_${'a'.repeat(32)}`, {}, nodeKeys.privateKey), ...patch,
+    })).toThrow();
+  });
+
   const pinned = `example-org/fictional-jin@${'a'.repeat(40)}:templates/sample-jin`;
   async function installFixture() {
     const f = await fixture({ template: pinned });
@@ -771,14 +862,20 @@ describe('owner-box claim ceremony', () => {
     }), humanKeys.publicKey)).toBe(true);
     expect(h.seeds).toHaveLength(1);
   });
-  it.each(['success', 'write', 'resolve'])('continues real claim routes into signed store %s without copying the key', async outcome => {
+  it.each(['success', 'write', 'resolve', 'tailnet'])('continues real claim routes into signed store %s without copying the key', async outcome => {
     const { instance } = await created({ template: pinned });
     await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
     await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
+    const settings = outcome === 'tailnet' ? tailnetInput() : null;
+    if (settings) {
+      h.seeds.push(settings.authKey);
+      expect((await sealTailnet(request(settings), context(instance.instanceId))).status).toBe(201);
+    }
     const stateDir = await mkdtemp(join(tmpdir(), 'claim-real-routes-'));
     let printedCode = '';
     const store = memoryStore();
-    if (outcome !== 'success') store[outcome as 'write' | 'resolve'].mockRejectedValue(new Error('private upstream diagnostics'));
+    const storeFailure = outcome === 'write' || outcome === 'resolve';
+    if (storeFailure) store[outcome].mockRejectedValue(new Error('private upstream diagnostics'));
     const identity = await runClaim({
       instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test',
       stateDir,
@@ -802,9 +899,16 @@ describe('owner-box claim ceremony', () => {
     await writeFile(join(checkout, 'install'), 'test -f "$IMAJIN_RENDERED_DIR/openclaw/openclaw.json"\n');
     const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir };
     const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
-    const options = { identity, store, fetchSource, getUid: () => 1000, transport: async (_url: string, init: RequestInit) =>
-      installReport(instance.instanceId, JSON.parse(init.body as string)) };
-    if (outcome !== 'success') {
+    const joinTailnet = vi.fn(async (_config, _selected, credential) => {
+      if (joinTailnet.mock.calls.length === 1) expect(credential?.authKey === settings?.authKey).toBe(true);
+      else expect(credential).toBeUndefined();
+      return { status: 'ok', joined: true, tagApplied: true, tailnet: 'fixture.example',
+        ips: ['100.100.1.2'], dnsName: 'box.fixture.ts.net.', sshdListening: true };
+    });
+    const options = { identity, store, fetchSource, joinTailnet, getUid: () => 1000, transport: async (url: string, init: RequestInit) =>
+      url.endsWith('/tailnet/report') ? reportTailnet(new Request(url, init), context(instance.instanceId))
+        : installReport(instance.instanceId, JSON.parse(init.body as string)) };
+    if (storeFailure) {
       await expect(runInstall(cfg, options)).rejects.toThrow('Template install failed');
       expect(fetchSource).not.toHaveBeenCalled();
       const failed = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
@@ -815,6 +919,10 @@ describe('owner-box claim ceremony', () => {
     }
     expect(await runInstall(cfg, options)).toEqual({ changed: true });
     expect(await runInstall(cfg, options)).toEqual({ changed: false });
+    if (settings) {
+      expect(joinTailnet).toHaveBeenCalledTimes(2);
+      expect(identity).not.toHaveProperty('tailnet');
+    }
     expect(fetchSource).toHaveBeenCalledTimes(1);
     const result = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
     expect(result.installEvents.at(-1).payload.status).toBe('deployed');

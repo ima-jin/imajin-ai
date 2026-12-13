@@ -15,6 +15,13 @@ export type TailnetObservation = {
 const FRESH_MS = 150_000;
 const CONFIRM_MS = 15 * 60_000;
 
+function tailnetAddress(ip: unknown) {
+  if (typeof ip !== 'string' || !isIP(ip)) return false;
+  const octets = ip.split('.');
+  return (octets[0] === '100' && Number(octets[1]) >= 64 && Number(octets[1]) <= 127)
+    || ip.startsWith('fd7a:115c:a1e0:');
+}
+
 export function parseTailnetObservation(raw: unknown): TailnetObservation {
   const value = claimObject(raw, ['instanceId', 'configId', 'status', 'joined', 'tagApplied',
     'tailnet', 'ips', 'dnsName', 'sshdListening', 'at', 'nonce', 'signature']);
@@ -29,8 +36,7 @@ export function parseTailnetObservation(raw: unknown): TailnetObservation {
   }
   if (value.tailnet !== null) claimString(value.tailnet, /^[a-zA-Z0-9][a-zA-Z0-9.@_-]{0,252}$/);
   if (value.dnsName !== null) claimString(value.dnsName, /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/);
-  if (!Array.isArray(value.ips) || value.ips.length > 8 || value.ips.some(ip => typeof ip !== 'string'
-    || !isIP(ip) || !(ip.startsWith('100.') || ip.startsWith('fd7a:115c:a1e0:')))) {
+  if (!Array.isArray(value.ips) || value.ips.length > 8 || !value.ips.every(tailnetAddress)) {
     throw new InstanceError('Invalid tailnet addresses', 400);
   }
   if (value.status === 'ok' && (!value.joined || !value.tagApplied || !value.tailnet || value.ips.length === 0)) {
@@ -71,6 +77,8 @@ export function observeTailnet(instanceId: string, raw: unknown) {
     if (!Number.isFinite(Date.parse(input.at)) || Math.abs(Date.now() - Date.parse(input.at)) > 60_000) {
       throw new InstanceError('Stale tailnet proof', 400);
     }
+    const latest = latestObservation(rows)?.payload as TailnetObservation | undefined;
+    if (latest && Date.parse(input.at) <= Date.parse(latest.at)) throw new InstanceError('Older tailnet observation', 409);
     await recordTailnet(tx, instance, 'instance.tailnet.observed', { ...input }, `tnobs_${input.nonce}`);
     return { accepted: true };
   });
@@ -92,9 +100,12 @@ export function projectTailnetReadiness(rows: Awaited<ReturnType<typeof tailnetH
   if (!config) return { configured: false };
   const observation = latestObservation(rows);
   const value = observation?.payload as TailnetObservation | undefined;
+  const invalidations = rows.filter(row => row.type === 'instance.tailnet.observed'
+    && value && connectivity(row.payload as TailnetObservation) !== connectivity(value)).length;
   const confirmation = rows.filter(row => row.type === 'instance.tailnet.confirmed'
     && Date.now() - row.issuedAt.getTime() < CONFIRM_MS
-    && row.payload && (row.payload as { connectivity: string }).connectivity === (value ? connectivity(value) : null)).at(-1);
+    && row.payload && (row.payload as { invalidations: number }).invalidations === invalidations
+    && (row.payload as { connectivity: string }).connectivity === (value ? connectivity(value) : null)).at(-1);
   const ready = localReady(observation);
   return { configured: true, config, observation: observation ?? null,
     check: { id: 'owner-tailnet-ssh', status: ready && confirmation ? 'passed' : 'pending',
@@ -117,6 +128,8 @@ export function confirmTailnet(ownerDid: string, actorDid: string, instanceId: s
     await recordTailnet(tx, instance, 'instance.tailnet.confirmed', {
       actorDid, ownerDid, instanceId, observationId,
       connectivity: connectivity(observation.payload as TailnetObservation),
+      invalidations: rows.filter(row => row.type === 'instance.tailnet.observed'
+        && connectivity(row.payload as TailnetObservation) !== connectivity(observation.payload as TailnetObservation)).length,
     });
     return { confirmed: true, verification: 'owner-confirmed' };
   });

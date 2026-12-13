@@ -176,9 +176,11 @@ export async function runClaim(rawConfig, { transport = globalThis.fetch, print 
   // Only the install process receives the decrypted seed, never a file or template.
   const identity = await sealClaim(config, openDelivery(delivery, state.boxPrivateKey, config.instanceId, state.agentDid), store);
   if (delivery.tailnet) {
-    const bytes = openBoxSecret(delivery.tailnet, state.boxPrivateKey);
-    try { identity.tailnet = JSON.parse(bytes.toString('utf8')); }
-    finally { bytes.fill(0); }
+    try {
+      const bytes = openBoxSecret(delivery.tailnet, state.boxPrivateKey);
+      try { identity.tailnet = JSON.parse(bytes.toString('utf8')); }
+      finally { bytes.fill(0); }
+    } catch { /* The install signer reports a closed, signed tailnet failure. */ }
   }
   return identity;
 }
