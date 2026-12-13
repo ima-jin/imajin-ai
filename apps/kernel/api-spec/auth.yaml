@@ -1035,6 +1035,10 @@ paths:
       description: |
         Returns private no-store {instance,events,installEvents}. installEvents
         contains retained install request/step receipts (see /install/report).
+        This read requires the owning business's owner context, not admin/member,
+        personal or actingFor delegation. x-acting-as selects the verified
+        business identity; the raw personal session DID never selects its history.
+        Access receipts use the same installEvents array, never a separate feed.
         Configured owner-box instances additionally include tailnetReadiness:
         the native label/check/fix/who declaration, signed observation and
         expiring owner-confirmed state (see /tailnet); absent provider is pending.
@@ -1057,7 +1061,7 @@ paths:
       responses:
         "200": { description: Own retained projection and ordered events }
         "401": { description: Authentication required }
-        "403": { description: Business owner/admin principal required }
+        "403": { description: "Owning business owner context required; personal, admin/member and actingFor refused" }
         "404": { description: Unknown instance or owned by another business }
         "503": { description: Signed history unavailable or invalid }
     post:
@@ -1145,8 +1149,12 @@ paths:
         Poll returns {instanceId,agentDid,publicKey,ownerDid,harness,template,requestId,files}
         with non-secret renderOpenClaw files; it appends no record.
         Reports require the current selected template/request ID. Sequence is
-        fetch started/ok, render started/ok, named steps started/ok, install
-        deployed; failed ends the run and no later deployed report is accepted.
+        optional configured tailnet access preflight, fetch started/ok,
+        render started/ok, ssh-keys started/ok, named steps started/ok, install
+        deployed. started is the pending state; ok/failed are terminal per step.
+        Failure ends the run except ssh-reachable (access unconfirmed does not
+        prevent installing the runtime) and tailnet-join (only the failing
+        ssh-reachable receipt may follow; fetch/deployment are refused).
         Accepted reports return {accepted:true}. Exact nonce/proof retries are
         idempotent even after expiry; conflicting reuse refuses.
         Each record retains the original agent proof plus a kernel-signed
@@ -1175,6 +1183,32 @@ paths:
         steps or deploy before all declared steps have ok observations.
         Run IDs cannot cross template/request selections. Legacy name-only
         steps/reports remain valid; no secrets or authority are added.
+        Access observations reuse this signed step contract. Optional observation
+        is allowed only on ssh-keys, tailnet-join or ssh-reachable with ok/failed,
+        never alongside steps. It selects imajin.owner-box.install.v3, the exact
+        v1 tuple followed by the normalized observation from the shared
+        deploy/owner-box/access-contract.mjs validator (deterministic key order).
+        v1/v2 proofs cannot acquire an unsigned observation.
+        ssh-keys ok carries keyCount and sorted unique SHA256 fingerprints only;
+        failed carries code SSH_KEYS_SYNC_FAILED. No public-key bodies or private
+        material, script output, auth key, argv or environment data are recorded.
+        tailnet-join ok carries joined:true and the configured tag; failed carries
+        the existing generic code "Tailnet readiness unavailable".
+        ssh-reachable carries verification:owner-confirmed and reachable:boolean.
+        ok requires a currently fresh existing owner-tailnet-ssh confirmation,
+        rechecked by the kernel; a box-local SSH banner never proves ingress.
+        Failed/unconfirmed access also carries exactly one suggested grant in
+        observation.rule: {src:["autogroup:member"],dst:[configuredTag],ip:["tcp:22"]}.
+        This is advice only; Imajin never holds tailnet policy write access.
+        Configured tailnet runs must report both access steps before deployed.
+        Tailnet steps are absent without sealed tailnet configuration.
+        All three access names are reserved from template declarations.
+        A same-selection successful poll refreshes tailnet readiness but appends
+        no install events; an explicit redeploy or ref change emits fresh signed
+        access receipts under its new request/run. Nonces dedupe exact retries.
+        Lifecycle receipts are historical, not live network proof: cards resolve
+        owner-tailnet-ssh against the expiring tailnetReadiness provider, not a
+        historical ssh-reachable ok receipt.
       requestBody:
         required: true
         content:
@@ -1193,6 +1227,26 @@ paths:
                 at: { type: string, format: date-time }
                 nonce: { type: string, pattern: '^[a-f0-9]{32}$' }
                 signature: { type: string, pattern: '^[a-f0-9]{128}$' }
+                observation:
+                  type: object
+                  additionalProperties: false
+                  description: Closed per-step terminal observation, bound by v3; see access-contract.mjs and the operation description for required combinations.
+                  properties:
+                    keyCount: { type: integer, minimum: 0, maximum: 1024 }
+                    fingerprints: { type: array, maxItems: 1024, uniqueItems: true, items: { type: string, pattern: '^SHA256:[A-Za-z0-9+/]{43}$' } }
+                    code: { type: string, enum: [SSH_KEYS_SYNC_FAILED, Tailnet readiness unavailable] }
+                    joined: { type: boolean, const: true }
+                    tag: { type: string, pattern: '^tag:[a-z][a-z0-9-]{0,62}$' }
+                    verification: { type: string, const: owner-confirmed }
+                    reachable: { type: boolean }
+                    rule:
+                      type: object
+                      additionalProperties: false
+                      required: [src, dst, ip]
+                      properties:
+                        src: { type: array, minItems: 1, maxItems: 1, items: { type: string, const: 'autogroup:member' } }
+                        dst: { type: array, minItems: 1, maxItems: 1, items: { type: string, pattern: '^tag:[a-z][a-z0-9-]{0,62}$' } }
+                        ip: { type: array, minItems: 1, maxItems: 1, items: { type: string, const: 'tcp:22' } }
                 steps:
                   type: array
                   minItems: 1

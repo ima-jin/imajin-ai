@@ -5,9 +5,12 @@ import { MintAgentIdentityError } from './agent-identity';
 import { InstanceError } from './instance-registry';
 
 /** Auth-scoped principal gate preserves the real actor and verified business context. */
-export async function instanceRoute(request: Request, action: (ownerDid: string, actorDid: string) => Promise<unknown>, status = 200) {
+export async function instanceRoute(request: Request, action: (ownerDid: string, actorDid: string) => Promise<unknown>, status = 200, ownerOnly = false) {
   const auth = await requireGrantPrincipal(request);
   if ('error' in auth) return authErrorResponse(auth);
+  if (ownerOnly && auth.identity.actingAs && auth.identity.actingAsRole !== 'owner') {
+    return authErrorResponse({ error: 'Instance history requires its owner', status: 403 });
+  }
   try {
     return NextResponse.json(await action(resolveActingDid(auth.identity), auth.identity.id), {
       status, headers: { 'Cache-Control': 'private, no-store' },

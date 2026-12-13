@@ -85,6 +85,7 @@ import { POST as confirmTailnet } from '@/app/auth/api/agents/instances/[id]/tai
 import { parseTailnetObservation } from '../box-tailnet-observation';
 import { tailnetMessage, tailnetReadinessDeclaration } from '../../../../../../deploy/owner-box/tailnet-contract.mjs';
 import { publicSshKey } from '../../../../../../scripts/__tests__/fixtures/ssh-public.mjs';
+import { sshAccessRule } from '../../../../../../deploy/owner-box/access-contract.mjs';
 import { changeProfileSshKey } from '@/src/lib/profile/ssh-keys';
 
 const HUMAN = 'did:imajin:instance-human';
@@ -210,6 +211,7 @@ describe('business agent instance registry', () => {
     expect(Object.keys(instance).sort()).toEqual(['agentDid', 'handle', 'harness', 'instanceId', 'name', 'ownerDid', 'sequence', 'serviceOf', 'state', 'target', 'template'].sort());
   });
 
+
   it('retains all signed transitions, hides destroyed instances and permits history inspection', async () => {
     const { instance, event } = await created({ harness: 'nanoclaw' });
     const id = instance.instanceId;
@@ -334,7 +336,7 @@ describe('business agent instance registry', () => {
     await change('missing', 'start', 404);
     h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'admin' } };
     await change(instance.instanceId, 'destroy', 404);
-    expect((await detail(request(undefined, 'GET'), context(instance.instanceId))).status).toBe(404);
+    expect((await detail(request(undefined, 'GET'), context(instance.instanceId))).status).toBe(403);
     expect(await json(await list(request(undefined, 'GET')))).toEqual({ instances: [] });
   });
   it('refuses suspended businesses and duplicate handles', async () => {
@@ -647,6 +649,34 @@ describe('owner-box claim ceremony', () => {
   }
   const installReport = (id: string, body: unknown) => reportInstall(post(body), context(id));
 
+  it('rejects unsigned, forged, malformed and conflicting access payloads without accepting local SSH as ingress proof', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    const send = (body: unknown) => installReport(id, body);
+    const proof = installProof(id, { step: 'tailnet-join', status: 'failed',
+      observation: { code: 'Tailnet readiness unavailable' } });
+    expect((await send({ ...proof, signature: undefined })).status).toBe(400);
+    expect((await send({ ...proof, signature: '0'.repeat(128) })).status).toBe(403);
+    const old = installProof(id, { step: 'tailnet-join', status: 'failed' });
+    expect((await send({ ...old, observation: proof.observation })).status).toBe(403);
+    for (const patch of [
+      { observation: { code: 'private diagnostics' } }, { observation: null },
+      { observation: { code: 'Tailnet readiness unavailable', authKey: 'forbidden' } },
+      { step: 'fetch', status: 'ok', steps: fictionalSteps, observation: {} },
+    ]) expect((await send({ ...proof, ...patch })).status).toBe(400);
+    expect((await send(installProof(id, { step: 'tailnet-join' }))).status).toBe(200);
+    expect((await send(proof)).status).toBe(200);
+    expect((await send(proof)).status).toBe(200);
+    expect((await send(installProof(id, { step: 'tailnet-join', status: 'failed',
+      observation: proof.observation }))).status).toBe(409);
+    expect((await send(installProof(id, { step: 'fetch' }))).status).toBe(409);
+    expect((await send(installProof(id, { step: 'ssh-reachable' }))).status).toBe(200);
+    expect((await send(installProof(id, { step: 'ssh-reachable', status: 'ok',
+      observation: { verification: 'owner-confirmed', reachable: true } }))).status).toBe(409);
+    expect((await send(installProof(id, { step: 'ssh-reachable', status: 'failed',
+      observation: { verification: 'owner-confirmed', reachable: false, rule: sshAccessRule('tag:foreign') } }))).status).toBe(409);
+  });
+
   it('retains signed template declarations selecting tailnet readiness without turning their presence into access proof', async () => {
     const { instance } = await installFixture();
     const id = instance.instanceId;
@@ -685,6 +715,8 @@ describe('owner-box claim ceremony', () => {
     h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner' } };
     expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(404);
     h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'member' } };
+    expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(403);
+    h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'admin' } };
     expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(403);
     h.auth = { identity: { id: instance.agentDid, subtype: 'agent', actingFor: ORG } };
     expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(403);
@@ -896,11 +928,11 @@ describe('owner-box claim ceremony', () => {
     }), humanKeys.publicKey)).toBe(true);
     expect(h.seeds).toHaveLength(1);
   });
-  it.each(['success', 'write', 'resolve', 'tailnet'])('continues real claim routes into signed store %s without copying the key', async outcome => {
+  it.each(['success', 'write', 'resolve', 'tailnet', 'tailnet-failed'])('continues real claim routes into signed store %s without copying the key', async outcome => {
     const { instance } = await created({ template: pinned });
     await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
     await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
-    const settings = outcome === 'tailnet' ? tailnetInput() : null;
+    const settings = outcome.startsWith('tailnet') ? tailnetInput() : null;
     if (settings) {
       h.seeds.push(settings.authKey);
       expect((await sealTailnet(request(settings), context(instance.instanceId))).status).toBe(201);
@@ -934,6 +966,7 @@ describe('owner-box claim ceremony', () => {
     const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir };
     const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
     const joinTailnet = vi.fn(async (_config, _selected, credential) => {
+      if (outcome === 'tailnet-failed') throw new Error(credential.authKey);
       if (joinTailnet.mock.calls.length > 1) expect(credential).toBeUndefined();
       else if (credential?.authKey !== settings?.authKey) throw new Error('Claim credential mismatch');
       return { status: 'ok', joined: true, tagApplied: true, tailnet: 'fixture.example',
@@ -942,6 +975,20 @@ describe('owner-box claim ceremony', () => {
     const options = { identity, store, fetchSource, joinTailnet, getUid: () => 1000, transport: async (url: string, init: RequestInit) =>
       url.endsWith('/tailnet/report') ? reportTailnet(new Request(url, init), context(instance.instanceId))
         : installReport(instance.instanceId, JSON.parse(init.body as string)) };
+    if (outcome === 'tailnet-failed') {
+      await expect(runInstall(cfg, options)).rejects.toThrow('Tailnet readiness unavailable');
+      const result = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
+      expect(result.installEvents.map((row: { payload: { step: string; status: string } }) =>
+        `${row.payload.step}:${row.payload.status}`)).toEqual([
+        'tailnet-join:started', 'tailnet-join:failed', 'ssh-reachable:started', 'ssh-reachable:failed',
+      ]);
+      expect(result.installEvents[1].payload.observation).toEqual({ code: 'Tailnet readiness unavailable' });
+      expect(result.installEvents[3].payload.observation.rule).toEqual(sshAccessRule(settings!.tag));
+      expect(result.tailnetReadiness.check.locallyReady).toBe(false);
+      expect(fetchSource).not.toHaveBeenCalled();
+      await expect(readFile(join(stateDir, 'installed.json'))).rejects.toThrow();
+      return;
+    }
     if (storeFailure) {
       await expect(runInstall(cfg, options)).rejects.toThrow('Template install failed');
       expect(fetchSource).not.toHaveBeenCalled();
@@ -954,9 +1001,24 @@ describe('owner-box claim ceremony', () => {
     const publicKey = publicSshKey();
     const added = await changeProfileSshKey(ORG, HUMAN, 'add', publicKey);
     expect(await runInstall(cfg, options)).toEqual({ changed: true });
+    const initial = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
+    const keyEvent = initial.installEvents.findLast((row: { payload: { step: string; status: string } }) =>
+      row.payload.step === 'ssh-keys' && row.payload.status === 'ok');
+    expect(keyEvent.payload.observation).toEqual({ keyCount: 1, fingerprints: [added.keys[0].fingerprint] });
+    expect(JSON.stringify(initial.installEvents)).not.toContain(publicKey.split(' ')[1]);
+    if (settings) {
+      const sshEvent = initial.installEvents.find((row: { payload: { step: string; status: string } }) =>
+        row.payload.step === 'ssh-reachable' && row.payload.status === 'failed');
+      expect(sshEvent.payload.observation).toEqual({ verification: 'owner-confirmed', reachable: false,
+        rule: sshAccessRule(settings.tag) });
+      expect((await confirmTailnet(request({ observationId: initial.tailnetReadiness.check.observationId }),
+        context(instance.instanceId))).status).toBe(200);
+    }
     const authorizedPath = join(stateDir, '.ssh/authorized_keys');
     expect(await readFile(authorizedPath, 'utf8')).toBe(publicKey + '\n');
     expect(await runInstall(cfg, options)).toEqual({ changed: false });
+    const unchanged = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
+    expect(unchanged.installEvents).toHaveLength(initial.installEvents.length);
     if (settings) {
       expect(joinTailnet).toHaveBeenCalledTimes(2);
       expect(identity).not.toHaveProperty('tailnet');
@@ -971,6 +1033,18 @@ describe('owner-box claim ceremony', () => {
     const declarations = result.installEvents.filter((row: { payload: { steps?: unknown } }) => row.payload.steps);
     expect(declarations).toHaveLength(2);
     for (const declaration of declarations) expect(declaration.payload.steps).toEqual(fictionalSteps);
+    if (settings) {
+      const observations = result.installEvents.filter((row: { payload: { observation?: unknown } }) => row.payload.observation);
+      expect(observations).toHaveLength(6);
+      expect(observations.findLast((row: { payload: { step: string } }) =>
+        row.payload.step === 'ssh-reachable').payload).toMatchObject({
+        status: 'ok', observation: { verification: 'owner-confirmed', reachable: true },
+      });
+      const publicKey = crypto.getPublicKey(h.seeds[0]);
+      for (const row of observations) {
+        expect(crypto.verifySync(row.payload.signature, installMessage(row.payload), publicKey)).toBe(true);
+      }
+    }
     expect(store.write).toHaveBeenCalledTimes(1);
     const metadata = await readFile(join(stateDir, 'identity.json'), 'utf8');
     expect(metadata).not.toContain(h.seeds[0]);

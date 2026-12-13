@@ -40,7 +40,7 @@ export function renderCloudInit(kernelOrigin, instanceId) {
   const runner = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
   const files = [
     cloudFile('/usr/local/lib/imajin/runner.mjs', '0644', runner),
-    ...['install.mjs', 'install-contract.mjs', 'identity.mjs', 'tailnet.mjs', 'tailnet-contract.mjs', 'bootstrap-tailnet.sh', 'authorized-keys.mjs', 'ssh-public-keys.mjs', 'bootstrap-runtime.sh'].map(name =>
+    ...['install.mjs', 'install-contract.mjs', 'access-contract.mjs', 'identity.mjs', 'tailnet.mjs', 'tailnet-contract.mjs', 'bootstrap-tailnet.sh', 'authorized-keys.mjs', 'ssh-public-keys.mjs', 'bootstrap-runtime.sh'].map(name =>
       cloudFile(`/usr/local/lib/imajin/${name}`, '0644', readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'))),
     cloudFile('/etc/imajin/box-claim.json', '0644', JSON.stringify(config)),
     cloudFile('/etc/systemd/system/imajin-box-claim.service', '0644', SERVICE),

@@ -12,7 +12,7 @@ export async function GET(request: Request, context: Context) {
     const tailnetReadiness = result.instance.target === 'owner-box' ? await readTailnetReadiness(id) : undefined;
     return { ...result, installEvents: await installHistory(id),
       ...(tailnetReadiness?.configured ? { tailnetReadiness } : {}) };
-  });
+  }, 200, true);
 }
 
 /** Desired lifecycle only. A provisioner consumes signed events, never kernel RPC. */

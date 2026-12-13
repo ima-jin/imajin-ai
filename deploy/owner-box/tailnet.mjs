@@ -9,11 +9,12 @@ import { lstat, mkdtemp, open, rmdir, statfs, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runnerEnvironment } from './identity.mjs';
 import { tailnetMessage } from './tailnet-contract.mjs';
+import { TAILNET_FAILURE } from './access-contract.mjs';
 
 export const TAILSCALE_VERSION = '1.106.5';
 const execute = promisify(execFile);
 const RUNTIME = '/run/imajin-runner';
-const FAILURE = 'Tailnet readiness unavailable';
+const FAILURE = TAILNET_FAILURE;
 
 /** Observes a local SSH banner, never owner-to-box network permission. */
 export function sshListening(host, port = 22) {
@@ -103,4 +104,6 @@ export async function reportTailnet(config, selected, identity, transport, joinT
     body: JSON.stringify({ ...input, signature: identity.signer.sign(tailnetMessage(input)) }),
   });
   if (!response.ok || observation.status !== 'ok') throw new Error(FAILURE);
+  const acknowledgement = await response.json();
+  return { ownerSshReachable: acknowledgement.ownerSshReachable === true };
 }
