@@ -13,7 +13,7 @@ import { db, usageEmitters, type UsageEmitter } from '@/src/db';
 
 /** Operator spend includes emitters registered on this principal's behalf. */
 export async function listEmittersForPrincipal(principalDid: string): Promise<UsageEmitter[]> {
-  return db.select().from(usageEmitters)
+  return await db.select().from(usageEmitters)
     .where(or(eq(usageEmitters.issuerDid, principalDid), eq(usageEmitters.actingFor, principalDid)))
     .orderBy(usageEmitters.source);
 }
