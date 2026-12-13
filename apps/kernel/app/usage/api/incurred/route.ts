@@ -108,6 +108,7 @@ async function processRow(
   callerDid: string,
   emitterCache: Map<string, Awaited<ReturnType<typeof getEmitter>>>,
 ): Promise<RowOutcome> {
+  let principalDid = callerDid;
   try {
     if (!emitterCache.has(row.source)) {
       emitterCache.set(row.source, await getEmitter(row.source));
@@ -121,10 +122,11 @@ async function processRow(
       return { status: 'rejected', reason: "caller is not this emitter's issuer_did or acting_for" };
     }
 
-    const wasInserted = await insertIncurredRow(row, emitter.actingFor, callerDid);
+    principalDid = row.actingFor ?? emitter.actingFor ?? callerDid;
+    const wasInserted = await insertIncurredRow(row, principalDid, callerDid);
     return { status: wasInserted ? 'inserted' : 'skipped' };
   } catch (err) {
-    log.error({ errorType: err instanceof Error ? err.name : typeof err, source: row.source, principalDid: callerDid }, 'usage.incurred ingest row failed');
+    log.error({ errorType: err instanceof Error ? err.name : typeof err, source: row.source, principalDid }, 'usage.incurred ingest row failed');
     return { status: 'rejected', reason: 'internal error writing this row' };
   }
 }
@@ -140,11 +142,10 @@ async function processRow(
  * `agentDid` mirrors the passthrough's own convention (usage-ledger.ts): the
  * invoking identity, when it differs from who the spend is attributed to.
  */
-async function insertIncurredRow(row: ValidatedIncurredRow, emitterActingFor: string | null, callerDid: string): Promise<boolean> {
+async function insertIncurredRow(row: ValidatedIncurredRow, principalDid: string, callerDid: string): Promise<boolean> {
   const { provider, model } = deriveProviderModel(row);
   const { quantity, unit } = deriveQuantityUnit(row);
   const usageId = generateId('usage');
-  const principalDid = row.actingFor ?? emitterActingFor ?? callerDid;
 
   const result = await db
     .insert(usageIncurred)
