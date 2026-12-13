@@ -7,6 +7,9 @@
  * and upserts both into `usage.billed`. Wired to `GET /api/cron/usage-billed-ingest`,
  * scheduled daily in `apps/kernel/src/cron/schedule.ts` — same shape as the QuickBooks reconcile
  * sweep (`app/api/cron/quickbooks-reconcile/route.ts`).
+ * Warp and Kimi instead pull settled yesterday plus the last full vendor
+ * calendar month as dated daily buckets; Kimi waits for its 07:00 UTC+8
+ * publication boundary. This also backfills an owner's first connection.
  *
  * Fails open at both levels: an auth failure (401/403 — key missing or
  * insufficiently scoped) for one owner+provider is logged and skipped, and
@@ -22,7 +25,7 @@ import { createOpenAIBilledUsageReader } from './openai';
 import { createWarpBilledUsageReader } from './warp';
 import { createKimiBilledUsageReader } from './kimi';
 import { warpBilling, kimiBilling } from './statement-connectors';
-import { KIMI_OFFSET_MS, settledStatementWindows } from './statement-periods';
+import { settledKimiStatementWindows, settledStatementWindows } from './statement-periods';
 import { ingestBilledUsage } from './ingest';
 import { forEachSequential } from '@/src/lib/async/sequential';
 import { BillingApiError, type BilledUsageReader, type BilledPeriod, type BilledGranularity } from './types';
@@ -60,10 +63,7 @@ const PROVIDERS: readonly ProviderConfig[] = [
     provider: 'kimi',
     ...kimiBilling,
     buildReader: (adminApiKey) => createKimiBilledUsageReader({ adminApiKey }),
-    // Day T is published at 07:00 UTC+8 on T+1. Before then use the
-    // previous settled day/month rather than requesting unready data.
-    windows: (now) => settledStatementWindows(new Date(now.getTime() - 7 * 60 * 60 * 1000), KIMI_OFFSET_MS)
-      .map(period => ({ granularity: 'day', period })),
+    windows: (now) => settledKimiStatementWindows(now).map(period => ({ granularity: 'day', period })),
   },
 ];
 

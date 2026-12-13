@@ -32,3 +32,8 @@ export function statementAmount(value: number): number {
   }
   return value;
 }
+
+/** Day T becomes available at 07:00 UTC+8 on T+1, including month rollover. */
+export function settledKimiStatementWindows(now: Date): BilledPeriod[] {
+  return settledStatementWindows(new Date(now.getTime() - 7 * 60 * 60 * 1000), KIMI_OFFSET_MS);
+}

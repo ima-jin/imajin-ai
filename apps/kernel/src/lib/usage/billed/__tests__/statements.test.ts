@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWarpBilledUsageReader } from '../warp';
 import { createKimiBilledUsageReader } from '../kimi';
-import { KIMI_OFFSET_MS, settledStatementWindows } from '../statement-periods';
+import { KIMI_OFFSET_MS, settledKimiStatementWindows, settledStatementWindows } from '../statement-periods';
 
 const { sql } = vi.hoisted(() => ({ sql: vi.fn() }));
 vi.mock('@imajin/db', () => ({ getClient: () => sql }));
@@ -136,4 +136,13 @@ it('backfills December across the January year rollover with exact UTC+8 month e
   expect(settledStatementWindows(new Date('2027-01-05T12:00:00Z'), KIMI_OFFSET_MS)[1]).toEqual({
     start: new Date('2026-11-30T16:00:00Z'), end: new Date('2026-12-31T16:00:00Z'),
   });
+});
+
+it('waits for 07:00 CST before advancing the settled day and last full month', () => {
+  const before = settledKimiStatementWindows(new Date('2026-12-31T22:59:59Z'));
+  const after = settledKimiStatementWindows(new Date('2026-12-31T23:00:00Z'));
+  expect(before[0].end).toEqual(new Date('2026-12-30T16:00:00Z'));
+  expect(before[1].end).toEqual(new Date('2026-11-30T16:00:00Z'));
+  expect(after[0].end).toEqual(new Date('2026-12-31T16:00:00Z'));
+  expect(after[1].end).toEqual(new Date('2026-12-31T16:00:00Z'));
 });

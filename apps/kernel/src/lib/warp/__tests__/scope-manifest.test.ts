@@ -55,13 +55,11 @@ beforeEach(() => {
 
 describe('scope set is derived from the vocabulary', () => {
   /**
-   * One scope, since #1679 moved `discovery:read` to the MCP connector: this
-   * connector's validator now accepts exactly what its sealed Agent key can pay
-   * for. A credential-free read has no business being POSTable here — the card
-   * that publishes this manifest asks for the key first.
+   * Dispatch and billing spend separate sealed credentials. Discovery remains
+   * on MCP because it consumes neither credential.
    */
-  it('accepts exactly the one Warp scope in the POST validator', () => {
-    expect(VALID_WARP_SCOPES).toEqual(['warp:dispatch']);
+  it('accepts the separate dispatch and billing scopes in the POST validator', () => {
+    expect(VALID_WARP_SCOPES).toEqual(['warp:dispatch', 'warp:billing']);
   });
 
   it('describes warp:dispatch as an owner-only cloud-agent scope in the manifest', () => {

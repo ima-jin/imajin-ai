@@ -2,13 +2,12 @@ import { CONNECTOR_DIDS, CONNECTOR_CHANNELS } from '@imajin/auth/scope-vocabular
 import { createConnectorTokenPaste } from '@/src/lib/kernel/connector-token-paste';
 
 /** Billing credentials are separate from Warp agent keys and Moonshot inference keys. */
-function statementConnector(provider: 'warp' | 'moonshot', displayName: string) {
+function statementConnector(opts: { id: string; provider: 'warp' | 'moonshot'; displayName: string }) {
+  const { provider } = opts;
   const scope = `${provider}:billing`;
   const connector = createConnectorTokenPaste({
-    id: `${provider}-billing`,
-    provider,
+    ...opts,
     purpose: 'billing',
-    displayName,
     connectorDid: CONNECTOR_DIDS[provider],
     channel: CONNECTOR_CHANNELS[provider],
     preserveScopesOnRevoke: true,
@@ -21,6 +20,6 @@ function statementConnector(provider: 'warp' | 'moonshot', displayName: string) 
 }
 
 // Warp requires a personal enterprise-admin key, NOT the dispatch Agent key.
-export const warpBilling = statementConnector('warp', 'Warp Billing');
+export const warpBilling = statementConnector({ id: 'warp-billing', provider: 'warp', displayName: 'Warp Billing' });
 // Kimi requires a Moonshot Admin key with billing:read, NOT an inference key.
-export const kimiBilling = statementConnector('moonshot', 'Kimi Billing');
+export const kimiBilling = statementConnector({ id: 'moonshot-billing', provider: 'moonshot', displayName: 'Kimi Billing' });

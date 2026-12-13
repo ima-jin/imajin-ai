@@ -142,6 +142,21 @@ describe('billing seal acceptance (#3136)', () => {
 });
 
 describe('Warp and Kimi last-full-month acceptance (#3137)', () => {
+  it('never uses a sealed billing key without its own billing grant', async () => {
+    state.principal = 'did:imajin:no-billing-grant';
+    for (const seal of [sealWarp, sealKimi]) {
+      expect((await seal(new NextRequest('https://kernel.test/billing-key', {
+        method: 'POST', body: JSON.stringify({ token: 'fixture-not-a-provider-key' }),
+      }))).status).toBe(201);
+    }
+    expect(state.vault.has(`warp-billing-api-key:${state.principal}`)).toBe(true);
+    expect(state.vault.has(`moonshot-billing-api-key:${state.principal}`)).toBe(true);
+    expect(state.vault.has(`warp-agent-key:${state.principal}`)).toBe(false);
+    expect(state.vault.has(`moonshot-api-key:${state.principal}`)).toBe(false);
+    const sweep = await runBilledUsageIngestion(new Date('2026-12-13T12:00:00Z'));
+    expect(sweep.results.filter(row => ['warp', 'kimi'].includes(row.provider))).toEqual([]);
+  });
+
   it.each(['did:imajin:personal-billing', 'did:imajin:org-billing'])(
     'seals separate credentials, ingests provider statements and reconciles only %s',
     async (principal) => {
