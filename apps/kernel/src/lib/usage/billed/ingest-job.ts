@@ -19,6 +19,10 @@ import { listBillingGrantOwners as listAnthropicOwners, loadAnthropicBillingCred
 import { listBillingGrantOwners as listOpenaiOwners, loadOpenaiBillingCredentials } from '@/src/lib/openai/billing-connector';
 import { createAnthropicBilledUsageReader } from './anthropic';
 import { createOpenAIBilledUsageReader } from './openai';
+import { createWarpBilledUsageReader } from './warp';
+import { createKimiBilledUsageReader } from './kimi';
+import { warpBilling, kimiBilling } from './statement-connectors';
+import { KIMI_OFFSET_MS, settledStatementWindows } from './statement-periods';
 import { ingestBilledUsage } from './ingest';
 import { forEachSequential } from '@/src/lib/async/sequential';
 import { BillingApiError, type BilledUsageReader, type BilledPeriod, type BilledGranularity } from './types';
@@ -30,6 +34,7 @@ interface ProviderConfig {
   listOwners: () => Promise<string[]>;
   loadAdminApiKey: (ownerDid: string) => Promise<string | undefined>;
   buildReader: (adminApiKey: string) => BilledUsageReader;
+  windows?: (now: Date) => PullWindow[];
 }
 
 const PROVIDERS: readonly ProviderConfig[] = [
@@ -44,6 +49,21 @@ const PROVIDERS: readonly ProviderConfig[] = [
     listOwners: listOpenaiOwners,
     loadAdminApiKey: async (ownerDid) => (await loadOpenaiBillingCredentials(ownerDid))?.apiKey,
     buildReader: (adminApiKey) => createOpenAIBilledUsageReader({ adminApiKey }),
+  },
+  {
+    provider: 'warp',
+    ...warpBilling,
+    buildReader: (adminApiKey) => createWarpBilledUsageReader({ adminApiKey }),
+    windows: (now) => settledStatementWindows(now).map(period => ({ granularity: 'day', period })),
+  },
+  {
+    provider: 'kimi',
+    ...kimiBilling,
+    buildReader: (adminApiKey) => createKimiBilledUsageReader({ adminApiKey }),
+    // Day T is published at 07:00 UTC+8 on T+1. Before then use the
+    // previous settled day/month rather than requesting unready data.
+    windows: (now) => settledStatementWindows(new Date(now.getTime() - 7 * 60 * 60 * 1000), KIMI_OFFSET_MS)
+      .map(period => ({ granularity: 'day', period })),
   },
 ];
 
@@ -141,7 +161,7 @@ async function ingestOwnerProvider(
   }
 
   const reader = config.buildReader(adminApiKey);
-  const windows = [yesterdayWindow(now), monthToDateWindow(now)];
+  const windows = config.windows?.(now) ?? [yesterdayWindow(now), monthToDateWindow(now)];
   const rows: Array<BilledIngestResult | BilledIngestFailure> = [];
   // Sequential on purpose: the two windows hit the same rate-limited provider
   // billing API with one admin key — one pull at a time, yesterday first.

@@ -20,11 +20,12 @@ vi.mock('@/src/db', async () => {
   state.client = new PGlite();
   return { db: drizzle(state.client), channelLinks, ...usage };
 });
+
 vi.mock('@imajin/db', () => {
   const sql = Object.assign(async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const text = strings.reduce((query, part, i) => query + (i ? `$${i}` : '') + part, '');
     const params = values.map(value => value instanceof Date ? value.toISOString() : value);
-    return state.client.query(text, params);
+    return (await state.client.query(text, params)).rows;
   }, { json: (value: unknown) => JSON.stringify(value) });
   return { getClient: () => sql };
 });
@@ -68,10 +69,15 @@ import { GET as cron } from '@/app/api/cron/usage-billed-ingest/route';
 import { GET as reconciliation } from '@/app/usage/api/reconciliation/route';
 import { POST as sealAnthropic } from '@/app/anthropic/api/billing-key/route';
 import { POST as sealOpenai } from '@/app/openai/api/billing-key/route';
+import { POST as sealWarp } from '@/app/warp/api/billing-key/route';
+import { POST as sealKimi } from '@/app/moonshot/api/billing-key/route';
+import { settledStatementWindows, KIMI_OFFSET_MS } from '../statement-periods';
+import { runBilledUsageIngestion } from '../ingest-job';
 
 beforeAll(async () => {
   await state.client.exec(`
-    CREATE SCHEMA auth; CREATE SCHEMA usage;
+    CREATE SCHEMA auth; CREATE SCHEMA usage; CREATE SCHEMA registry;
+    CREATE TABLE registry.node_config (key text, value jsonb);
     CREATE TABLE auth.channel_links (did text, channel text, app_did text, status text, scopes jsonb);
     CREATE TABLE usage.billed (
       id text PRIMARY KEY, principal_did text, provider text, period_start timestamptz,
@@ -94,6 +100,7 @@ afterAll(async () => { await state.client.close(); });
 
 describe('billing seal acceptance (#3136)', () => {
   it('stops skipping after UI-route sealing, writes source=api and returns daily/model drift', async () => {
+    state.principal = 'did:imajin:billing-owner';
     const request = () => new NextRequest('https://kernel.test/api/cron/usage-billed-ingest');
     const before = await (await cron(request())).json();
     expect(before.results).toEqual([]);
@@ -109,14 +116,14 @@ describe('billing seal acceptance (#3136)', () => {
     expect(after.failures).toEqual([]);
     expect(after.results).toHaveLength(4);
     expect(after.results.every((result: { rowsWritten: number }) => result.rowsWritten === 1)).toBe(true);
-    const billed = await state.client.query<{ provider: string; source: string }>('SELECT provider, source FROM usage.billed');
+    const billed = await state.client.query<{ provider: string; source: string }>("SELECT provider, source FROM usage.billed WHERE provider IN ('anthropic', 'openai')");
     expect(billed.rows).toHaveLength(4);
     expect(billed.rows.every(row => row.source === 'api')).toBe(true);
 
     await state.client.exec(`
       INSERT INTO usage.incurred
       SELECT principal_did, provider, model, period_start, 10, 2, billed_usd - 1
-      FROM usage.billed WHERE granularity = 'day';
+      FROM usage.billed WHERE granularity = 'day' AND provider IN ('anthropic', 'openai');
     `);
     const result = await reconciliation(new NextRequest('https://kernel.test/usage/api/reconciliation'));
     expect(result.status).toBe(200);
@@ -128,8 +135,81 @@ describe('billing seal acceptance (#3136)', () => {
     ]));
     expect(rows.every((row: { date: string }) => /^\d{4}-\d{2}-\d{2}$/.test(row.date))).toBe(true);
     await cron(request());
-    expect((await state.client.query('SELECT id FROM usage.billed')).rows).toHaveLength(4);
+    expect((await state.client.query("SELECT id FROM usage.billed WHERE provider IN ('anthropic', 'openai')")).rows).toHaveLength(4);
     state.principal = 'did:imajin:other-owner';
     expect(await (await reconciliation(new NextRequest('https://kernel.test/usage/api/reconciliation'))).json()).toEqual({ rows: [] });
   }, 30_000);
+});
+
+describe('Warp and Kimi last-full-month acceptance (#3137)', () => {
+  it.each(['did:imajin:personal-billing', 'did:imajin:org-billing'])(
+    'seals separate credentials, ingests provider statements and reconciles only %s',
+    async (principal) => {
+      state.principal = principal;
+      const now = new Date('2026-12-13T12:00:00Z');
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(String(input));
+        const warp = url.hostname === 'app.warp.dev';
+        const start = warp ? new Date(url.searchParams.get('start_date')!) : new Date(Number(url.searchParams.get('start')));
+        const end = warp ? new Date(url.searchParams.get('end_date')!) : new Date(Number(url.searchParams.get('end')));
+        const dates: string[] = [];
+        for (let t = start.getTime(); t < end.getTime(); t += 86_400_000) {
+          dates.push(new Date(t + (warp ? 0 : KIMI_OFFSET_MS)).toISOString().slice(0, 10));
+        }
+        return Response.json(warp ? {
+          period_list: dates,
+          data: { local: { total_credits_spent: dates.map(() => 65) }, cloud: { total_credits_spent: dates.map(() => 65) } },
+        } : {
+          data: dates.map(date => ({ date, total_fee: 300_000, recharge_fee: 200_000, voucher_fee: 100_000, model_details: [] })),
+          has_more: false, next: null,
+        });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        for (const [provider, seal] of [['warp', sealWarp], ['moonshot', sealKimi]] as const) {
+          await state.client.query('INSERT INTO auth.channel_links VALUES ($1, $2, $3, $4, $5)', [
+            principal, provider, `did:imajin:${provider}-connector`, 'active', JSON.stringify([`${provider}:billing`]),
+          ]);
+          // Active scope alone must never spend a dispatch/inference key.
+          expect((await runBilledUsageIngestion(now)).results.filter(row =>
+            row.ownerDid === principal && row.provider === (provider === 'moonshot' ? 'kimi' : provider),
+          )).toEqual([]);
+          const response = await seal(new NextRequest('https://kernel.test/billing-key', {
+            method: 'POST', body: JSON.stringify({ token: 'fixture-not-a-provider-key', ownerDid: 'did:imajin:forged' }),
+          }));
+          expect(response.status).toBe(201);
+          expect(await response.json()).toEqual({ sealed: true });
+        }
+        const sweep = await runBilledUsageIngestion(now);
+        expect(sweep.failures).toEqual([]);
+        const statementRows = await state.client.query<{ provider: string; source: string; total: string }>(
+          `SELECT provider, source, SUM(billed_usd)::text AS total FROM usage.billed
+           WHERE principal_did = $1 AND period_start < '2026-12-01' GROUP BY provider, source`, [principal],
+        );
+        expect(statementRows.rows).toEqual(expect.arrayContaining([
+          { provider: 'warp', source: 'api', total: '60.00000000' },
+          { provider: 'kimi', source: 'api', total: '90.00000000' },
+        ]));
+        const countBefore = (await state.client.query('SELECT id FROM usage.billed WHERE principal_did = $1', [principal])).rows.length;
+        await runBilledUsageIngestion(now);
+        expect((await state.client.query('SELECT id FROM usage.billed WHERE principal_did = $1', [principal])).rows).toHaveLength(countBefore);
+        for (const [provider, offset] of [['warp', 0], ['kimi', KIMI_OFFSET_MS]] as const) {
+          const period = settledStatementWindows(now, offset)[1];
+          const url = new URL('https://kernel.test/usage/api/reconciliation');
+          url.searchParams.set('provider', provider);
+          url.searchParams.set('from', period.start.toISOString());
+          url.searchParams.set('to', period.end.toISOString());
+          const response = await reconciliation(new NextRequest(url));
+          expect(response.status).toBe(200);
+          const { rows } = await response.json();
+          expect(rows).toHaveLength(30);
+          expect(rows.every((row: { provider: string; billedUsd: number }) => row.provider === provider && row.billedUsd === (provider === 'warp' ? 2 : 3))).toBe(true);
+        }
+        state.principal = 'did:imajin:unrelated';
+        expect(await (await reconciliation(new NextRequest('https://kernel.test/usage/api/reconciliation'))).json()).toEqual({ rows: [] });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }, 30_000,
+  );
 });

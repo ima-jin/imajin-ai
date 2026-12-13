@@ -659,6 +659,8 @@ export const SCOPE_VOCABULARY = [
   { scope: 'cloudflare:cache', connector: null, label: 'Propose cache rules for delegated Cloudflare zones' },
   { scope: 'cloudflare:ssl', connector: null, label: 'Read SSL mode in delegated Cloudflare zones' },
   { scope: 'cloudflare:custom-hostnames', connector: null, label: 'Manage custom hostnames in delegated Cloudflare zones' },
+  connectorBillingScope('warp', 'warp-billing-api', 'Use your Warp enterprise admin key for credit reconciliation'),
+  connectorBillingScope('moonshot', 'moonshot-billing-api', 'Use your Kimi Admin API key for billed usage reconciliation'),
 ] as const satisfies readonly ScopeVocabularyEntry[];
 
 /** Every scope string in the vocabulary, as a literal union. */
