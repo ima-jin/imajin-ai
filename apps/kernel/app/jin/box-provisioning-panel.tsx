@@ -18,7 +18,8 @@ export function BoxProvisioningPanel() {
       if (clear) { setData(null); setError(false); }
       try {
         const response = await fetch('/auth/api/agents/instances/cards', {
-          credentials: 'include', cache: 'no-store', headers: getActingAsHeaders(), signal: current.signal,
+          credentials: 'include', cache: 'no-store', headers: getActingAsHeaders(),
+          signal: AbortSignal.any([current.signal, AbortSignal.timeout(8000)]),
         });
         if (current.signal.aborted) return;
         if (response.status === 401 || response.status === 403) { setData(null); setError(false); return; }

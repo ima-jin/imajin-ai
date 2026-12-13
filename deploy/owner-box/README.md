@@ -351,6 +351,8 @@ accepted. Each resolve checks business authority, signed instance history,
 kernel install receipts, the original box signatures and signed claim history.
 It re-reads on refresh, every ten seconds, on focus, and after a claim/redeploy;
 identity changes clear the previous owner's projection before another read.
+Reads time out after eight seconds; a timeout/failure clears the old projection
+rather than retaining a ready card while its source is unavailable.
 
 Claim is met only after the box consumed its encrypted exchange. Install is
 met only from the current selected template/request/run's signed deployment

@@ -97,6 +97,24 @@ it.each([401, 403, 503, 'network', 'malformed'])('never preserves ready cards af
   expect(screen.queryByRole('article')).toBeNull();
 });
 
+it('removes old readiness when the bounded refresh times out', async () => {
+  const timeout = new AbortController();
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+  const fetch = vi.fn(async (_url: string, _init?: RequestInit) =>
+    Response.json({ principalDid: boxOwner, cards: [card()] }));
+  vi.stubGlobal('fetch', fetch);
+  render(<BoxProvisioningPanel />);
+  await screen.findByRole('article');
+  fetch.mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('Timed out', 'TimeoutError')));
+  }));
+  await act(async () => { globalThis.dispatchEvent(new Event('focus')); });
+  await act(async () => { timeout.abort(); });
+  expect(await screen.findByRole('alert')).toBeDefined();
+  expect(screen.queryByRole('article')).toBeNull();
+  expect(AbortSignal.timeout).toHaveBeenCalledWith(8000);
+});
+
 it('mounts on the real jin page and receives the acting header', async () => {
   localStorage.setItem('imajin:acting-as', boxOwner);
   const fetch = vi.fn(async () => Response.json({ principalDid: boxOwner, cards: [card()] }));

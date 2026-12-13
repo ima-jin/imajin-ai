@@ -87,14 +87,20 @@ function genericRows(state: OwnerBoxState, run: BoxObservation[], steps: Templat
   ];
 }
 
-function rows(state: OwnerBoxState): BoxRow[] {
-  const { run, steps } = current(state);
-  return [...genericRows(state, run, steps), ...steps.map(step => ({
+function templateRow(state: OwnerBoxState, run: BoxObservation[], step: TemplateStep): BoxRow {
+  let status: BoxRow['status'] = 'Step';
+  if (step.check) status = checkMet(state, run, step.check) ? 'Ready' : 'Pending';
+  return {
     id: `template:${step.name}`, label: step.label ?? step.name,
-    status: step.check ? (checkMet(state, run, step.check) ? 'Ready' as const : 'Pending' as const) : 'Step' as const,
+    status,
     fix: step.fix && step.who ? { ...step.fix, who: step.who } : undefined,
     detail: step.check ? undefined : 'Plain template step; no live check declared.',
-  }))];
+  };
+}
+
+function rows(state: OwnerBoxState): BoxRow[] {
+  const { run, steps } = current(state);
+  return [...genericRows(state, run, steps), ...steps.map(step => templateRow(state, run, step))];
 }
 
 export function ownerBoxView(state: OwnerBoxState): BoxCardView {
