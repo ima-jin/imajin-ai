@@ -4,10 +4,13 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { POLICY, snapshot, restartReasons, waitForReadiness, main } from '../../deploy/readiness-probe.mjs';
+import prodConfig from '../../deploy/ecosystem.prod.config.js';
 
 const exec = promisify(execFile);
 const target = { app: 'dev-jin', port: 3000, path: '/api/health?liveness=1' };
@@ -23,6 +26,63 @@ afterEach(async () => {
     server = undefined;
   }
   if (work) { await rm(work, { recursive: true, force: true }); work = undefined; }
+});
+
+async function pm2Fixture(data) {
+  const fixture = join(work, 'jlist.json');
+  await writeFile(fixture, typeof data === 'string' ? data : JSON.stringify(data));
+  const bin = join(work, process.platform === 'win32' ? 'pm2.cmd' : 'pm2');
+  await writeFile(bin, process.platform === 'win32'
+    ? `@type "${fixture}"\r\n` : `#!/bin/sh\ncat '${fixture}'\n`, { mode: 0o755 });
+  vi.stubEnv('PATH', `${work}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`);
+}
+
+it('production declares only existing in-repo apps after kernel consolidation', () => {
+  const root = '/home/jin/prod/imajin-ai/apps/';
+  const local = prodConfig.apps.filter(app => app.cwd.startsWith(root));
+  expect(local.map(app => app.name)).toEqual(['prod-jin', 'prod-kernel-cron']);
+  for (const app of local) expect(existsSync(new URL(`../../apps/${basename(app.cwd)}`, import.meta.url))).toBe(true);
+});
+
+it('passes production readiness after the expected exit-0 SIGKILL reload with a stable new PID', async () => {
+  await configFixture();
+  await pm2Fixture([{ name: 'prod-jin', pid: 680297, pm2_env: {
+    status: 'online', restart_time: 4, exit_code: 0, unstable_restarts: 0,
+  } }]);
+  vi.stubEnv('PM2_HOME', work);
+  await writeFile(join(work, 'pm2.log'), 'App [prod-jin:4] exited with code [0] via signal [SIGKILL]\n');
+  expect(await restartReasons(['prod-jin'])).toEqual([{ app: 'prod-jin', exitCode: 0, signal: 'SIGKILL' }]);
+  const probe = dependencies({ snapshot });
+  const deps = mainDependencies({ snapshot, wait: targets => waitForReadiness(targets, probe, fast) });
+  expect(await main(['prod', fileURLToPath(new URL('../../deploy/ecosystem.prod.config.js', import.meta.url))], deps)).toBe(true);
+  expect(probe.check).toHaveBeenCalledTimes(2);
+  expect(deps.restartReasons).not.toHaveBeenCalled();
+});
+
+it('reports a missing declared process rather than blaming an unrelated restart', async () => {
+  const ecosystem = await configFixture();
+  await pm2Fixture([]);
+  const deps = mainDependencies({ snapshot });
+  expect(await main(['dev', ecosystem], deps)).toBe(false);
+  expect(deps.log).toHaveBeenCalledWith('Deploy readiness failed: dev-jin: missing PM2 process');
+  expect(deps.wait).not.toHaveBeenCalled();
+});
+
+it.each(['ecosystem', 'stopped-list', 'pm2'])('identifies unavailable %s without leaking raw errors', async failure => {
+  const ecosystem = await configFixture();
+  const deps = mainDependencies();
+  let expected = 'ecosystem configuration unavailable or invalid';
+  if (failure === 'stopped-list') {
+    vi.stubEnv('PM2_DEPLOY_STOPPED_FILE', join(work, 'missing'));
+    expected = 'PM2_DEPLOY_STOPPED_FILE unreadable or invalid';
+  }
+  if (failure === 'pm2') {
+    deps.snapshot.mockRejectedValue(new Error('private subprocess output'));
+    expected = 'PM2 state unavailable or invalid (pm2 jlist)';
+  }
+  expect(await main(['dev', failure === 'ecosystem' ? `${ecosystem}.missing` : ecosystem], deps)).toBe(false);
+  expect(deps.log).toHaveBeenCalledWith(`Deploy readiness failed: ${expected}`);
+  expect(deps.log.mock.calls.flat().join('\n')).not.toContain('private subprocess output');
 });
 
 function dependencies(overrides = {}) {
@@ -54,12 +114,12 @@ it('exhausts exactly eight attempts for a genuinely unhealthy service', async ()
 
 it('does not accept intermittent readiness or one successful final probe', async () => {
   const deps = dependencies({ check: vi.fn(async () => deps.check.mock.calls.length % 2 === 0) });
-  await expect(waitForReadiness([target], deps)).rejects.toThrow('exhausted');
+  await expect(waitForReadiness([target], deps)).rejects.toThrow('dev-jin: fewer than two consecutive healthy rounds');
 });
 
 it.each(['stopped', 'errored', 'launching', 'waiting restart'])('never treats PM2 %s as readiness', async status => {
   const deps = dependencies({ snapshot: vi.fn(async () => [{ ...online, status }]) });
-  await expect(waitForReadiness([target], deps, fast)).rejects.toThrow('exhausted');
+  await expect(waitForReadiness([target], deps, fast)).rejects.toThrow(`dev-jin: PM2 ${status}`);
   expect(deps.check).not.toHaveBeenCalled();
 });
 
@@ -75,7 +135,7 @@ it.each([
 ])('rejects PID/counter changes %j at sample %s, including during successful HTTP', async (change, sample) => {
   let calls = 0;
   const deps = dependencies({ snapshot: vi.fn(async () => [++calls >= sample ? { ...online, ...change } : online]) });
-  await expect(waitForReadiness([target], deps, fast)).rejects.toThrow('restarted');
+  await expect(waitForReadiness([target], deps, fast)).rejects.toThrow('dev-jin: PM2 restarted');
 });
 
 it('checks every declared HTTP target, not just the kernel', async () => {
@@ -224,12 +284,7 @@ it.each(['healthy', 'missing', 'duplicate', 'invalid-pid', 'invalid-count', 'neg
     if (scenario === 'negative-count') entry.pm2_env.restart_time = -1;
     if (scenario === 'invalid-status') entry.pm2_env.status = 'private output';
     const data = scenario === 'missing' ? [] : scenario === 'duplicate' ? [entry, entry] : [entry];
-    const fixture = join(work, 'jlist.json');
-    await writeFile(fixture, scenario === 'invalid-json' ? '{' : JSON.stringify(data));
-    const bin = join(work, process.platform === 'win32' ? 'pm2.cmd' : 'pm2');
-    await writeFile(bin, process.platform === 'win32'
-      ? `@type "${fixture}"\r\n` : `#!/bin/sh\ncat '${fixture}'\n`, { mode: 0o755 });
-    vi.stubEnv('PATH', `${work}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`);
+    await pm2Fixture(scenario === 'invalid-json' ? '{' : data);
     if (scenario !== 'healthy') {
       await expect(snapshot([target])).rejects.toThrow();
       return;
