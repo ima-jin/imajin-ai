@@ -120,6 +120,14 @@ function Trend({ days }: Readonly<{ days: TrendDay[] }>) {
   );
 }
 
+const EMITTER_STYLES: Record<EmitterHealth['health'], string> = {
+  red: 'bg-red-900/50 text-red-300',
+  green: 'bg-green-900/50 text-green-300',
+  idle: 'bg-gray-800 text-gray-400',
+  unknown: 'bg-gray-800 text-gray-400',
+  revoked: 'bg-gray-800 text-gray-400',
+};
+
 function EmitterHealthStrip({ emitters }: Readonly<{ emitters: EmitterHealth[] }>) {
   return (
     <section aria-label="Emitter health" className="space-y-2">
@@ -130,12 +138,9 @@ function EmitterHealthStrip({ emitters }: Readonly<{ emitters: EmitterHealth[] }
           <li key={emitter.source} className="min-w-0 max-w-full rounded border border-gray-800 p-2 text-xs" data-testid="emitter-health" data-health={emitter.health}>
             <div className="flex flex-wrap items-center gap-2">
               <span className="break-all text-gray-200">{emitter.source}</span>
-              <span className={`rounded px-1.5 py-0.5 ${
-                emitter.health === 'red' ? 'bg-red-900/50 text-red-300' :
-                emitter.health === 'green' ? 'bg-green-900/50 text-green-300' : 'bg-gray-800 text-gray-400'
-              }`}>{emitter.health === 'green' ? 'healthy' : emitter.health}</span>
+              <span className={`rounded px-1.5 py-0.5 ${EMITTER_STYLES[emitter.health]}`}>{emitter.health === 'green' ? 'healthy' : emitter.health}</span>
             </div>
-            <p className="mt-1 text-gray-400">{emitter.rows24h} rows / 24h · {emitter.rows7d} / 7d · joined {emitter.joinRate7d === null ? 'n/a' : `${Math.round(emitter.joinRate7d * 100)}%`}</p>
+            <p className="mt-1 text-gray-400">{emitter.rows24h} rows / 24h · {emitter.rows7d} / 7d · joined {emitter.joinRate7d === null ? 'n/a' : `${Math.floor(emitter.joinRate7d * 1000) / 10}%`}</p>
             <p className="break-words text-gray-500">Last row: {emitter.lastRowAt ?? 'never'}</p>
             <p className="text-gray-500">Source activity / 24h: {emitter.sourceActivity24h ?? 'unknown'}</p>
             {emitter.reasons.map(reason => <p key={reason} className="text-red-300">{reason}</p>)}

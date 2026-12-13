@@ -149,8 +149,8 @@ describe('SpendPanel provider block', () => {
     expect(chip.textContent).toContain('joined n/a');
     expect(chip.textContent).toContain('Last row: never');
     expect(chip.textContent).toContain('Sweep failed');
-    expect(within(chip).getByText(health === 'green' ? 'healthy' : health).className)
-      .toContain(health === 'red' ? 'bg-red-' : health === 'green' ? 'bg-green-' : 'bg-gray-');
+    const colors = { red: 'bg-red-', green: 'bg-green-', idle: 'bg-gray-', unknown: 'bg-gray-', revoked: 'bg-gray-' };
+    expect(within(chip).getByText(health === 'green' ? 'healthy' : health).className).toContain(colors[health]);
   });
   it('shows measured join rate and last row without inventing unknown activity', async () => {
     installFetch({ spend: { isOperator: true, spend: lane({ emitterHealth: [{
