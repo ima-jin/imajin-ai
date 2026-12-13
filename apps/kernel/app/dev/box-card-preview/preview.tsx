@@ -16,6 +16,7 @@ export function BoxCardPreview() {
   if (personal) snapshot.instance.ownerDid = 'did:imajin:sample-personal';
   if (mode === 'claim') snapshot.claim = 'unclaimed';
   if (mode === 'waiting') snapshot.claim = 'approved';
+  if (mode === 'claim' || mode === 'waiting') snapshot.observations = [];
   if (mode === 'redeploy') snapshot.observations.push({
     type: 'instance.install.requested', receivedAt: now,
     payload: { template: snapshot.instance.template, requestId: 'att_fixture', generation: 1 },
@@ -26,7 +27,7 @@ export function BoxCardPreview() {
     <p>Real CardKind renderer and controls, in-memory observations only. No live provisioning or vault access.</p>
     <div className="flex flex-wrap gap-3">
       <label>Observation scenario <select aria-label="Observation scenario" value={mode}
-        onChange={event => setMode(event.target.value)} className="min-h-11 border bg-black p-2">
+        onChange={event => setMode(event.target.value)} className="min-h-11 border bg-black p-2" style={{ colorScheme: 'dark' }}>
         <option value="fresh">Fresh observations</option><option value="stale">Stale observations</option>
         <option value="redeploy">New request, no observations</option><option value="claim">Unclaimed box</option>
         <option value="waiting">Approved, awaiting exchange</option>

@@ -63,7 +63,7 @@ describe('staff-Jin box CardKind', () => {
 });
 
 describe('live owner-box observations', () => {
-  it.each(['stale', 'future', 'missing', 'failed', 'started', 'stopped'])('does not treat %s health as ready', mode => {
+  it.each(['stale', 'future', 'missing', 'failed', 'started', 'stopped', 'unclaimed', 'approved'])('does not treat %s health as ready', mode => {
     const data = state();
     const health = data.observations[3];
     if (mode === 'stale') data.now += 300_001;
@@ -71,6 +71,7 @@ describe('live owner-box observations', () => {
     if (mode === 'missing') data.observations.splice(3, 1);
     if (mode === 'failed' || mode === 'started') health.payload.status = mode;
     if (mode === 'stopped') data.instance.state = 'stopped';
+    if (mode === 'unclaimed' || mode === 'approved') data.claim = mode;
     expect(row(data, 'box:plugin').status).toBe('Pending');
     expect(row(data, 'template:plugin-health').status).toBe('Pending');
   });
@@ -99,6 +100,7 @@ describe('live owner-box observations', () => {
     const data = state(); data.claim = 'approved';
     expect(row(data, 'box:claim')).toMatchObject({ status: 'Pending', fix: { who: 'kernel' } });
     expect(row(data, 'box:claim').detail).toContain('exchange');
+    data.claim = 'claimed';
     data.observations[1].payload.steps = [{ name: 'runtime', label: 'Plugin healthy' }];
     expect(row(data, 'box:install').status).toBe('Ready');
     expect(row(data, 'box:plugin').status).toBe('Pending');

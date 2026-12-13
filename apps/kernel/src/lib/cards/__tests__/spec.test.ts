@@ -29,6 +29,7 @@ describe('kernel card discovery', () => {
       kind: 'profile-name', intents: ['set up my profile name'], objectId: expect.any(String),
     }));
     expect(resolve).not.toHaveBeenCalled();
+    expect(spec['x-imajin-cards'].kinds).toContainEqual(expect.objectContaining({ kind: 'staff-jin-box' }));
     expect(JSON.stringify(spec['x-imajin-cards'])).not.toContain('displayName');
   });
 });

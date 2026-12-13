@@ -54,7 +54,8 @@ function current(state: OwnerBoxState) {
 }
 
 function checkMet(state: OwnerBoxState, run: BoxObservation[], check: TemplateStep['check']) {
-  if (!check || state.instance.state === 'stopped' || run.some(row => row.payload.status === 'failed')) return false;
+  if (!check || state.claim !== 'claimed' || state.instance.state === 'stopped'
+    || run.some(row => row.payload.status === 'failed')) return false;
   const latest = run.filter(row => row.payload.step === check.step)
     .sort((a, b) => b.receivedAt - a.receivedAt
       || Number(b.payload.status === 'ok') - Number(a.payload.status === 'ok'));
@@ -74,7 +75,7 @@ function genericRows(state: OwnerBoxState, run: BoxObservation[], steps: Templat
         : { who: 'kernel', action: 'owner-box.await-exchange' },
       detail: state.claim === 'approved' ? 'Approved; waiting for the box-encrypted exchange.' : undefined },
     { id: 'box:install', label: 'Install selected template',
-      status: run.some(row => row.payload.step === 'install' && row.payload.status === 'deployed') ? 'Ready' : 'Pending',
+      status: claimed && run.some(row => row.payload.step === 'install' && row.payload.status === 'deployed') ? 'Ready' : 'Pending',
       fix: { who: 'kernel', action: 'instance.redeploy' } },
     { id: 'box:plugin', label: 'Plugin healthy',
       status: checkMet(state, run, health?.check) ? 'Ready' : 'Pending',

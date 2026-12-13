@@ -749,6 +749,39 @@ describe('owner-box claim ceremony', () => {
     await expect(boxClaimState(id, OTHER, instance.agentDid)).rejects.toThrow('Foreign claim history');
   });
 
+  it.each(['box-proof', 'foreign-instance', 'foreign-subject', 'suspended'])('refuses %s card source data', async mode => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    await installReport(id, installProof(id));
+    if (mode === 'suspended') {
+      await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, instance.agentDid));
+    } else {
+      const [row] = (await database.select().from(attestations)).filter(item => item.type === 'instance.install.step');
+      const payload = { ...row.payload } as Record<string, unknown>;
+      if (mode === 'box-proof') payload.signature = '0'.repeat(128);
+      if (mode === 'foreign-instance') payload.instanceId = 'inst_foreign';
+      const { prepareMechanicalAttestation } = await import('../emit-mechanical-attestation');
+      const signed = await prepareMechanicalAttestation({
+        subjectDid: mode === 'foreign-subject' ? OTHER : instance.agentDid,
+        type: row.type, contextType: row.contextType!, contextId: id, payload,
+      }, row.id, { issuerDid: getNodeSigningIdentity().senderDid, privateKey: nodeKeys.privateKey });
+      await database.update(attestations).set(signed).where(eq(attestations.id, row.id));
+    }
+    const response = await boxCards(request(undefined, 'GET'));
+    expect(response.status).toBe(503);
+    expect(await json(response)).toEqual({ error: 'Box cards unavailable' });
+  });
+
+  it('does not project container or non-OpenClaw instances and refuses non-human viewers', async () => {
+    await created({ target: 'imajin-ml' });
+    expect((await json(await boxCards(request(undefined, 'GET')))).cards).toEqual([]);
+    await created({ handle: 'sample-nano-jin', harness: 'nanoclaw' });
+    expect((await json(await boxCards(request(undefined, 'GET')))).cards).toEqual([]);
+    await created({ handle: 'sample-openclaw-jin' });
+    h.auth = { identity: { id: HUMAN, scope: 'actor', actingAs: ORG, actingAsRole: 'owner' } };
+    expect((await boxCards(request(undefined, 'GET'))).status).toBe(403);
+  });
+
   it('retains the full signed fictional declaration before any template steps, with authenticated owner-only reads', async () => {
     const { instance } = await installFixture();
     const id = instance.instanceId;
