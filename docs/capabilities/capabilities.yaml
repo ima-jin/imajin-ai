@@ -4287,6 +4287,7 @@ capabilities:
       ui:
         - /dev/agreement-preview
         - /dev/app-secrets-preview
+        - /dev/box-card-preview
         - /dev/cloudflare-preview
         - /dev/grants-preview
         - /dev/org-connections-preview
@@ -4321,11 +4322,14 @@ capabilities:
         - apps/kernel/app/dev/grants-preview/__tests__/preview.test.ts
         - apps/kernel/app/dev/agreement-preview/page.tsx
         - apps/kernel/app/dev/app-secrets-preview/page.tsx
+        - apps/kernel/app/dev/box-card-preview/page.tsx
+        - apps/kernel/app/jin/__tests__/box-card-preview.test.tsx
         - apps/kernel/app/dev/cloudflare-preview/page.tsx
         - apps/kernel/app/dev/org-connections-preview/page.tsx
         - apps/kernel/app/dev/runs-preview/page.tsx
       tests:
         - apps/kernel/app/dev/grants-preview/__tests__/preview.test.ts
+        - apps/kernel/app/jin/__tests__/box-card-preview.test.tsx
       last_touched:
         date: 2026-10-21
         commit: 44b031a88d69c09d471c1c69142ee5467ac1e9d7
@@ -4881,6 +4885,9 @@ coverage:
       capabilities:
         - preview-controls
     - path: apps/kernel/app/dev/app-secrets-preview/page.tsx
+      capabilities:
+        - preview-controls
+    - path: apps/kernel/app/dev/box-card-preview/page.tsx
       capabilities:
         - preview-controls
     - path: apps/kernel/app/dev/cloudflare-preview/page.tsx
