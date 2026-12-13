@@ -18,6 +18,7 @@ import { FrontDoorPanel } from './front-door-panel';
 import { PushSubscribeButton } from './push-subscribe-button';
 import { RecordPanel } from './record-panel';
 import { AgentIdentityPanel } from './agent-identity-panel';
+import { BoxProvisioningPanel } from './box-provisioning-panel';
 import { AlphaSubmissionsPanel } from './alpha-submissions-panel';
 
 // ─── Main page ────────────────────────────────────────────────────────────────
@@ -55,6 +56,7 @@ export default function JinPage() {
         <OperatorApprovalsPanel />
         <RunsPanel />
         <AgentIdentityPanel />
+        <BoxProvisioningPanel />
         <AlphaSubmissionsPanel />
         <DecisionsPanel />
         <VaultKeysPanel />

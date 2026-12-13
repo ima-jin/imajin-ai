@@ -60,6 +60,20 @@ export async function claims(tx: Transaction, instanceId: string) {
   return rows;
 }
 
+/** Public claim state only; never expose codes, hashes, envelopes or bootstrap keys. */
+export function boxClaimState(instanceId: string, ownerDid: string, agentDid: string) {
+  return db.transaction(async tx => {
+    const rows = await claims(tx, instanceId);
+    const data = rows.map(row => ({ type: row.type, payload: row.payload as ClaimData }));
+    if (data.some(row => row.payload.ownerDid !== ownerDid || row.payload.agentDid !== agentDid)) {
+      throw new Error('Foreign claim history');
+    }
+    if (data.some(row => row.type === 'instance.claim.consumed')) return 'claimed' as const;
+    if (data.some(row => row.type === 'instance.claim.approved' && row.payload.expiresAt > Date.now())) return 'approved' as const;
+    return 'unclaimed' as const;
+  });
+}
+
 export async function lockInstance(tx: Transaction, instanceId: string, expectedOwner?: string) {
   const [genesis] = await tx.select().from(attestations).where(and(
     eq(attestations.contextType, 'agent.instance'), eq(attestations.contextId, instanceId),

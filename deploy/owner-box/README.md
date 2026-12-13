@@ -271,8 +271,9 @@ shell commands, private keys or secret-bearing URLs in it. A fictional example:
   This is an observation reference, not an HTTP probe, expression or script.
   `owner-tailnet-ssh` is the other fixed kind: it accepts exactly `kind` and
   `maxAgeSeconds: 150`, requires `who: owner` plus a page `fix.href`, and resolves
-  the instance's tailnet provider projection described above, **not** an install
-  step status. It has no `step`, URL, command or expression selector. This kind
+  the instance's tailnet provider projection described above together with the
+  signed `ssh-reachable` outcome, **not** a step status alone.
+  It has no `step`, URL, command or expression selector. This kind
   does not change v1 reports; v2 declarations bind it using the existing
   deterministic shared validator. New behavior requires a fixed check kind,
   not executable metadata.
@@ -343,6 +344,38 @@ to the selection before any template file executes. Script stdout/stderr is
 bounded in memory and discarded, not forwarded into the journal or events.
 
 ## Signed reporting and redeploy
+### Provisioning card
+`/jin` shows the registered `staff-jin-box` CardKind for the verified acting
+business's owner-box OpenClaw instances. Its private/no-store read surface is
+`GET /auth/api/agents/instances/cards`. No placement or agent-supplied state is
+accepted. Each resolve checks business authority, signed instance history,
+kernel install receipts, the original box signatures and signed claim history.
+It re-reads on refresh, every ten seconds, on focus, and after a claim/redeploy;
+identity changes clear the previous owner's projection before another read.
+Reads time out after eight seconds; a timeout/failure clears the old projection
+rather than retaining a ready card while its source is unavailable.
+
+Claim is met only after the box consumed its encrypted exchange. Install is
+met only from the current selected template/request/run's signed deployment
+observation. Template checks follow the documented `step-status` semantics;
+a new request/run invalidates previous success, and failed runs, future or
+stale health observations cannot be ready. Plain steps remain plain. Optional
+checks without a fix still display their live result, but are not inserted
+into the registry's fix-bearing requirement list; no synthetic fix is invented.
+
+Template rows render exactly the `label/check/fix/who` declared in `install.json`;
+there is no template-specific step-name or plugin-health convention in the card.
+The generic access requirement reads the selected run's signed `ssh-keys`,
+`tailnet-join` and `ssh-reachable` outcomes, never re-deriving key or ACL state.
+Declared `owner-tailnet-ssh` checks read the signed `ssh-reachable` outcome.
+Both also require the existing live provider to remain passed, so expired
+local readiness or owner confirmation invalidates historical success.
+Missing events remain Pending; template success cannot override them.
+Owner fixes are their declared page links;
+claim points to the actual signing control. Only the allowlisted
+`instance.redeploy` action dispatches the existing human-session install
+request; unknown actions remain unavailable, never shell commands.
+
 `POST /auth/api/agents/instances/<instanceId>/install/report` accepts the closed
 fields `instanceId`, `template`, `requestId`, `runId`, `step`, `status`, `at`,
 `nonce`, `signature`, plus optional `steps` on `fetch:ok` only or terminal access
@@ -366,8 +399,8 @@ Reports are retained as `instance.install.step` attestations in context
 `agent.instance.install`, keyed to the same instance, with the original agent
 signature plus a kernel-signed receipt. They are returned as `installEvents`
 on the existing owner-only instance detail GET (401 without authentication;
-403 for personal, admin/member and actingFor contexts; another owner's instance
-is not disclosed). They are observations,
+404 for personal context or another owner's instance, and 403 for
+admin/member and actingFor contexts). They are observations,
 not forged `instance.started` desired-state transitions. A fetch, execution or
 report refusal stops install; if the reporting endpoint is reachable the box
 signs a `failed` report. An unreachable endpoint cannot acknowledge a failure,
@@ -412,7 +445,7 @@ key sync; no access state is inferred from `deployed`.
 Exact nonce/proof retries append no duplicate; successful same-selection polls
 append no install receipts. A redeploy or ref change emits fresh access receipts.
 These receipts are history: the card must continue resolving live reachability
-from the expiring `owner-tailnet-ssh` provider, never a historical `ok`.
+from the expiring `owner-tailnet-ssh` provider too, never a historical `ok` alone.
 
 ## Profile SSH public keys
 Owners manage keys on `/profile/edit` (or `/profile/edit?did=<business DID>`

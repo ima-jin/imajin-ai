@@ -8,6 +8,11 @@ import { InstanceError } from './instance-registry';
 export async function instanceRoute(request: Request, action: (ownerDid: string, actorDid: string) => Promise<unknown>, status = 200, ownerOnly = false) {
   const auth = await requireGrantPrincipal(request);
   if ('error' in auth) return authErrorResponse(auth);
+  if (ownerOnly && !auth.identity.actingAs) {
+    return NextResponse.json({ error: 'Instance not found' }, {
+      status: 404, headers: { 'Cache-Control': 'private, no-store' },
+    });
+  }
   if (ownerOnly && auth.identity.actingAs && auth.identity.actingAsRole !== 'owner') {
     return authErrorResponse({ error: 'Instance history requires its owner', status: 403 });
   }
