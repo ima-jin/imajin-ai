@@ -20,6 +20,7 @@ const { default: JinPage } = await import('../page');
 function installFetch() {
   const spy = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === '/infer/v1/self?agents=1') return Response.json({ principalDid: 'did:imajin:personal', cards: [] });
+    if (url === '/auth/api/agents/instances/cards') return Response.json({ principalDid: 'did:imajin:personal', cards: [] });
     if (url === '/jin/api/app-secrets') return new Response(null, { status: 403 });
     if (url.startsWith('/jin/api/events?')) return Response.json({ events: [], total: 0, limit: 50, offset: 0 });
     return { ok: true, status: 200, json: async () => ({ isOperator: false, approvals: [], entries: [] }) } as unknown as Response;

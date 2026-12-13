@@ -58,6 +58,7 @@ export function BoxClaimControl({ agentDid, transport = browserTransport }: Read
       if (!response.ok) throw new Error('Approval refused. Check the code, its expiry and your current owner identity.');
       setCode('');
       setNotice('Box approved. The runner can exchange once; no agent key is shown here.');
+      globalThis.dispatchEvent(new Event('imajin:box-changed'));
     } catch (error) {
       setFailed(true);
       setNotice(error instanceof Error ? error.message : 'Approval unavailable.');

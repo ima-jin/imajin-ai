@@ -87,6 +87,9 @@ import { tailnetMessage, tailnetReadinessDeclaration } from '../../../../../../d
 import { publicSshKey } from '../../../../../../scripts/__tests__/fixtures/ssh-public.mjs';
 import { sshAccessRule } from '../../../../../../deploy/owner-box/access-contract.mjs';
 import { changeProfileSshKey } from '@/src/lib/profile/ssh-keys';
+import { GET as boxCards } from '@/app/auth/api/agents/instances/cards/route';
+import { boxClaimState } from '../box-claims';
+import { boxFixture } from '@/src/lib/cards/__tests__/owner-box-fixture';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -689,6 +692,61 @@ describe('owner-box claim ceremony', () => {
     expect(result).not.toHaveProperty('tailnetReadiness'); // No sealed enrollment/provider means pending, not met.
     const tampered = { ...proof, steps: [{ ...declaration, who: 'kernel' }] };
     expect((await installReport(id, tampered)).status).toBe(400);
+  });
+
+  it('projects the registered card from real signed history under the acting business, never personal context', async () => {
+    const f = await fixture({ template: pinned });
+    const id = f.instance.instanceId;
+    expect(await boxClaimState(id, ORG, f.instance.agentDid)).toBe('unclaimed');
+    await approveClaim(post(approval(id, f.claim.code)), context(id));
+    expect(await boxClaimState(id, ORG, f.instance.agentDid)).toBe('approved');
+    await exchangeClaim(post(exchangeBody(id, f.claim)));
+    expect(await boxClaimState(id, ORG, f.instance.agentDid)).toBe('claimed');
+    const steps = boxFixture().observations[1].payload.steps!;
+    for (const patch of [{}, { status: 'ok', steps }, { step: 'render' }, { step: 'render', status: 'ok' },
+      { step: 'plugin-health' }, { step: 'plugin-health', status: 'ok' }]) {
+      expect((await installReport(id, installProof(id, patch))).status).toBe(200);
+    }
+    const response = await boxCards(request(undefined, 'GET'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    const data = await json(response);
+    expect(data.principalDid).toBe(ORG);
+    expect(data.cards).toHaveLength(1);
+    expect(data.cards[0].instance.ownerDid).toBe(ORG);
+    expect(data.cards[0].rows.find((row: { id: string }) => row.id === 'box:plugin').status).toBe('Ready');
+    expect(data.cards[0].rows.find((row: { id: string }) => row.id === 'box:access').status).toBe('Pending');
+    expect(JSON.stringify(data)).not.toContain('codeHash');
+    expect(JSON.stringify(data)).not.toContain('tokenHash');
+    await requestInstall(ORG, HUMAN, id, {});
+    const next = await json(await boxCards(request(undefined, 'GET')));
+    expect(next.cards[0].rows.find((row: { id: string }) => row.id === 'box:plugin').status).toBe('Pending');
+    h.auth = { identity: { id: HUMAN, subtype: 'human', scope: 'actor' } };
+    expect((await boxCards(request(undefined, 'GET'))).status).toBe(403);
+    h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner', subtype: 'human' } };
+    expect((await json(await boxCards(request(undefined, 'GET')))).cards).toEqual([]);
+  });
+
+  it.each(['anonymous', 'member', 'agent'])('refuses %s card discovery', async mode => {
+    await installFixture();
+    if (mode === 'anonymous') h.auth = { error: 'Not authenticated', status: 401 };
+    if (mode === 'member') h.auth = { identity: { id: HUMAN, subtype: 'human', actingAs: ORG, actingAsRole: 'member' } };
+    if (mode === 'agent') h.auth = { identity: { id: HUMAN, subtype: 'agent', actingFor: ORG } };
+    const response = await boxCards(request(undefined, 'GET'));
+    expect(response.status).toBe(mode === 'anonymous' ? 401 : 403);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+  });
+
+  it('refuses tampered receipts and foreign claims instead of exposing a ready card', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    await installReport(id, installProof(id));
+    const [row] = (await database.select().from(attestations)).filter(item => item.type === 'instance.install.step');
+    await database.update(attestations).set({ signature: 'invalid' }).where(eq(attestations.id, row.id));
+    const response = await boxCards(request(undefined, 'GET'));
+    expect(response.status).toBe(503);
+    expect(await json(response)).toEqual({ error: 'Box cards unavailable' });
+    await expect(boxClaimState(id, OTHER, instance.agentDid)).rejects.toThrow('Foreign claim history');
   });
 
   it('retains the full signed fictional declaration before any template steps, with authenticated owner-only reads', async () => {

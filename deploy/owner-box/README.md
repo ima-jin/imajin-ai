@@ -343,6 +343,38 @@ to the selection before any template file executes. Script stdout/stderr is
 bounded in memory and discarded, not forwarded into the journal or events.
 
 ## Signed reporting and redeploy
+### Provisioning card
+`/jin` shows the registered `staff-jin-box` CardKind for the verified acting
+business's owner-box OpenClaw instances. Its private/no-store read surface is
+`GET /auth/api/agents/instances/cards`. No placement or agent-supplied state is
+accepted. Each resolve checks business authority, signed instance history,
+kernel install receipts, the original box signatures and signed claim history.
+It re-reads on refresh, every ten seconds, on focus, and after a claim/redeploy;
+identity changes clear the previous owner's projection before another read.
+
+Claim is met only after the box consumed its encrypted exchange. Install is
+met only from the current selected template/request/run's signed deployment
+observation. Template checks follow the documented `step-status` semantics;
+a new request/run invalidates previous success, and failed runs, future or
+stale health observations cannot be ready. Plain steps remain plain. Optional
+checks without a fix still display their live result, but are not inserted
+into the registry's fix-bearing requirement list; no synthetic fix is invented.
+
+The generic **Plugin healthy** check requires a template-declared step named
+`plugin-health` whose `step-status` check refers to that same step. Its
+freshness bound comes from the declaration. A health-like label or an
+installation/desired-state success is not evidence of plugin health.
+Without this explicit observation it displays Pending. This convention
+does not run or install a probe, nor monitor `openclaw update` itself.
+
+The generic access requirement remains Pending while profile SSH keys
+(#3527), sealed tailnet/reachability (#3528) and access events (#3518) are
+unavailable to this consumer. Template success cannot override it. No access
+integration is implemented here. Owner fixes are their declared page links;
+claim points to the actual signing control. Only the allowlisted
+`instance.redeploy` action dispatches the existing human-session install
+request; unknown actions remain unavailable, never shell commands.
+
 `POST /auth/api/agents/instances/<instanceId>/install/report` accepts the closed
 fields `instanceId`, `template`, `requestId`, `runId`, `step`, `status`, `at`,
 `nonce`, `signature`, plus optional `steps` on `fetch:ok` only or terminal access

@@ -1095,6 +1095,34 @@ paths:
         "404": { description: Unknown instance or owned by another business }
         "409": { description: Invalid lifecycle transition or terminal destroyed instance }
         "503": { description: Storage or signing unavailable; no unsigned transition }
+  /api/agents/instances/cards:
+    get:
+      tags: [auth]
+      operationId: getOwnerBoxCards
+      summary: Resolve live owner-box provisioning cards for the acting business
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { name: x-acting-as, in: header, required: false, schema: { type: string }, description: Verified owning business DID }
+      description: |
+        Human owner/admin principal only; personal non-business, delegated and
+        ordinary member contexts refuse. Returns private/no-store
+        {principalDid,cards:[{instance,claim,rows,checkedAt}]} from the registered
+        staff-jin-box CardKind. Source authority and original signed observations
+        are checked on each read, not supplied by a placement or stored met bit.
+        Each row has id,label,status (Ready/Pending/Step), optional fix and detail.
+        A fix carries who and exactly one href/action. Name-only template steps
+        stay Step; stale/missing/future/prior-selection checks stay Pending.
+        Generic claim/install/plugin/access checks appear with declared template
+        rows. Plugin health needs a fresh declared plugin-health self-check.
+        Access stays Pending for the in-flight access integrations; no grants,
+        probes, key delivery or machine setup are executed by this GET.
+        Only public projection fields are returned: no claim codes/hashes,
+        bootstrap material, private keys or raw vault/receipt data.
+      responses:
+        "200": { description: Live projection for the verified acting business }
+        "401": { description: Authentication required }
+        "403": { description: Human business owner/admin context required }
+        "503": { description: Source or signature unavailable; readiness is not assumed }
   /api/agents/instances/{id}/install:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
