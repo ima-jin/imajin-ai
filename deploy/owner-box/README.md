@@ -271,8 +271,9 @@ shell commands, private keys or secret-bearing URLs in it. A fictional example:
   This is an observation reference, not an HTTP probe, expression or script.
   `owner-tailnet-ssh` is the other fixed kind: it accepts exactly `kind` and
   `maxAgeSeconds: 150`, requires `who: owner` plus a page `fix.href`, and resolves
-  the instance's tailnet provider projection described above, **not** an install
-  step status. It has no `step`, URL, command or expression selector. This kind
+  the instance's tailnet provider projection described above together with the
+  signed `ssh-reachable` outcome, **not** a step status alone.
+  It has no `step`, URL, command or expression selector. This kind
   does not change v1 reports; v2 declarations bind it using the existing
   deterministic shared validator. New behavior requires a fixed check kind,
   not executable metadata.
@@ -444,7 +445,7 @@ key sync; no access state is inferred from `deployed`.
 Exact nonce/proof retries append no duplicate; successful same-selection polls
 append no install receipts. A redeploy or ref change emits fresh access receipts.
 These receipts are history: the card must continue resolving live reachability
-from the expiring `owner-tailnet-ssh` provider, never a historical `ok`.
+from the expiring `owner-tailnet-ssh` provider too, never a historical `ok` alone.
 
 ## Profile SSH public keys
 Owners manage keys on `/profile/edit` (or `/profile/edit?did=<business DID>`

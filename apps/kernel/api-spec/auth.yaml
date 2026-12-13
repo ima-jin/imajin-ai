@@ -1205,8 +1205,9 @@ paths:
         references a fresh signed ok observation in the current selection/run,
         is never code or a URL probe. Kind owner-tailnet-ssh accepts only
         maxAgeSeconds:150 and requires who:owner with a page fix.href; it
-        resolves the instance's tailnetReadiness provider, never an install
-        step's ok status. Missing provider or owner confirmation is pending.
+        resolves the signed ssh-reachable outcome together with the instance's
+        live tailnetReadiness provider, never a step's ok status alone.
+        Missing provider or owner confirmation is pending.
         A fix requires who and exactly one href
         (local page/HTTPS) or named action; owner fixes require href.
         Metadata is carried, not executed or treated as proof of readiness.
@@ -1239,8 +1240,8 @@ paths:
         no install events; an explicit redeploy or ref change emits fresh signed
         access receipts under its new request/run. Nonces dedupe exact retries.
         Lifecycle receipts are historical, not live network proof: cards resolve
-        owner-tailnet-ssh against the expiring tailnetReadiness provider, not a
-        historical ssh-reachable ok receipt.
+        owner-tailnet-ssh against the expiring tailnetReadiness provider as well
+        as the signed ssh-reachable outcome, not a historical ok receipt alone.
       requestBody:
         required: true
         content:
