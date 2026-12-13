@@ -7,6 +7,7 @@ import { prepareMechanicalAttestation } from './emit-mechanical-attestation';
 import { claimObject, claimString, INSTANCE_ID, requireClaimedInstance } from './box-claims';
 import { InstanceError } from './instance-registry';
 import { installMessage, parseTemplate, validateSteps } from '../../../../../deploy/owner-box/install-contract.mjs';
+import { latestTailnetConfig, tailnetHistory } from './box-tailnet-history';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const CONTEXT = 'agent.instance.install';
@@ -150,7 +151,8 @@ export function boxInstall(instanceId: string, raw: unknown, kernelOrigin: strin
           brain: { placement: 'hosted', provider: 'anthropic:claude', via: 'kernel-passthrough' },
           purpose: `Agent serving ${instance.ownerDid}` },
       });
-      return { ...current, instanceId, agentDid: instance.agentDid, publicKey: agent.publicKey, ownerDid: instance.ownerDid,
+      const tailnet = latestTailnetConfig(await tailnetHistory(tx, instanceId));
+      return { ...current, ...(tailnet ? { tailnet } : {}), instanceId, agentDid: instance.agentDid, publicKey: agent.publicKey, ownerDid: instance.ownerDid,
         harness: instance.harness, files: renderOpenClaw(envelope, { kernelBaseUrl: kernelOrigin }).files };
     }
     if (input.template !== current.template || input.requestId !== current.requestId) {

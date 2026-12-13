@@ -50,6 +50,12 @@ export const BANK_DETAILS_NAMESPACE = 'bank-details';
 export const EXTERNAL_MCP_NAMESPACE = 'external-mcp-key';
 /** Instance agent seeds never leave the kernel through generic vault routes. */
 export const AGENT_KEY_NAMESPACE = 'agent-key';
+/** Owner-box enrollment keys have only a claim-bound, box-encrypted release. */
+export const TAILNET_KEY_NAMESPACE = 'box-tailnet-key';
+
+export function isTailnetKeyField(field: string): boolean {
+  return vaultFieldNamespace(field) === TAILNET_KEY_NAMESPACE;
+}
 
 export function isAgentKeyField(field: string): boolean {
   return vaultFieldNamespace(field) === AGENT_KEY_NAMESPACE;
@@ -76,7 +82,7 @@ export function isSshCaField(field: string): boolean {
 /** Fields whose plaintext and lifecycle belong exclusively to an in-process rail. */
 export function isPrivateCustodyField(field: string): boolean {
   return isGroupKeyField(field) || isSshCaField(field) || isBankDetailsField(field)
-    || isExternalMcpField(field) || isAgentKeyField(field);
+    || isExternalMcpField(field) || isAgentKeyField(field) || isTailnetKeyField(field);
 }
 
 export function isGroupKeyField(field: string): boolean {

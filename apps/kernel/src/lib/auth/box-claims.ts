@@ -10,11 +10,14 @@ import { prepareMechanicalAttestation } from './emit-mechanical-attestation';
 import { InstanceError, instanceHistory, requireBusiness } from './instance-registry';
 import { projectInstance } from './instance-events';
 import { BOX_CLAIM_TTL_MS, boxClaimContent } from './box-claim-contract';
+import { latestTailnetConfig, tailnetHistory } from './box-tailnet-history';
+import { sealTailnetKeyToBox } from '@/src/lib/vault/tailnet-key';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type ClaimData = {
   instanceId: string; ownerDid: string; agentDid: string; boxPublicKey: string;
   codeHash: string; tokenHash: string; expiresAt: number;
+  tailnetConfigId?: string;
 };
 const CONTEXT = 'agent.box-claim';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -49,7 +52,7 @@ function verified(row: typeof attestations.$inferSelect) {
   return row.payload as ClaimData;
 }
 
-async function claims(tx: Transaction, instanceId: string) {
+export async function claims(tx: Transaction, instanceId: string) {
   const rows = await tx.select().from(attestations).where(and(
     eq(attestations.contextType, CONTEXT), sql`${attestations.payload}->>'instanceId' = ${instanceId}`,
   ));
@@ -57,7 +60,7 @@ async function claims(tx: Transaction, instanceId: string) {
   return rows;
 }
 
-async function lockInstance(tx: Transaction, instanceId: string, expectedOwner?: string) {
+export async function lockInstance(tx: Transaction, instanceId: string, expectedOwner?: string) {
   const [genesis] = await tx.select().from(attestations).where(and(
     eq(attestations.contextType, 'agent.instance'), eq(attestations.contextId, instanceId),
     eq(attestations.type, 'instance.created'),
@@ -81,7 +84,7 @@ export async function requireClaimedInstance(tx: Transaction, instanceId: string
   return instance;
 }
 
-async function requireLiveOwner(tx: Transaction, ownerDid: string, actorDid: string) {
+export async function requireLiveOwner(tx: Transaction, ownerDid: string, actorDid: string) {
   const [membership] = await tx.select().from(identityMembers).where(and(
     eq(identityMembers.identityDid, ownerDid), eq(identityMembers.memberDid, actorDid), isNull(identityMembers.removedAt),
   )).for('share');
@@ -142,7 +145,10 @@ export function approveBoxClaim(ownerDid: string, actorDid: string, instanceId: 
       || history.some(row => row.contextId === issued.contextId && row.type === 'instance.claim.approved')) {
       throw new InstanceError('Claim already approved or consumed', 409);
     }
-    await audit(tx, issued.contextId!, 'instance.claim.approved', data, { actorDid, decidedAt, contentHash, operatorSignature: signature });
+    const tailnet = latestTailnetConfig(await tailnetHistory(tx, instanceId));
+    await audit(tx, issued.contextId!, 'instance.claim.approved', {
+      ...data, ...(tailnet ? { tailnetConfigId: tailnet.configId } : {}),
+    }, { actorDid, decidedAt, contentHash, operatorSignature: signature });
     return { status: 'approved', instanceId };
   });
 }
@@ -166,8 +172,12 @@ export function exchangeBoxClaim(raw: unknown) {
     }
     await requireLiveOwner(tx, data.ownerDid, (approval.payload as { actorDid: string }).actorDid);
     const sealed = await sealAgentKeyToBox(tx, data.ownerDid, data.agentDid, data.boxPublicKey);
+    const approved = verified(approval);
+    const config = latestTailnetConfig(await tailnetHistory(tx, instanceId));
+    if (config?.configId !== approved.tailnetConfigId) throw new InstanceError('Tailnet selection changed', 409);
+    const tailnet = config ? await sealTailnetKeyToBox(tx, config, data.boxPublicKey) : undefined;
     if (data.expiresAt <= Date.now()) throw new InstanceError('Claim expired', 410);
     await audit(tx, claimId, 'instance.claim.consumed', data);
-    return { instanceId, ...sealed };
+    return { instanceId, ...sealed, ...(tailnet ? { tailnet } : {}) };
   });
 }

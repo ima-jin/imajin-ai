@@ -78,6 +78,8 @@ import { POST as redeployInstall } from '@/app/auth/api/agents/instances/[id]/in
 import { POST as reportInstall } from '@/app/auth/api/agents/instances/[id]/install/report/route';
 import { boxInstall, requestInstall } from '../box-install';
 import { runInstall } from '../../../../../../deploy/owner-box/install.mjs';
+import { POST as sealTailnet } from '@/app/auth/api/agents/instances/[id]/tailnet/route';
+import { parseTailnetSettings } from '../box-tailnet-settings';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -472,6 +474,67 @@ describe('owner-box claim ceremony', () => {
   function exchangeBody(instanceId: string, claim: Record<string, unknown>) {
     return { instanceId, claimId: claim.claimId, exchangeToken: claim.exchangeToken };
   }
+
+  function tailnetInput() {
+    // Synthetic random enrollment-shaped fixture, never a working provider credential.
+    return { tailnet: 'fixture.example', tag: 'tag:fixture-box',
+      authKey: `tskey-auth-${randomBytes(24).toString('hex')}`, tagged: true, preauthorized: true };
+  }
+  it('seals only for the acting owner, binds the version to approval and delivers only box ciphertext once', async () => {
+    const { instance, keys, claim } = await fixture();
+    const input = tailnetInput();
+    h.seeds.push(input.authKey);
+    const response = await sealTailnet(request(input), context(instance.instanceId));
+    expect(response.status).toBe(201);
+    const config = await json(response);
+    expect(config).toMatchObject({ ownerDid: ORG, instanceId: instance.instanceId, sealed: true });
+    const grant = (await database.select().from(vaultDelegationGrants)).find(row => row.field.includes(config.configId))!;
+    expect(isPrivateCustodyField(grant.field)).toBe(true);
+    await expect(loadAndUnsealByGrantee(grant.field, grant.grantedTo)).rejects.toThrow('in-process purpose grant');
+    expect((await fetchGrantSecret({ grantId: grant.id, granteeDid: grant.grantedTo })).status).not.toBe('ok');
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(200);
+    expect((await sealTailnet(request(tailnetInput()), context(instance.instanceId))).status).toBe(409);
+    const delivery = await json(await exchangeClaim(post(exchangeBody(instance.instanceId, claim))));
+    const packet = delivery.tailnet;
+    const key = unwrapFieldKey(packet.wrappedKey, packet.senderPublicKey, keys.privateKey);
+    expect(JSON.parse(unsealSecret(packet.sealed, key))).toMatchObject({
+      configId: config.configId, ownerDid: ORG, instanceId: instance.instanceId,
+      authKey: input.authKey, tag: input.tag, tailnet: input.tailnet,
+    });
+    expect(() => unwrapFieldKey(packet.wrappedKey, packet.senderPublicKey, box().privateKey)).toThrow();
+    expect((await exchangeClaim(post(exchangeBody(instance.instanceId, claim)))).status).toBe(410);
+    const approvalRow = (await database.select().from(attestations)).find(row => row.type === 'instance.claim.approved')!;
+    expect(approvalRow.payload).toMatchObject({ tailnetConfigId: config.configId });
+  });
+  it('preserves old sealed versions without exporting them and refuses personal/foreign/non-owner contexts', async () => {
+    const { instance } = await fixture();
+    const first = await json(await sealTailnet(request(tailnetInput()), context(instance.instanceId)));
+    const second = await json(await sealTailnet(request(tailnetInput()), context(instance.instanceId)));
+    expect(second.generation).toBe(first.generation + 1);
+    expect(second.configId).not.toBe(first.configId);
+    h.auth = { identity: { id: HUMAN, subtype: 'human' } };
+    expect((await sealTailnet(request(tailnetInput()), context(instance.instanceId))).status).toBe(404);
+    h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner' } };
+    expect((await sealTailnet(request(tailnetInput()), context(instance.instanceId))).status).toBe(404);
+    h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'owner' } };
+    await database.update(identityMembers).set({ role: 'admin' });
+    expect((await sealTailnet(request(tailnetInput()), context(instance.instanceId))).status).toBe(403);
+  });
+  it.each([
+    { tailnet: '' }, { tailnet: 'https://untrusted.test/path' }, { tag: 'tag:*' }, { tag: 'bad' },
+    { authKey: 'not-an-enrollment-key' }, { tagged: false }, { preauthorized: false }, { extra: true },
+  ])('refuses invalid tailnet input without reflecting secret input %j', async patch => {
+    expect(() => parseTailnetSettings({ ...tailnetInput(), ...patch })).toThrow();
+  });
+  it('rolls claim consumption back when tailnet custody is unavailable', async () => {
+    const { instance, claim } = await fixture();
+    const config = await json(await sealTailnet(request(tailnetInput()), context(instance.instanceId)));
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(200);
+    const grant = (await database.select().from(vaultDelegationGrants)).find(row => row.field.includes(config.configId))!;
+    await database.update(vaultDelegationGrants).set({ status: 'revoked' }).where(eq(vaultDelegationGrants.id, grant.id));
+    expect((await exchangeClaim(post(exchangeBody(instance.instanceId, claim)))).status).toBe(503);
+    expect((await database.select().from(attestations)).some(row => row.type === 'instance.claim.consumed')).toBe(false);
+  });
 
   const pinned = `example-org/fictional-jin@${'a'.repeat(40)}:templates/sample-jin`;
   async function installFixture() {

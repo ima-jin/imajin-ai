@@ -93,18 +93,24 @@ function decryptGcm(blob, key) {
 /** Same X25519/HKDF/AES-GCM wire grammar as vault-core; no package install on the box. */
 export function openDelivery(delivery, boxPrivateKey, instanceId, agentDid) {
   if (delivery.instanceId !== instanceId || !agentDid || delivery.agentDid !== agentDid) throw new Error('Foreign instance delivery');
+  const bytes = openBoxSecret(delivery, boxPrivateKey);
+  let seed;
+  try { seed = bytes.toString('utf8'); } finally { bytes.fill(0); }
+  if (!/^[a-f0-9]{64}$/.test(seed)) throw new Error('Invalid agent key');
+  const ed = createPrivateKey({ key: Buffer.concat([ED_PRIVATE_PREFIX, Buffer.from(seed, 'hex')]), format: 'der', type: 'pkcs8' });
+  const derived = createPublicKey(ed).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+  if (derived !== delivery.publicKey || publicKeyDid(derived) !== agentDid) throw new Error('Agent key mismatch');
+  return { did: agentDid, privateKey: seed, publicKey: derived };
+}
+
+export function openBoxSecret(delivery, boxPrivateKey) {
   const privateKey = createPrivateKey({ key: Buffer.concat([X_PRIVATE_PREFIX, Buffer.from(boxPrivateKey, 'hex')]), format: 'der', type: 'pkcs8' });
   const publicKey = createPublicKey({ key: Buffer.concat([X_PUBLIC_PREFIX, Buffer.from(delivery.senderPublicKey, 'hex')]), format: 'der', type: 'spki' });
   const shared = diffieHellman({ privateKey, publicKey });
   const wrappingKey = Buffer.from(hkdfSync('sha256', shared, 'imajin-vault', 'vault-delegation-v2', 32));
   const fieldKey = decryptGcm({ encrypted: delivery.wrappedKey.encryptedKey, nonce: delivery.wrappedKey.nonce }, wrappingKey);
   try {
-    const seed = decryptGcm(delivery.sealed, fieldKey).toString('utf8');
-    if (!/^[a-f0-9]{64}$/.test(seed)) throw new Error('Invalid agent key');
-    const ed = createPrivateKey({ key: Buffer.concat([ED_PRIVATE_PREFIX, Buffer.from(seed, 'hex')]), format: 'der', type: 'pkcs8' });
-    const derived = createPublicKey(ed).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
-    if (derived !== delivery.publicKey || publicKeyDid(derived) !== agentDid) throw new Error('Agent key mismatch');
-    return { did: agentDid, privateKey: seed, publicKey: derived };
+    return decryptGcm(delivery.sealed, fieldKey);
   } finally { fieldKey.fill(0); wrappingKey.fill(0); shared.fill(0); }
 }
 
@@ -168,7 +174,13 @@ export async function runClaim(rawConfig, { transport = globalThis.fetch, print 
   print(`Approve box code ${state.code} on the agent card in ${config.kernelOrigin}/jin (10 minute expiry).`);
   const delivery = await waitForDelivery(config, state, transport, sleep);
   // Only the install process receives the decrypted seed, never a file or template.
-  return sealClaim(config, openDelivery(delivery, state.boxPrivateKey, config.instanceId, state.agentDid), store);
+  const identity = await sealClaim(config, openDelivery(delivery, state.boxPrivateKey, config.instanceId, state.agentDid), store);
+  if (delivery.tailnet) {
+    const bytes = openBoxSecret(delivery.tailnet, state.boxPrivateKey);
+    try { identity.tailnet = JSON.parse(bytes.toString('utf8')); }
+    finally { bytes.fill(0); }
+  }
+  return identity;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -7,6 +7,9 @@
 export const ATTESTATION_TYPES = [
   'instance.install.requested',
   'instance.install.step',
+  'instance.tailnet.sealed',
+  'instance.tailnet.observed',
+  'instance.tailnet.confirmed',
   'instance.claim.issued',
   'instance.claim.approved',
   'instance.claim.consumed',
@@ -357,6 +360,9 @@ export type AttestationType = typeof ATTESTATION_TYPES[number];
 export const MECHANICAL_ATTESTATION_TYPES = [
   'instance.install.requested',
   'instance.install.step',
+  'instance.tailnet.sealed',
+  'instance.tailnet.observed',
+  'instance.tailnet.confirmed',
   'instance.claim.issued',
   'instance.claim.approved',
   'instance.claim.consumed',
