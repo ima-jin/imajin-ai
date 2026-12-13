@@ -1,6 +1,6 @@
 # deploy/openclaw
 
-Direct gateway LLM usage is emitted by the sibling `ima-jin/openclaw-imajin-plugin` through `/usage/api/incurred`, not the inference passthrough.
+Direct gateway LLM usage is emitted by the sibling `ima-jin/openclaw-imajin-plugin` through `/usage/api/incurred`, not the inference passthrough; see its [`docs/gateway-usage.md`](https://github.com/ima-jin/openclaw-imajin-plugin/blob/main/docs/gateway-usage.md) for registration and retry setup.
 
 Support for `harness: 'openclaw'`, `placement: 'hosted'` (imajin-ai#2186,
 RFC-31 Phase 1). Unlike `deploy/nanoclaw/` (imajin-ai#1932), this directory
