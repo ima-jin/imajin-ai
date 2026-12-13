@@ -77,19 +77,32 @@ describe('profile load on mount', () => {
     expect(await screen.findByRole('region', { name: 'SSH public keys' })).toBeTruthy();
   });
 
-  it('places SSH key controls on the selected org profile rather than the personal session', async () => {
+  it.each([false, true])('places SSH key controls on the selected org profile rather than the personal session (deferred keys: %s)', async deferred => {
     const org = 'did:imajin:business';
     searchParams.set('did', org);
+    let releaseKeys!: (response: Response) => void;
+    const keysResponse = new Promise<Response>(resolve => { releaseKeys = resolve; });
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).endsWith('/ssh-keys')) return jsonResponse({ keys: [] });
+      if (String(input).endsWith('/ssh-keys')) return deferred ? keysResponse : jsonResponse({ keys: [] });
       if (String(input) === '/auth/api/session') return jsonResponse({ tier: 'verified' });
       return jsonResponse({ did: org, displayName: 'Business', handle: 'business' });
     });
     vi.stubGlobal('fetch', fetchSpy);
     render(<EditProfilePage />);
     await screen.findByText(`Profile: ${org}`);
+    if (deferred) {
+      expect(screen.queryByText('No SSH public keys added.')).toBeNull();
+      expect((screen.getByLabelText('New SSH public key') as HTMLTextAreaElement).disabled).toBe(true);
+      releaseKeys(jsonResponse({ keys: [] }));
+    }
+    // The DID label is render-time text, not a barrier for the child's passive
+    // effect. This state requires the SSH request and response to have completed.
+    await screen.findByText('No SSH public keys added.');
     expect(fetchSpy).toHaveBeenCalledWith(`/profile/api/profile/${encodeURIComponent(org)}/ssh-keys`,
       expect.objectContaining({ headers: { 'X-Acting-As': org } }));
+    await waitFor(() => expect((screen.getByLabelText('New SSH public key') as HTMLTextAreaElement).disabled).toBe(false));
+    expect(fetchSpy.mock.calls.some(([url]) =>
+      String(url) === `/profile/api/profile/${encodeURIComponent(DID)}/ssh-keys`)).toBe(false);
   });
 
   it('logs through fireAndForget instead of rejecting when loadProfile itself throws', async () => {
