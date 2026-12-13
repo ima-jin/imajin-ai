@@ -362,17 +362,15 @@ stale health observations cannot be ready. Plain steps remain plain. Optional
 checks without a fix still display their live result, but are not inserted
 into the registry's fix-bearing requirement list; no synthetic fix is invented.
 
-The generic **Plugin healthy** check requires a template-declared step named
-`plugin-health` whose `step-status` check refers to that same step. Its
-freshness bound comes from the declaration. A health-like label or an
-installation/desired-state success is not evidence of plugin health.
-Without this explicit observation it displays Pending. This convention
-does not run or install a probe, nor monitor `openclaw update` itself.
-
-The generic access requirement remains Pending while profile SSH keys
-(#3527), sealed tailnet/reachability (#3528) and access events (#3518) are
-unavailable to this consumer. Template success cannot override it. No access
-integration is implemented here. Owner fixes are their declared page links;
+Template rows render exactly the `label/check/fix/who` declared in `install.json`;
+there is no template-specific step-name or plugin-health convention in the card.
+The generic access requirement reads the selected run's signed `ssh-keys`,
+`tailnet-join` and `ssh-reachable` outcomes, never re-deriving key or ACL state.
+Declared `owner-tailnet-ssh` checks read the signed `ssh-reachable` outcome.
+Both also require the existing live provider to remain passed, so expired
+local readiness or owner confirmation invalidates historical success.
+Missing events remain Pending; template success cannot override them.
+Owner fixes are their declared page links;
 claim points to the actual signing control. Only the allowlisted
 `instance.redeploy` action dispatches the existing human-session install
 request; unknown actions remain unavailable, never shell commands.
@@ -400,8 +398,8 @@ Reports are retained as `instance.install.step` attestations in context
 `agent.instance.install`, keyed to the same instance, with the original agent
 signature plus a kernel-signed receipt. They are returned as `installEvents`
 on the existing owner-only instance detail GET (401 without authentication;
-403 for personal, admin/member and actingFor contexts; another owner's instance
-is not disclosed). They are observations,
+404 for personal context or another owner's instance, and 403 for
+admin/member and actingFor contexts). They are observations,
 not forged `instance.started` desired-state transitions. A fetch, execution or
 report refusal stops install; if the reporting endpoint is reachable the box
 signs a `failed` report. An unreachable endpoint cannot acknowledge a failure,

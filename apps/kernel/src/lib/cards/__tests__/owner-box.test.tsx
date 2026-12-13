@@ -20,7 +20,7 @@ describe('staff-Jin box CardKind', () => {
     const result = await registry.resolve('staff-jin-box', boxId, org);
     expect(read).toHaveBeenCalledWith(boxOwner, boxId);
     expect(result.requirements.filter(item => item.met).map(item => item.id))
-      .toEqual(['box:claim', 'box:install', 'box:plugin', 'template:plugin-health', 'template:owner-profile']);
+      .toEqual(['box:claim', 'box:install', 'template:plugin-health', 'template:owner-profile']);
     expect(result.requirements.find(item => item.id === 'box:access')?.met).toBe(false);
     expect(result.requirements.some(item => item.id === 'template:runtime' || item.id === 'template:advisory')).toBe(false);
     const html = renderToStaticMarkup(result.component);
@@ -63,6 +63,35 @@ describe('staff-Jin box CardKind', () => {
 });
 
 describe('live owner-box observations', () => {
+  it.each(['ready', 'missing-event', 'failed-event', 'expired-provider', 'new-run'])(
+    'resolves declared access from signed lifecycle events and the live provider: %s', mode => {
+      const data = state();
+      data.observations[1].payload.steps!.push({
+        name: 'custom-owner-access', label: 'Fictional owner connection',
+        check: { kind: 'owner-tailnet-ssh', maxAgeSeconds: 150 },
+        who: 'owner', fix: { href: '/profile/edit' },
+      });
+      data.ownerSshReachable = mode !== 'expired-provider';
+      for (const step of ['tailnet-join', 'ssh-keys', 'ssh-reachable']) {
+        if (mode === 'missing-event' && step === 'ssh-reachable') continue;
+        data.observations.push({
+          type: 'instance.install.step', receivedAt: now - 1,
+          payload: { ...data.observations[0].payload, step,
+            status: mode === 'failed-event' && step === 'ssh-reachable' ? 'failed' : 'ok' },
+        });
+      }
+      if (mode === 'new-run') data.observations.push({
+        type: 'instance.install.step', receivedAt: now,
+        payload: { ...data.observations[0].payload, step: 'tailnet-join', runId: 'new-run' },
+      });
+      const status = mode === 'ready' ? 'Ready' : 'Pending';
+      expect(row(data, 'box:access').status).toBe(status);
+      expect(row(data, 'template:custom-owner-access')?.status ?? 'Pending').toBe(status);
+      // An unconfirmed SSH connection is not a failed template installation.
+      if (mode === 'failed-event') expect(row(data, 'template:plugin-health').status).toBe('Ready');
+    },
+  );
+
   it.each(['stale', 'future', 'missing', 'failed', 'started', 'stopped', 'unclaimed', 'approved'])('does not treat %s health as ready', mode => {
     const data = state();
     const health = data.observations[3];
@@ -72,15 +101,14 @@ describe('live owner-box observations', () => {
     if (mode === 'failed' || mode === 'started') health.payload.status = mode;
     if (mode === 'stopped') data.instance.state = 'stopped';
     if (mode === 'unclaimed' || mode === 'approved') data.claim = mode;
-    expect(row(data, 'box:plugin').status).toBe('Pending');
     expect(row(data, 'template:plugin-health').status).toBe('Pending');
   });
   it('keeps the exact freshness boundary inclusive and recomputes after it', () => {
     const data = state();
     data.now = Date.parse(data.observations[3].payload.at!) + 300_000;
-    expect(row(data, 'box:plugin').status).toBe('Ready');
+    expect(row(data, 'template:plugin-health').status).toBe('Ready');
     data.now++;
-    expect(row(data, 'box:plugin').status).toBe('Pending');
+    expect(row(data, 'template:plugin-health').status).toBe('Pending');
   });
   it.each(['request', 'template', 'run', 'ambiguous', 'future-receipt'])('ignores old/ambiguous %s success', mode => {
     const data = state();
@@ -94,7 +122,7 @@ describe('live owner-box observations', () => {
       payload: { ...data.observations[0].payload, runId: 'new-run' },
     });
     if (mode === 'future-receipt') data.observations[1].receivedAt = now + 1;
-    expect(row(data, 'box:plugin').status).toBe('Pending');
+    expect(row(data, 'template:plugin-health')?.status ?? 'Pending').toBe('Pending');
   });
   it('shows claim exchange waiting and refuses to infer health from deployment or a health-like label', () => {
     const data = state(); data.claim = 'approved';
@@ -103,7 +131,6 @@ describe('live owner-box observations', () => {
     data.claim = 'claimed';
     data.observations[1].payload.steps = [{ name: 'runtime', label: 'Plugin healthy' }];
     expect(row(data, 'box:install').status).toBe('Ready');
-    expect(row(data, 'box:plugin').status).toBe('Pending');
     expect(row(data, 'box:access').status).toBe('Pending');
     data.claim = 'unclaimed';
     expect(row(data, 'box:claim').fix).toEqual({ who: 'owner', href: `#box-claim-${boxId}` });
@@ -112,6 +139,6 @@ describe('live owner-box observations', () => {
     const data = state();
     expect(row(data, 'template:runtime')).toMatchObject({ status: 'Step', fix: undefined });
     expect(row(data, 'template:advisory').fix).toBeUndefined();
-    expect(row(data, 'box:access').detail).toContain('#3528');
+    expect(row(data, 'box:access').detail).toContain('signed access events');
   });
 });

@@ -22,7 +22,7 @@ it('renders real owner page fixes, plain steps, explicit pending access and esca
   expect(screen.getAllByText(`Who: ${boxOwner}`)).not.toHaveLength(0);
   expect(screen.getByText('<script>not code</script>')).toBeDefined();
   expect(container.querySelector('script')).toBeNull();
-  expect(screen.getByText(/Pending profile SSH keys/)).toBeDefined();
+  expect(screen.getByText(/template-declared checks and signed access events/)).toBeDefined();
   expect(screen.getByText(/Plain template step/)).toBeDefined();
   expect(screen.getAllByText(/no action available here/)).toHaveLength(2);
 });
@@ -50,7 +50,7 @@ it('keeps install unavailable before encrypted exchange and mounts the existing 
   render(<BoxProvisioningCard card={view} />);
   expect((screen.getAllByRole('button', { name: 'Request install / redeploy' })[0] as HTMLButtonElement).disabled).toBe(true);
   const form = await screen.findByRole('form', { name: 'Approve owner box' });
-  expect(form.parentElement?.id).toBe('box-claim-inst_samplebox');
+  expect(form.closest('#box-claim-inst_samplebox')).not.toBeNull();
   expect(screen.getAllByRole('link', { name: 'Open control' })[0].getAttribute('href')).toBe('#box-claim-inst_samplebox');
 });
 

@@ -4,6 +4,7 @@ import { db, identities } from '@/src/db';
 import { getInstance } from '@/src/lib/auth/instance-registry';
 import { boxClaimState } from '@/src/lib/auth/box-claims';
 import { installHistory } from '@/src/lib/auth/box-install';
+import { readTailnetReadiness } from '@/src/lib/auth/box-tailnet-observation';
 import { installMessage } from '../../../../../deploy/owner-box/install-contract.mjs';
 import type { BoxObservation, BoxSnapshot } from './owner-box';
 
@@ -27,5 +28,7 @@ export async function readOwnerBox(ownerDid: string, id: string): Promise<BoxSna
     return { type: row.type, receivedAt: row.issuedAt.getTime(),
       payload: { ...payload, ...(row.type === 'instance.install.requested' ? { requestId: row.id } : {}) } as BoxObservation['payload'] };
   });
-  return { instance, claim: await boxClaimState(id, ownerDid, instance.agentDid), observations };
+  const readiness = await readTailnetReadiness(id);
+  return { instance, claim: await boxClaimState(id, ownerDid, instance.agentDid), observations,
+    ownerSshReachable: readiness.check?.status === 'passed' };
 }

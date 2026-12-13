@@ -900,7 +900,7 @@ paths:
         or arbitrary-text surface. Local SSH means an SSH banner on a local
         tailnet-address port 22, not end-user authentication or inbound ACL proof.
       responses:
-        "200": { description: "Private no-store {accepted:true}" }
+        "200": { description: "Private no-store {accepted:true,ownerSshReachable:boolean}; ownerSshReachable reflects the existing fresh owner-confirmed provider, not a local SSH banner. Exact retries return only {accepted:true} without refreshing the receipt." }
         "400": { description: Invalid or stale proof }
         "403": { description: Invalid claimed-agent signature or foreign instance }
         "409": { description: Unclaimed/destroyed instance, config mismatch or conflicting replay }
@@ -1061,8 +1061,8 @@ paths:
       responses:
         "200": { description: Own retained projection and ordered events }
         "401": { description: Authentication required }
-        "403": { description: "Owning business owner context required; personal, admin/member and actingFor refused" }
-        "404": { description: Unknown instance or owned by another business }
+        "403": { description: "Owning business owner context required; admin/member and actingFor refused" }
+        "404": { description: Unknown instance, personal context or owned by another business }
         "503": { description: Signed history unavailable or invalid }
     post:
       tags: [auth]
@@ -1112,9 +1112,13 @@ paths:
         Each row has id,label,status (Ready/Pending/Step), optional fix and detail.
         A fix carries who and exactly one href/action. Name-only template steps
         stay Step; stale/missing/future/prior-selection checks stay Pending.
-        Generic claim/install/plugin/access checks appear with declared template
-        rows. Plugin health needs a fresh declared plugin-health self-check.
-        Access stays Pending for the in-flight access integrations; no grants,
+        Generic claim/install/access checks appear with declared template
+        rows. No template-specific step names or health conventions are imposed.
+        Access reads signed ssh-keys/tailnet-join/ssh-reachable lifecycle outcomes
+        in the selected run, with the existing expiring owner-tailnet-ssh provider
+        invalidating historical access success. Template-declared owner-tailnet-ssh
+        checks use that signed ssh-reachable outcome and the same live provider.
+        Missing events or provider confirmation stay Pending; no grants,
         probes, key delivery or machine setup are executed by this GET.
         Only public projection fields are returned: no claim codes/hashes,
         bootstrap material, private keys or raw vault/receipt data.

@@ -20,6 +20,7 @@ export interface BoxSnapshot {
   instance: BoxInstance;
   claim: 'unclaimed' | 'approved' | 'claimed';
   observations: BoxObservation[];
+  ownerSshReachable?: boolean;
 }
 export interface OwnerBoxState extends BoxSnapshot { now: number }
 export interface BoxRow {
@@ -42,7 +43,8 @@ function current(state: OwnerBoxState) {
   const matching = state.observations.filter(row => row.type === 'instance.install.step'
     && row.payload.template === template && row.payload.requestId === requestId
     && Number.isFinite(row.receivedAt) && row.receivedAt <= state.now);
-  const starts = matching.filter(row => row.payload.step === 'fetch' && row.payload.status === 'started');
+  const starts = matching.filter(row => ['fetch', 'tailnet-join'].includes(row.payload.step ?? '')
+    && row.payload.status === 'started');
   const newest = Math.max(...starts.map(row => row.receivedAt));
   const runs = new Set(starts.filter(row => row.receivedAt === newest).map(row => row.payload.runId));
   // An ambiguous start cannot select a previous successful run.
@@ -55,20 +57,26 @@ function current(state: OwnerBoxState) {
 
 function checkMet(state: OwnerBoxState, run: BoxObservation[], check: TemplateStep['check']) {
   if (!check || state.claim !== 'claimed' || state.instance.state === 'stopped'
-    || run.some(row => row.payload.status === 'failed')) return false;
-  const latest = run.filter(row => row.payload.step === check.step)
+    || run.some(row => row.payload.status === 'failed'
+      && !['ssh-reachable', 'tailnet-join'].includes(row.payload.step ?? ''))) return false;
+  const step = check.kind === 'owner-tailnet-ssh' ? 'ssh-reachable' : check.step;
+  const latest = run.filter(row => row.payload.step === step)
     .sort((a, b) => b.receivedAt - a.receivedAt
       || Number(b.payload.status === 'ok') - Number(a.payload.status === 'ok'));
   const observation = latest[0];
+  // Access outcomes are already authenticated lifecycle events, not locally
+  // reconstructed key/ACL checks. The provider can invalidate historical success.
+  if (check.kind === 'owner-tailnet-ssh') {
+    return observation?.payload.status === 'ok' && state.ownerSshReachable === true;
+  }
   const at = Date.parse(observation?.payload.at ?? '');
   return observation?.payload.status === 'ok' && Number.isFinite(at)
     && at <= state.now && state.now - at <= check.maxAgeSeconds * 1000;
 }
 
-function genericRows(state: OwnerBoxState, run: BoxObservation[], steps: TemplateStep[]): BoxRow[] {
+function genericRows(state: OwnerBoxState, run: BoxObservation[]): BoxRow[] {
   const id = encodeURIComponent(state.instance.instanceId);
   const claimed = state.claim === 'claimed';
-  const health = steps.find(step => step.name === 'plugin-health' && step.check?.step === 'plugin-health');
   return [
     { id: 'box:claim', label: 'Claim this owner box', status: claimed ? 'Ready' : 'Pending',
       fix: state.claim === 'unclaimed' ? { who: 'owner', href: `#box-claim-${id}` }
@@ -77,13 +85,12 @@ function genericRows(state: OwnerBoxState, run: BoxObservation[], steps: Templat
     { id: 'box:install', label: 'Install selected template',
       status: claimed && run.some(row => row.payload.step === 'install' && row.payload.status === 'deployed') ? 'Ready' : 'Pending',
       fix: { who: 'kernel', action: 'instance.redeploy' } },
-    { id: 'box:plugin', label: 'Plugin healthy',
-      status: checkMet(state, run, health?.check) ? 'Ready' : 'Pending',
-      fix: { who: 'kernel', action: 'instance.redeploy' },
-      detail: 'Requires a fresh signed plugin-health check, not installation or desired-state success.' },
-    { id: 'box:access', label: 'Owner access', status: 'Pending',
+    { id: 'box:access', label: 'Owner access',
+      status: ['ssh-keys', 'tailnet-join', 'ssh-reachable'].every(step =>
+        run.findLast(row => row.payload.step === step)?.payload.status === 'ok')
+        && checkMet(state, run, { kind: 'owner-tailnet-ssh', maxAgeSeconds: 150 }) ? 'Ready' : 'Pending',
       fix: { who: 'kernel', action: 'owner-box.access.pending' },
-      detail: 'Pending profile SSH keys (#3527), sealed tailnet/reachability (#3528), and signed access events (#3518).' },
+      detail: 'Access readiness is shown by the template-declared checks and signed access events.' },
   ];
 }
 
@@ -100,7 +107,7 @@ function templateRow(state: OwnerBoxState, run: BoxObservation[], step: Template
 
 function rows(state: OwnerBoxState): BoxRow[] {
   const { run, steps } = current(state);
-  return [...genericRows(state, run, steps), ...steps.map(step => templateRow(state, run, step))];
+  return [...genericRows(state, run), ...steps.map(step => templateRow(state, run, step))];
 }
 
 export function ownerBoxView(state: OwnerBoxState): BoxCardView {

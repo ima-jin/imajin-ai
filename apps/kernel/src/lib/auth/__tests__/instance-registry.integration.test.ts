@@ -714,13 +714,13 @@ describe('owner-box claim ceremony', () => {
     expect(data.principalDid).toBe(ORG);
     expect(data.cards).toHaveLength(1);
     expect(data.cards[0].instance.ownerDid).toBe(ORG);
-    expect(data.cards[0].rows.find((row: { id: string }) => row.id === 'box:plugin').status).toBe('Ready');
+    expect(data.cards[0].rows.find((row: { id: string }) => row.id === 'template:plugin-health').status).toBe('Ready');
     expect(data.cards[0].rows.find((row: { id: string }) => row.id === 'box:access').status).toBe('Pending');
     expect(JSON.stringify(data)).not.toContain('codeHash');
     expect(JSON.stringify(data)).not.toContain('tokenHash');
     await requestInstall(ORG, HUMAN, id, {});
     const next = await json(await boxCards(request(undefined, 'GET')));
-    expect(next.cards[0].rows.find((row: { id: string }) => row.id === 'box:plugin').status).toBe('Pending');
+    expect(next.cards[0].rows.some((row: { id: string }) => row.id === 'template:plugin-health')).toBe(false);
     h.auth = { identity: { id: HUMAN, subtype: 'human', scope: 'actor' } };
     expect((await boxCards(request(undefined, 'GET'))).status).toBe(403);
     h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner', subtype: 'human' } };
@@ -802,7 +802,7 @@ describe('owner-box claim ceremony', () => {
     expect(result.instance.state).toBe('created');
     expect(JSON.stringify(result.installEvents)).not.toContain('"met"');
     h.auth = { identity: { id: HUMAN, subtype: 'human', scope: 'actor' } };
-    expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(403);
+    expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(404);
     h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner' } };
     expect((await detail(request(undefined, 'GET'), context(id))).status).toBe(404);
     h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'member' } };
@@ -1135,6 +1135,12 @@ describe('owner-box claim ceremony', () => {
       for (const row of observations) {
         expect(crypto.verifySync(row.payload.signature, installMessage(row.payload), publicKey)).toBe(true);
       }
+      const cards = await json(await boxCards(request(undefined, 'GET')));
+      expect(cards.cards[0].rows.find((row: { id: string }) => row.id === 'box:access').status).toBe('Ready');
+      const now = Date.now();
+      vi.spyOn(Date, 'now').mockReturnValue(now + 151_000);
+      const expired = await json(await boxCards(request(undefined, 'GET')));
+      expect(expired.cards[0].rows.find((row: { id: string }) => row.id === 'box:access').status).toBe('Pending');
     }
     expect(store.write).toHaveBeenCalledTimes(1);
     const metadata = await readFile(join(stateDir, 'identity.json'), 'utf8');
