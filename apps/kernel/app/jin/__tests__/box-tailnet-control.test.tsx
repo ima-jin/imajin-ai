@@ -38,6 +38,8 @@ it('uses a password field, requires both attestations, posts only to the kernel 
   const fetch = await setup();
   const field = await screen.findByLabelText('Tailnet auth key') as HTMLInputElement;
   expect(field.type).toBe('password');
+  const tagPattern = (screen.getByLabelText('Box tag') as HTMLInputElement).pattern;
+  expect(new RegExp(`^(?:${tagPattern})$`, 'v').test('tag:fixture-box')).toBe(true);
   expect((screen.getByRole('button', { name: 'Seal tailnet key' }) as HTMLButtonElement).disabled).toBe(true);
   await fill();
   fireEvent.click(screen.getByRole('button', { name: 'Seal tailnet key' }));

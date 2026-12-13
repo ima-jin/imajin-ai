@@ -4291,6 +4291,7 @@ capabilities:
         - /dev/grants-preview
         - /dev/org-connections-preview
         - /dev/owner-box-preview
+        - /dev/owner-box-tailnet-preview
         - /dev/runs-preview
       api: []
       sdk: []
@@ -4892,6 +4893,9 @@ coverage:
       capabilities:
         - preview-controls
     - path: apps/kernel/app/dev/owner-box-preview/page.tsx
+      capabilities:
+        - preview-controls
+    - path: apps/kernel/app/dev/owner-box-tailnet-preview/page.tsx
       capabilities:
         - preview-controls
     - path: apps/kernel/app/dev/runs-preview/page.tsx

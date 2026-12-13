@@ -109,7 +109,7 @@ export function BoxTailnetControl({ instanceId, ownerDid, transport }: Readonly<
             className="min-h-11 max-w-full rounded border border-gray-600 bg-black px-2" />
         </label>
         <label className="block">Box tag{' '}
-          <input value={tag} onChange={event => setTag(event.target.value)} required pattern="tag:[a-z][a-z0-9-]{0,62}"
+          <input value={tag} onChange={event => setTag(event.target.value)} required pattern={'tag:[a-z][a-z0-9\\-]{0,62}'}
             className="min-h-11 max-w-full rounded border border-gray-600 bg-black px-2" />
         </label>
         <label className="block">Tailnet auth key{' '}
