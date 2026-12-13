@@ -1,5 +1,7 @@
 # deploy/openclaw
 
+Direct gateway LLM usage is emitted by the sibling `ima-jin/openclaw-imajin-plugin` through `/usage/api/incurred`, not the inference passthrough.
+
 Support for `harness: 'openclaw'`, `placement: 'hosted'` (imajin-ai#2186,
 RFC-31 Phase 1). Unlike `deploy/nanoclaw/` (imajin-ai#1932), this directory
 does **not** ship a `Dockerfile`/`docker-compose.yml` yet — see "Why no
