@@ -2,6 +2,21 @@ import { expect, it } from 'vitest';
 import { generateKeyPairSync, sign, verify } from 'node:crypto';
 import { installMessage, validateSteps } from '../../deploy/owner-box/install-contract.mjs';
 import { fictionalSteps } from './fixtures/fictional-install-steps.mjs';
+import { readFileSync } from 'node:fs';
+import { parse } from 'yaml';
+
+it('publishes access observations and owner-only status codes in the kernel spec', () => {
+  const spec = parse(readFileSync(new URL('../../apps/kernel/api-spec/auth.yaml', import.meta.url), 'utf8'));
+  const detail = spec.paths['/api/agents/instances/{id}'].get;
+  expect(detail.responses['401']).toBeDefined();
+  expect(detail.responses['403'].description).toContain('actingFor');
+  const report = spec.paths['/api/agents/instances/{id}/install/report'].post;
+  expect(report.description).toContain('imajin.owner-box.install.v3');
+  expect(report.description).toContain('ssh-keys');
+  expect(report.description).toContain('tailnet-join');
+  expect(report.description).toContain('ssh-reachable');
+  expect(report.requestBody.content['application/json'].schema.properties.observation.additionalProperties).toBe(false);
+});
 
 const manifest = steps => ({ version: 1, steps });
 const step = patch => [{ name: 'sample', ...patch }];

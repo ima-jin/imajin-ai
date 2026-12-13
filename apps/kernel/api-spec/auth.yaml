@@ -1061,7 +1061,7 @@ paths:
       responses:
         "200": { description: Own retained projection and ordered events }
         "401": { description: Authentication required }
-        \"403\": { description: Owning business owner context required; personal, admin/member and actingFor refused }
+        "403": { description: "Owning business owner context required; personal, admin/member and actingFor refused" }
         "404": { description: Unknown instance or owned by another business }
         "503": { description: Signed history unavailable or invalid }
     post:

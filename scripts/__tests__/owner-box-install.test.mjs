@@ -73,9 +73,10 @@ it.each([false, true])('signs access checks on each deploy but not on same-selec
   f.selected.sshPublicKeys = [key, key];
   f.selected.tailnet = { configId: `tnet_${'a'.repeat(32)}`, tag: 'tag:staff' };
   const joinTailnet = vi.fn(async () => ({ status: 'ok' }));
+  const exec = vi.fn(async () => ({}));
   const transport = async (url, init) => url.endsWith('/tailnet/report')
     ? Response.json({ accepted: true, ownerSshReachable: confirmed }) : f.transport(url, init);
-  const options = { ...f, transport, joinTailnet };
+  const options = { ...f, transport, joinTailnet, exec };
   await runInstall(f.cfg, options);
   const access = f.reports.filter(item => item.observation);
   expect(access).toMatchObject([
@@ -86,7 +87,7 @@ it.each([false, true])('signs access checks on each deploy but not on same-selec
       observation: { keyCount: 1, fingerprints: [parseProfileSshKey(key).fingerprint] } },
   ]);
   if (!confirmed) expect(access[1].observation.rule).toEqual(sshAccessRule('tag:staff'));
-  expect(JSON.stringify(f.reports)).not.toContain(key.split(' ')[1]);
+  expect(JSON.stringify([f.reports, exec.mock.calls])).not.toContain(key.split(' ')[1]);
   const count = f.reports.length;
   expect(await runInstall(f.cfg, options)).toEqual({ changed: false });
   expect(f.reports).toHaveLength(count);

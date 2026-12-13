@@ -928,11 +928,11 @@ describe('owner-box claim ceremony', () => {
     }), humanKeys.publicKey)).toBe(true);
     expect(h.seeds).toHaveLength(1);
   });
-  it.each(['success', 'write', 'resolve', 'tailnet'])('continues real claim routes into signed store %s without copying the key', async outcome => {
+  it.each(['success', 'write', 'resolve', 'tailnet', 'tailnet-failed'])('continues real claim routes into signed store %s without copying the key', async outcome => {
     const { instance } = await created({ template: pinned });
     await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
     await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
-    const settings = outcome === 'tailnet' ? tailnetInput() : null;
+    const settings = outcome.startsWith('tailnet') ? tailnetInput() : null;
     if (settings) {
       h.seeds.push(settings.authKey);
       expect((await sealTailnet(request(settings), context(instance.instanceId))).status).toBe(201);
@@ -966,6 +966,7 @@ describe('owner-box claim ceremony', () => {
     const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir };
     const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
     const joinTailnet = vi.fn(async (_config, _selected, credential) => {
+      if (outcome === 'tailnet-failed') throw new Error(credential.authKey);
       if (joinTailnet.mock.calls.length > 1) expect(credential).toBeUndefined();
       else if (credential?.authKey !== settings?.authKey) throw new Error('Claim credential mismatch');
       return { status: 'ok', joined: true, tagApplied: true, tailnet: 'fixture.example',
@@ -974,6 +975,20 @@ describe('owner-box claim ceremony', () => {
     const options = { identity, store, fetchSource, joinTailnet, getUid: () => 1000, transport: async (url: string, init: RequestInit) =>
       url.endsWith('/tailnet/report') ? reportTailnet(new Request(url, init), context(instance.instanceId))
         : installReport(instance.instanceId, JSON.parse(init.body as string)) };
+    if (outcome === 'tailnet-failed') {
+      await expect(runInstall(cfg, options)).rejects.toThrow('Tailnet readiness unavailable');
+      const result = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
+      expect(result.installEvents.map((row: { payload: { step: string; status: string } }) =>
+        `${row.payload.step}:${row.payload.status}`)).toEqual([
+        'tailnet-join:started', 'tailnet-join:failed', 'ssh-reachable:started', 'ssh-reachable:failed',
+      ]);
+      expect(result.installEvents[1].payload.observation).toEqual({ code: 'Tailnet readiness unavailable' });
+      expect(result.installEvents[3].payload.observation.rule).toEqual(sshAccessRule(settings!.tag));
+      expect(result.tailnetReadiness.check.locallyReady).toBe(false);
+      expect(fetchSource).not.toHaveBeenCalled();
+      await expect(readFile(join(stateDir, 'installed.json'))).rejects.toThrow();
+      return;
+    }
     if (storeFailure) {
       await expect(runInstall(cfg, options)).rejects.toThrow('Template install failed');
       expect(fetchSource).not.toHaveBeenCalled();
