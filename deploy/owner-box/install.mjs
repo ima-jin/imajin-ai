@@ -196,7 +196,8 @@ export async function runInstall(rawConfig, {
     step = 'ssh-keys';
     await report(step, 'started');
     await syncAuthorizedKeys(config.stateDir, selected.sshPublicKeys);
-    const fingerprints = [...new Set(selected.sshPublicKeys.map(key => parseProfileSshKey(key).fingerprint))].sort();
+    const fingerprints = [...new Set(selected.sshPublicKeys.map(key => parseProfileSshKey(key).fingerprint))]
+      .sort((a, b) => a.localeCompare(b, 'en'));
     await report(step, 'ok', undefined, { keyCount: fingerprints.length, fingerprints });
     await forEachSequential(steps, async item => {
       step = item.name;

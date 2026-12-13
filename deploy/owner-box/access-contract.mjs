@@ -23,7 +23,7 @@ function keyObservation(value) {
     || value.fingerprints.some(item => typeof item !== 'string' || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(item))
     || new Set(value.fingerprints).size !== value.fingerprints.length
     || value.keyCount !== value.fingerprints.length) throw new Error('Invalid SSH key observation');
-  return { keyCount: value.keyCount, fingerprints: [...value.fingerprints].sort() };
+  return { keyCount: value.keyCount, fingerprints: [...value.fingerprints].sort((a, b) => a.localeCompare(b, 'en')) };
 }
 
 /** @returns {{verification: string, reachable: boolean, rule?: ReturnType<typeof sshAccessRule>}} */

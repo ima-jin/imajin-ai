@@ -155,6 +155,14 @@ it('never signs a combined declaration and observation', () => {
     observation: { keyCount: 0, fingerprints: [] } })).toThrow();
 });
 
+it('sorts multiple fingerprints without mutating their source order', () => {
+  const first = `SHA256:${'a'.repeat(43)}`;
+  const last = `SHA256:${'z'.repeat(43)}`;
+  const observation = { keyCount: 2, fingerprints: [last, first] };
+  expect(validateAccessObservation('ssh-keys', 'ok', observation).fingerprints).toEqual([first, last]);
+  expect(observation.fingerprints).toEqual([last, first]);
+});
+
 it('refuses invalid metadata and an unacknowledged declaration before template execution', async () => {
   const f = await fixture();
   const exec = vi.fn();
