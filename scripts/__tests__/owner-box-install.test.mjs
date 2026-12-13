@@ -7,6 +7,7 @@ import { runInstall, installIdentity, fetchTemplate, validateSteps } from '../..
 import { installMessage, parseTemplate } from '../../deploy/owner-box/install-contract.mjs';
 import { claimedIdentity, publicKeyDid, runnerEnvironment } from '../../deploy/owner-box/identity.mjs';
 import { memoryStore } from './fixtures/owner-box-store.mjs';
+import { fictionalSteps } from './fixtures/fictional-install-steps.mjs';
 
 const origin = 'https://kernel.test';
 const sha = 'a'.repeat(40);
@@ -42,6 +43,42 @@ async function fixture() {
   return { cfg, signer, identity, store, pair, selected, reports, transport, fetchSource, checkout, getUid: () => 1000 };
 }
 afterEach(() => vi.restoreAllMocks());
+
+it('carries a fictional full declaration into signed history and context without executing its checks or fixes', async () => {
+  const f = await fixture();
+  await writeFile(join(f.checkout, 'install.json'), JSON.stringify({ version: 1, steps: fictionalSteps }));
+  const exec = vi.fn(async () => ({}));
+  await runInstall(f.cfg, { ...f, exec });
+  const declaration = f.reports.find(item => item.steps);
+  expect(declaration).toMatchObject({ step: 'fetch', status: 'ok', steps: fictionalSteps });
+  expect(f.reports.filter(item => item.steps)).toHaveLength(1);
+  const options = exec.mock.calls[0][2];
+  const context = JSON.parse(await readFile(options.env.IMAJIN_INSTALL_CONTEXT, 'utf8'));
+  expect(context.steps).toEqual(fictionalSteps);
+  expect(context.stepDeclaration).toEqual(declaration);
+  expect((await stat(options.env.IMAJIN_INSTALL_CONTEXT)).mode & 0o777).toBe(0o600);
+  expect(exec.mock.calls.map(call => [call[0], call[1].at(-1)]))
+    .toEqual(fictionalSteps.map(item => ['/bin/sh', item.name]));
+  expect(JSON.stringify(exec.mock.calls)).not.toContain('instance.redeploy');
+  expect(JSON.stringify(exec.mock.calls)).not.toContain('/profile/edit');
+});
+
+it('refuses invalid metadata and an unacknowledged declaration before template execution', async () => {
+  const f = await fixture();
+  const exec = vi.fn();
+  await writeFile(join(f.checkout, 'install.json'), JSON.stringify({
+    version: 1, steps: [{ name: 'sample', check: { kind: 'shell', command: 'no' } }],
+  }));
+  await expect(runInstall(f.cfg, { ...f, exec })).rejects.toThrow('Template install failed');
+  expect(exec).not.toHaveBeenCalled();
+  expect(f.reports.at(-1)).toMatchObject({ step: 'fetch', status: 'failed' });
+  await writeFile(join(f.checkout, 'install.json'), JSON.stringify({ version: 1, steps: fictionalSteps }));
+  const transport = async (url, init) => JSON.parse(init.body).steps
+    ? new Response(null, { status: 403 }) : f.transport(url, init);
+  await expect(runInstall(f.cfg, { ...f, exec, transport })).rejects.toThrow('Template install failed');
+  expect(exec).not.toHaveBeenCalled();
+  await expect(readFile(join(f.cfg.stateDir, 'installed.json'))).rejects.toThrow();
+});
 
 it('executes named template steps, signs every phase, preserves the sole key, and no-ops the same selection', async () => {
   const f = await fixture();

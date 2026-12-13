@@ -6,7 +6,7 @@ import { getNodeSigningIdentity } from '@/src/lib/vault/sealing';
 import { prepareMechanicalAttestation } from './emit-mechanical-attestation';
 import { claimObject, claimString, INSTANCE_ID, requireClaimedInstance } from './box-claims';
 import { InstanceError } from './instance-registry';
-import { installMessage, parseTemplate } from '../../../../../deploy/owner-box/install-contract.mjs';
+import { installMessage, parseTemplate, validateSteps } from '../../../../../deploy/owner-box/install-contract.mjs';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const CONTEXT = 'agent.instance.install';
@@ -14,6 +14,7 @@ const TYPES = ['instance.install.requested', 'instance.install.step'] as const;
 type InstallInput = {
   instanceId: string; template: string; requestId: string; runId: string;
   step: string; status: string; at: string; nonce: string; signature: string;
+  steps?: ReturnType<typeof validateSteps>;
 };
 
 function pinnedTemplate(value: unknown): string {
@@ -71,7 +72,7 @@ export function requestInstall(ownerDid: string, actorDid: string, instanceId: s
 }
 
 function parseInput(raw: unknown, instanceId: string): InstallInput {
-  const input = claimObject(raw, ['instanceId', 'template', 'requestId', 'runId', 'step', 'status', 'at', 'nonce', 'signature']);
+  const input = claimObject(raw, ['instanceId', 'template', 'requestId', 'runId', 'step', 'status', 'at', 'nonce', 'signature', 'steps']);
   claimString(input.instanceId, INSTANCE_ID);
   if (input.instanceId !== instanceId) throw new InstanceError('Foreign instance', 403);
   for (const field of ['template', 'requestId', 'runId', 'step', 'status', 'at', 'nonce', 'signature']) {
@@ -83,13 +84,24 @@ function parseInput(raw: unknown, instanceId: string): InstallInput {
   claimString(input.step, /^[a-z][a-z0-9-]{0,63}$/);
   claimString(input.signature, /^[a-f0-9]{128}$/);
   if (!['poll', 'started', 'ok', 'failed', 'deployed'].includes(input.status as string)) throw new InstanceError('Invalid install status', 400);
+  if (Object.hasOwn(input, 'steps')) {
+    if (input.step !== 'fetch' || input.status !== 'ok') throw new InstanceError('Steps require fetch ok', 400);
+    try { input.steps = validateSteps({ version: 1, steps: input.steps }); }
+    catch { throw new InstanceError('Invalid install step declaration', 400); }
+  }
   return input as InstallInput;
 }
 
 function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: InstallInput) {
   const run = rows.filter(row => row.type === 'instance.install.step'
     && row.payload.runId === input.runId).map(row => row.payload as unknown as InstallInput);
+  if (run.some(item => item.template !== input.template || item.requestId !== input.requestId)) {
+    throw new InstanceError('Install run selection changed', 409);
+  }
   const has = (step: string, status: string) => run.some(item => item.step === step && item.status === status);
+  const declared = run.find(item => item.steps)?.steps;
+  if (declared && !['fetch', 'render', 'install'].includes(input.step)
+    && !declared.some(step => step.name === input.step)) throw new InstanceError('Undeclared install step', 409);
   const pending = run.filter(item => item.status === 'started' && !has(item.step, 'ok'));
   if (run.some(item => item.status === 'failed' || item.status === 'deployed')) {
     throw new InstanceError('Install run already ended', 409);
@@ -106,6 +118,7 @@ function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: Inst
   if (input.status === 'failed' && !has(input.step, 'started')) throw new InstanceError('Step was not started', 409);
   if (input.status === 'deployed' && (input.step !== 'install' || pending.length > 0
     || !has('fetch', 'ok') || !has('render', 'ok')
+    || declared?.some(step => !has(step.name, 'ok'))
     || !run.some(item => !['fetch', 'render'].includes(item.step) && item.status === 'ok'))) {
     throw new InstanceError('Install is incomplete', 409);
   }

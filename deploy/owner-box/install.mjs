@@ -5,8 +5,10 @@ import { promisify } from 'node:util';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import { privateFile, validateConfig, writePrivateFile } from './runner.mjs';
-import { installMessage, parseTemplate } from './install-contract.mjs';
+import { installMessage, parseTemplate, validateSteps } from './install-contract.mjs';
 import { openClawStore, runnerEnvironment, storedIdentity } from './identity.mjs';
+
+export { validateSteps } from './install-contract.mjs';
 
 const execute = promisify(execFile);
 const randomId = () => randomBytes(16).toString('hex');
@@ -72,21 +74,7 @@ async function containedFile(root, path) {
   return actual;
 }
 
-export function validateSteps(manifest) {
-  if (manifest?.version !== 1 || !Array.isArray(manifest.steps)
-    || manifest.steps.length < 1 || manifest.steps.length > 32
-    || Object.keys(manifest).some(key => !['version', 'steps'].includes(key))) throw new Error('Invalid install manifest');
-  const names = new Set();
-  for (const step of manifest.steps) {
-    if (!step || typeof step.name !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(step.name) || names.has(step.name)
-      || ['fetch', 'render', 'install'].includes(step.name)
-      || Object.keys(step).some(key => key !== 'name')) throw new Error('Invalid install step');
-    names.add(step.name);
-  }
-  return manifest.steps;
-}
-
-async function renderFiles(config, selected, directory, identity) {
+async function renderFiles(config, selected, directory, identity, declaration) {
   if (!Array.isArray(selected.files) || selected.files.length > 64) throw new Error('Invalid rendered envelope');
   await forEachSequential(selected.files, async file => {
     if (typeof file.relativePath !== 'string' || !/^(openclaw|envelope)\/[A-Za-z0-9_./-]+$/.test(file.relativePath)
@@ -111,6 +99,7 @@ async function renderFiles(config, selected, directory, identity) {
   await writePrivateFile(join(directory, 'instance.json'), {
     instanceId: config.instanceId, agentDid: selected.agentDid, ownerDid: selected.ownerDid,
     kernelOrigin: config.kernelOrigin, keypair: identity.keypair, stateDir: config.stateDir,
+    steps: declaration.steps, stepDeclaration: declaration,
   });
 }
 
@@ -137,13 +126,16 @@ export async function runInstall(rawConfig, {
   const signer = identity.signer;
   const runId = randomId();
   let selected = { template: '', requestId: 'initial' };
-  const report = async (step, status) => {
+  const report = async (step, status, steps) => {
     const input = { instanceId: config.instanceId, template: selected.template, requestId: selected.requestId,
-      runId, step, status, at: new Date().toISOString(), nonce: randomId() };
-    return jsonRequest(config, `/auth/api/agents/instances/${config.instanceId}/install/report`,
-      { ...input, signature: signer.sign(installMessage(input)) }, transport);
+      runId, step, status, at: new Date().toISOString(), nonce: randomId(),
+      ...(steps ? { steps } : {}) };
+    const signed = { ...input, signature: signer.sign(installMessage(input)) };
+    const response = await jsonRequest(config, `/auth/api/agents/instances/${config.instanceId}/install/report`,
+      signed, transport);
+    return { response, signed };
   };
-  selected = await report('install', 'poll');
+  selected = (await report('install', 'poll')).response;
   const markerPath = join(config.stateDir, 'installed.json');
   if (selected.instanceId !== config.instanceId || selected.publicKey !== signer.publicKey
     || typeof selected.agentDid !== 'string' || !/^did:imajin:[A-Za-z0-9]+$/.test(selected.agentDid)
@@ -160,11 +152,11 @@ export async function runInstall(rawConfig, {
     const manifestPath = await containedFile(root, join(source.directory, 'install.json'));
     const script = await containedFile(root, join(source.directory, 'install'));
     const steps = validateSteps(JSON.parse(await readFile(manifestPath, 'utf8')));
-    await report(step, 'ok');
+    const declaration = (await report(step, 'ok', steps)).signed;
     step = 'render';
     await report(step, 'started');
     const rendered = await mkdtemp(join(config.stateDir, 'rendered-'));
-    await renderFiles(config, selected, rendered, identity);
+    await renderFiles(config, selected, rendered, identity, declaration);
     await report(step, 'ok');
     await forEachSequential(steps, async item => {
       step = item.name;

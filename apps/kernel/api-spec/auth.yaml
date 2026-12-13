@@ -1033,6 +1033,24 @@ paths:
         receipt, type instance.install.step, context agent.instance.install,
         context ID equal to instance ID. No script output or key material.
         Generic attestation ingress refuses these reserved instance.* types.
+        Optional steps is the full validated install.json step declaration,
+        accepted only on fetch/ok before template execution. It switches the
+        signature tuple prefix to imajin.owner-box.install.v2 and appends the
+        normalized steps array after nonce. Reports without steps keep the
+        exact v1 signature grammar. The shared validateSteps implementation
+        in deploy/owner-box/install-contract.mjs defines deterministic key order.
+        Each step has name and optional label, check, who, fix; see the
+        deploy/owner-box/README.md Template contract for bounds and semantics.
+        The only check kind is step-status (step, maxAgeSeconds 1-86400):
+        references a fresh signed ok observation in the current selection/run,
+        never code or a URL probe. A fix requires who and exactly one href
+        (local page/HTTPS) or named action; owner fixes require href.
+        Metadata is carried, not executed or treated as proof of readiness.
+        The original agent-signed list is retained in installEvents on the
+        owner-authorized instance detail. Declared runs cannot report unknown
+        steps or deploy before all declared steps have ok observations.
+        Run IDs cannot cross template/request selections. Legacy name-only
+        steps/reports remain valid; no secrets or authority are added.
       requestBody:
         required: true
         content:
@@ -1051,6 +1069,39 @@ paths:
                 at: { type: string, format: date-time }
                 nonce: { type: string, pattern: '^[a-f0-9]{32}$' }
                 signature: { type: string, pattern: '^[a-f0-9]{128}$' }
+                steps:
+                  type: array
+                  minItems: 1
+                  maxItems: 32
+                  description: Full validated template declaration on fetch/ok only; bound by the v2 signature.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [name]
+                    properties:
+                      name: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$', description: "Unique; fetch/render/install are reserved." }
+                      label: { type: string, minLength: 1, maxLength: 160 }
+                      who: { type: string, description: "owner, Jin, kernel or actor DID; required with fix" }
+                      check:
+                        type: object
+                        additionalProperties: false
+                        required: [kind, step, maxAgeSeconds]
+                        properties:
+                          kind: { type: string, enum: [step-status] }
+                          step: { type: string, description: A step name in this manifest }
+                          maxAgeSeconds: { type: integer, minimum: 1, maximum: 86400 }
+                      fix:
+                        oneOf:
+                          - type: object
+                            additionalProperties: false
+                            required: [href]
+                            properties:
+                              href: { type: string, minLength: 1, maxLength: 512, description: Root-relative page or HTTPS URL without credentials }
+                          - type: object
+                            additionalProperties: false
+                            required: [action]
+                            properties:
+                              action: { type: string, minLength: 1, maxLength: 100, pattern: '^[a-z][a-z0-9]*(?:[.:-][a-z0-9]+)*$', description: Named reference only; not executed by installer }
       responses:
         "200": { description: Private no-store selection/envelope or accepted receipt }
         "400": { description: Malformed fields or stale proof }
