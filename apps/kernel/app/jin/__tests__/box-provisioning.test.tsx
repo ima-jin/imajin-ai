@@ -68,12 +68,12 @@ it('refreshes on timer, focus, successful controls and manual refresh; clears ol
   vi.stubGlobal('fetch', fetch);
   const { unmount } = render(<BoxProvisioningPanel />);
   await screen.findByRole('article');
-  expect(fetch.mock.calls.length).toBe(1);
+  expect(fetch.mock.calls).toHaveLength(1);
   await act(async () => { timer?.(); });
   await act(async () => { globalThis.dispatchEvent(new Event('focus')); });
   await act(async () => { globalThis.dispatchEvent(new Event('imajin:box-changed')); });
   fireEvent.click(screen.getByRole('button', { name: 'Refresh box cards' }));
-  await waitFor(() => expect(fetch.mock.calls.length).toBe(5));
+  await waitFor(() => expect(fetch.mock.calls).toHaveLength(5));
   fetch.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
   await act(async () => { globalThis.dispatchEvent(new Event('imajin:acting-as-changed')); });
   expect(screen.queryByRole('article')).toBeNull();

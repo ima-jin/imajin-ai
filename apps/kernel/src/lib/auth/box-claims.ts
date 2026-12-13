@@ -61,7 +61,7 @@ export async function claims(tx: Transaction, instanceId: string) {
 }
 
 /** Public claim state only; never expose codes, hashes, envelopes or bootstrap keys. */
-export async function boxClaimState(instanceId: string, ownerDid: string, agentDid: string) {
+export function boxClaimState(instanceId: string, ownerDid: string, agentDid: string) {
   return db.transaction(async tx => {
     const rows = await claims(tx, instanceId);
     const data = rows.map(row => ({ type: row.type, payload: row.payload as ClaimData }));

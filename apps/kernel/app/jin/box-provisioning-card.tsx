@@ -52,6 +52,6 @@ export function BoxProvisioningCard({ card, claimTransport, request = fetch }: R
     {card.claim === 'unclaimed' && <div id={`box-claim-${encodeURIComponent(card.instance.instanceId)}`}>
       <BoxClaimControl agentDid={card.instance.agentDid} transport={claimTransport} />
     </div>}
-    {notice && <p role="status">{notice}</p>}
+    {notice && <output className="block">{notice}</output>}
   </article>;
 }
