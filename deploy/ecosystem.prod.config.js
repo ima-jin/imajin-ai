@@ -1,3 +1,4 @@
+// Kernel production process ownership is defined here; app repos own their deploys.
 // pm2 must exec the listener directly (#2447). Never use `script: "npm"` /
 // `args: "start"` for an app we own: pm2 tracks the npm wrapper, so on restart
 // it kills npm while the `sh -c next start` -> `next-server` grandchildren
