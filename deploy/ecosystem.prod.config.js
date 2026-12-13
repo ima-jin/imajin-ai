@@ -94,9 +94,6 @@ module.exports = {
       // every other app (#2547) as a cap for an in-flight /api/cron/* call.
       "kill_timeout": 15000
     },
-    // Auth, registry, connections, pay, profile, chat and media are served
-    // in-process by prod-jin. Their standalone apps were removed in #615;
-    // declaring them here makes readiness require nonexistent PM2 processes.
     {
       "name": "prod-fixready",
       "cwd": "/home/jin/prod/imajin-fixready",
