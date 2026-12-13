@@ -83,7 +83,7 @@ import { parseTailnetSettings } from '../box-tailnet-settings';
 import { POST as reportTailnet } from '@/app/auth/api/agents/instances/[id]/tailnet/report/route';
 import { POST as confirmTailnet } from '@/app/auth/api/agents/instances/[id]/tailnet/confirm/route';
 import { parseTailnetObservation } from '../box-tailnet-observation';
-import { tailnetMessage } from '../../../../../../deploy/owner-box/tailnet-contract.mjs';
+import { tailnetMessage, tailnetReadinessDeclaration } from '../../../../../../deploy/owner-box/tailnet-contract.mjs';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -561,6 +561,10 @@ describe('owner-box claim ceremony', () => {
     expect((await reportTailnet(post(body), context(id))).status).toBe(200);
     const read = () => readTailnet(request(undefined, 'GET'), context(id));
     const before = await json(await read());
+    expect(before.declaration).toEqual(tailnetReadinessDeclaration());
+    const card = await json(await detail(request(undefined, 'GET'), context(id)));
+    expect(card.tailnetReadiness).toEqual(before);
+    expect(card.installEvents).toEqual([]); // Provider metadata is not a synthetic successful template step.
     expect(before.check).toMatchObject({ status: 'pending', verification: 'owner-confirmed', locallyReady: true,
       fix: { who: 'owner', href: 'https://login.tailscale.com/admin/acls' } });
     expect(JSON.parse(before.check.fix.snippet)).toEqual({
@@ -640,6 +644,20 @@ describe('owner-box claim ceremony', () => {
     return { ...input, signature: crypto.signSync(installMessage(input), seed) };
   }
   const installReport = (id: string, body: unknown) => reportInstall(post(body), context(id));
+
+  it('retains signed template declarations selecting tailnet readiness without turning their presence into access proof', async () => {
+    const { instance } = await installFixture();
+    const id = instance.instanceId;
+    expect((await installReport(id, installProof(id))).status).toBe(200);
+    const declaration = tailnetReadinessDeclaration();
+    const proof = installProof(id, { status: 'ok', steps: [declaration] });
+    expect((await installReport(id, proof)).status).toBe(200);
+    const result = await json(await detail(request(undefined, 'GET'), context(id)));
+    expect(result.installEvents.at(-1).payload.steps).toEqual([declaration]);
+    expect(result).not.toHaveProperty('tailnetReadiness'); // No sealed enrollment/provider means pending, not met.
+    const tampered = { ...proof, steps: [{ ...declaration, who: 'kernel' }] };
+    expect((await installReport(id, tampered)).status).toBe(400);
+  });
 
   it('retains the full signed fictional declaration before any template steps, with authenticated owner-only reads', async () => {
     const { instance } = await installFixture();

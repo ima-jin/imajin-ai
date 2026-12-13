@@ -1,13 +1,17 @@
 import { getInstance, transitionInstance, InstanceError } from '@/src/lib/auth/instance-registry';
 import { instanceJson, instanceRoute } from '@/src/lib/auth/instance-route';
 import { installHistory } from '@/src/lib/auth/box-install';
+import { readTailnetReadiness } from '@/src/lib/auth/box-tailnet-observation';
 
 type Context = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, context: Context) {
   return instanceRoute(request, async ownerDid => {
     const id = (await context.params).id;
-    return { ...await getInstance(ownerDid, id), installEvents: await installHistory(id) };
+    const result = await getInstance(ownerDid, id);
+    const tailnetReadiness = result.instance.target === 'owner-box' ? await readTailnetReadiness(id) : undefined;
+    return { ...result, installEvents: await installHistory(id),
+      ...(tailnetReadiness?.configured ? { tailnetReadiness } : {}) };
   });
 }
 

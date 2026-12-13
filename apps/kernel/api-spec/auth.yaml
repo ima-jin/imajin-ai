@@ -854,7 +854,7 @@ paths:
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       description: |
         Instance owner/admin read gate with verified acting DID. No-store.
-        Returns configured:false, or configured:true with config, observation
+        Returns configured:false, or configured:true with config, declaration, observation
         (original agent proof within node-signed receipt), and check.
         check: {id:"owner-tailnet-ssh",status:"pending"|"passed",
         verification:"owner-confirmed",locallyReady,observationId,confirmedAt,
@@ -863,6 +863,13 @@ paths:
         The fix names the owner-provided tailnet to select and supplies a
         merge-only tagOwners entry plus autogroup:member to the selected tag
         on tcp:22. The box never claims it observed an inbound owner login.
+        declaration is the shared validated step metadata:
+        {name:"owner-tailnet-ssh",label:"Owner can connect over tailnet SSH",
+        check:{kind:"owner-tailnet-ssh",maxAgeSeconds:150},who:"owner",
+        fix:{href:"https://login.tailscale.com/admin/acls"}}. It is provider
+        metadata, not an extra template invocation or a successful step.
+        The same projection appears as tailnetReadiness on instance detail
+        when configured; consumers resolve this fixed check kind there.
       responses:
         "200": { description: Metadata-only readiness projection, never an auth key }
         "401": { description: Authentication required }
@@ -1028,6 +1035,9 @@ paths:
       description: |
         Returns private no-store {instance,events,installEvents}. installEvents
         contains retained install request/step receipts (see /install/report).
+        Configured owner-box instances additionally include tailnetReadiness:
+        the native label/check/fix/who declaration, signed observation and
+        expiring owner-confirmed state (see /tailnet); absent provider is pending.
         Each desired lifecycle event has type
         instance.created/started/stopped/destroyed, issuer (kernel node DID),
         subject (agent DID), scope instance, and payload containing eventId,
@@ -1151,9 +1161,13 @@ paths:
         in deploy/owner-box/install-contract.mjs defines deterministic key order.
         Each step has name and optional label, check, who, fix; see the
         deploy/owner-box/README.md Template contract for bounds and semantics.
-        The only check kind is step-status (step, maxAgeSeconds 1-86400):
+        Check kind step-status (step, maxAgeSeconds 1-86400)
         references a fresh signed ok observation in the current selection/run,
-        never code or a URL probe. A fix requires who and exactly one href
+        is never code or a URL probe. Kind owner-tailnet-ssh accepts only
+        maxAgeSeconds:150 and requires who:owner with a page fix.href; it
+        resolves the instance's tailnetReadiness provider, never an install
+        step's ok status. Missing provider or owner confirmation is pending.
+        A fix requires who and exactly one href
         (local page/HTTPS) or named action; owner fixes require href.
         Metadata is carried, not executed or treated as proof of readiness.
         The original agent-signed list is retained in installEvents on the
@@ -1193,13 +1207,21 @@ paths:
                       label: { type: string, minLength: 1, maxLength: 160 }
                       who: { type: string, description: "owner, Jin, kernel or actor DID; required with fix" }
                       check:
-                        type: object
-                        additionalProperties: false
-                        required: [kind, step, maxAgeSeconds]
-                        properties:
-                          kind: { type: string, enum: [step-status] }
-                          step: { type: string, description: A step name in this manifest }
-                          maxAgeSeconds: { type: integer, minimum: 1, maximum: 86400 }
+                        oneOf:
+                          - type: object
+                            additionalProperties: false
+                            required: [kind, step, maxAgeSeconds]
+                            properties:
+                              kind: { type: string, enum: [step-status] }
+                              step: { type: string, description: A step name in this manifest }
+                              maxAgeSeconds: { type: integer, minimum: 1, maximum: 86400 }
+                          - type: object
+                            additionalProperties: false
+                            required: [kind, maxAgeSeconds]
+                            description: Requires who owner and a page fix; resolves observed tailnet readiness, not script status.
+                            properties:
+                              kind: { type: string, const: owner-tailnet-ssh }
+                              maxAgeSeconds: { type: integer, const: 150 }
                       fix:
                         oneOf:
                           - type: object

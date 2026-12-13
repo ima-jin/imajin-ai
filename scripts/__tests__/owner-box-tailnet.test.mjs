@@ -5,7 +5,8 @@ import { chmod, mkdtemp, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ensureTailnet, reportTailnet, sshListening, TAILSCALE_VERSION, withTmpfsKey } from '../../deploy/owner-box/tailnet.mjs';
-import { tailnetMessage } from '../../deploy/owner-box/tailnet-contract.mjs';
+import { tailnetMessage, tailnetReadinessDeclaration } from '../../deploy/owner-box/tailnet-contract.mjs';
+import { validateSteps, installMessage } from '../../deploy/owner-box/install-contract.mjs';
 import { runnerEnvironment } from '../../deploy/owner-box/identity.mjs';
 
 const config = { instanceId: 'inst_tailnet', stateDir: '/var/lib/imajin-runner', kernelOrigin: 'https://kernel.test' };
@@ -25,6 +26,29 @@ function fixture(initial = { BackendState: 'NeedsLogin' }) {
   return { credential, exec, keyFile, probeSsh: vi.fn(async () => true) };
 }
 afterEach(() => vi.restoreAllMocks());
+
+it('uses the shared label/check/fix/who contract with a fixed selector, preserving v1 and v2 signatures', () => {
+  const declaration = tailnetReadinessDeclaration();
+  expect(declaration).toEqual({ name: 'owner-tailnet-ssh', label: 'Owner can connect over tailnet SSH',
+    check: { kind: 'owner-tailnet-ssh', maxAgeSeconds: 150 }, who: 'owner',
+    fix: { href: 'https://login.tailscale.com/admin/acls' } });
+  expect(validateSteps({ version: 1, steps: [declaration] })).toEqual([declaration]);
+  const base = { instanceId: 'inst_fixture', step: 'fetch', status: 'ok' };
+  expect(JSON.parse(installMessage(base))[0]).toBe('imajin.owner-box.install.v1');
+  const reordered = { who: declaration.who, fix: declaration.fix,
+    check: { maxAgeSeconds: 150, kind: 'owner-tailnet-ssh' }, label: declaration.label, name: declaration.name };
+  expect(installMessage({ ...base, steps: [reordered] })).toBe(installMessage({ ...base, steps: [declaration] }));
+  expect(JSON.parse(installMessage({ ...base, steps: [declaration] }))[0]).toBe('imajin.owner-box.install.v2');
+});
+it.each([
+  { check: { kind: 'owner-tailnet-ssh', maxAgeSeconds: 149 } },
+  { check: { kind: 'owner-tailnet-ssh', maxAgeSeconds: 151 } },
+  { check: { kind: 'owner-tailnet-ssh' } },
+  { check: { kind: 'owner-tailnet-ssh', maxAgeSeconds: 150, step: 'owner-tailnet-ssh' } },
+  { who: 'kernel' }, { who: undefined }, { fix: undefined }, { fix: { action: 'instance.redeploy' } },
+])('refuses altered tailnet freshness, executable selectors, missing owner or missing page fix', patch => {
+  expect(() => validateSteps({ version: 1, steps: [{ ...tailnetReadinessDeclaration(), ...patch }] })).toThrow();
+});
 
 it('joins once with a file selector, verifies tailnet/tag, and never carries the credential in argv/env or observations', async () => {
   const f = fixture();

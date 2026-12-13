@@ -9,7 +9,7 @@ export function installMessage(input) {
 }
 
 /**
- * @typedef {{kind: 'step-status', step: string, maxAgeSeconds: number}} StepCheck
+ * @typedef {{kind: 'step-status', step: string, maxAgeSeconds: number} | {kind: 'owner-tailnet-ssh', maxAgeSeconds: 150}} StepCheck
  * @typedef {{href: string, action?: never} | {action: string, href?: never}} StepFix
  * @typedef {{name: string, label?: string, check?: StepCheck, fix?: StepFix, who?: string}} InstallStep
  */
@@ -61,9 +61,20 @@ function stepFix(value) {
 /** @returns {StepCheck} */
 function stepCheck(value) {
   const check = object(value, ['kind', 'step', 'maxAgeSeconds']);
+  if (check.kind === 'owner-tailnet-ssh') {
+    object(value, ['kind', 'maxAgeSeconds']);
+    if (check.maxAgeSeconds !== 150) throw new Error('Invalid tailnet check freshness');
+    return { kind: 'owner-tailnet-ssh', maxAgeSeconds: 150 };
+  }
   if (check.kind !== 'step-status' || !Number.isInteger(check.maxAgeSeconds)
     || check.maxAgeSeconds < 1 || check.maxAgeSeconds > 86400) throw new Error('Invalid install check');
   return { kind: 'step-status', step: stepName(check.step), maxAgeSeconds: check.maxAgeSeconds };
+}
+
+function validateTailnetActor(step) {
+  if (step.check?.kind === 'owner-tailnet-ssh' && (step.who !== 'owner' || !step.fix?.href)) {
+    throw new Error('Tailnet checks require an owner page fix');
+  }
 }
 
 /** @returns {InstallStep} */
@@ -84,6 +95,7 @@ function stepDefinition(value) {
     result.fix = stepFix(step.fix);
     if (result.who === 'owner' && !result.fix.href) throw new Error('Owner fixes require a page link');
   }
+  validateTailnetActor(result);
   return result;
 }
 
@@ -98,7 +110,7 @@ export function validateSteps(value) {
   const steps = manifest.steps.map(stepDefinition);
   const names = new Set(steps.map(step => step.name));
   if (names.size !== steps.length) throw new Error('Duplicate install step');
-  if (steps.some(step => step.check && !names.has(step.check.step))) throw new Error('Unknown install check step');
+  if (steps.some(step => step.check?.kind === 'step-status' && !names.has(step.check.step))) throw new Error('Unknown install check step');
   return steps;
 }
 

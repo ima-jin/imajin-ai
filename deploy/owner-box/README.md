@@ -125,6 +125,27 @@ permission or a successful user login. Fresh local readiness expires after
 Its `check` has `id: owner-tailnet-ssh`, `verification: owner-confirmed`,
 `locallyReady`, `status: pending|passed`, `observationId`, timestamps and
 `fix: {who: owner, href, snippet}` for the provisioning card to consume.
+The same projection is included as `tailnetReadiness` on the existing
+owner-authorized instance detail GET when enrollment is configured. Its
+`declaration` uses the shared, validated `label/check/fix/who` step shape:
+
+```json
+{
+  "name": "owner-tailnet-ssh",
+  "label": "Owner can connect over tailnet SSH",
+  "check": { "kind": "owner-tailnet-ssh", "maxAgeSeconds": 150 },
+  "who": "owner",
+  "fix": { "href": "https://login.tailscale.com/admin/acls" }
+}
+```
+
+This is provider metadata, not a fabricated template invocation or successful
+install observation. A card resolves that fixed check kind to the same
+instance's `tailnetReadiness.check` and signed observation; missing provider,
+failed/stale local observations or missing/expired owner confirmation remain
+pending. Templates may opt into that check kind in their own declared steps.
+The installer does not append the provider declaration to the template list,
+and a script's `ok` report can never satisfy an owner-confirmed tailnet check.
 
 **The owner tests SSH from their own device and taps “I can connect”.**
 `POST .../tailnet/confirm` takes only `{observationId}` and rechecks the current
@@ -238,7 +259,7 @@ shell commands, private keys or secret-bearing URLs in it. A fictional example:
   with a letter, separated by `.`, `:` or `-`. It is **not** a shell command.
   A consumer must dispatch only its own allowlisted actions under the
   authorized human session; unsupported actions stay unavailable.
-- `check`: the only supported kind is `step-status`. It requires `step`
+- `check`: `step-status` requires `step`
   naming a step in this same manifest and integer `maxAgeSeconds` (1–86400).
   Its meaning is: the latest authenticated observation for that step in the
   current instance/template/request/run has status `ok`, and its `at` is not
@@ -247,7 +268,13 @@ shell commands, private keys or secret-bearing URLs in it. A fictional example:
   The interpreter must discard prior-run observations when a new run starts;
   `deployed` and desired `instance.started` do not satisfy a step check.
   This is an observation reference, not an HTTP probe, expression or script.
-  New behavior requires a reviewed fixed check kind, not executable metadata.
+  `owner-tailnet-ssh` is the other fixed kind: it accepts exactly `kind` and
+  `maxAgeSeconds: 150`, requires `who: owner` plus a page `fix.href`, and resolves
+  the instance's tailnet provider projection described above, **not** an install
+  step status. It has no `step`, URL, command or expression selector. This kind
+  does not change v1 reports; v2 declarations bind it using the existing
+  deterministic shared validator. New behavior requires a fixed check kind,
+  not executable metadata.
 
 The installer validates the complete list before running any template step.
 The kernel uses the **same** validator. Unknown keys/kinds, invalid nested

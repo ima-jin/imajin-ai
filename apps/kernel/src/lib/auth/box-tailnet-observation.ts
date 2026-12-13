@@ -5,7 +5,7 @@ import { db, identities } from '@/src/db';
 import { claimObject, claimString, INSTANCE_ID, requireClaimedInstance, requireLiveOwner } from './box-claims';
 import { getInstance, InstanceError } from './instance-registry';
 import { latestTailnetConfig, recordTailnet, tailnetHistory, type TailnetTransaction } from './box-tailnet-history';
-import { tailnetMessage, tailnetPolicyFix } from '../../../../../deploy/owner-box/tailnet-contract.mjs';
+import { tailnetMessage, tailnetPolicyFix, tailnetReadinessDeclaration } from '../../../../../deploy/owner-box/tailnet-contract.mjs';
 
 export type TailnetObservation = {
   instanceId: string; configId: string; status: 'ok' | 'failed'; joined: boolean; tagApplied: boolean;
@@ -92,6 +92,11 @@ function localReady(row: ReturnType<typeof latestObservation>) {
 
 export async function tailnetReadiness(ownerDid: string, instanceId: string) {
   await getInstance(ownerDid, instanceId);
+  return readTailnetReadiness(instanceId);
+}
+
+/** Trusted projection; external callers must first authorize the owning instance. */
+export async function readTailnetReadiness(instanceId: string) {
   return projectTailnetReadiness(await tailnetHistory(db, instanceId));
 }
 
@@ -107,7 +112,7 @@ export function projectTailnetReadiness(rows: Awaited<ReturnType<typeof tailnetH
     && row.payload && (row.payload as { invalidations: number }).invalidations === invalidations
     && (row.payload as { connectivity: string }).connectivity === (value ? connectivity(value) : null));
   const ready = localReady(observation);
-  return { configured: true, config, observation: observation ?? null,
+  return { configured: true, config, declaration: tailnetReadinessDeclaration(), observation: observation ?? null,
     check: { id: 'owner-tailnet-ssh', status: ready && confirmation ? 'passed' : 'pending',
       verification: 'owner-confirmed', locallyReady: ready, observationId: observation?.id ?? null,
       confirmedAt: confirmation?.issuedAt.toISOString() ?? null,
