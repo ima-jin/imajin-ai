@@ -114,12 +114,12 @@ it('exhausts exactly eight attempts for a genuinely unhealthy service', async ()
 
 it('does not accept intermittent readiness or one successful final probe', async () => {
   const deps = dependencies({ check: vi.fn(async () => deps.check.mock.calls.length % 2 === 0) });
-  await expect(waitForReadiness([target], deps)).rejects.toThrow('exhausted');
+  await expect(waitForReadiness([target], deps)).rejects.toThrow('dev-jin: fewer than two consecutive healthy rounds');
 });
 
 it.each(['stopped', 'errored', 'launching', 'waiting restart'])('never treats PM2 %s as readiness', async status => {
   const deps = dependencies({ snapshot: vi.fn(async () => [{ ...online, status }]) });
-  await expect(waitForReadiness([target], deps, fast)).rejects.toThrow('dev-jin: HTTP or PM2 not ready');
+  await expect(waitForReadiness([target], deps, fast)).rejects.toThrow(`dev-jin: PM2 ${status}`);
   expect(deps.check).not.toHaveBeenCalled();
 });
 

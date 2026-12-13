@@ -89,6 +89,7 @@ async function waitForReadiness(targets, dependencies = {}, policy = POLICY) {
     if (attempt >= policy.attempts) {
       const details = unavailable.map(proc => `${proc.app}: PM2 ${proc.status}, PID ${proc.pid}`);
       if (unhealthy.length) details.push(`${unhealthy.join(', ')}: HTTP or PM2 not ready`);
+      if (!details.length) details.push(`${targets.map(target => target.app).join(', ')}: fewer than two consecutive healthy rounds`);
       throw new ReadinessFailure(`Readiness attempts exhausted (${details.join('; ')})`);
     }
     await deps.sleep(delay);
