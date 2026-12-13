@@ -10,6 +10,7 @@ import { deployApps } from '../lib/deploy-apps.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const require = createRequire(import.meta.url);
+const { restartNames } = require('../lib/pm2-deploy-state.cjs');
 const fixtures = [];
 afterEach(() => {
   for (const fixture of fixtures.splice(0)) rmSync(fixture, { recursive: true, force: true });
@@ -197,6 +198,30 @@ describe('ecosystem is the positive deploy build boundary (#2784)', () => {
 });
 
 describe('kernel deploy workflow ownership wiring', () => {
+  it('retains name-based restarts for running sidecars but never bootstraps absent sidecars', () => {
+    const names = ['prod-fixready', 'prod-karaoke', 'prod-scorecard'];
+    const running = names.map(name => ({ name, pm2_env: { status: 'online' } }));
+    const config = require('../../deploy/ecosystem.prod.config.js');
+    expect(restartNames(running, 'prod')).toEqual([...names, 'prod-kernel-cron']);
+    expect(restartNames([], 'prod')).toEqual(['prod-kernel-cron']);
+    expect(restartNames(names.map(name => ({ name, pm2_env: { status: 'stopped' } })), 'prod'))
+      .toEqual(['prod-kernel-cron']);
+    for (const name of names) expect(config.apps.some(app => app.name === name)).toBe(false);
+    const workflow = parse(readFileSync(join(ROOT, '.github/workflows/deploy-prod.yml'), 'utf8'));
+    const restart = workflow.jobs.deploy.steps.find(step => step.name === 'Restart prod services').run;
+    expect(restart).toContain('if ecosystem_has_app "$proc" "$ECOSYSTEM_FILE"');
+    expect(restart).toContain('pm2 restart $NAME_PROCS');
+  });
+
+  it('documents the exact production inventory and all three repo-owned deploy paths', () => {
+    for (const file of ['docs/ENVIRONMENTS.md', 'docs/ops/DEPLOY-POSTURE.md']) {
+      const doc = readFileSync(join(ROOT, file), 'utf8');
+      expect(doc).toContain('`prod-jin` and');
+      expect(doc).toContain('`prod-kernel-cron`');
+      for (const app of ['fixready', 'karaoke', 'scorecard']) expect(doc.toLowerCase()).toContain(app);
+    }
+  });
+
   for (const env of ['dev', 'prod']) {
     it(`${env} scopes builds and migrations after its ownership release`, () => {
       const workflow = parse(readFileSync(join(ROOT, `.github/workflows/deploy-${env}.yml`), 'utf8'));

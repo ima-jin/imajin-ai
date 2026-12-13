@@ -14,9 +14,8 @@
 // for a clean shutdown before SIGKILL; scripts/check-pm2-restarts.sh alerts on
 // restart-count growth so a crash loop cannot stay silent.
 //
-// fixready / karaoke / scorecard live in separate repos but are plain Next 14
-// apps (`"start": "next start"`, no custom server), so they exec the next
-// binary directly like every other app (#2573).
+// fixready / karaoke / scorecard own their PM2 entries and deploy procedures
+// in their separate repositories, just like coffee and the other extracted apps.
 module.exports = {
   "apps": [
     {
@@ -93,51 +92,6 @@ module.exports = {
       // SIGTERM handler stops the ticker and exits 0 immediately, so a clean
       // stop is near-instant. We still set the same explicit kill_timeout as
       // every other app (#2547) as a cap for an in-flight /api/cron/* call.
-      "kill_timeout": 15000
-    },
-    {
-      "name": "prod-fixready",
-      "cwd": "/home/jin/prod/imajin-fixready",
-      "script": "node_modules/next/dist/bin/next",
-      "args": "start -p 7400",
-      "interpreter": "node",
-      "exec_mode": "fork",
-      "env": {
-        "PORT": 7400,
-        "NODE_ENV": "production"
-      },
-      "max_restarts": 10,
-      "min_uptime": "20s",
-      "kill_timeout": 15000
-    },
-    {
-      "name": "prod-karaoke",
-      "cwd": "/home/jin/prod/imajin-karaoke",
-      "script": "node_modules/next/dist/bin/next",
-      "args": "start -p 7401",
-      "interpreter": "node",
-      "exec_mode": "fork",
-      "env": {
-        "PORT": 7401,
-        "NODE_ENV": "production"
-      },
-      "max_restarts": 10,
-      "min_uptime": "20s",
-      "kill_timeout": 15000
-    },
-    {
-      "name": "prod-scorecard",
-      "cwd": "/home/jin/prod/imajin-scorecard",
-      "script": "node_modules/next/dist/bin/next",
-      "args": "start -p 7402",
-      "interpreter": "node",
-      "exec_mode": "fork",
-      "env": {
-        "PORT": 7402,
-        "NODE_ENV": "production"
-      },
-      "max_restarts": 10,
-      "min_uptime": "20s",
       "kill_timeout": 15000
     }
     // corpus is deliberately NOT listed here. Per #2232 (multi-host deploy),

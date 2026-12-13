@@ -37,11 +37,30 @@ async function pm2Fixture(data) {
   vi.stubEnv('PATH', `${work}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`);
 }
 
-it('production declares only existing in-repo apps after kernel consolidation', () => {
+it('production declares exactly the two kernel-owned processes, with no sidecar cwd', () => {
   const root = '/home/jin/prod/imajin-ai/apps/';
-  const local = prodConfig.apps.filter(app => app.cwd.startsWith(root));
-  expect(local.map(app => app.name)).toEqual(['prod-jin', 'prod-kernel-cron']);
-  for (const app of local) expect(existsSync(new URL(`../../apps/${basename(app.cwd)}`, import.meta.url))).toBe(true);
+  expect(prodConfig.apps.map(app => app.name)).toEqual(['prod-jin', 'prod-kernel-cron']);
+  for (const app of prodConfig.apps) {
+    expect(app.cwd.startsWith(root)).toBe(true);
+    expect(existsSync(new URL(`../../apps/${basename(app.cwd)}`, import.meta.url))).toBe(true);
+  }
+});
+
+it('production readiness selects only the kernel listener even when sidecars are absent', async () => {
+  await configFixture();
+  await pm2Fixture([{ name: 'prod-jin', pid: 123, pm2_env: { status: 'online', restart_time: 0 } }]);
+  const deps = mainDependencies({ snapshot });
+  expect(await main(['prod', fileURLToPath(new URL('../../deploy/ecosystem.prod.config.js', import.meta.url))], deps)).toBe(true);
+  expect(deps.wait).toHaveBeenCalledWith([{ app: 'prod-jin', port: 7000, path: '/api/health?liveness=1' }]);
+});
+
+it('production readiness still fails for a missing declared kernel', async () => {
+  await configFixture();
+  await pm2Fixture([]);
+  const deps = mainDependencies({ snapshot });
+  expect(await main(['prod', fileURLToPath(new URL('../../deploy/ecosystem.prod.config.js', import.meta.url))], deps)).toBe(false);
+  expect(deps.log).toHaveBeenCalledWith('Deploy readiness failed: prod-jin: missing PM2 process');
+  expect(deps.wait).not.toHaveBeenCalled();
 });
 
 it('passes production readiness after the expected exit-0 SIGKILL reload with a stable new PID', async () => {
