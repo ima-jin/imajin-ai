@@ -8,6 +8,9 @@ import { installMessage, parseTemplate } from '../../deploy/owner-box/install-co
 import { claimedIdentity, publicKeyDid, runnerEnvironment } from '../../deploy/owner-box/identity.mjs';
 import { memoryStore } from './fixtures/owner-box-store.mjs';
 import { fictionalSteps } from './fixtures/fictional-install-steps.mjs';
+import { publicSshKey } from './fixtures/ssh-public.mjs';
+import { parseProfileSshKey } from '../../deploy/owner-box/ssh-public-keys.mjs';
+import { sshAccessRule, TAILNET_FAILURE, validateAccessObservation } from '../../deploy/owner-box/access-contract.mjs';
 
 const origin = 'https://kernel.test';
 const sha = 'a'.repeat(40);
@@ -64,6 +67,93 @@ it('carries a fictional full declaration into signed history and context without
   expect(JSON.stringify(exec.mock.calls)).not.toContain('/profile/edit');
 });
 
+it.each([false, true])('signs access checks on each deploy but not on same-selection polls; owner confirmed: %s', async confirmed => {
+  const f = await fixture();
+  const key = publicSshKey();
+  f.selected.sshPublicKeys = [key, key];
+  f.selected.tailnet = { configId: `tnet_${'a'.repeat(32)}`, tag: 'tag:staff' };
+  const joinTailnet = vi.fn(async () => ({ status: 'ok' }));
+  const transport = async (url, init) => url.endsWith('/tailnet/report')
+    ? Response.json({ accepted: true, ownerSshReachable: confirmed }) : f.transport(url, init);
+  const options = { ...f, transport, joinTailnet };
+  await runInstall(f.cfg, options);
+  const access = f.reports.filter(item => item.observation);
+  expect(access).toMatchObject([
+    { step: 'tailnet-join', status: 'ok', observation: { joined: true, tag: 'tag:staff' } },
+    { step: 'ssh-reachable', status: confirmed ? 'ok' : 'failed',
+      observation: { verification: 'owner-confirmed', reachable: confirmed } },
+    { step: 'ssh-keys', status: 'ok',
+      observation: { keyCount: 1, fingerprints: [parseProfileSshKey(key).fingerprint] } },
+  ]);
+  if (!confirmed) expect(access[1].observation.rule).toEqual(sshAccessRule('tag:staff'));
+  expect(JSON.stringify(f.reports)).not.toContain(key.split(' ')[1]);
+  const count = f.reports.length;
+  expect(await runInstall(f.cfg, options)).toEqual({ changed: false });
+  expect(f.reports).toHaveLength(count);
+  f.selected.requestId = 'att_redeploy';
+  await runInstall(f.cfg, options);
+  const redeployed = f.reports.slice(count).filter(item => item.observation);
+  expect(redeployed.map(item => item.observation)).toEqual(access.map(item => item.observation));
+  expect(redeployed[0].runId).not.toBe(access[0].runId);
+  expect(new Set(f.reports.map(item => item.nonce)).size).toBe(f.reports.length);
+});
+
+it('reports a generic SSH sync failure without carrying rejected material or writing a deployment marker', async () => {
+  const f = await fixture();
+  f.selected.sshPublicKeys = [randomBytes(32).toString('hex')];
+  await expect(runInstall(f.cfg, f)).rejects.toThrow('Template install failed');
+  expect(f.reports.at(-1)).toMatchObject({ step: 'ssh-keys', status: 'failed',
+    observation: { code: 'SSH_KEYS_SYNC_FAILED' } });
+  expect(JSON.stringify(f.reports)).not.toContain(f.selected.sshPublicKeys[0]);
+  await expect(readFile(join(f.cfg.stateDir, 'installed.json'))).rejects.toThrow();
+});
+
+it.each([
+  ['ssh-keys', 'ok', { keyCount: 0, fingerprints: [] }],
+  ['ssh-keys', 'failed', { code: 'SSH_KEYS_SYNC_FAILED' }],
+  ['tailnet-join', 'ok', { joined: true, tag: 'tag:jin' }],
+  ['tailnet-join', 'failed', { code: TAILNET_FAILURE }],
+  ['ssh-reachable', 'ok', { verification: 'owner-confirmed', reachable: true }],
+  ['ssh-reachable', 'failed', { verification: 'owner-confirmed', reachable: false, rule: sshAccessRule('tag:jin') }],
+])('normalizes closed %s %s observations deterministically', (step, status, observation) => {
+  expect(validateAccessObservation(step, status, observation)).toEqual(observation);
+  const proof = { instanceId: 'inst_test', step, status, observation };
+  const reordered = Object.fromEntries(Object.entries(observation).reverse());
+  expect(installMessage({ ...proof, observation: reordered })).toBe(installMessage(proof));
+  expect(() => validateAccessObservation(step, status, { ...observation, diagnostic: 'not permitted' })).toThrow();
+});
+
+it.each([
+  ['unknown', 'ok', {}], ['ssh-keys', 'started', {}], ['ssh-keys', 'ok', null],
+  ['ssh-keys', 'ok', []], ['ssh-keys', 'ok', { keyCount: 0 }],
+  ['ssh-keys', 'ok', { keyCount: 0, fingerprints: 'invalid' }],
+  ['ssh-keys', 'ok', { keyCount: 0, fingerprints: Array(1025).fill('bad') }],
+  ['ssh-keys', 'ok', { keyCount: 1, fingerprints: [42] }],
+  ['ssh-keys', 'ok', { keyCount: 1, fingerprints: ['not-a-fingerprint'] }],
+  ['ssh-keys', 'ok', { keyCount: 1, fingerprints: [] }],
+  ['ssh-keys', 'ok', { keyCount: 2, fingerprints: Array(2).fill(`SHA256:${'a'.repeat(43)}`) }],
+  ['ssh-keys', 'failed', { code: 'private diagnostics' }],
+  ['tailnet-join', 'failed', { code: 'private diagnostics' }],
+  ['tailnet-join', 'ok', { joined: false, tag: 'tag:jin' }],
+  ['tailnet-join', 'ok', { joined: true, tag: 'tag:*' }],
+  ['tailnet-join', 'ok', { joined: true, tag: null }],
+  ['ssh-reachable', 'ok', { verification: 'local-probe', reachable: true }],
+  ['ssh-reachable', 'ok', { verification: 'owner-confirmed', reachable: false }],
+  ['ssh-reachable', 'failed', { verification: 'owner-confirmed', reachable: false, rule: {} }],
+  ['ssh-reachable', 'failed', { verification: 'owner-confirmed', reachable: false, rule: { src: [], dst: [], ip: [] } }],
+  ['ssh-reachable', 'failed', { verification: 'owner-confirmed', reachable: false,
+    rule: { src: ['*'], dst: ['tag:jin'], ip: ['tcp:22'] } }],
+  ['ssh-reachable', 'failed', { verification: 'owner-confirmed', reachable: false,
+    rule: { src: ['autogroup:member'], dst: ['tag:jin'], ip: ['*'] } }],
+])('rejects invalid access metadata %s %s %j', (step, status, observation) => {
+  expect(() => validateAccessObservation(step, status, observation)).toThrow();
+});
+
+it('never signs a combined declaration and observation', () => {
+  expect(() => installMessage({ step: 'ssh-keys', status: 'ok', steps: fictionalSteps,
+    observation: { keyCount: 0, fingerprints: [] } })).toThrow();
+});
+
 it('refuses invalid metadata and an unacknowledged declaration before template execution', async () => {
   const f = await fixture();
   const exec = vi.fn();
@@ -112,7 +202,7 @@ it('executes named template steps, signs every phase, preserves the sole key, an
 
 it('does not spend tailnet enrollment when the runner identity cannot be durably sealed, and signs the refusal', async () => {
   const f = await fixture();
-  f.selected.tailnet = { configId: `tnet_${'a'.repeat(32)}` };
+  f.selected.tailnet = { configId: `tnet_${'a'.repeat(32)}`, tag: 'tag:jin' };
   f.store.write.mockRejectedValue(new Error('fixture store unavailable'));
   const joinTailnet = vi.fn();
   const transport = async (url, init) => {
@@ -128,6 +218,10 @@ it('does not spend tailnet enrollment when the runner identity cannot be durably
   await expect(runInstall(f.cfg, { ...f, transport, joinTailnet })).rejects.toThrow('Tailnet readiness unavailable');
   expect(joinTailnet).not.toHaveBeenCalled();
   expect(f.fetchSource).not.toHaveBeenCalled();
+  expect(f.reports.map(item => `${item.step}:${item.status}`)).toEqual([
+    'tailnet-join:started', 'tailnet-join:failed', 'ssh-reachable:started', 'ssh-reachable:failed',
+  ]);
+  expect(f.reports[1].observation).toEqual({ code: TAILNET_FAILURE });
 });
 
 it.each(['store', 'exec'])('passes an opaque %s SecretRef unchanged to the template and rendered map', async source => {

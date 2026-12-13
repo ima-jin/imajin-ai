@@ -9,6 +9,8 @@ import { installMessage, parseTemplate, validateSteps } from './install-contract
 import { openClawStore, runnerEnvironment, storedIdentity } from './identity.mjs';
 import { reportTailnet, ensureTailnet } from './tailnet.mjs';
 import { syncAuthorizedKeys } from './authorized-keys.mjs';
+import { parseProfileSshKey } from './ssh-public-keys.mjs';
+import { sshAccessRule, TAILNET_FAILURE } from './access-contract.mjs';
 
 export { validateSteps } from './install-contract.mjs';
 
@@ -113,6 +115,28 @@ async function marker(path) {
   }
 }
 
+/** Same signer, selection and step route as template observations. */
+async function reportAccess(config, selected, identity, transport, joinTailnet, report) {
+  await report('tailnet-join', 'started');
+  let readiness;
+  try {
+    readiness = await reportTailnet(config, selected.tailnet, identity, transport, joinTailnet);
+  } catch {
+    await report('tailnet-join', 'failed', undefined, { code: TAILNET_FAILURE });
+    await report('ssh-reachable', 'started');
+    await report('ssh-reachable', 'failed', undefined, {
+      verification: 'owner-confirmed', reachable: false, rule: sshAccessRule(selected.tailnet.tag),
+    });
+    throw new Error(TAILNET_FAILURE);
+  }
+  await report('tailnet-join', 'ok', undefined, { joined: true, tag: selected.tailnet.tag });
+  await report('ssh-reachable', 'started');
+  await report('ssh-reachable', readiness.ownerSshReachable ? 'ok' : 'failed', undefined, {
+    verification: 'owner-confirmed', reachable: readiness.ownerSshReachable,
+    ...(readiness.ownerSshReachable ? {} : { rule: sshAccessRule(selected.tailnet.tag) }),
+  });
+}
+
 /** Run under the systemd/flock boundary; templates own deployment, not this runner. */
 export async function runInstall(rawConfig, {
   transport = globalThis.fetch, fetchSource = fetchTemplate, exec = execute, getUid = process.getuid,
@@ -128,10 +152,10 @@ export async function runInstall(rawConfig, {
   const signer = identity.signer;
   const runId = randomId();
   let selected = { template: '', requestId: 'initial' };
-  const report = async (step, status, steps) => {
+  const report = async (step, status, steps, observation) => {
     const input = { instanceId: config.instanceId, template: selected.template, requestId: selected.requestId,
       runId, step, status, at: new Date().toISOString(), nonce: randomId(),
-      ...(steps ? { steps } : {}) };
+      ...(steps ? { steps } : {}), ...(observation ? { observation } : {}) };
     const signed = { ...input, signature: signer.sign(installMessage(input)) };
     const response = await jsonRequest(config, `/auth/api/agents/instances/${config.instanceId}/install/report`,
       signed, transport);
@@ -143,11 +167,16 @@ export async function runInstall(rawConfig, {
     || typeof selected.agentDid !== 'string' || !/^did:imajin:[A-Za-z0-9]+$/.test(selected.agentDid)
     || selected.agentDid !== identity.did || selected.harness !== 'openclaw') throw new Error('Foreign or unsupported install');
   const installed = await marker(markerPath);
-  if (selected.tailnet) await reportTailnet(config, selected.tailnet, identity, transport, async (...args) => {
+  const durableJoin = async (...args) => {
     await identity.persist(metadata => writePrivateFile(join(config.stateDir, 'identity.json'), metadata));
     return joinTailnet(...args);
-  });
-  if (installed?.template === selected.template && installed?.requestId === selected.requestId) return { changed: false };
+  };
+  if (installed?.template === selected.template && installed?.requestId === selected.requestId) {
+    // Refresh the existing readiness provider, but never duplicate deployment events.
+    if (selected.tailnet) await reportTailnet(config, selected.tailnet, identity, transport, durableJoin);
+    return { changed: false };
+  }
+  if (selected.tailnet) await reportAccess(config, selected, identity, transport, durableJoin, report);
   let step = 'fetch';
   try {
     await report(step, 'started');
@@ -167,7 +196,8 @@ export async function runInstall(rawConfig, {
     step = 'ssh-keys';
     await report(step, 'started');
     await syncAuthorizedKeys(config.stateDir, selected.sshPublicKeys);
-    await report(step, 'ok');
+    const fingerprints = [...new Set(selected.sshPublicKeys.map(key => parseProfileSshKey(key).fingerprint))].sort();
+    await report(step, 'ok', undefined, { keyCount: fingerprints.length, fingerprints });
     await forEachSequential(steps, async item => {
       step = item.name;
       await report(step, 'started');
@@ -185,7 +215,7 @@ export async function runInstall(rawConfig, {
     await rename(pending, markerPath);
     return { changed: true };
   } catch {
-    await report(step, 'failed');
+    await report(step, 'failed', undefined, step === 'ssh-keys' ? { code: 'SSH_KEYS_SYNC_FAILED' } : undefined);
     throw new Error('Template install failed');
   }
 }

@@ -9,6 +9,8 @@ import { InstanceError } from './instance-registry';
 import { installMessage, parseTemplate, validateSteps } from '../../../../../deploy/owner-box/install-contract.mjs';
 import { latestTailnetConfig, tailnetHistory } from './box-tailnet-history';
 import { boxAccessKeys } from './box-access-keys';
+import { ACCESS_STEPS, validateAccessObservation } from '../../../../../deploy/owner-box/access-contract.mjs';
+import { projectTailnetReadiness } from './box-tailnet-observation';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const CONTEXT = 'agent.instance.install';
@@ -17,6 +19,7 @@ type InstallInput = {
   instanceId: string; template: string; requestId: string; runId: string;
   step: string; status: string; at: string; nonce: string; signature: string;
   steps?: ReturnType<typeof validateSteps>;
+  observation?: ReturnType<typeof validateAccessObservation>;
 };
 
 function pinnedTemplate(value: unknown): string {
@@ -74,7 +77,7 @@ export function requestInstall(ownerDid: string, actorDid: string, instanceId: s
 }
 
 function parseInput(raw: unknown, instanceId: string): InstallInput {
-  const input = claimObject(raw, ['instanceId', 'template', 'requestId', 'runId', 'step', 'status', 'at', 'nonce', 'signature', 'steps']);
+  const input = claimObject(raw, ['instanceId', 'template', 'requestId', 'runId', 'step', 'status', 'at', 'nonce', 'signature', 'steps', 'observation']);
   claimString(input.instanceId, INSTANCE_ID);
   if (input.instanceId !== instanceId) throw new InstanceError('Foreign instance', 403);
   for (const field of ['template', 'requestId', 'runId', 'step', 'status', 'at', 'nonce', 'signature']) {
@@ -91,10 +94,40 @@ function parseInput(raw: unknown, instanceId: string): InstallInput {
     try { input.steps = validateSteps({ version: 1, steps: input.steps }); }
     catch { throw new InstanceError('Invalid install step declaration', 400); }
   }
+  if (Object.hasOwn(input, 'observation')) {
+    if (Object.hasOwn(input, 'steps')) throw new InstanceError('Observation cannot declare steps', 400);
+    try { input.observation = validateAccessObservation(input.step, input.status, input.observation); }
+    catch { throw new InstanceError('Invalid access observation', 400); }
+  }
   return input as InstallInput;
 }
 
-function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: InstallInput) {
+type HasStep = (step: string, status: string) => boolean;
+
+function canStartStep(step: string, has: HasStep, empty: boolean) {
+  switch (step) {
+    case 'tailnet-join': return empty;
+    case 'fetch': return !has('tailnet-join', 'failed');
+    case 'render': return has('fetch', 'ok');
+    case 'ssh-reachable': return has('tailnet-join', 'ok') || has('tailnet-join', 'failed');
+    default: return has('render', 'ok');
+  }
+}
+
+function validateAccessProof(input: InstallInput, readiness: ReturnType<typeof projectTailnetReadiness>) {
+  if (input.step === 'ssh-reachable' && input.status === 'ok' && readiness.check?.status !== 'passed') {
+    throw new InstanceError('Owner SSH confirmation required', 409);
+  }
+  const value = input.observation;
+  if (!value) return;
+  const tag = 'tag' in value ? value.tag : undefined;
+  const ruleTag = 'rule' in value ? value.rule?.dst[0] : undefined;
+  if ((tag || ruleTag) && (tag || ruleTag) !== readiness.config?.tag) {
+    throw new InstanceError('Foreign access tag', 409);
+  }
+}
+
+function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: InstallInput, tailnetConfigured: boolean) {
   const run = rows.filter(row => row.type === 'instance.install.step'
     && row.payload.runId === input.runId).map(row => row.payload as unknown as InstallInput);
   if (run.some(item => item.template !== input.template || item.requestId !== input.requestId)) {
@@ -102,26 +135,30 @@ function validateProgress(rows: Awaited<ReturnType<typeof history>>, input: Inst
   }
   const has = (step: string, status: string) => run.some(item => item.step === step && item.status === status);
   const declared = run.find(item => item.steps)?.steps;
-  if (declared && !['fetch', 'render', 'install', 'ssh-keys'].includes(input.step)
+  if (declared && !['fetch', 'render', 'install', ...ACCESS_STEPS].includes(input.step)
     && !declared.some(step => step.name === input.step)) throw new InstanceError('Undeclared install step', 409);
-  const pending = run.filter(item => item.status === 'started' && !has(item.step, 'ok'));
-  if (run.some(item => item.status === 'failed' || item.status === 'deployed')) {
+  const pending = run.filter(item => item.status === 'started' && !has(item.step, 'ok') && !has(item.step, 'failed'));
+  if (run.some(item => (item.status === 'failed' && !['tailnet-join', 'ssh-reachable'].includes(item.step))
+    || item.status === 'deployed')) {
     throw new InstanceError('Install run already ended', 409);
   }
   if (input.status === 'started' && (has(input.step, 'started') || pending.length > 0
-    || (run.length === 0 && input.step !== 'fetch')
-    || (input.step === 'render' && !has('fetch', 'ok'))
-    || (!['fetch', 'render'].includes(input.step) && !has('render', 'ok')))) {
+    || !canStartStep(input.step, has, run.length === 0))) {
     throw new InstanceError('Invalid step order', 409);
   }
-  if (input.status === 'ok' && (!has(input.step, 'started') || has(input.step, 'ok'))) {
+  if (input.status === 'ok' && (!has(input.step, 'started') || has(input.step, 'ok') || has(input.step, 'failed'))) {
     throw new InstanceError('Step was not pending', 409);
   }
-  if (input.status === 'failed' && !has(input.step, 'started')) throw new InstanceError('Step was not started', 409);
+  if (input.status === 'failed' && (!has(input.step, 'started') || has(input.step, 'ok') || has(input.step, 'failed'))) {
+    throw new InstanceError('Step was not pending', 409);
+  }
+  const accessComplete = !tailnetConfigured || (has('tailnet-join', 'ok')
+    && (has('ssh-reachable', 'ok') || has('ssh-reachable', 'failed')));
   if (input.status === 'deployed' && (input.step !== 'install' || pending.length > 0
     || !has('fetch', 'ok') || !has('render', 'ok') || !has('ssh-keys', 'ok')
+    || !accessComplete
     || declared?.some(step => !has(step.name, 'ok'))
-    || !run.some(item => !['fetch', 'render', 'ssh-keys'].includes(item.step) && item.status === 'ok'))) {
+    || !run.some(item => !['fetch', 'render', ...ACCESS_STEPS].includes(item.step) && item.status === 'ok'))) {
     throw new InstanceError('Install is incomplete', 409);
   }
 }
@@ -160,7 +197,9 @@ export function boxInstall(instanceId: string, raw: unknown, kernelOrigin: strin
     if (input.template !== current.template || input.requestId !== current.requestId) {
       throw new InstanceError('Install selection changed', 409);
     }
-    validateProgress(rows, input);
+    const readiness = projectTailnetReadiness(await tailnetHistory(tx, instanceId));
+    validateProgress(rows, input, readiness.configured);
+    validateAccessProof(input, readiness);
     const signer = getNodeSigningIdentity();
     const row = await prepareMechanicalAttestation({
       subjectDid: instance.agentDid, type: 'instance.install.step', contextId: instanceId,

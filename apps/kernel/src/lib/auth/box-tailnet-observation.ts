@@ -80,7 +80,8 @@ export function observeTailnet(instanceId: string, raw: unknown) {
     const latest = latestObservation(rows)?.payload as TailnetObservation | undefined;
     if (latest && Date.parse(input.at) <= Date.parse(latest.at)) throw new InstanceError('Older tailnet observation', 409);
     await recordTailnet(tx, instance, 'instance.tailnet.observed', { ...input }, `tnobs_${input.nonce}`);
-    return { accepted: true };
+    const readiness = projectTailnetReadiness(await tailnetHistory(tx, instanceId));
+    return { accepted: true, ownerSshReachable: readiness.check?.status === 'passed' };
   });
 }
 

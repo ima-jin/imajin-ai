@@ -1,7 +1,14 @@
+import { ACCESS_STEPS, validateAccessObservation } from './access-contract.mjs';
+
 /** Fixed-order signed wire grammar shared by the dependency-free box and kernel. */
 export function installMessage(input) {
   const tuple = [input.instanceId, input.template, input.requestId, input.runId,
     input.step, input.status, input.at, input.nonce];
+  if (Object.hasOwn(input, 'observation')) {
+    if (Object.hasOwn(input, 'steps')) throw new Error('Observation cannot declare steps');
+    return JSON.stringify(['imajin.owner-box.install.v3', ...tuple,
+      validateAccessObservation(input.step, input.status, input.observation)]);
+  }
   if (!Object.hasOwn(input, 'steps')) return JSON.stringify(['imajin.owner-box.install.v1', ...tuple]);
   // Fixed property order survives JSONB storage/reordered object keys.
   return JSON.stringify(['imajin.owner-box.install.v2', ...tuple,
@@ -32,7 +39,7 @@ function text(value, max) {
 
 function stepName(value) {
   if (typeof value !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(value)
-    || ['fetch', 'render', 'install', 'ssh-keys'].includes(value)) throw new Error('Invalid install step');
+    || ['fetch', 'render', 'install', ...ACCESS_STEPS].includes(value)) throw new Error('Invalid install step');
   return value;
 }
 

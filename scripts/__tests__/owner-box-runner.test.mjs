@@ -36,6 +36,8 @@ afterEach(() => vi.restoreAllMocks());
 it('cloud-init installs a non-root hardened runner and contains only public configuration and source', () => {
   const rendered = renderCloudInit(origin, instanceId);
   const yaml = parse(rendered);
+  expect(yaml.write_files.find(file => file.path.endsWith('/access-contract.mjs'))?.content)
+    .toContain('export function validateAccessObservation');
   expect(yaml.packages).toContain('curl');
   expect(yaml.runcmd[0]).toEqual(['sh', '/usr/local/lib/imajin/bootstrap-runtime.sh']);
   const bootstrap = yaml.write_files.find(file => file.path.endsWith('bootstrap-runtime.sh')).content;

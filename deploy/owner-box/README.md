@@ -345,7 +345,8 @@ bounded in memory and discarded, not forwarded into the journal or events.
 ## Signed reporting and redeploy
 `POST /auth/api/agents/instances/<instanceId>/install/report` accepts the closed
 fields `instanceId`, `template`, `requestId`, `runId`, `step`, `status`, `at`,
-`nonce`, `signature`, plus optional `steps` on `fetch:ok` only. The signature is Ed25519 over the fixed-order JSON tuple
+`nonce`, `signature`, plus optional `steps` on `fetch:ok` only or terminal access
+`observation` (never both). The signature is Ed25519 over the fixed-order JSON tuple
 in `install-contract.mjs`, signed by the claimed agent key; no human session or
 caller-supplied verification key is accepted. Proofs expire after 60 seconds.
 Without `steps`, the existing `imajin.owner-box.install.v1` tuple is unchanged.
@@ -364,7 +365,9 @@ nonce/proof retries return the same acknowledgement without another row.
 Reports are retained as `instance.install.step` attestations in context
 `agent.instance.install`, keyed to the same instance, with the original agent
 signature plus a kernel-signed receipt. They are returned as `installEvents`
-on the existing owner-authorized instance detail GET. They are observations,
+on the existing owner-only instance detail GET (401 without authentication;
+403 for personal, admin/member and actingFor contexts; another owner's instance
+is not disclosed). They are observations,
 not forged `instance.started` desired-state transitions. A fetch, execution or
 report refusal stops install; if the reporting endpoint is reachable the box
 signs a `failed` report. An unreachable endpoint cannot acknowledge a failure,
@@ -372,8 +375,44 @@ and the box never records a successful local marker in that case.
 
 The systemd timer checks every minute, without re-claiming the existing key.
 `installed.json` (0600) records the acknowledged template and request ID.
-An unchanged selection performs one signed read only: no fetch, script,
-rendered-file rewrite, marker rewrite or new lifecycle record.
+An unchanged selection performs a signed read and refreshes the existing tailnet
+readiness observation when configured: no fetch, script, rendered-file rewrite,
+marker rewrite or new install lifecycle record.
+
+### Access observations
+The runner emits `tailnet-join` and `ssh-reachable` before fetching the template
+when tailnet enrollment is configured, and `ssh-keys` after render. All reuse
+`instance.install.step`, the claimed agent signer, and the same deployment
+selection/run. `started` means pending; each step then reports `ok` or `failed`.
+The three names are reserved from template scripts.
+
+Terminal access reports use `imajin.owner-box.install.v3`: the v1 tuple followed
+by the normalized `observation` defined in `access-contract.mjs`. The closed
+validator rejects unknown fields and free-text diagnostics. Success shapes:
+- `ssh-keys`: `{keyCount, fingerprints}` (deduplicated, sorted SHA256 fingerprints,
+  including a zero count). Public key bodies never enter history or script args/env.
+- `tailnet-join`: `{joined: true, tag}`. Failure carries only the existing generic
+  `{code: "Tailnet readiness unavailable"}`; SSH sync failure is
+  `{code: "SSH_KEYS_SYNC_FAILED"}`.
+- `ssh-reachable`: `{verification: "owner-confirmed", reachable: true}` only when
+  the existing fresh owner confirmation and local readiness both hold. The kernel
+  checks that provider again when accepting the signed step. A local SSH banner
+  is **not** proof that the owner's device can connect.
+
+Absent confirmation or unreachable SSH emits `ssh-reachable:failed` with
+`verification: "owner-confirmed"`, `reachable: false`, and one suggested `rule`:
+`{src:["autogroup:member"],dst:[configuredTag],ip:["tcp:22"]}`. It is a suggestion,
+not a diagnosis that the policy is definitely wrong: the owner may simply not
+have confirmed yet, or sshd may be down. No policy is ever written by Imajin.
+An unconfirmed access check does not prevent installing the bot's runtime.
+Join failure emits both failing access receipts and stops before fetch.
+Configured deployments require both tailnet access steps and successful SSH
+key sync; no access state is inferred from `deployed`.
+
+Exact nonce/proof retries append no duplicate; successful same-selection polls
+append no install receipts. A redeploy or ref change emits fresh access receipts.
+These receipts are history: the card must continue resolving live reachability
+from the expiring `owner-tailnet-ssh` provider, never a historical `ok`.
 
 ## Profile SSH public keys
 Owners manage keys on `/profile/edit` (or `/profile/edit?did=<business DID>`

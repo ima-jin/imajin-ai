@@ -36,7 +36,8 @@ it.each([
   { version: 1, steps: [{ name: 'sample' }], shell: 'no' },
   manifest([{}]), manifest([[]]), manifest([null]), manifest([{ name: 1 }]),
   manifest([{ name: 'sample' }, { name: 'sample' }]),
-  ...['fetch', 'render', 'install', '../sample', 'Sample', 'bad\nstep', 'a'.repeat(65)].map(name => manifest([{ name }])),
+  ...['fetch', 'render', 'install', 'ssh-keys', 'tailnet-join', 'ssh-reachable',
+    '../sample', 'Sample', 'bad\nstep', 'a'.repeat(65)].map(name => manifest([{ name }])),
 ])('rejects malformed, unbounded, duplicate and reserved declarations %j', input => {
   expect(() => validateSteps(input)).toThrow();
 });
