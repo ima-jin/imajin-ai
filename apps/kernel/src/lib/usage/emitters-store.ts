@@ -8,8 +8,15 @@
  * truth for the shape of a registered emitter, mirroring the
  * `connector-registry-store.ts` / route split used for `kernel.connectors`.
  */
-import { eq } from 'drizzle-orm';
+import { eq, or } from 'drizzle-orm';
 import { db, usageEmitters, type UsageEmitter } from '@/src/db';
+
+/** Operator spend includes emitters registered on this principal's behalf. */
+export async function listEmittersForPrincipal(principalDid: string): Promise<UsageEmitter[]> {
+  return db.select().from(usageEmitters)
+    .where(or(eq(usageEmitters.issuerDid, principalDid), eq(usageEmitters.actingFor, principalDid)))
+    .orderBy(usageEmitters.source);
+}
 
 /** Fields a caller may set when registering (or updating) an emitter. */
 export interface EmitterRegistration {

@@ -124,7 +124,7 @@ async function processRow(
     const wasInserted = await insertIncurredRow(row, emitter.actingFor, callerDid);
     return { status: wasInserted ? 'inserted' : 'skipped' };
   } catch (err) {
-    log.error({ err: String(err), source: row.source, externalId: row.externalId }, 'usage.incurred ingest row failed');
+    log.error({ errorType: err instanceof Error ? err.name : typeof err, source: row.source, principalDid: callerDid }, 'usage.incurred ingest row failed');
     return { status: 'rejected', reason: 'internal error writing this row' };
   }
 }

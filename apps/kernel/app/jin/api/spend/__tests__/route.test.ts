@@ -2,11 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
 
-const { mockRequireAuth, mockGetOperatorDid, mockReadSpendLane, mockBilling } = vi.hoisted(() => ({
+const { mockRequireAuth, mockGetOperatorDid, mockReadSpendLane, mockBilling, mockEmitters, mockHealth } = vi.hoisted(() => ({
   mockRequireAuth: vi.fn(),
   mockGetOperatorDid: vi.fn(),
   mockReadSpendLane: vi.fn(),
   mockBilling: vi.fn(),
+  mockEmitters: vi.fn(),
+  mockHealth: vi.fn(),
 }));
 
 const OPERATOR_DID = 'did:imajin:operator';
@@ -25,6 +27,8 @@ vi.mock('@/src/lib/notify/operator-approvals', async (importOriginal) => {
 });
 vi.mock('@/src/lib/jin/spend-lane', () => ({ readSpendLane: mockReadSpendLane }));
 vi.mock('@/src/lib/usage/billed/connection-status', () => ({ readBillingConnections: mockBilling }));
+vi.mock('@/src/lib/usage/emitters-store', () => ({ listEmittersForPrincipal: mockEmitters }));
+vi.mock('@/src/lib/usage/emitter-health', () => ({ readEmitterHealth: mockHealth }));
 
 import { GET, OPTIONS } from '../route';
 
@@ -37,6 +41,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGetOperatorDid.mockResolvedValue(OPERATOR_DID);
   mockReadSpendLane.mockResolvedValue({ providers: [], trend: [] });
+  mockEmitters.mockResolvedValue([{ source: 'adapter:warp', status: 'active' }]);
+  mockHealth.mockResolvedValue([{ source: 'adapter:warp', health: 'red' }]);
   mockBilling.mockResolvedValue([{ provider: 'anthropic', status: 'not connected' }, { provider: 'openai', status: 'not connected' }]);
 });
 
@@ -51,6 +57,7 @@ describe('GET /jin/api/spend (#2725)', () => {
     const res = await call();
     expect(res.status).toBe(401);
     expect(mockReadSpendLane).not.toHaveBeenCalled();
+    expect(mockHealth).not.toHaveBeenCalled();
     expect(mockBilling).not.toHaveBeenCalled();
   });
 
@@ -59,10 +66,11 @@ describe('GET /jin/api/spend (#2725)', () => {
     const res = await call();
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toBe('no-store');
-    expect(await res.json()).toEqual({ isOperator: true, spend: { providers: [], trend: [], billingConnections: [
+    expect(await res.json()).toEqual({ isOperator: true, spend: { providers: [], trend: [], emitterHealth: [{ source: 'adapter:warp', health: 'red' }], billingConnections: [
       { provider: 'anthropic', status: 'not connected' }, { provider: 'openai', status: 'not connected' },
     ] } });
     expect(mockBilling).toHaveBeenCalledWith(OPERATOR_DID);
+    expect(mockHealth).toHaveBeenCalledWith(OPERATOR_DID, [{ source: 'adapter:warp', status: 'active' }]);
     expect(mockReadSpendLane).toHaveBeenCalledWith(OPERATOR_DID);
   });
 

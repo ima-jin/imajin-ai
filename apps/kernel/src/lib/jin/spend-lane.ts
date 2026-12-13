@@ -24,6 +24,7 @@ import { CONNECTOR_REGISTRY } from '@/src/lib/kernel/connector-registry';
 import { listConnectorRegistrations } from '@/src/lib/kernel/connector-registry-store';
 import { checkSpendCap, parseSpendCap, type SpendCap } from '@/src/lib/inference/spend-cap';
 import type { BillingConnectionStatus } from '@/src/lib/usage/billed/connection-status';
+import type { EmitterHealth } from '@/src/lib/usage/emitter-health';
 
 export const TREND_DAYS = 7;
 /** A provider at or above this share of its cap is flagged "near". */
@@ -53,6 +54,7 @@ export interface TrendDay {
 }
 
 export interface SpendLane {
+  emitterHealth?: EmitterHealth[];
   billingConnections?: BillingConnectionStatus[];
   generatedAt: string;
   currency: 'USD';

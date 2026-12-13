@@ -14,6 +14,8 @@ import { corsHeaders } from '@/src/lib/kernel/cors';
 import { gateOperator } from '@/src/lib/jin/spend-route-gate';
 import { readSpendLane } from '@/src/lib/jin/spend-lane';
 import { readBillingConnections } from '@/src/lib/usage/billed/connection-status';
+import { listEmittersForPrincipal } from '@/src/lib/usage/emitters-store';
+import { readEmitterHealth } from '@/src/lib/usage/emitter-health';
 
 const log = createLogger('kernel');
 
@@ -25,10 +27,11 @@ export async function GET(request: NextRequest) {
   if ('response' in gate) return gate.response;
 
   try {
-    const [lane, billingConnections] = await Promise.all([
+    const [lane, billingConnections, emitterHealth] = await Promise.all([
       readSpendLane(gate.operatorDid), readBillingConnections(gate.operatorDid),
+      listEmittersForPrincipal(gate.operatorDid).then(emitters => readEmitterHealth(gate.operatorDid, emitters)),
     ]);
-    const spend = { ...lane, billingConnections };
+    const spend = { ...lane, billingConnections, emitterHealth };
     return NextResponse.json({ isOperator: true, spend }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
   } catch (err) {
     log.error({ err: String(err) }, 'jin spend lane read failed');

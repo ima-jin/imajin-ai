@@ -11,6 +11,7 @@ import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-li
 import { SpendPanel, formatUsd, formatWarpUnits } from '../spend-panel';
 import type { SpendLane, ProviderSpend } from '@/src/lib/jin/spend-lane';
 import type { SpendRunCost, Spend } from '@/src/lib/jin/spend-shared';
+import type { EmitterHealth } from '@/src/lib/usage/emitter-health';
 
 function provider(overrides: Partial<ProviderSpend> = {}): ProviderSpend {
   return {
@@ -134,6 +135,34 @@ describe('SpendPanel operator gate', () => {
 });
 
 describe('SpendPanel provider block', () => {
+  it.each(['red', 'green', 'idle', 'unknown', 'revoked'] as const)('renders an emitter %s chip and its health evidence', async health => {
+    const item: EmitterHealth = {
+      source: 'adapter:warp', health, rows7d: 0, rows24h: 0, joinRate7d: null, lastRowAt: null,
+      sourceActivity24h: 90, lastError: { at: '2026-10-27T12:00:00Z', message: 'Sweep failed' },
+      reasons: health === 'red' ? ['No rows in 24h despite source activity'] : [],
+    };
+    installFetch({ spend: { isOperator: true, spend: lane({ emitterHealth: [item] }) } });
+    render(<SpendPanel />);
+    const chip = await screen.findByTestId('emitter-health');
+    expect(chip.dataset.health).toBe(health);
+    expect(chip.textContent).toContain('adapter:warp');
+    expect(chip.textContent).toContain('joined n/a');
+    expect(chip.textContent).toContain('Last row: never');
+    expect(chip.textContent).toContain('Sweep failed');
+    expect(within(chip).getByText(health === 'green' ? 'healthy' : health).className)
+      .toContain(health === 'red' ? 'bg-red-' : health === 'green' ? 'bg-green-' : 'bg-gray-');
+  });
+  it('shows measured join rate and last row without inventing unknown activity', async () => {
+    installFetch({ spend: { isOperator: true, spend: lane({ emitterHealth: [{
+      source: 'adapter:other', health: 'green', rows24h: 10, rows7d: 10, joinRate7d: 0.9,
+      lastRowAt: '2026-10-27T12:00:00Z', lastError: null, reasons: [], sourceActivity24h: null,
+    }] }) } });
+    render(<SpendPanel />);
+    const chip = await screen.findByTestId('emitter-health');
+    expect(chip.textContent).toContain('joined 90%');
+    expect(chip.textContent).toContain('Last row: 2026-10-27T12:00:00Z');
+    expect(chip.textContent).toContain('Source activity / 24h: unknown');
+  });
   it('shows billed gaps for both providers with no spend or caps and links their existing cards', async () => {
     installFetch({ spend: { isOperator: true, spend: lane({ providers: [], billingConnections: [
       { provider: 'anthropic', status: 'not connected' }, { provider: 'openai', status: 'not connected' },

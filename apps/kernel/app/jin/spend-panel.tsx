@@ -26,6 +26,7 @@ import { SummaryCard } from '@imajin/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CapStatus, ProviderSpend, SpendLane, TrendDay } from '@/src/lib/jin/spend-lane';
 import type { SpendRunCost, Spend } from '@/src/lib/jin/spend-shared';
+import type { EmitterHealth } from '@/src/lib/usage/emitter-health';
 
 const POLL_INTERVAL_MS = 30_000;
 
@@ -119,9 +120,37 @@ function Trend({ days }: Readonly<{ days: TrendDay[] }>) {
   );
 }
 
+function EmitterHealthStrip({ emitters }: Readonly<{ emitters: EmitterHealth[] }>) {
+  return (
+    <section aria-label="Emitter health" className="space-y-2">
+      <h3 className="text-xs font-semibold text-gray-400">Emitter health</h3>
+      {emitters.length === 0 && <p className="text-xs text-gray-500">No registered emitters.</p>}
+      <ul className="flex flex-wrap gap-2">
+        {emitters.map(emitter => (
+          <li key={emitter.source} className="min-w-0 max-w-full rounded border border-gray-800 p-2 text-xs" data-testid="emitter-health" data-health={emitter.health}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="break-all text-gray-200">{emitter.source}</span>
+              <span className={`rounded px-1.5 py-0.5 ${
+                emitter.health === 'red' ? 'bg-red-900/50 text-red-300' :
+                emitter.health === 'green' ? 'bg-green-900/50 text-green-300' : 'bg-gray-800 text-gray-400'
+              }`}>{emitter.health === 'green' ? 'healthy' : emitter.health}</span>
+            </div>
+            <p className="mt-1 text-gray-400">{emitter.rows24h} rows / 24h · {emitter.rows7d} / 7d · joined {emitter.joinRate7d === null ? 'n/a' : `${Math.round(emitter.joinRate7d * 100)}%`}</p>
+            <p className="break-words text-gray-500">Last row: {emitter.lastRowAt ?? 'never'}</p>
+            <p className="text-gray-500">Source activity / 24h: {emitter.sourceActivity24h ?? 'unknown'}</p>
+            {emitter.reasons.map(reason => <p key={reason} className="text-red-300">{reason}</p>)}
+            {emitter.lastError && <p className="break-words text-amber-300">Last error: {emitter.lastError.message} · {emitter.lastError.at}</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function ProviderBlock({ spend }: Readonly<{ spend: SpendLane }>) {
   return (
     <div className="space-y-3">
+      <EmitterHealthStrip emitters={spend.emitterHealth ?? []} />
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <p className="text-sm text-gray-400">
           Today <span className="font-mono text-gray-100" data-testid="spend-today-total">{formatUsd(spend.todayUsd)}</span>
@@ -325,7 +354,7 @@ export function SpendPanel() {
   if (!isOperator) return null;
 
   return (
-    <SummaryCard title="Spend" count={spend?.providers.length} needsAction={!!error || !!spend?.providers.some(provider => ['near', 'over', 'unknown'].includes(provider.status))} className="min-w-0" data-testid="spend-lane">
+    <SummaryCard title="Spend" count={spend?.providers.length} needsAction={!!error || !!spend?.emitterHealth?.some(emitter => emitter.health === 'red') || !!spend?.providers.some(provider => ['near', 'over', 'unknown'].includes(provider.status))} className="min-w-0" data-testid="spend-lane">
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="min-w-0">
           <p className="text-xs text-gray-500">Provider cost vs caps · USD from usage.incurred</p>
