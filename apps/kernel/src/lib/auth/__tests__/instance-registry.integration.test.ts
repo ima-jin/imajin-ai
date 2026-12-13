@@ -732,6 +732,9 @@ describe('owner-box claim ceremony', () => {
       await report({ step: step.name });
       await report({ step: step.name, status: 'ok' });
     }
+    await report({ step: 'install', status: 'deployed' }, 409);
+    await report({ step: 'ssh-keys' });
+    await report({ step: 'ssh-keys', status: 'ok' });
     await report({ step: 'install', status: 'deployed' });
   });
 
@@ -926,7 +929,7 @@ describe('owner-box claim ceremony', () => {
     expect(await stat(join(stateDir, 'agent-keypair.json')).catch(() => null)).toBeNull();
     expect(identity.did).toBe(instance.agentDid);
     const checkout = await mkdtemp(join(stateDir, 'template-'));
-    await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: [{ name: 'health' }] }));
+    await writeFile(join(checkout, 'install.json'), JSON.stringify({ version: 1, steps: fictionalSteps }));
     await writeFile(join(checkout, 'install'), 'test -f "$IMAJIN_RENDERED_DIR/openclaw/openclaw.json"\n');
     const cfg = { instanceId: instance.instanceId, kernelOrigin: 'https://kernel.test', stateDir };
     const fetchSource = vi.fn(async () => ({ checkout, directory: checkout }));
@@ -965,6 +968,9 @@ describe('owner-box claim ceremony', () => {
     expect(await readFile(authorizedPath, 'utf8')).toBe('');
     const result = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
     expect(result.installEvents.at(-1).payload.status).toBe('deployed');
+    const declarations = result.installEvents.filter((row: { payload: { steps?: unknown } }) => row.payload.steps);
+    expect(declarations).toHaveLength(2);
+    for (const declaration of declarations) expect(declaration.payload.steps).toEqual(fictionalSteps);
     expect(store.write).toHaveBeenCalledTimes(1);
     const metadata = await readFile(join(stateDir, 'identity.json'), 'utf8');
     expect(metadata).not.toContain(h.seeds[0]);
