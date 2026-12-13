@@ -41,6 +41,17 @@ GPU services belong to [ima-jin/imajin-ml](https://github.com/ima-jin/imajin-ml)
 not the kernel ecosystem. Resolve actual host/model configuration there instead
 of relying on a copied LAN address or model inventory in this guide.
 
+## Owner-box runtime configuration
+
+Business owner-box runtime bootstrap is separate from the kernel ecosystem and
+Local bundle installer. Its [runbook](../deploy/owner-box/README.md) owns the
+checksum-pinned tooling, non-root runner, private state and systemd timer.
+Tailnet enrollment is sealed through the owner control before claim approval,
+never supplied as an environment variable or copied into cloud-init. Profile
+SSH public keys arrive through the authenticated install selection; they are not
+a node-wide authorized-key environment setting. These contracts do not establish
+that any host is deployed, interactive SSH works, or a template has chat access.
+
 ## Database isolation
 
 Use a separate database and credential per environment. The recorded kernel

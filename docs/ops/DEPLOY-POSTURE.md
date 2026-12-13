@@ -133,6 +133,16 @@ The [vault SSH action](../deploy/vault-ssh-deploy.md) requires a repository/envi
 
 ## Health checks and liveness
 
+Post-deploy `--deploy` checks first run up to eight bounded readiness rounds,
+requiring two consecutive all-healthy rounds with unchanged PM2 PIDs/restart
+counters before and after HTTP. Requests and PM2 snapshots keep their five-second
+bounds; capped backoff does not turn persistent errors, redirects or restart loops
+into success. This phase neither restarts processes nor writes watchdog state.
+It then runs the existing restart/status/HTTP watchdog gate, including pending
+alert delivery. Dev and prod opt into readiness; cron stays single-shot.
+Diagnostics expose only allowlisted process metadata and bounded exit-code/signal
+records, never raw logs or full environments. PM2 online alone remains insufficient.
+
 `scripts/pm2-health-check.sh` does more than read pm2 state. It also runs `deploy/liveness-probe.mjs --env <scope> --once --execute --watchdog` against the ecosystem file, so a process that pm2 reports as `online` but that has stopped answering HTTP fails the health check. The probe result counts toward the health check's exit code.
 
 The kernel's ecosystem working directory anchors ownership, as in the deploy scripts. The kernel and HTTP listeners in that directory always use `/api/health?liveness=1`; a path declaration cannot override their protection. Other listeners opt in with `env.LIVENESS_PATH` in their ecosystem entry, for example `"/health"`; the existing separate kernel services explicitly declare their kernel health path. A declaration must be a loopback-relative absolute path, not a URL. Portless workers and undeclared apps are not HTTP-probed, restarted or given failure counters or receipts by the liveness probe. A declared path returning anything outside the successful HTTP range remains a failure.
