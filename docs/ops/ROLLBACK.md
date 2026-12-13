@@ -97,6 +97,13 @@ That is safe only because migrations are additive — see Consequences.
 3. **The run log itself** is the record of what was deployed and who approved it
    (`.github/workflows/deploy-prod.yml:13-16`).
 
+The post-deploy gate requires two healthy readiness rounds with flat PM2
+PID/restart counters before the normal watchdog checks. A transient startup
+timeout may retry within the bounded eight-round budget; persistent failures,
+redirects and restart loops still fail. Cron liveness remains single-shot.
+See [deploy posture](DEPLOY-POSTURE.md#health-checks-and-liveness); retrying
+readiness is not a rollback, process restart or authority to weaken the gate.
+
 ## Consequences of forward-only
 
 Rollback works *only* if every release's code tolerates the next release's schema. That is a

@@ -23,6 +23,14 @@ editor (`/auth/agents`).
 
 ## 2. Flow
 
+This provision-record flow is distinct from business-owned instances and
+owner-box claims. The [instance binding guide](agent-service-binding.md) covers
+signed desired lifecycle history; the [owner-box runbook](../../deploy/owner-box/README.md)
+covers the one-time console-code approval, encrypted exchange, local SecretRef
+custody, pinned-template install and live readiness card on `/jin`.
+That lane never downloads an agent private key or hands a key file to a template.
+The Local bundle/download instructions below do not apply to it.
+
 ### Choose the handle
 
 Create and Provision use the acting owner's stored handle: `@<owner>-jin`

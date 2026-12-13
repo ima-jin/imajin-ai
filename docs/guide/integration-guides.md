@@ -30,6 +30,14 @@ fields and cannot replace the plugin's sealed identity map.
 
 ### What You Get
 
+For a business-owned box rather than a Local download, follow the
+[owner-box claim and install contract](../../deploy/owner-box/README.md).
+The template receives an opaque `store` or `exec` SecretRef unchanged, not a
+key file; claim approval does not issue capability or GitHub grants. Use the
+[Control UI ingress](../../deploy/openclaw/README.md) for browser access through
+Imajin login, live owner/scoped operator checks and explicit device pairing.
+Do not expose the gateway ports directly.
+
 - Agent identity on the Imajin network
 - Bidirectional chat with any DID
 - Tool access gated by delegation chain

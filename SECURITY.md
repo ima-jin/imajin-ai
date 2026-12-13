@@ -107,6 +107,30 @@ close them as the work lands. As of this writing:
   matches the retained non-revoked provision's serving owner. There is no
   owner/header fallback. Fixed allowlisted diagnostics do not expose arbitrary
   response bodies or exception/journal text. See [first boot](docs/agents/openclaw-first-boot.md).
+- **Owner-box custody is a separate, one-shot lane.** Business instance creation
+  seals an agent key under its owner, not in a downloadable Local bundle.
+  The current human business owner signs the box-bound claim; only that box
+  receives encrypted key delivery. The runner pipes the key into OpenClaw's
+  local secret store and passes templates only a source-neutral SecretRef.
+  That store's SQLite value is not cryptographically encrypted at rest:
+  protect the state directory, disk and backups. Loss before the first store
+  commit has no recovery export. Desired lifecycle, install success and a
+  signed observation are different from deployment or owner ingress evidence.
+  Tailnet enrollment is immutable sealed custody delivered with the claim,
+  not a policy credential; Imajin never edits ACLs. Access readiness requires
+  fresh local observations and expiring owner confirmation, not just a local
+  SSH banner or historical receipt. Profile-key removal takes effect on
+  redeploy; it does not end an already-open session. See the
+  [owner-box contract](deploy/owner-box/README.md).
+- **Control UI proxy trust includes local processes.** Only HTTPS ingress may
+  be public; gateway and auth proxy bind loopback. The ingress must overwrite
+  attribution headers, and the auth proxy rebuilds identity from live kernel
+  admission, never browser headers. Owner or scoped `runtime:operate` authority,
+  active app consent and explicit device pairing remain required.
+  HTTP requests reauthorize; WebSockets recheck every fifteen seconds with
+  a ten-second timeout, failing closed on revocation/outage. Do not run
+  untrusted local/shared-host-network workloads or bypass the proxy with a
+  public gateway/Funnel. See the [Control UI runbook](deploy/openclaw/README.md).
 - **Connection pins constrain selection, not grant authority.** Optional signed
   provider-to-slot pins on delegation grants are immutable. MCP connector tools
   and HTTP scope-manifest resolution enforce applicable live pins without
@@ -177,8 +201,11 @@ close them as the work lands. As of this writing:
   App reinstatement always requires a verified operator countersignature,
   regardless of that flag. Only the configured human operator in personal
   context may propose it; org overlays, delegates and non-operators are refused.
-  The proposal pins the current signed revoke; execution rechecks it and
-  atomically restores the retained app row with a linked node-signed receipt,
+  The proposal pins the current signed revoke, or explicitly binds a legacy
+  missing receipt (`revocationId: null`), its revocation timestamp and the note
+  `legacy revocation, no signed record`. Missing timestamps refuse; legacy
+  history is never given a fabricated signature. Execution rechecks that
+  evidence and atomically restores the retained app row with a node-signed receipt,
   never deleting the revoke or reactivating secret material.
   Requiring a client-held personal key prevents the node from forging that
   countersignature, not from withholding records. Session resets always require

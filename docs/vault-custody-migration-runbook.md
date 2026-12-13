@@ -116,6 +116,12 @@ nothing is re-migrated or re-granted.
   Existing Tier 0 bank records must be replaced from the owner's original
   banking source after root rotation; a generic sweep does not preserve them.
 
+- Business instance `agent-key:*` and owner-box `box-tailnet-key:*` are also
+  private-custody namespaces, not generic fetch/grant/export or migration inputs.
+  Use the [owner-box claim lifecycle](../deploy/owner-box/README.md), which
+  releases encrypted material only to the bound box. A migration, failed
+  enrollment or missing local identity does not authorize another key export.
+
 - Per-environment `VAULT_PATH` splitting — tracked separately in #2357.
 - Key rotation — tracked separately in #2354. For `AUTH_PRIVATE_KEY` rotation (the v1
   entries must be at zero first) see `docs/security/node-key-roles-and-rotation.md` (#2081).

@@ -2,6 +2,12 @@
 
 ## Workspace and identity
 
+This guide covers Local provisioning with a separate key download. Business
+owner boxes use the [claim and pinned-template installer](../../deploy/owner-box/README.md)
+instead: their key is delivered only to the bound box and templates receive an
+opaque SecretRef. Do not export that instance key to satisfy this guide's
+file-based updater or the separate Control UI proxy.
+
 Provision in `/auth/agents` with harness **OpenClaw** and placement
 **Local (download bundle)**, then extract the downloaded file tree.
 The blocking key dialog requires **Download Keypair JSON**, then the saved-file
@@ -108,7 +114,10 @@ The payload is one compressed module, not a tar archive with paths or symlinks.
 The initial install must match the bundle's production SHA; if it changed,
 download a fresh bundle. Subsequent timer runs follow production approval.
 The root-owned current link switches atomically only after an unprivileged,
-isolated candidate on `127.0.0.1:8788` passes agent-mode health. It then restarts
+isolated candidate on `127.0.0.1:8788` passes agent-mode health. Candidate startup
+uses a sibling `candidate/server.mjs` symlink matching the promoted
+`current/server.mjs` shape; the server resolves the entrypoint without
+autostarting when imported. It then restarts
 the live `127.0.0.1:8787` service and checks health again. The same SHA is a
 health-checked no-op. A lock serializes updates.
 

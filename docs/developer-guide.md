@@ -46,7 +46,7 @@ Fetch the owning service spec for request schemas, required scopes and refusal b
 
 For app secrets, manifest sync adds declaration slots only. Generation or masked operator input needs a separate countersignature before a value is granted. Runtime adoption loads approved vault credentials into typed server-only configuration before dynamically importing database or server modules. Never put credentials in manifests, client bundles, chat or logs. See the [author](app-self-secrets-author.md) and [operator](app-self-secrets-operator.md) guides.
 
-A configured human operator in personal context can restore a cleared app from `/jin` revoked history through a proposal pinned to its current signed revoke and a mandatory verified countersignature. The same app identity/declarations return, with retained revoke and linked reinstatement evidence; secrets are not silently restored.
+A configured human operator in personal context can restore a cleared app from `/jin` revoked history through a proposal pinned to its current signed revoke, or explicitly marked legacy evidence with the recorded revocation timestamp and no invented receipt. Missing timestamps refuse. A mandatory verified countersignature precedes any change; the same app identity/declarations return with retained history and linked reinstatement evidence, never silently restored secrets.
 
 ## Attribution and payments
 
@@ -75,6 +75,19 @@ Org-tagged connections remain subject to retained administrative suspension befo
 Successful upstream calls and authorized upstream failures have signed outcome metadata. Admission and permission refusals write nothing permanent. Credentials, request bodies and raw provider errors are not audit output. See the [connections spec](https://jin.imajin.ai/connections/api/spec) for limits and wire details.
 
 ## Agent and inference integration
+
+Business-owned instances have distinct agent DIDs and signed desired lifecycle
+history, not kernel-to-runtime RPC. Owner-box claim uses the current human
+business owner's signature and a single box-encrypted exchange; its installer
+accepts only full-SHA templates and passes an opaque SecretRef, not a key file.
+The `/jin` provisioning card derives template and access readiness from verified
+current observations; stale checks and missing owner ingress confirmation stay
+Pending. See the [owner-box runbook](../deploy/owner-box/README.md) for profile SSH
+keys, sealed tailnet enrollment, non-login-account limits and one-shot recovery
+boundaries. The [Control UI proxy](../deploy/openclaw/README.md) separately gates
+browser access through Imajin login and live owner/scoped operator admission.
+Public `/spec` exposes card-kind discovery metadata, not resolved private state
+or authority to execute an action.
 
 Use the calling agent's own credentials and explicit principal grants. Discover usable models and safe route diagnostics from the [inference contract](https://jin.imajin.ai/infer/api/spec), rather than assuming every loaded connector is callable. Configuration metadata for a tool connector does not prove its tool authority.
 
