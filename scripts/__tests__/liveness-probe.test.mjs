@@ -31,7 +31,7 @@ describe('PM2 HTTP watchdog', () => {
         config.apps.filter(value => value.name.endsWith('-jin') || value.env?.LIVENESS_PATH).map(value => value.name),
       );
       expect(targets.find(value => value.app === `${env}-jin`).port).toBe(env === 'prod' ? 7000 : 3000);
-      expect(targets).toHaveLength(env === 'prod' ? 8 : 1);
+      expect(targets.map(value => value.app)).toEqual([`${env}-jin`]);
       expect(targets.every(value => value.path === '/api/health?liveness=1')).toBe(true);
     }
     expect(targetsFromConfig({ apps: [{ name: 'dev-test', args: ['start', '-p', '3001'], env: { LIVENESS_PATH: '/health' } }] }))

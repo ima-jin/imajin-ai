@@ -24,11 +24,11 @@ async function snapshot(targets) {
   const processes = deployState.readProcesses(stdout);
   return targets.map(({ app }) => {
     const matches = processes.filter(proc => proc?.name === app);
-    if (matches.length !== 1) throw new Error('Missing or ambiguous PM2 process');
+    if (matches.length !== 1) throw new ReadinessFailure(`${app}: ${matches.length ? 'ambiguous' : 'missing'} PM2 process`);
     const proc = matches[0];
     const env = proc.pm2_env;
     if (!STATUSES.has(env?.status) || !Number.isSafeInteger(env.restart_time) || env.restart_time < 0
-      || !Number.isSafeInteger(proc.pid) || proc.pid < 0) throw new Error('Invalid PM2 metadata');
+      || !Number.isSafeInteger(proc.pid) || proc.pid < 0) throw new ReadinessFailure(`${app}: invalid PM2 status, PID or restart counter`);
     return {
       app, pid: proc.pid, status: env.status, restarts: env.restart_time,
       exitCode: Number.isSafeInteger(env.exit_code) ? env.exit_code : null,
@@ -54,16 +54,16 @@ async function restartReasons(apps) {
 }
 
 function changed(before, after) {
-  return before.some((proc, index) => proc.pid !== after[index]?.pid
+  return before.find((proc, index) => proc.pid !== after[index]?.pid
     || proc.restarts !== after[index]?.restarts);
 }
 
-async function healthyTargets(targets, processes, check) {
+async function unhealthyTargets(targets, processes, check) {
   const results = await Promise.all(targets.map(async target => {
     const proc = processes.find(value => value.app === target.app);
     return proc?.status === 'online' && proc.pid > 0 && await check(target);
   }));
-  return results.every(Boolean);
+  return targets.filter((_target, index) => !results[index]).map(target => target.app);
 }
 
 /** No restarts, shared watchdog state, credentials or outbox writes here. */
@@ -75,15 +75,22 @@ async function waitForReadiness(targets, dependencies = {}, policy = POLICY) {
   async function round(attempt, previousSuccesses, delay) {
     const current = await deps.snapshot(targets);
     deps.log(JSON.stringify({ service: 'deploy-readiness', attempt, processes: current }));
-    if (changed(baseline, current)) throw new ReadinessFailure('PM2 restarted during readiness');
-    let ready = await healthyTargets(targets, current, deps.check);
+    const restarted = changed(baseline, current);
+    if (restarted) throw new ReadinessFailure(`${restarted.app}: PM2 restarted during readiness`);
+    const unhealthy = await unhealthyTargets(targets, current, deps.check);
     // Catch a restart during the HTTP request, even if an orphan answered 200.
     const after = await deps.snapshot(targets);
-    if (changed(baseline, after)) throw new ReadinessFailure('PM2 restarted during HTTP probe');
-    ready = ready && after.every(proc => proc.status === 'online' && proc.pid > 0);
+    const restartedAfter = changed(baseline, after);
+    if (restartedAfter) throw new ReadinessFailure(`${restartedAfter.app}: PM2 restarted during HTTP probe`);
+    const unavailable = after.filter(proc => proc.status !== 'online' || proc.pid <= 0);
+    const ready = !unhealthy.length && !unavailable.length;
     const consecutive = ready ? previousSuccesses + 1 : 0;
     if (consecutive === 2) return;
-    if (attempt >= policy.attempts) throw new ReadinessFailure('Readiness attempts exhausted');
+    if (attempt >= policy.attempts) {
+      const details = unavailable.map(proc => `${proc.app}: PM2 ${proc.status}, PID ${proc.pid}`);
+      if (unhealthy.length) details.push(`${unhealthy.join(', ')}: HTTP or PM2 not ready`);
+      throw new ReadinessFailure(`Readiness attempts exhausted (${details.join('; ')})`);
+    }
     await deps.sleep(delay);
     return round(attempt + 1, consecutive, Math.min(delay * 2, policy.maxDelayMs));
   }
@@ -94,22 +101,27 @@ async function main(args = process.argv.slice(2), dependencies = {}) {
   const deps = { snapshot, restartReasons, wait: waitForReadiness, log: console.info, ...dependencies };
   const [scope, ecosystem] = args;
   let targets = [];
+  let condition = 'invalid arguments (expected dev|prod and ecosystem file)';
   try {
     if (args.length !== 2 || !['dev', 'prod'].includes(scope)) throw new Error('Invalid arguments');
+    condition = 'ecosystem configuration unavailable or invalid';
     const config = await import(pathToFileURL(resolve(ecosystem)).href);
     targets = targetsFromConfig(config.default).filter(target => target.app.startsWith(`${scope}-`));
-    if (!targets.some(target => target.app === `${scope}-jin`)) throw new Error('Kernel target missing');
+    if (!targets.some(target => target.app === `${scope}-jin`)) throw new ReadinessFailure(`${scope}-jin: kernel target missing from ecosystem configuration`);
+    condition = 'PM2_DEPLOY_STOPPED_FILE unreadable or invalid';
     const stopped = deployState.stoppedNames();
+    condition = 'PM2 state unavailable or invalid (pm2 jlist)';
     const initial = await deps.snapshot(targets);
     targets = targets.filter(target => !initial.some(proc => proc.app === target.app
       && proc.status === 'stopped' && stopped.has(proc.app)));
     // An intentionally stopped dev kernel remains exempt, as in the other
     // deploy checks. Missing, errored and newly stopped apps are never exempt.
+    condition = 'readiness probe unavailable';
     if (targets.length) await deps.wait(targets);
     return true;
   } catch (error) {
     deps.log(`Deploy readiness failed: ${error instanceof ReadinessFailure
-      ? error.message : 'unavailable configuration or PM2 state'}`);
+      ? error.message : condition}`);
     // Best-effort diagnostics cannot change a failed gate into success.
     try { deps.log(JSON.stringify({ service: 'deploy-readiness', processes: await deps.snapshot(targets) })); } catch { /* unavailable */ }
     try { deps.log(JSON.stringify({ service: 'deploy-readiness', restartReasons: await deps.restartReasons(targets.map(target => target.app)) })); } catch { /* unavailable */ }
