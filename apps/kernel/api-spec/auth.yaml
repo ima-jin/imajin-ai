@@ -6131,7 +6131,7 @@ paths:
       summary: Non-secret connection choices for the verified grant delegator
       description: |
         Uses the same direct-session and org-controller boundary as grant issuance.
-        Lists live inference-purpose registrations held by actingAs ?? identity.id,
+        Lists live registrations of every connector purpose held by actingAs ?? identity.id,
         never the personal session's connections when acting as an organization.
         Returns only ownerDid and connections [{provider, slot, label}], with no-store.
       security:
