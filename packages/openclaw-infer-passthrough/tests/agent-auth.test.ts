@@ -104,6 +104,7 @@ describe('default agent HTTP lane', () => {
   }
 
   it.each([
+    '/openai/v1/embeddings', '/v1/embeddings',
     '/openai/v1/chat/completions', '/xai/v1/chat/completions', '/v1/chat/completions',
     '/anthropic/v1/messages', '/anthropic/v1/messages/count_tokens', '/openai/v1/models', '/mcp',
   ])('keeps X and Y distinct through one server on %s, including concurrent calls', async path => {
@@ -135,6 +136,7 @@ describe('default agent HTTP lane', () => {
   it.each([
     '/openai/v1/chat/completions', '/xai/v1/chat/completions', '/v1/chat/completions',
     '/anthropic/v1/messages', '/anthropic/v1/messages/count_tokens', '/openai/v1/models', '/mcp',
+    '/openai/v1/embeddings', '/v1/embeddings',
   ])('refuses missing credentials and a shared static key alone on %s without contacting the kernel', async path => {
     for (const headers of [{}, { Authorization: 'Bearer imajin-local-proxy' }, { 'x-api-key': 'imajin-local-proxy' }]) {
       const response = await request(path, headers);
@@ -142,6 +144,29 @@ describe('default agent HTTP lane', () => {
       expect(await response.text()).toContain('calling agent credential');
     }
     expect(outbound).not.toHaveBeenCalled();
+  });
+
+  it('forwards embedding vectors and usage unchanged to the calling agent', async () => {
+    kernelBody = { data: [{ index: 0, embedding: [0.1, 0.2] }], usage: { prompt_tokens: 4, total_tokens: 4 } };
+    const body = JSON.stringify({ model: 'embedding-model', input: ['memory'] });
+    const response = await request('/openai/v1/embeddings', { Authorization: `Bearer ${jwt()}` }, body);
+    expect(await response.json()).toEqual(kernelBody);
+    expect(outbound.mock.calls[0][0]).toBe('https://kernel.test/infer/v1/embeddings');
+    expect(outbound.mock.calls[0][1].body).toBe(body);
+    expect(new Headers(outbound.mock.calls[0][1].headers).has('x-acting-as')).toBe(false);
+  });
+
+  it.each([401, 403, 404, 503])('preserves embeddings refusal %s without minting or direct fallback', async status => {
+    kernelStatus = status;
+    const response = await request('/v1/embeddings', { Authorization: `Bearer ${jwt()}` });
+    expect(response.status).toBe(status);
+    expect(outbound).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports unreachable embeddings as 502, never tries a host provider', async () => {
+    offline = true;
+    expect((await request('/v1/embeddings', { Authorization: `Bearer ${jwt()}` })).status).toBe(502);
+    expect(outbound).toHaveBeenCalledTimes(1);
   });
 
   it.each([401, 403, 500, 503])('never re-mints or falls back after kernel %s', async status => {

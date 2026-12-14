@@ -39,6 +39,7 @@ import { forwardGitRequest, forwardGithubApiRequest } from './git-handler.js';
 const log = createLogger('openclaw-infer-passthrough');
 
 const COMPLETIONS_PATH_RE = /^\/(?:([a-zA-Z0-9_-]+)\/)?v1\/chat\/completions\/?$/;
+const EMBEDDINGS_PATH_RE = /^\/(?:([a-zA-Z0-9_-]+)\/)?v1\/embeddings\/?$/;
 
 /** `GET /openai/v1/models` — model discovery for the `openai` seat's OpenClaw custom-provider `baseUrl` (imajin-ai#2201); other providers' `baseUrl`s (`/xai/v1`) and the bare `/v1` form are accepted too (#2453). */
 const MODELS_PATH_RE = /^\/(?:([a-zA-Z0-9_-]+)\/)?v1\/models\/?$/;
@@ -217,6 +218,7 @@ export function createProxyServer(config: ProxyConfig) {
 function agentEndpoint(method: string | undefined, path: string): AgentEndpoint | undefined {
   if (method === 'GET' && MODELS_PATH_RE.test(path)) return 'models';
   if (method !== 'POST') return undefined;
+  if (EMBEDDINGS_PATH_RE.test(path)) return 'embeddings';
   if (COMPLETIONS_PATH_RE.test(path)) return 'completions';
   if (MCP_PATH_RE.test(path)) return 'mcp';
   const anthropic = ANTHROPIC_PATH_RE.exec(path);
