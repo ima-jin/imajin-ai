@@ -27,7 +27,7 @@ export function assertWorkspacePath(path: string): void {
 export function parseWorkspaceManifest(content: string): WorkspaceManifest {
   if (Buffer.byteLength(content, 'utf8') > MAX_MANIFEST_BYTES) throw new Error('Workspace manifest is oversized');
   const value = JSON.parse(content) as WorkspaceManifest;
-  if (!value || value.version !== 1 || !Array.isArray(value.files)
+  if (value?.version !== 1 || !Array.isArray(value.files)
     || value.files.length < 1 || value.files.length > 256) throw new Error('Invalid workspace manifest');
   const paths = new Set<string>();
   const files = value.files.map(entry => {

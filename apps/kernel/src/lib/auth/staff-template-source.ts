@@ -73,12 +73,14 @@ export async function resolveStaffWorkspace(
   const manifest = rawManifest === undefined ? undefined : parseWorkspaceManifest(rawManifest);
   const entries: [string, string][] = [];
   let bytes = 0;
+  const files = manifest ? manifest.files.map(entry => entry.path) : STAFF_WORKSPACE_FILES;
   // Keep owner OAuth refresh and source checks serial rather than racing token rotation.
-  for (const file of manifest ? manifest.files.map(entry => entry.path) : STAFF_WORKSPACE_FILES) {
+  await files.reduce(async (previous, file) => {
+    await previous;
     const content = (await readText(ownerDid, config, `${config.source.path}/${file}`, read))!;
     bytes += Buffer.byteLength(content, 'utf8');
     if (bytes > MAX_WORKSPACE_BYTES) throw new Error('Staff template files are oversized');
     entries.push([file, content]);
-  }
+  }, Promise.resolve());
   return { ...config, name, templates: Object.fromEntries(entries), ...(manifest ? { manifest } : {}) };
 }
