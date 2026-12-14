@@ -30,7 +30,8 @@ function validateValues(values: Record<string, string>, timezone: string): void 
 export const PRINCIPAL_SECTION = '\n<!-- imajin:principal-and-grants -->';
 
 export function assertNoTemplateTokens(content: string): void {
-  if (/\{\{[\s\S]*?\}\}/.test(content)) {
+  const opening = content.indexOf('{{');
+  if (opening >= 0 && content.indexOf('}}', opening + 2) >= 0) {
     // Do not include template content: inputs may contain private staff context.
     throw new Error('Unresolved workspace template token');
   }
