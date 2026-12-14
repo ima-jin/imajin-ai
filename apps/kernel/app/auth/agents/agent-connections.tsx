@@ -60,8 +60,8 @@ export default function AgentConnections({ agent, data, onChanged }: Readonly<{
       setConfirm(false);
       setTargetDid('');
       await onChanged();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not update connection');
+    } catch (error_) {
+      setError(error_ instanceof Error ? error_.message : 'Could not update connection');
     } finally {
       setPending(false);
     }
@@ -91,7 +91,7 @@ export default function AgentConnections({ agent, data, onChanged }: Readonly<{
         </div>
       ))}
       {confirm && target && (
-        <div role="dialog" aria-modal="false" aria-label="Confirm agent connection" className="rounded border border-amber-700 p-3 space-y-2">
+        <dialog open aria-label="Confirm agent connection" className="static m-0 w-full rounded border border-amber-700 bg-transparent p-3 text-inherit space-y-2">
           <p>Connect {label(agent)} and {label(target)}? Both act for you. They&apos;ll be able to DM each other. You can disconnect anytime.</p>
           <div className="flex gap-4">
             <button type="button" disabled={pending} onClick={() => { void change(target.did, false); }}
@@ -99,7 +99,7 @@ export default function AgentConnections({ agent, data, onChanged }: Readonly<{
             <button type="button" disabled={pending} onClick={() => { setConfirm(false); setTargetDid(''); }}
               className="min-h-11">Cancel</button>
           </div>
-        </div>
+        </dialog>
       )}
       {error && <p role="alert" className="text-red-400">{error}</p>}
     </section>

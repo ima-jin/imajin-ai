@@ -9,6 +9,7 @@ import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-att
 import { dmDid } from '@/src/lib/chat/conversation-did';
 import { generateId } from '@/src/lib/kernel/id';
 import { isAgentCapableSubtype } from '@/src/lib/kernel/connection-principal-policy';
+import { forEachSequential } from '@/src/lib/async/sequential';
 
 type Executor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -146,8 +147,9 @@ export function changeAgentConnection(identity: Identity, pair: [string, string]
   return db.transaction(async tx => {
     const owner = await brokerPrincipal(identity, tx, !disconnect);
     // Match existing connection writers' ordered identity locks, including reconnect.
-    for (const did of pair) await tx.select({ id: identities.id }).from(identities)
-      .where(eq(identities.id, did)).for('update');
+    await forEachSequential(pair, async did => {
+      await tx.select({ id: identities.id }).from(identities).where(eq(identities.id, did)).for('update');
+    });
     await requireControlledPair(owner.id, pair, tx);
     const ownerProof = await verifyBrokerProof(tx, identity, owner.id, pair, disconnect, proof);
     const [didA, didB] = pair;
@@ -187,6 +189,7 @@ async function connectionSystemMessage(
   attestationId: string, systemDid: string, now: Date,
 ) {
   const conversationDid = dmDid(didA, didB);
+  const ownerLabel = owner.handle ? `@${owner.handle}` : owner.name || owner.id;
   await tx.insert(conversationsV2).values({ did: conversationDid, type: 'dm', createdBy: didA })
     .onConflictDoNothing();
   await tx.insert(conversationMembers).values([didA, didB].map(memberDid => ({
@@ -196,7 +199,7 @@ async function connectionSystemMessage(
     id: generateId('msg'), conversationDid, fromDid: systemDid, contentType: 'system',
     content: {
       type: 'system', event: 'agents_connected', actorDid: owner.id, didA, didB, attestationId,
-      text: `Connected by ${owner.handle ? `@${owner.handle}` : owner.name || owner.id}. You can now DM each other.`,
+      text: `Connected by ${ownerLabel}. You can now DM each other.`,
     },
   });
   await tx.update(conversationsV2).set({ lastMessageAt: now, updatedAt: now })
