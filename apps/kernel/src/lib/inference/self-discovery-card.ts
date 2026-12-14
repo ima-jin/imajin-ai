@@ -2,7 +2,7 @@ import { listUsableModels } from './brain';
 import { listInferenceRoutes } from './route-discovery';
 import { readInferencePrincipal } from './route-discovery-store';
 import { discoveryInferenceRoutes, discoveryModels } from './self-discovery';
-import { listDiscoveryConnectorMetadata } from './self-discovery-connectors';
+import { listDiscoveryConnectorMetadata, listDiscoveryDelegatedConnectors } from './self-discovery-connectors';
 import { inferenceBrainContext } from './route-context';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
 import type { InferenceAuthContext } from './auth';
@@ -20,6 +20,7 @@ export async function readSelfDiscoveryCard(context: InferenceAuthContext, princ
   const model = models.at(0)?.modelId;
   const routes = await listInferenceRoutes(context, model ? { model } : undefined);
   const metadata = await listDiscoveryConnectorMetadata(context);
+  const delegated = context.appDid && !principalDid ? await listDiscoveryDelegatedConnectors(context) : undefined;
   // An operator sees only their own relationship, not the agent's other clients.
   const visibleRoutes = principalDid ? routes.filter(route => route.billedPrincipal.did === principalDid
     && route.selectors.actingFor === context.caller?.actingFor) : routes;
@@ -35,6 +36,7 @@ export async function readSelfDiscoveryCard(context: InferenceAuthContext, princ
       // The principal does not own the agent's private connector installations.
       ...metadata.filter(row => !principalDid || row.ownerDid === principalDid),
     ],
+    ...(delegated ? { delegatedConnectors: delegated } : {}),
   };
 }
 

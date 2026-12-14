@@ -4,7 +4,12 @@ import { randomUUID } from 'node:crypto';
 const h = vi.hoisted(() => ({
   registrations: vi.fn(), registration: vi.fn(), access: vi.fn(), principal: vi.fn(),
   http: vi.fn(), grant: vi.fn(), credential: vi.fn(), mcp: vi.fn(), app: vi.fn(),
-  identity: vi.fn(),
+  identity: vi.fn(), grants: vi.fn(), pin: vi.fn(),
+}));
+vi.mock('../self-discovery-grants', () => ({ readDiscoveryGrants: h.grants }));
+vi.mock('@/src/lib/kernel/grant-connection-pins', async importOriginal => ({
+  ...await importOriginal<typeof import('@/src/lib/kernel/grant-connection-pins')>(),
+  resolveGrantConnectionPin: h.pin,
 }));
 vi.mock('../route-discovery-store', () => ({ readInferencePrincipal: h.identity }));
 vi.mock('@/src/db', () => ({ db: {} }));
@@ -25,7 +30,9 @@ vi.mock('../brain', () => ({
   listBrainConnectors: () => ['anthropic', 'openai', 'gemini', 'xai', 'zai', 'moonshot', 'local', 'openrouter'],
 }));
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
-import { listDiscoveryConnectorMetadata, discoveryExternalConnection } from '../self-discovery-connectors';
+import { listDiscoveryConnectorMetadata, discoveryExternalConnection, listDiscoveryDelegatedConnectors } from '../self-discovery-connectors';
+import { ConnectionPinError } from '@/src/lib/kernel/grant-connection-pins';
+import { currentConnectionSlot } from '@/src/lib/kernel/connector-connection-context';
 import type { InferenceAuthContext } from '../auth';
 import { upstreamBinding, upstreamProvider, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE } from '@/src/lib/kernel/app-upstream-policy';
 
@@ -37,6 +44,7 @@ const context: InferenceAuthContext = { ownerDid: actor, caller: { actorDid: act
 beforeEach(() => {
   vi.resetAllMocks();
   h.registrations.mockResolvedValue([]);
+  h.grants.mockResolvedValue([]);
   h.principal.mockResolvedValue({ ownerDid: actor });
   h.access.mockRejectedValue(new ExternalMcpError(403, 'Private exception', 'connection_not_loaded'));
   h.http.mockResolvedValue({ grant: h.grant, fields: () => [] });
@@ -44,6 +52,183 @@ beforeEach(() => {
   h.credential.mockResolvedValue(false);
   h.mcp.mockResolvedValue(false);
   h.identity.mockImplementation(async did => ({ did, scope: did === org ? 'business' : 'actor' }));
+});
+
+const grantor = 'did:imajin:ryan';
+const appContext: InferenceAuthContext = {
+  ...context, appDid: actor, toolAuth: { scopes: ['github:read', 'github:write'], serviceToken: false },
+};
+const delegatedGrant = {
+  grantId: 'grant-one', grantorDid: grantor, scope: 'github:read',
+  connectionPins: { github: 'artifact' }, audience: { type: 'all' },
+};
+
+describe('grant-reachable connector metadata', () => {
+  beforeEach(() => {
+    h.grants.mockResolvedValue([delegatedGrant, { ...delegatedGrant, scope: 'github:write' }]);
+    h.registration.mockResolvedValue({ status: 'active', label: 'Artifact', accountEmail: 'ryan@example.test' });
+    h.grant.mockResolvedValue(true);
+    h.credential.mockResolvedValue(true);
+  });
+
+  it.each([false, true])('reports grantor, granted scopes and the pinned slot (acting as org: %s)', async actingAsOrg => {
+    const selected = actingAsOrg ? { ...appContext, ownerDid: org, caller: { actorDid: actor, actingAs: org } } : appContext;
+    h.grant.mockImplementation(async (did, scope) => {
+      expect(currentConnectionSlot('github', did)).toBe('artifact');
+      return scope === 'github:read';
+    });
+    h.credential.mockImplementation(async (_authority, did) => {
+      expect(currentConnectionSlot('github', did)).toBe('artifact');
+      return true;
+    });
+    const rows = await listDiscoveryDelegatedConnectors(selected);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      grantId: 'grant-one', grantorDid: grantor, ownerDid: grantor, provider: 'github', slot: 'artifact',
+      grantedScopes: ['github:read', 'github:write'], authorizedScopes: ['github:read'],
+      usable: true, grantStatus: 'granted', authority: 'delegated', credentialStatus: 'not-probed',
+      label: 'Artifact', accountEmail: 'ryan@example.test',
+    });
+    expect(h.grants).toHaveBeenCalledWith(actor);
+    expect(h.pin).toHaveBeenCalledWith(grantor, actor, 'github', 'artifact');
+    expect(h.registration).toHaveBeenCalledWith(grantor, 'github', 'artifact');
+    expect(currentConnectionSlot('github', grantor)).toBe('primary');
+  });
+
+  it('uses primary for unpinned grants, including legacy credentials without a registry row', async () => {
+    h.grants.mockResolvedValue([{ ...delegatedGrant, connectionPins: null }]);
+    h.registration.mockResolvedValue(undefined);
+    expect((await listDiscoveryDelegatedConnectors(appContext))[0]).toMatchObject({ slot: 'primary', usable: true });
+    expect(h.registration).toHaveBeenCalledWith(grantor, 'github', 'primary');
+  });
+
+  it.each([
+    [undefined, 'connection_pin_unavailable'],
+    [{ status: 'removed' }, 'connection_pin_unavailable'],
+    [{ status: 'suspended' }, 'connection_suspended'],
+    [{ status: 'active', orgSuspendedAt: new Date() }, 'connection_suspended'],
+    [{ status: 'active', revokedAt: new Date() }, 'connection_pin_unavailable'],
+    [{ status: 'active', expiresAt: new Date(0) }, 'connection_pin_unavailable'],
+  ])('denies unavailable selected slots without checking primary %#', async (registration, code) => {
+    h.registration.mockResolvedValue(registration);
+    expect((await listDiscoveryDelegatedConnectors(appContext))[0]).toMatchObject({
+      slot: 'artifact', usable: false, grantStatus: 'denied', reason: { code },
+    });
+    expect(h.registration).toHaveBeenCalledTimes(1);
+    expect(h.grant).not.toHaveBeenCalled();
+    expect(h.credential).not.toHaveBeenCalled();
+  });
+
+  it.each(['connection_pin_unavailable', 'connection_pin_conflict', 'connection_pin_mismatch', 'connection_pin_invalid'])(
+    'preserves the execution pin denial %s without private details', async code => {
+      const privateValue = randomUUID();
+      h.pin.mockRejectedValue(new ConnectionPinError(`${code}: ${privateValue}`));
+      const rows = await listDiscoveryDelegatedConnectors(appContext);
+      expect(rows[0]).toMatchObject({ usable: false, reason: { code } });
+      expect(JSON.stringify(rows)).not.toContain(privateValue);
+      expect(h.registration).not.toHaveBeenCalled();
+    },
+  );
+
+  it('never enumerates grants for a session caller', async () => {
+    expect(await listDiscoveryDelegatedConnectors(context)).toEqual([]);
+    expect(h.grants).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, ['infer:completions']])('requires an explicit tool scope ceiling (%j)', async scopes => {
+    expect((await listDiscoveryDelegatedConnectors({
+      ...appContext, toolAuth: scopes ? { scopes, serviceToken: false } : undefined,
+    }))[0]).toMatchObject({ usable: false, reason: { code: 'tool_scope_required' } });
+    expect(h.registration).not.toHaveBeenCalled();
+    expect(h.credential).not.toHaveBeenCalled();
+  });
+
+  it('does not probe or authorize scopes outside the token ceiling', async () => {
+    const rows = await listDiscoveryDelegatedConnectors({ ...appContext, toolAuth: { scopes: ['github:read'], serviceToken: false } });
+    expect(rows[0].authorizedScopes).toEqual(['github:read']);
+    expect(h.grant).not.toHaveBeenCalledWith(grantor, 'github:write');
+  });
+
+  it('does not treat a restricted audience as blanket tool access', async () => {
+    h.grants.mockResolvedValue([{ ...delegatedGrant, audience: { type: 'dids', values: [org] } }]);
+    expect((await listDiscoveryDelegatedConnectors(appContext))[0]).toMatchObject({
+      usable: false, reason: { code: 'grant_audience_required' },
+    });
+    expect(h.registration).not.toHaveBeenCalled();
+  });
+
+  it('denies revoked connector scopes and unavailable custody with existing reason codes', async () => {
+    h.grant.mockResolvedValue(false);
+    expect((await listDiscoveryDelegatedConnectors(appContext))[0].reason?.code).toBe('tool_scope_required');
+    h.grant.mockResolvedValue(true);
+    h.credential.mockResolvedValue(false);
+    expect((await listDiscoveryDelegatedConnectors(appContext))[0].reason?.code).toBe('credential_unavailable');
+  });
+
+  it('allowlists metadata instead of spreading registration or grant credentials', async () => {
+    const privateValue = randomUUID();
+    h.registration.mockResolvedValue({
+      status: 'active', label: 'Artifact', sealedKeyField: privateValue, accessToken: privateValue,
+      refreshToken: privateValue, accountTokens: privateValue, ciphertext: privateValue,
+    });
+    h.grants.mockResolvedValue([{ ...delegatedGrant, secret: privateValue }]);
+    const rows = await listDiscoveryDelegatedConnectors(appContext);
+    expect(JSON.stringify(rows)).not.toContain(privateValue);
+    expect(rows[0]).not.toHaveProperty('sealedKeyField');
+    expect(rows[0]).not.toHaveProperty('accountTokens');
+  });
+
+  it('skips non-connector capabilities and keeps distinct grants and grantors separate', async () => {
+    h.grants.mockResolvedValue([
+      delegatedGrant, { ...delegatedGrant, grantId: 'grant-two', grantorDid: org },
+      { ...delegatedGrant, scope: 'attest:app:note' },
+    ]);
+    const rows = await listDiscoveryDelegatedConnectors(appContext);
+    expect(rows.map(row => row.grantorDid)).toEqual([grantor, org]);
+  });
+
+  it('isolates two agents and two grantors even with acting selectors for the other principal', async () => {
+    const secondAgent = 'did:imajin:agent-two';
+    h.grants.mockImplementation(async did => did === actor ? [delegatedGrant]
+      : [{ ...delegatedGrant, grantId: 'grant-two', grantorDid: org }]);
+    const first = await listDiscoveryDelegatedConnectors({
+      ...appContext, ownerDid: org, caller: { actorDid: actor, actingAs: org, actingFor: secondAgent },
+    });
+    const second = await listDiscoveryDelegatedConnectors({
+      ...appContext, appDid: secondAgent, ownerDid: grantor, caller: { actorDid: secondAgent, actingAs: grantor },
+    });
+    expect(first.map(row => row.grantorDid)).toEqual([grantor]);
+    expect(second.map(row => row.grantorDid)).toEqual([org]);
+    expect(h.grants.mock.calls).toEqual([[actor], [secondAgent]]);
+  });
+
+  it('does not invent an HTTP authority for an unsupported connector', async () => {
+    h.http.mockResolvedValue(undefined);
+    expect((await listDiscoveryDelegatedConnectors(appContext))[0]).toMatchObject({
+      usable: false, reason: { code: 'tool_scope_required' },
+    });
+  });
+
+  it('uses native MCP metadata without probing credentials', async () => {
+    h.grants.mockResolvedValue([{ ...delegatedGrant, scope: 'connections:read', connectionPins: null }]);
+    h.http.mockResolvedValue(undefined);
+    h.mcp.mockResolvedValue(true);
+    const rows = await listDiscoveryDelegatedConnectors({
+      ...appContext, toolAuth: { scopes: ['connections:read'], serviceToken: false },
+    });
+    expect(rows[0]).toMatchObject({ provider: 'mcp', slot: 'primary', usable: true });
+    expect(h.mcp).toHaveBeenCalledWith(grantor, 'connections:read', actor);
+    expect(h.credential).not.toHaveBeenCalled();
+  });
+
+  it('sanitizes expected authorization denies but propagates storage failures', async () => {
+    h.grant.mockRejectedValue(new ExternalMcpError(403, randomUUID(), 'identity_inactive'));
+    expect((await listDiscoveryDelegatedConnectors(appContext))[0].reason?.code).toBe('identity_inactive');
+    h.grant.mockRejectedValue(new Error('Unavailable'));
+    await expect(listDiscoveryDelegatedConnectors(appContext)).rejects.toThrow('Unavailable');
+    h.grants.mockRejectedValue(new Error('Unavailable'));
+    await expect(listDiscoveryDelegatedConnectors(appContext)).rejects.toThrow('Unavailable');
+  });
 });
 
 describe('read-only connector authority projection', () => {

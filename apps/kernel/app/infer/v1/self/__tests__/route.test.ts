@@ -4,7 +4,7 @@ import { NextRequest } from 'next/server';
 
 const h = vi.hoisted(() => ({
   auth: vi.fn(), identity: vi.fn(), models: vi.fn(), routes: vi.fn(), metadata: vi.fn(), limit: vi.fn(),
-  principal: vi.fn(), serving: vi.fn(), grants: vi.fn(),
+  principal: vi.fn(), serving: vi.fn(), grants: vi.fn(), delegated: vi.fn(),
 }));
 vi.mock('@imajin/auth', () => ({ resolveActingDid: (identity: { id: string; actingAs?: string }) => identity.actingAs ?? identity.id }));
 vi.mock('@/src/lib/auth/grant-principal', () => ({ requireGrantPrincipal: h.principal }));
@@ -14,7 +14,9 @@ vi.mock('@/src/lib/inference/auth', () => ({ resolveInferenceAuth: h.auth }));
 vi.mock('@/src/lib/inference/brain', () => ({ listUsableModels: h.models }));
 vi.mock('@/src/lib/inference/route-discovery', () => ({ listInferenceRoutes: h.routes }));
 vi.mock('@/src/lib/inference/route-discovery-store', () => ({ readInferencePrincipal: h.identity }));
-vi.mock('@/src/lib/inference/self-discovery-connectors', () => ({ listDiscoveryConnectorMetadata: h.metadata }));
+vi.mock('@/src/lib/inference/self-discovery-connectors', () => ({
+  listDiscoveryConnectorMetadata: h.metadata, listDiscoveryDelegatedConnectors: h.delegated,
+}));
 vi.mock('@/src/lib/kernel/cors', () => ({
   corsHeaders: () => ({ 'Access-Control-Allow-Origin': 'https://agent.test' }),
   corsOptions: () => new Response(null, { status: 204 }),
@@ -36,12 +38,47 @@ beforeEach(() => {
   h.models.mockResolvedValue([]);
   h.routes.mockResolvedValue([]);
   h.metadata.mockResolvedValue([]);
+  h.delegated.mockResolvedValue([]);
   h.principal.mockResolvedValue({ identity: { id: 'did:imajin:ryan', actingAs: org } });
   h.serving.mockResolvedValue([{ did: actor, name: 'Artifact-Jin' }]);
   h.grants.mockResolvedValue([]);
 });
 
 describe('GET /infer/v1/self', () => {
+  it.each([false, true])('adds delegated rows only for the app-token self path (org: %s)', async actingAsOrg => {
+    const context = {
+      ownerDid: actingAsOrg ? org : actor, appDid: actor,
+      caller: { actorDid: actor, ...(actingAsOrg ? { actingAs: org } : {}) },
+      toolAuth: { scopes: ['github:read'], serviceToken: false },
+    };
+    h.auth.mockResolvedValue({ ok: true, context });
+    const own = { provider: 'github', ownerDid: actor, configured: false, usable: false };
+    const delegated = {
+      grantId: 'grant-one', grantorDid: 'did:imajin:ryan', provider: 'github', slot: 'artifact',
+      grantedScopes: ['github:read'], authorizedScopes: ['github:read'], usable: true, grantStatus: 'granted',
+    };
+    h.metadata.mockResolvedValue([own]);
+    h.delegated.mockResolvedValue([delegated]);
+    const body = await (await GET(request())).json();
+    expect(body.connectors).toEqual([own]);
+    expect(body.delegatedConnectors).toEqual([delegated]);
+    expect(h.delegated).toHaveBeenCalledWith(context);
+    h.delegated.mockClear();
+    const operator = await (await GET(new NextRequest('https://kernel.test/infer/v1/self?agents=1'))).json();
+    expect(operator.cards[0]).not.toHaveProperty('delegatedConnectors');
+    expect(h.delegated).not.toHaveBeenCalled();
+  });
+
+  it('leaves the session response shape unchanged and fails closed on delegated storage errors', async () => {
+    const body = await (await GET(request())).json();
+    expect(body).not.toHaveProperty('delegatedConnectors');
+    expect(h.delegated).not.toHaveBeenCalled();
+    h.auth.mockResolvedValue({ ok: true, context: { ownerDid: actor, appDid: actor } });
+    h.delegated.mockRejectedValue(new Error(randomUUID()));
+    const response = await GET(request());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'self_discovery_unavailable' });
+  });
   it('supports preflight and applies rate limiting before auth', async () => {
     expect((await OPTIONS(request())).status).toBe(204);
     h.limit.mockReturnValue({ limited: true, retryAfter: 4 });
