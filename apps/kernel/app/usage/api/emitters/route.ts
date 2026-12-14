@@ -16,6 +16,7 @@ import { resolveEffectiveDid } from '@imajin/auth';
 import { createLogger } from '@imajin/logger';
 import { corsHeaders, corsOptions } from '@/src/lib/kernel/cors';
 import { listEmittersForIssuer, upsertEmitter } from '@/src/lib/usage/emitters-store';
+import { readEmitterHealth } from '@/src/lib/usage/emitter-health';
 
 const log = createLogger('kernel:usage:emitters');
 
@@ -44,7 +45,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const emitters = await listEmittersForIssuer(auth.effectiveDid);
-    return NextResponse.json({ emitters }, { headers });
+    const health = await readEmitterHealth(auth.effectiveDid, emitters);
+    return NextResponse.json({ emitters: emitters.map((emitter, i) => ({ ...emitter, ...health[i] })) }, { headers });
   } catch (err) {
     log.error({ err: String(err), issuerDid: auth.effectiveDid }, 'usage.emitters list failed');
     return NextResponse.json({ error: 'Emitter registry unavailable' }, { status: 500, headers });

@@ -4,8 +4,10 @@ const mocks = vi.hoisted(() => {
   const state: { selectRows: unknown[]; returningRow: unknown } = { selectRows: [], returningRow: undefined };
   const insertValues: Record<string, unknown>[] = [];
   const conflictSets: Record<string, unknown>[] = [];
+  const predicates: unknown[] = [];
 
-  function mockWhere() {
+  function mockWhere(predicate: unknown) {
+    predicates.push(predicate);
     return {
       limit: async () => state.selectRows,
       orderBy: async () => state.selectRows,
@@ -34,11 +36,12 @@ const mocks = vi.hoisted(() => {
 
   const insertMock = vi.fn(() => ({ values: mockValues }));
 
-  return { state, insertValues, conflictSets, selectMock, insertMock };
+  return { state, insertValues, conflictSets, selectMock, insertMock, predicates };
 });
 
 vi.mock('drizzle-orm', () => ({
   eq: (col: unknown, val: unknown) => ({ col, val }),
+  or: (...conditions: unknown[]) => ({ or: conditions }),
 }));
 
 vi.mock('@/src/db', () => ({
@@ -46,12 +49,13 @@ vi.mock('@/src/db', () => ({
   usageEmitters: {
     source: 'source',
     issuerDid: 'issuer_did',
+    actingFor: 'acting_for',
     status: 'status',
     createdAt: 'created_at',
   },
 }));
 
-import { getEmitter, listEmittersForIssuer, upsertEmitter, callerMatchesEmitter, isActiveEmitter } from '../emitters-store';
+import { getEmitter, listEmittersForIssuer, listEmittersForPrincipal, upsertEmitter, callerMatchesEmitter, isActiveEmitter } from '../emitters-store';
 
 const ISSUER = 'did:imajin:jin';
 
@@ -59,6 +63,7 @@ beforeEach(() => {
   mocks.state.selectRows = [];
   mocks.state.returningRow = undefined;
   mocks.insertValues.length = 0;
+  mocks.predicates.length = 0;
   mocks.conflictSets.length = 0;
   mocks.selectMock.mockClear();
   mocks.insertMock.mockClear();
@@ -83,6 +88,15 @@ describe('listEmittersForIssuer', () => {
     mocks.state.selectRows = rows;
 
     await expect(listEmittersForIssuer(ISSUER)).resolves.toEqual(rows);
+  });
+});
+
+describe('listEmittersForPrincipal', () => {
+  it.each([ISSUER, 'did:imajin:org'])('includes only registrations owned by or acting for %s', async principal => {
+    const rows = [{ source: 'adapter:warp' }];
+    mocks.state.selectRows = rows;
+    expect(await listEmittersForPrincipal(principal)).toEqual(rows);
+    expect(mocks.predicates).toEqual([{ or: [{ col: 'issuer_did', val: principal }, { col: 'acting_for', val: principal }] }]);
   });
 });
 
