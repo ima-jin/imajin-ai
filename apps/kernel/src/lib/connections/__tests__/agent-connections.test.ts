@@ -36,7 +36,8 @@ vi.mock('@/src/lib/chat/message-helpers', () => ({
 vi.mock('@/src/lib/kernel/access', () => ({ checkAccess: async () => ({ allowed: true }) }));
 vi.mock('@/src/lib/connections/relationship-labels', () => ({ canManageRelationshipLabels: async () => false }));
 
-import { GET, POST, DELETE } from '@/app/connections/api/agent-connections/route';
+import { GET, POST as brokerPost, DELETE as brokerDelete } from '@/app/connections/api/agent-connections/route';
+import { POST as intentRoute } from '@/app/connections/api/agent-connections/intent/route';
 import { GET as listRoute } from '@/app/connections/api/connections/route';
 import { POST as messageRoute } from '@/app/chat/api/d/[did]/messages/route';
 import { isConnected, canInitiateDm } from '@/src/lib/chat/connection-check';
@@ -53,7 +54,7 @@ const agent = 'did:imajin:agent';
 const presence = 'did:imajin:presence';
 const other = 'did:imajin:other';
 const pair = { didA: agent, didB: presence };
-const tables = [auth.identities, auth.identityMembers, auth.agentProvisions, auth.attestations,
+const tables = [auth.identities, auth.identityMembers, auth.agentProvisions, auth.attestations, auth.challenges,
   graph.connections, graph.nicknames, chat.conversationsV2, chat.conversationMembers, chat.messagesV2];
 
 beforeAll(async () => {
@@ -80,6 +81,74 @@ beforeAll(async () => {
   }
   await pg.exec('CREATE UNIQUE INDEX members_pair ON chat.conversation_members (conversation_did, member_did);');
 });
+
+async function proofBody(action = 'connect') {
+  const response = await intentRoute(request('POST', { ...pair, action }));
+  expect(response.status).toBe(200);
+  const intent = await response.json();
+  return { ...pair, challengeId: intent.challengeId, signature: crypto.signSync(intent.message, keys.privateKey) };
+}
+
+describe('owner signature boundaries', () => {
+  it.each([
+    {}, { challengeId: 'login_proof', signature: 'invalid' },
+    { challengeId: 'agentconn_missing', signature: 1 },
+  ])('refuses unsigned or malformed proof %j', async proof => {
+    expect((await brokerPost(request('POST', { ...pair, ...proof }))).status).toBe(400);
+  });
+  it('refuses an unknown challenge', async () => {
+    const proof = await proofBody();
+    expect((await brokerPost(request('POST', { ...proof, challengeId: 'agentconn_missing' }))).status).toBe(403);
+  });
+  it('checks the real owner key and does not consume an invalid signature', async () => {
+    const proof = await proofBody();
+    const wrongKeys = crypto.generateKeypair();
+    const [challenge] = await database.select().from(auth.challenges);
+    expect(challenge.identityId).toBeNull();
+    const signature = crypto.signSync(challenge.challenge, wrongKeys.privateKey);
+    expect((await brokerPost(request('POST', { ...proof, signature }))).status).toBe(403);
+    expect((await brokerPost(request('POST', proof))).status).toBe(201);
+    expect((await brokerPost(request('POST', proof))).status).toBe(403);
+  });
+  it('refuses expired challenges', async () => {
+    const proof = await proofBody();
+    await database.update(auth.challenges).set({ expiresAt: new Date(0) });
+    expect((await brokerPost(request('POST', proof))).status).toBe(403);
+  });
+  it('does not let a connect signature authorize disconnect', async () => {
+    const proof = await proofBody();
+    expect((await brokerDelete(request('DELETE', proof))).status).toBe(403);
+  });
+  it('does not let a disconnect signature authorize connect', async () => {
+    const proof = await proofBody('disconnect');
+    expect((await brokerPost(request('POST', proof))).status).toBe(403);
+  });
+  it('binds the exact pair even when all three agents are controlled', async () => {
+    const proof = await proofBody();
+    await database.insert(auth.identityMembers).values({ identityDid: other, memberDid: owner, role: 'owner' });
+    expect((await brokerPost(request('POST', { ...proof, didB: other }))).status).toBe(403);
+  });
+  it('rechecks ownership after the owner signs', async () => {
+    const proof = await proofBody();
+    await database.update(auth.identityMembers).set({ removedAt: new Date() });
+    expect((await brokerPost(request('POST', proof))).status).toBe(403);
+  });
+  it('rejects an old-key signature after identity key rotation', async () => {
+    const proof = await proofBody();
+    await database.update(auth.identities).set({ publicKey: crypto.generateKeypair().publicKey })
+      .where(eq(auth.identities.id, owner));
+    expect((await brokerPost(request('POST', proof))).status).toBe(403);
+  });
+  it.each([undefined, 'unknown', 123])('validates intent action %s', async action => {
+    expect((await intentRoute(request('POST', { ...pair, action }))).status).toBe(400);
+  });
+  it('rejects malformed preparation JSON and storage failures without claiming success', async () => {
+    expect((await intentRoute(new NextRequest('http://localhost/', { method: 'POST', body: '{' }))).status).toBe(400);
+    const transaction = vi.spyOn(database, 'transaction').mockRejectedValueOnce(new Error('unavailable'));
+    try { expect((await intentRoute(request('POST', { ...pair, action: 'connect' }))).status).toBe(503); }
+    finally { transaction.mockRestore(); }
+  });
+});
 afterAll(() => pg.close());
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 beforeEach(async () => {
@@ -98,7 +167,7 @@ beforeEach(async () => {
   }));
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response()));
   await database.insert(auth.identities).values([
-    { id: owner, scope: 'actor', subtype: 'human', publicKey: 'owner-public', tier: 'established', handle: 'ryan' },
+    { id: owner, scope: 'actor', subtype: 'human', publicKey: keys.publicKey, tier: 'established', handle: 'ryan' },
     { id: org, scope: 'business', publicKey: 'org-public', tier: 'established', handle: 'artifact' },
     { id: agent, scope: 'actor', subtype: 'agent', publicKey: 'agent-public', tier: 'preliminary', handle: 'ryan-artifact-jin' },
     { id: presence, scope: 'actor', subtype: 'presence', publicKey: 'presence-public', tier: 'preliminary', handle: 'jin' },
@@ -115,6 +184,20 @@ function request(method = 'POST', body: unknown = pair) {
     method, ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
   });
 }
+async function signedRequest(req: NextRequest, handler: typeof brokerPost) {
+  const body = await req.clone().json().catch(() => null);
+  const prepared = await intentRoute(request('POST', {
+    ...body, action: req.method === 'DELETE' ? 'disconnect' : 'connect',
+  }));
+  if (!prepared.ok) return prepared;
+  const intent = await prepared.json();
+  return handler(request(req.method, {
+    ...body, challengeId: intent.challengeId, signature: crypto.signSync(intent.message, keys.privateKey),
+  }));
+}
+const POST = (req: NextRequest) => signedRequest(req, brokerPost);
+const DELETE = (req: NextRequest) => signedRequest(req, brokerDelete);
+
 async function send() {
   return messageRoute(new NextRequest(`http://localhost/chat/api/d/${presence}/messages`, {
     method: 'POST', body: JSON.stringify({ content: { type: 'text', text: 'Jin to Jin' }, recipientDid: presence }),
@@ -144,6 +227,9 @@ describe('owner-brokered agent connections', () => {
     const [event] = await events();
     expect(event).toMatchObject({ type: 'connection.accepted', issuerDid: 'did:imajin:node',
       payload: { ...pair, brokerDid: owner, actorDid: owner, action: 'connect' } });
+    const ownerProof = (event.payload as { ownerProof: { message: string; signature: string; signerDid: string } }).ownerProof;
+    expect(ownerProof.signerDid).toBe(owner);
+    expect(crypto.verifySync(ownerProof.signature, ownerProof.message, keys.publicKey)).toBe(true);
     expect(crypto.verifySync(event.signature, canonicalize({
       subject_did: event.subjectDid, type: event.type, context_id: event.contextId, context_type: event.contextType,
       payload: event.payload, issued_at: event.issuedAt.getTime(),

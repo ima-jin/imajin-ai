@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@imajin/config', () => ({ buildPublicUrlAbsolute: () => 'https://kernel.test' }));
 vi.mock('../agent-lifecycle-controls', () => ({ default: () => null }));
+vi.mock('../sign-broker-intent', () => ({ signBrokerIntent: vi.fn().mockResolvedValue('signed') }));
 import AgentsPage from '../page';
 
 const agent = { did: 'did:imajin:agent', handle: 'ryan-artifact-jin', name: 'Artifact Jin',
@@ -14,6 +15,9 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function installFetch(ownerDid: string, options: { stale?: boolean; unavailable?: boolean } = {}) {
   let connected = false;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/connections/api/agent-connections/intent') {
+      return Response.json({ challengeId: 'proof', message: 'message', actorDid: 'did:imajin:human' });
+    }
     if (url === '/auth/api/agents') return Response.json({
       agents: [agent],
       delegator: { did: ownerDid, handle: ownerDid.endsWith('org') ? 'artifact' : 'ryan', name: 'Owner',
@@ -45,8 +49,10 @@ describe('Your agents connection integration', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Confirm' }));
     await screen.findByText('Connected: @jin ·');
     expect(screen.getByText('Connected: @ryan-artifact-jin ·')).toBeTruthy();
-    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ didA: agent.did, didB: presence.did });
+    const call = fetchMock.mock.calls.find(([url, init]) => url === '/connections/api/agent-connections' && init?.method === 'POST');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      didA: agent.did, didB: presence.did, challengeId: 'proof', signature: 'signed',
+    });
     expect(screen.queryByText(/personal-only/)).toBeNull();
   });
   it.each([{ stale: true }, { unavailable: true }])('does not expose stale or unauthorized broker data: %j', async options => {

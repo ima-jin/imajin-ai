@@ -15,7 +15,7 @@ async function handle(request: NextRequest, method: 'GET' | 'POST' | 'DELETE') {
     if (method === 'GET') return NextResponse.json(await readAgentConnections(auth.identity));
     const body: unknown = await request.json().catch(() => null);
     const pair = parseAgentPair(body);
-    return NextResponse.json(await changeAgentConnection(auth.identity, pair, method === 'DELETE'), {
+    return NextResponse.json(await changeAgentConnection(auth.identity, pair, method === 'DELETE', body), {
       status: method === 'POST' ? 201 : 200,
     });
   } catch (error) {

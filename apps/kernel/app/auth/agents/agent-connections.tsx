@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { signBrokerIntent } from './sign-broker-intent';
 
 export interface ConnectionAgent {
   did: string;
@@ -37,10 +38,20 @@ export default function AgentConnections({ agent, data, onChanged }: Readonly<{
     setPending(true);
     setError('');
     try {
+      const pair = { didA: agent.did, didB: did };
+      const prepared = await fetch(`${endpoint}/intent`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...pair, action: disconnect ? 'disconnect' : 'connect' }),
+      });
+      const intent = await prepared.json();
+      if (!prepared.ok) throw new Error(intent.error || 'Could not prepare broker intent');
+      const signature = await signBrokerIntent(intent, {
+        ...pair, brokerDid: data.ownerDid, action: disconnect ? 'disconnect' : 'connect',
+      });
       const response = await fetch(endpoint, {
         method: disconnect ? 'DELETE' : 'POST', credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ didA: agent.did, didB: did }),
+        body: JSON.stringify({ ...pair, challengeId: intent.challengeId, signature }),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));

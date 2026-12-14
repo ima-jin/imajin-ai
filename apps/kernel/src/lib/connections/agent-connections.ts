@@ -1,8 +1,8 @@
 import { and, eq, inArray, isNull, or } from 'drizzle-orm';
-import { isVerifiedTier, resolveActingDid, type Identity } from '@imajin/auth';
+import { crypto, isVerifiedTier, resolveActingDid, type Identity } from '@imajin/auth';
 import {
   db, identities, identityMembers, agentProvisions, connections, attestations,
-  conversationsV2, conversationMembers, messagesV2,
+  conversationsV2, conversationMembers, messagesV2, challenges,
 } from '@/src/db';
 import { instanceBindings } from '@/src/lib/auth/instance-bindings';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
@@ -91,17 +91,65 @@ export function parseAgentPair(body: unknown): [string, string] {
   return [didA, didB].sort((a, b) => a.localeCompare(b)) as [string, string];
 }
 
+async function requireControlledPair(ownerDid: string, pair: [string, string], tx: Executor) {
+  const agents = await listBrokerAgents(ownerDid, tx);
+  if (!pair.every(did => agents.some(agent => agent.did === did))) {
+    throw new AgentConnectionError('You must control both agent identities', 403);
+  }
+}
+
+export function prepareAgentConnection(identity: Identity, pair: [string, string], disconnect: boolean) {
+  return db.transaction(async tx => {
+    const owner = await brokerPrincipal(identity, tx, !disconnect);
+    await requireControlledPair(owner.id, pair, tx);
+    const challengeId = generateId('agentconn');
+    const expiresAt = new Date(Date.now() + 5 * 60_000);
+    const message = JSON.stringify({
+      purpose: 'agent.connection.broker:v1', challengeId, brokerDid: owner.id, actorDid: identity.id,
+      didA: pair[0], didB: pair[1], action: disconnect ? 'disconnect' : 'connect', expiresAt: expiresAt.toISOString(),
+    });
+    // Like adoption proofs, these must never be accepted as login challenges.
+    await tx.insert(challenges).values({ id: challengeId, identityId: null, challenge: message, expiresAt });
+    return { challengeId, message, actorDid: identity.id };
+  });
+}
+
+async function verifyBrokerProof(
+  tx: Executor, identity: Identity, ownerDid: string, pair: [string, string], disconnect: boolean, body: unknown,
+) {
+  const { challengeId, signature } = body as Record<string, unknown>;
+  if (typeof challengeId !== 'string' || !challengeId.startsWith('agentconn_')
+    || typeof signature !== 'string' || !/^[a-f0-9]{128}$/i.test(signature)) {
+    throw new AgentConnectionError('A signed broker intent is required', 400);
+  }
+  const [proof] = await tx.select().from(challenges).where(eq(challenges.id, challengeId)).for('update');
+  if (!proof || proof.usedAt || proof.expiresAt <= new Date()) {
+    throw new AgentConnectionError('Broker intent expired or already used', 403);
+  }
+  const intent = JSON.parse(proof.challenge);
+  const [actor] = await tx.select({ publicKey: identities.publicKey }).from(identities)
+    .where(eq(identities.id, identity.id));
+  const expected = {
+    purpose: 'agent.connection.broker:v1', brokerDid: ownerDid, actorDid: identity.id,
+    didA: pair[0], didB: pair[1], action: disconnect ? 'disconnect' : 'connect',
+  };
+  if (Object.entries(expected).some(([key, value]) => intent[key] !== value)
+    || !crypto.verifySync(signature, proof.challenge, actor.publicKey)) {
+    throw new AgentConnectionError('Invalid owner signature or broker intent', 403);
+  }
+  await tx.update(challenges).set({ usedAt: new Date() }).where(eq(challenges.id, challengeId));
+  return { message: proof.challenge, signature, signerDid: identity.id };
+}
+
 /** Connection, signed owner/actor evidence and shared system timeline commit atomically. */
-export function changeAgentConnection(identity: Identity, pair: [string, string], disconnect: boolean) {
+export function changeAgentConnection(identity: Identity, pair: [string, string], disconnect: boolean, proof: unknown) {
   return db.transaction(async tx => {
     const owner = await brokerPrincipal(identity, tx, !disconnect);
     // Match existing connection writers' ordered identity locks, including reconnect.
     for (const did of pair) await tx.select({ id: identities.id }).from(identities)
       .where(eq(identities.id, did)).for('update');
-    const agents = await listBrokerAgents(owner.id, tx);
-    if (!pair.every(did => agents.some(agent => agent.did === did))) {
-      throw new AgentConnectionError('You must control both agent identities', 403);
-    }
+    await requireControlledPair(owner.id, pair, tx);
+    const ownerProof = await verifyBrokerProof(tx, identity, owner.id, pair, disconnect, proof);
     const [didA, didB] = pair;
     const where = and(eq(connections.didA, didA), eq(connections.didB, didB));
     const [existing] = await tx.select().from(connections).where(where).for('update');
@@ -112,11 +160,13 @@ export function changeAgentConnection(identity: Identity, pair: [string, string]
       throw new AgentConnectionError('Already connected', 409);
     }
     const event = disconnect ? 'connection.disconnected' : 'connection.accepted';
-    // Same node-witnessed principal-action signing rail as grants and direct invites.
-    // Never claim the node signature belongs to the human or to either agent.
+    // Owner signs the exact one-use intent; the node witnesses the verified proof.
     const audit = await prepareMechanicalAttestation({
       type: event, subjectDid: didB, contextType: 'connection', contextId: dmDid(didA, didB),
-      payload: { didA, didB, brokerDid: owner.id, actorDid: identity.id, action: disconnect ? 'disconnect' : 'connect' },
+      payload: {
+        didA, didB, brokerDid: owner.id, actorDid: identity.id,
+        action: disconnect ? 'disconnect' : 'connect', ownerProof,
+      },
     });
     const now = new Date();
     if (disconnect) {

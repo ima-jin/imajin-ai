@@ -2,6 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AgentConnections, { type AgentConnectionsData } from '../agent-connections';
+import { signBrokerIntent } from '../sign-broker-intent';
+vi.mock('../sign-broker-intent', () => ({ signBrokerIntent: vi.fn().mockResolvedValue('signed') }));
 
 const agent = { did: 'did:imajin:agent', handle: 'ryan-artifact-jin', name: 'Agent' };
 const presence = { did: 'did:imajin:presence', handle: 'jin', name: 'Jin' };
@@ -13,7 +15,8 @@ const choose = () => fireEvent.change(screen.getByRole('combobox'), { target: { 
 beforeEach(() => {
   vi.clearAllMocks();
   changed.mockResolvedValue(undefined);
-  fetchMock.mockResolvedValue(Response.json({ connected: true }));
+  fetchMock.mockImplementation(async (url: string) => Response.json(url.endsWith('/intent')
+    ? { challengeId: 'proof', message: 'message', actorDid: 'did:imajin:owner' } : { connected: true }));
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -38,7 +41,7 @@ describe('agent card Connections row', () => {
     await waitFor(() => expect(changed).toHaveBeenCalledOnce());
     expect(fetchMock).toHaveBeenCalledWith('/connections/api/agent-connections', {
       method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ didA: agent.did, didB: presence.did }),
+      body: JSON.stringify({ didA: agent.did, didB: presence.did, challengeId: 'proof', signature: 'signed' }),
     });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -56,7 +59,7 @@ describe('agent card Connections row', () => {
     expect(screen.getAllByRole('option')).toHaveLength(1);
     fireEvent.click(screen.getByText('Disconnect'));
     await waitFor(() => expect(changed).toHaveBeenCalledOnce());
-    expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
+    expect(fetchMock.mock.calls[1][1].method).toBe('DELETE');
   });
   it.each(['http', 'network', 'invalid-json'])('renders a %s failure without reporting success', async failure => {
     if (failure === 'network') fetchMock.mockRejectedValueOnce(new Error('Offline'));
@@ -67,6 +70,24 @@ describe('agent card Connections row', () => {
     fireEvent.click(screen.getByText('Confirm'));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(changed).not.toHaveBeenCalled();
+  });
+  it.each(['http', 'invalid-json'])('reports a final write failure after signing (%s)', async failure => {
+    fetchMock.mockResolvedValueOnce(Response.json({ challengeId: 'proof', message: 'message' }));
+    fetchMock.mockResolvedValueOnce(failure === 'http'
+      ? Response.json({ error: 'Invalid owner signature' }, { status: 403 }) : new Response('invalid', { status: 503 }));
+    mount();
+    choose();
+    fireEvent.click(screen.getByText('Confirm'));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(changed).not.toHaveBeenCalled();
+  });
+  it('never submits a mutation when the owner signing key is unavailable', async () => {
+    vi.mocked(signBrokerIntent).mockRejectedValueOnce(new Error('Signing key unavailable'));
+    mount();
+    choose();
+    fireEvent.click(screen.getByText('Confirm'));
+    expect((await screen.findByRole('alert')).textContent).toBe('Signing key unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
   it('handles no choices, unrelated connections and missing peer labels safely', () => {
     mount({ ownerDid: data.ownerDid, agents: [agent], connections: [
