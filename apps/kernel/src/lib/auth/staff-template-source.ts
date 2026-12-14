@@ -35,8 +35,10 @@ export async function resolveStaffWorkspace(
 ): Promise<StaffWorkspaceInput> {
   const config = validateStaffWorkspaceConfig(raw);
   const entries: [string, string][] = [];
-  for (const file of STAFF_WORKSPACE_FILES) {
+  // Keep owner OAuth refresh and source checks serial rather than racing token rotation.
+  await STAFF_WORKSPACE_FILES.reduce(async (previous, file) => {
+    await previous;
     entries.push([file, await readMarkdown(ownerDid, config, `${config.source.path}/${file}`, read)]);
-  }
+  }, Promise.resolve());
   return { ...config, name, templates: Object.fromEntries(entries) as StaffTemplateFiles };
 }

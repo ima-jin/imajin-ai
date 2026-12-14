@@ -52,8 +52,11 @@ export interface ProvisionRecord {
 
 const SUPPORTED_HARNESSES: readonly ProvisionHarness[] = ['nanoclaw', 'openclaw'];
 
-function isSupportedHarness(harness: string): harness is ProvisionHarness {
-  return (SUPPORTED_HARNESSES as readonly string[]).includes(harness);
+function parseHarness(harness: string): ProvisionHarness {
+  // Return literals, not the remote string: these values also select filesystem roots.
+  if (harness === 'openclaw') return 'openclaw';
+  if (harness === 'nanoclaw') return 'nanoclaw';
+  throw new Error(`harness is not yet implemented by the runner - only ${SUPPORTED_HARNESSES.join(', ')} are supported`);
 }
 
 /** Render a provision's envelope with the renderer matching its harness (imajin-ai#2186). */
@@ -199,10 +202,7 @@ export async function runProvision(opts: RunProvisionOptions): Promise<RunProvis
   const fetchImpl = opts.fetchImpl ?? fetch;
   const dryRun = opts.dryRun ?? false;
   const { provision, delegationGrants } = await fetchProvision(opts.kernelBaseUrl, opts.provisionId, opts.operatorToken, fetchImpl, opts.actingDid);
-  if (!isSupportedHarness(provision.harness)) {
-    throw new Error(`harness is not yet implemented by the runner - only ${SUPPORTED_HARNESSES.join(', ')} are supported`);
-  }
-  const harness = provision.harness;
+  const harness = parseHarness(provision.harness);
   const rendered = await provisionTree(provision, harness, delegationGrants, opts);
   const outDir = opts.outDir ?? join('deploy', harness, 'rendered', assertSafeHandle(provision.handle));
 
