@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { generateEnvelope, renderOpenClaw, STAFF_WORKSPACE_FILES } from '@imajin/claw-envelope';
-import { staffConfig, staffInput, staffWorkspace } from '../../../../../../packages/claw-envelope/tests/fixtures/staff-workspace';
+import { generateEnvelope, renderOpenClaw, STAFF_WORKSPACE_FILES, WORKSPACE_MANIFEST } from '@imajin/claw-envelope';
+import { staffConfig, staffInput, staffWorkspace, manifestWorkspace } from '../../../../../../packages/claw-envelope/tests/fixtures/staff-workspace';
 
 const { credential, transport } = vi.hoisted(() => ({ credential: vi.fn(), transport: vi.fn() }));
 vi.mock('@/src/lib/github/corpus-credential', () => ({ resolveCorpusGitHubCredential: credential }));
@@ -9,8 +9,9 @@ vi.mock('@/src/lib/github/api-http', () => ({ fetchGithubApi: transport }));
 import { resolveStaffWorkspace } from '../staff-template-source';
 
 function fileResponse(path: string, patch: Record<string, unknown> = {}) {
+  if (path.endsWith(WORKSPACE_MANIFEST) && !Object.keys(patch).length) return new Response(null, { status: 404 });
   const name = path.split('/').at(-1)! as keyof typeof staffWorkspace.templates;
-  const content = staffWorkspace.templates[name];
+  const content = staffWorkspace.templates[name] ?? 'fixture';
   return Response.json({ type: 'file', path, size: Buffer.byteLength(content), encoding: 'base64',
     content: Buffer.from(content).toString('base64'), ...patch });
 }
@@ -26,13 +27,13 @@ describe('pinned staff template source', () => {
     const workspace = await resolveStaffWorkspace(ownerDid, 'Provision name', staffConfig);
     expect(workspace.templates).toEqual(staffWorkspace.templates);
     expect(workspace.name).toBe('Provision name');
-    expect(transport).toHaveBeenCalledTimes(8);
-    expect(credential).toHaveBeenCalledTimes(8);
-    for (let index = 0; index < STAFF_WORKSPACE_FILES.length; index++) {
+    expect(transport).toHaveBeenCalledTimes(9);
+    expect(credential).toHaveBeenCalledTimes(9);
+    for (const [index, name] of [WORKSPACE_MANIFEST, ...STAFF_WORKSPACE_FILES].entries()) {
       expect(credential).toHaveBeenNthCalledWith(index + 1, ownerDid, 'github:fixture-org/staff-policy', 'github:work');
       const [request, target] = transport.mock.calls[index];
       expect(request.method).toBe('GET');
-      expect(target.path).toBe(`/repos/fixture-org/staff-policy/contents/templates/staff-jin/${STAFF_WORKSPACE_FILES[index]}?ref=${'a'.repeat(40)}`);
+      expect(target.path).toBe(`/repos/fixture-org/staff-policy/contents/templates/staff-jin/${name}?ref=${'a'.repeat(40)}`);
     }
     const rendered = renderOpenClaw(generateEnvelope({ ...staffInput, ownerDid, staffWorkspace: workspace }));
     const receipt = JSON.parse(rendered.files.find(file => file.relativePath === 'openclaw/WORKSPACE-RECEIPT.json')!.content);
@@ -44,7 +45,7 @@ describe('pinned staff template source', () => {
     await resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig);
     credential.mockRejectedValueOnce(new Error('Connector revoked'));
     await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('Connector revoked');
-    expect(transport).toHaveBeenCalledTimes(8);
+    expect(transport).toHaveBeenCalledTimes(9);
   });
 
   it('fails closed on missing connector access without trying a node or personal credential', async () => {
@@ -59,10 +60,72 @@ describe('pinned staff template source', () => {
     await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('owner GitHub connector needs repository read access');
   });
 
+  it.each(['did:imajin:human', 'did:imajin:org'])('reads manifest then nested files serially with owner %s at the pin', async ownerDid => {
+    let active = false;
+    const read = vi.fn(async (owner, config, path) => {
+      expect(active).toBe(false);
+      active = true;
+      await Promise.resolve();
+      expect(owner).toBe(ownerDid);
+      expect(config.source.commit).toBe(staffConfig.source.commit);
+      const name = path.slice(`${staffConfig.source.path}/`.length);
+      const content = name === WORKSPACE_MANIFEST ? JSON.stringify(manifestWorkspace.manifest) : manifestWorkspace.templates[name];
+      active = false;
+      return fileResponse(path, { content: Buffer.from(content).toString('base64'), size: Buffer.byteLength(content) });
+    });
+    const workspace = await resolveStaffWorkspace(ownerDid, 'Fixture Jin', staffConfig, read);
+    expect(workspace.manifest).toEqual(manifestWorkspace.manifest);
+    expect(workspace.templates).toEqual(manifestWorkspace.templates);
+    expect(read.mock.calls.map(call => call[2])).toEqual([
+      WORKSPACE_MANIFEST, ...manifestWorkspace.manifest!.files.map(file => file.path),
+    ].map(path => `${staffConfig.source.path}/${path}`));
+    const tree = renderOpenClaw(generateEnvelope({ ...staffInput, ownerDid, staffWorkspace: workspace }));
+    for (const name of ['BOX.md', 'skills/imajin/SKILL.md', 'skills/imajin/support/example.json']) {
+      expect(tree.files.find(file => file.relativePath === `openclaw/${name}`)?.content).toContain(ownerDid);
+    }
+  });
+
+  it.each(['/etc/passwd', '../outside.md', 'skills/../outside.md'])('rejects manifest path %s before fetching entries', async path => {
+    const content = JSON.stringify({ version: 1, files: [{ path, ownership: 'template' }] });
+    transport.mockResolvedValue(fileResponse(`templates/staff-jin/${WORKSPACE_MANIFEST}`, {
+      content: Buffer.from(content).toString('base64'), size: Buffer.byteLength(content),
+    }));
+    await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('path');
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fall back on malformed or oversized manifest content', async () => {
+    for (const content of ['{', ' '.repeat(65537)]) {
+      transport.mockResolvedValue(fileResponse(`templates/staff-jin/${WORKSPACE_MANIFEST}`, {
+        content: Buffer.from(content).toString('base64'), size: Buffer.byteLength(content),
+      }));
+      await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow();
+    }
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([WORKSPACE_MANIFEST, 'AGENTS.md'])('rejects invalid UTF-8 in %s', async name => {
+    const read = vi.fn(async (_owner, _config, path) => {
+      if (!path.endsWith(name)) return new Response(null, { status: 404 });
+      return fileResponse(path, { content: Buffer.from([0xff]).toString('base64'), size: 1 });
+    });
+    await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig, read)).rejects.toThrow();
+  });
+
+  it('caps aggregate source size before rendering', async () => {
+    const manifest = { version: 1, files: Array.from({ length: 17 }, (_, i) => ({ path: `${i}.md`, ownership: 'template' })) };
+    const read = vi.fn(async (_owner, _config, path) => {
+      const content = path.endsWith(WORKSPACE_MANIFEST) ? JSON.stringify(manifest) : 'x'.repeat(262144);
+      return fileResponse(path, { content: Buffer.from(content).toString('base64'), size: Buffer.byteLength(content) });
+    });
+    await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig, read)).rejects.toThrow('oversized');
+  });
+
   it.each([
     { type: 'symlink' }, { path: 'other/USER.md' }, { encoding: 'utf8' },
     { size: 0 }, { size: 262145 }, { size: null }, { content: null },
     { content: 'x'.repeat(360001) },
+    { size: 1, content: Buffer.from('longer than one byte').toString('base64') },
   ])('rejects unsafe or oversized file metadata %j', async patch => {
     transport.mockResolvedValue(fileResponse('templates/staff-jin/AGENTS.md', patch));
     await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('Invalid pinned staff template file');

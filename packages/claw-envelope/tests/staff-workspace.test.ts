@@ -1,8 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { assertNoTemplateTokens, generateEnvelope, renderNanoClaw, renderOpenClaw, STAFF_WORKSPACE_FILES } from '../src';
-import { staffInput, staffWorkspace } from './fixtures/staff-workspace';
+import {
+  assertNoTemplateTokens, generateEnvelope, renderNanoClaw, renderOpenClaw, STAFF_WORKSPACE_FILES,
+  WORKSPACE_MANIFEST, parseWorkspaceManifest, MAX_MANIFEST_BYTES, MAX_WORKSPACE_FILE_BYTES,
+} from '../src';
+import { staffInput, staffWorkspace, manifestWorkspace } from './fixtures/staff-workspace';
 
 describe('source-neutral staff workspace', () => {
+  it.each(['did:imajin:person', 'did:imajin:organization'])('bundles BOX, nested skills and support with substituted effective owner %s', ownerDid => {
+    const tree = renderOpenClaw(generateEnvelope({ ...staffInput, ownerDid, staffWorkspace: manifestWorkspace }));
+    const files = new Map(tree.files.map(file => [file.relativePath, file.content]));
+    expect(files.size).toBe(tree.files.length);
+    expect(JSON.parse(files.get(`openclaw/${WORKSPACE_MANIFEST}`)!)).toEqual(manifestWorkspace.manifest);
+    for (const name of ['BOX.md', 'skills/imajin/SKILL.md', 'skills/imajin/support/example.json']) {
+      const content = files.get(`openclaw/${name}`)!;
+      expect(content).toContain('Fixture Jin');
+      expect(content).toContain(ownerDid);
+      expect(content).toContain(staffInput.agentDid);
+      expect(content).not.toContain('{{');
+    }
+  });
+
+  it('uses the manifest as the file list, not the legacy eight', () => {
+    const workspace = { ...manifestWorkspace, manifest: { version: 1 as const,
+      files: [{ path: 'BOX.md', ownership: 'template' as const }] } };
+    const tree = renderOpenClaw(generateEnvelope({ ...staffInput, staffWorkspace: workspace }));
+    expect(tree.files.some(file => file.relativePath === 'openclaw/BOX.md')).toBe(true);
+    expect(tree.files.some(file => file.relativePath === 'openclaw/SOUL.md')).toBe(false);
+    expect(tree.files.some(file => file.content === undefined)).toBe(false);
+  });
+
+  it.each(['{{TELEGRAM}}', '{{MISSING}}', ''])('validates new manifest file contents %s', content => {
+    expect(() => generateEnvelope({ ...staffInput, staffWorkspace: { ...manifestWorkspace,
+      templates: { ...manifestWorkspace.templates, 'BOX.md': content } } })).toThrow();
+  });
+
+  it('caps template file and aggregate byte sizes', () => {
+    expect(() => generateEnvelope({ ...staffInput, staffWorkspace: { ...manifestWorkspace,
+      templates: { ...manifestWorkspace.templates, 'BOX.md': 'é'.repeat(MAX_WORKSPACE_FILE_BYTES / 2 + 1) } } })).toThrow('oversized');
+    const templates = Object.fromEntries(Array.from({ length: 17 }, (_, index) => [`file${index}.md`, 'a'.repeat(MAX_WORKSPACE_FILE_BYTES)]));
+    expect(() => generateEnvelope({ ...staffInput, staffWorkspace: { ...staffWorkspace, templates,
+      manifest: { version: 1, files: Object.keys(templates).map(path => ({ path, ownership: 'template' })) } } })).toThrow('oversized');
+  });
   it.each(['did:imajin:person', 'did:imajin:organization'])('renders supplied content and effective owner %s without rewriting policy', ownerDid => {
     const tree = renderOpenClaw(generateEnvelope({ ...staffInput, ownerDid }));
     const files = new Map(tree.files.map(file => [file.relativePath, file.content]));
@@ -64,5 +102,36 @@ describe('source-neutral staff workspace', () => {
     expect(() => generateEnvelope({ ...staffInput, staffWorkspace: undefined,
       intent: { ...staffInput.intent, purpose: '{{PURPOSE}}' } })).toThrow('Unresolved');
     expect(() => assertNoTemplateTokens('No tokens')).not.toThrow();
+  });
+});
+
+describe('workspace manifest validation', () => {
+  it.each([
+    '/etc/passwd', '../outside.md', 'skills/../../outside.md', 'skills/../outside.md',
+    'C:/outside.md', '\\\\server\\file', 'skills\\outside.md', 'skills//SKILL.md',
+    'skills/./SKILL.md', '', 'skills/', 'skills/%2e%2e/file', '.git/config', 'a'.repeat(257),
+    WORKSPACE_MANIFEST, 'WORKSPACE-RECEIPT.json', 'openclaw.json', 'openclaw.json/child',
+    'SETUP.md', 'control-proxy.json', 'Caddyfile', '.imajin-first-run-complete',
+  ])('rejects unsafe/reserved path %s', path => {
+    expect(() => parseWorkspaceManifest(JSON.stringify({ version: 1, files: [{ path, ownership: 'template' }] }))).toThrow('path');
+  });
+
+  it.each([
+    null, {}, { version: 2, files: [] }, { version: 1, files: [] },
+    { version: 1, files: 'BOX.md' },
+    { version: 1, files: [null] },
+    { version: 1, files: [{ path: 'BOX.md' }] },
+    { version: 1, files: [{ path: 'BOX.md', ownership: 'other' }] },
+    { version: 1, files: [{ path: 42, ownership: 'template' }] },
+    { version: 1, files: Array.from({ length: 257 }, (_, i) => ({ path: `${i}.md`, ownership: 'staff' })) },
+    { version: 1, files: [{ path: 'BOX.md', ownership: 'staff' }, { path: 'box.md', ownership: 'template' }] },
+    { version: 1, files: [{ path: 'skills', ownership: 'staff' }, { path: 'skills/a/SKILL.md', ownership: 'template' }] },
+  ])('rejects malformed, duplicate and conflicting manifests %#', value => {
+    expect(() => parseWorkspaceManifest(JSON.stringify(value))).toThrow();
+  });
+
+  it('rejects invalid JSON and oversized manifests', () => {
+    expect(() => parseWorkspaceManifest('{')).toThrow();
+    expect(() => parseWorkspaceManifest(' '.repeat(MAX_MANIFEST_BYTES + 1))).toThrow('oversized');
   });
 });

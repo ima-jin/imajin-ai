@@ -16,6 +16,11 @@ export type {
 export { generateEnvelope, validateIntentScopes } from './generate';
 export { STAFF_WORKSPACE_FILES, PRINCIPAL_SECTION, assertNoTemplateTokens, principalAndGrants, renderStaffWorkspace } from './staff-workspace';
 export type { StaffTemplateFiles, StaffWorkspaceInput } from './staff-workspace';
+export {
+  WORKSPACE_MANIFEST, MAX_MANIFEST_BYTES, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_BYTES,
+  assertWorkspacePath, parseWorkspaceManifest,
+} from './workspace-manifest';
+export type { WorkspaceManifest } from './workspace-manifest';
 export { validateStaffWorkspaceConfig } from './template-source';
 export type { StaffTemplateSource, StaffWorkspaceConfig } from './template-source';
 export { renderNanoClaw, groupFolderFor } from './renderers/nanoclaw';
