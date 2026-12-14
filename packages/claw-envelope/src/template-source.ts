@@ -31,4 +31,3 @@ export function validateStaffWorkspaceConfig(value: unknown): StaffWorkspaceConf
   catch { throw new Error('Invalid staff workspace timezone'); }
   return { source: { repo: source.repo, path: source.path, commit: source.commit, connectorRef: source.connectorRef }, role, timezone };
 }
-
