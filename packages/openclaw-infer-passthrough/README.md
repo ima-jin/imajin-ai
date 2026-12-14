@@ -64,7 +64,10 @@ pin OpenClaw 2026.12.1, whose remote embedding client requires a credential or
 Authorization header before issuing a request. A base URL and model alone are
 insufficient, and a static marker fails the agent JWT boundary. The provision
 bundle deliberately does not emit a non-working embeddings config.
-The per-agent runtime embedding credential adapter and keyword-only fallback
+The pinned config keys live under top-level `memory.search`, not
+`agents.defaults.memorySearch`. Its explicit remote providers return unavailable
+on failure rather than FTS-only results; `fallback: "none"` is not a
+keyword-fallback adapter. The per-agent runtime credential adapter and keyword-only fallback
 verification are tracked in [the integration dependency](https://github.com/ima-jin/imajin-ai/issues/3551).
 Do not set a provider API key, persist a short-lived JWT, or switch to host-static
 mode to work around this boundary.
