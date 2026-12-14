@@ -282,7 +282,7 @@ paths:
         "400": { description: Invalid JSON or model/input bounds. }
         "401": { description: Missing or invalid caller credentials. }
         "402": { description: Existing connector model spend cap exceeded. }
-        "403": { description: Scope, grant or acting identity denied. }
+        "403": { description: "Scope, grant or acting identity denied." }
         "404": { description: Requested embeddings model or upstream route unavailable. }
         "429": { description: Rate limit exceeded. }
         "503": { description: Embeddings unavailable; no private exception detail. }
