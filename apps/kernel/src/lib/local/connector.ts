@@ -52,6 +52,7 @@ import {
   revokeVaultDelegationGrantsForConnector,
 } from '@/src/lib/vault';
 import { VaultDelegationError } from '@/src/lib/vault/errors';
+import { loadOfferedModelIds } from '@/src/lib/kernel/connector-offered-models';
 import {
   recordConnectorRegistration,
   revokeConnectorRegistration,
@@ -84,6 +85,7 @@ export interface LocalCredentials {
   apiKey: string;
   baseUrl?: string;
   modelId?: string;
+  offeredModelIds?: string[];
   /** The address validated (and pinned) when `baseUrl` was last saved. */
   pinnedIp?: string;
 }
@@ -245,12 +247,14 @@ async function readCredentials(ownerDid: string): Promise<LocalCredentials | und
   }
 
   const modelId = await loadOptionalConfig(modelIdField(ownerDid));
+  const offeredModelIds = await loadOfferedModelIds('local', ownerDid);
 
   return {
     apiKey: apiKey ?? '',
     baseUrl: base.baseUrl,
     ...(base.pinnedIp !== undefined && { pinnedIp: base.pinnedIp }),
     ...(modelId !== undefined && { modelId }),
+    ...(offeredModelIds !== undefined && { offeredModelIds }),
   };
 }
 
