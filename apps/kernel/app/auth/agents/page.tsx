@@ -13,6 +13,7 @@ import AgentLifecycleControls from './agent-lifecycle-controls';
 import AgentKeyHandoff from './agent-key-handoff';
 import GrantScopePicker, { readGrantConnectionPins, type GrantConnectionChoice } from './grant-scope-picker';
 import FirstGrantForm from './first-grant-form';
+import AgentConnections, { type AgentConnectionsData } from './agent-connections';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
 const CHAT_BASE_URL = buildPublicUrlAbsolute('chat');
@@ -711,6 +712,7 @@ function ProvisionWizard({
 
 export default function AgentsPage() {
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [agentConnections, setAgentConnections] = useState<AgentConnectionsData | null>(null);
   const [pendingKnocks, setPendingKnocks] = useState<PendingKnock[]>([]);
   const [session, setSession] = useState<Session | null>(null);
   const [delegator, setDelegator] = useState<Delegator | null>(null);
@@ -753,22 +755,33 @@ export default function AgentsPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [agentsRes, sessionRes, knocksRes, provisionsRes, connectionsRes] = await Promise.all([
+      const [agentsRes, sessionRes, knocksRes, provisionsRes, connectionsRes, agentConnectionsRes] = await Promise.all([
         fetch('/auth/api/agents', { credentials: 'include' }),
         fetch('/auth/api/session', { credentials: 'include' }),
         fetch('/auth/api/knock/pending', { credentials: 'include' }),
         fetch('/auth/api/agents/provision', { credentials: 'include' }),
         fetch('/auth/api/grants/connections', { credentials: 'include' }),
+        fetch('/connections/api/agent-connections', { credentials: 'include' }),
       ]);
 
       if (agentsRes.ok) {
         const data = await agentsRes.json();
-        setAgents(data.agents || []);
+        const controlled: AgentConnectionsData | null = agentConnectionsRes.ok ? await agentConnectionsRes.json() : null;
+        const brokerData = controlled?.ownerDid && controlled.ownerDid === data.delegator?.did ? controlled : null;
+        setAgentConnections(brokerData);
+        const listed: Agent[] = data.agents || [];
+        const missing = (brokerData?.agents ?? []).filter(agent => !listed.some(row => row.did === agent.did));
+        setAgents([...listed, ...missing.map(agent => ({
+          ...agent, displayName: agent.name, createdAt: null, tier: 'preliminary', status: 'offline' as const,
+          role: 'service', isExternal: false, externalDid: null, externalDidVerification: null,
+          grants: [], hasLegacyMembership: false,
+        }))]);
         setDelegator(data.delegator ?? null);
         const choices = connectionsRes.ok ? await connectionsRes.json() : {};
         setGrantConnections(choices.ownerDid === data.delegator?.did ? choices.connections ?? [] : []);
       } else {
         setAgents([]);
+        setAgentConnections(null);
         setDelegator(null);
         showStatus('error', 'Failed to load grant delegator. Check your auth service access.');
       }
@@ -1505,6 +1518,10 @@ export default function AgentsPage() {
                     </div>
 
                   </div>
+
+                  {agentConnections?.agents.some(controlled => controlled.did === agent.did) && (
+                    <AgentConnections agent={agent} data={agentConnections} onChanged={loadData} />
+                  )}
 
                   {agent.grants.length === 0 ? (
                     <div className="space-y-2">

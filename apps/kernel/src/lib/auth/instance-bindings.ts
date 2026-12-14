@@ -3,13 +3,19 @@ import { db, attestations, identities } from '@/src/db';
 import { INSTANCE_TYPES, projectInstance, type InstanceEvent } from './instance-events';
 
 /** Read-only serviceOf binding; deliberately never creates role=agent membership. */
-export async function instanceBindings(selector: { ownerDid: string } | { agentDid: string }) {
-  const rows = await db.select({
+export async function instanceBindings(
+  selector: { ownerDid: string } | { agentDid: string },
+  executor: Pick<typeof db, 'select'> = db,
+  includePresence = false,
+) {
+  const rows = await executor.select({
     type: attestations.type, issuer: attestations.issuerDid, subject: attestations.subjectDid,
     payload: attestations.payload, handle: identities.handle, name: identities.name,
   }).from(attestations).innerJoin(identities, eq(attestations.subjectDid, identities.id)).where(and(
     eq(attestations.contextType, 'agent.instance'), inArray(attestations.type, [...INSTANCE_TYPES]),
-    eq(identities.scope, 'actor'), eq(identities.subtype, 'agent'), isNull(identities.suspendedAt),
+    eq(identities.scope, 'actor'),
+    inArray(identities.subtype, includePresence ? ['agent', 'presence'] : ['agent']),
+    isNull(identities.suspendedAt),
     'ownerDid' in selector
       ? sql`${attestations.payload}->>'ownerDid' = ${selector.ownerDid}`
       : eq(attestations.subjectDid, selector.agentDid),
