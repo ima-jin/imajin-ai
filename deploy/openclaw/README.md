@@ -144,9 +144,10 @@ Template-owned files (AGENTS, SOUL, IDENTITY, HEARTBEAT, README) and the receipt
 are refreshed. USER's exact human prefix is retained; only the section beginning
 with the `imajin:principal-and-grants` HTML marker is regenerated. An older USER
 without that marker is treated entirely as human-owned and retained before the
-new generated section. MEMORY and existing files anywhere under `memory/` are
-create-only; unknown staff files are never removed. No continuity file is
-re-templated. The same preservation applies to a reused staging directory.
+new generated section. MEMORY is create-only; an existing `memory/` directory
+is left entirely untouched, including missing seed files. Unknown staff files
+are never removed. No continuity file is re-templated. The same preservation
+applies to a reused staging directory.
 
 After first-run answers are saved, either the agent removes BOOTSTRAP itself or
 the operator repeats the apply command with `--first-run-answered`. This removes

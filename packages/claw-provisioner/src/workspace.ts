@@ -50,7 +50,8 @@ function workspaceWrites(root: string, tree: RenderedTree, completed: boolean) {
     assertNoTemplateTokens(file.content);
     if (name === 'BOOTSTRAP.md' && completed) continue;
     const continuity = name === 'MEMORY.md' || name.startsWith('memory/');
-    if (continuity && existsSync(path)) continue;
+    const continuityRoot = name.startsWith('memory/') ? join(root, 'memory') : path;
+    if (continuity && existsSync(continuityRoot)) continue;
     const content = name === 'USER.md' && existsSync(path)
       ? mergeUser(readFileSync(path, 'utf8'), file.content) : file.content;
     pending.push({ path, content });

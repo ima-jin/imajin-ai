@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync, symlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -10,6 +10,16 @@ const tree = () => renderOpenClaw(generateEnvelope(staffInput));
 const directory = () => mkdtempSync(join(tmpdir(), 'staff-apply-'));
 
 describe('workspace apply', () => {
+  it('does not seed new files into an already staff-owned memory directory', () => {
+    const dir = directory();
+    mkdirSync(join(dir, 'memory'));
+    writeFileSync(join(dir, 'memory/today.md'), 'Existing daily log\r\n');
+    applyWorkspace(dir, tree());
+    expect(readdirSync(join(dir, 'memory'))).toEqual(['today.md']);
+    expect(readFileSync(join(dir, 'memory/today.md'), 'utf8')).toBe('Existing daily log\r\n');
+    expect(existsSync(join(dir, 'memory/README.md'))).toBe(false);
+    expect(existsSync(join(dir, 'memory/context'))).toBe(false);
+  });
   it('creates continuity once and updates only template-owned content and generated grants', () => {
     const dir = directory();
     applyWorkspace(dir, tree());
