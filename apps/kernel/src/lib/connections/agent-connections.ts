@@ -44,17 +44,17 @@ export async function brokerPrincipal(identity: Identity, tx: Executor, requireV
 
 /** Ownership/serviceOf, never grants or knock acceptance. Presence is agent-capable too. */
 export async function listBrokerAgents(ownerDid: string, tx: Executor) {
-  const membership = await tx.select({ did: identities.id }).from(identities)
-    .innerJoin(identityMembers, or(
-      and(eq(identityMembers.identityDid, identities.id), eq(identityMembers.memberDid, ownerDid),
-        eq(identityMembers.role, 'owner')),
-      and(eq(identityMembers.memberDid, identities.id), eq(identityMembers.identityDid, ownerDid),
-        eq(identityMembers.role, 'agent')),
-    )).where(isNull(identityMembers.removedAt));
+  const ownership = await tx.select({
+    identityDid: identityMembers.identityDid, memberDid: identityMembers.memberDid, role: identityMembers.role,
+  }).from(identityMembers).where(and(isNull(identityMembers.removedAt), or(
+    and(eq(identityMembers.memberDid, ownerDid), eq(identityMembers.role, 'owner')),
+    and(eq(identityMembers.identityDid, ownerDid), eq(identityMembers.role, 'agent')),
+  ))).for('share');
+  const membership = ownership.map(row => ({ did: row.role === 'owner' ? row.identityDid : row.memberDid }));
   const provisions = await tx.select({ did: agentProvisions.agentDid }).from(agentProvisions).where(and(
     eq(agentProvisions.servingDid, ownerDid), isNull(agentProvisions.revokedAt),
     inArray(agentProvisions.status, ['identity_minted', 'grants_issued', 'envelope_rendered', 'awaiting_boot', 'booted']),
-  ));
+  )).for('share');
   const instances = await instanceBindings({ ownerDid }, tx, true);
   const dids = [...new Set([...membership, ...provisions, ...instances].map(row => row.did)
     .filter((did): did is string => Boolean(did) && did !== ownerDid))];
@@ -124,7 +124,7 @@ export function changeAgentConnection(identity: Identity, pair: [string, string]
     } else {
       await tx.insert(connections).values({ didA, didB, connectedAt: now })
         .onConflictDoUpdate({ target: [connections.didA, connections.didB], set: { disconnectedAt: null, connectedAt: now } });
-      await connectionSystemMessage(tx, pair, owner, audit.id, now);
+      await connectionSystemMessage(tx, pair, owner, audit.id, audit.issuerDid, now);
     }
     await tx.insert(attestations).values(audit);
     return { didA, didB, brokerDid: owner.id, connected: !disconnect, attestationId: audit.id };
@@ -133,7 +133,8 @@ export function changeAgentConnection(identity: Identity, pair: [string, string]
 
 async function connectionSystemMessage(
   tx: Executor, [didA, didB]: [string, string],
-  owner: { id: string; handle: string | null; name: string | null }, attestationId: string, now: Date,
+  owner: { id: string; handle: string | null; name: string | null },
+  attestationId: string, systemDid: string, now: Date,
 ) {
   const conversationDid = dmDid(didA, didB);
   await tx.insert(conversationsV2).values({ did: conversationDid, type: 'dm', createdBy: didA })
@@ -142,7 +143,7 @@ async function connectionSystemMessage(
     conversationDid, memberDid, role: 'member',
   }))).onConflictDoNothing();
   await tx.insert(messagesV2).values({
-    id: generateId('msg'), conversationDid, fromDid: owner.id, contentType: 'system',
+    id: generateId('msg'), conversationDid, fromDid: systemDid, contentType: 'system',
     content: {
       type: 'system', event: 'agents_connected', actorDid: owner.id, didA, didB, attestationId,
       text: `Connected by ${owner.handle ? `@${owner.handle}` : owner.name || owner.id}. You can now DM each other.`,

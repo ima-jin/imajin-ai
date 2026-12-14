@@ -10,7 +10,7 @@ import * as graph from '@/src/db/schemas/connections';
 import * as chat from '@/src/db/schemas/chat-v2';
 
 const mocks = vi.hoisted(() => ({
-  db: null as unknown, auth: vi.fn(), effective: vi.fn(), sign: vi.fn(), publish: vi.fn(),
+  db: null as unknown, auth: vi.fn(), effective: vi.fn(), sign: vi.fn(), publish: vi.fn(), keyDocument: vi.fn(),
 }));
 vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/auth'),
@@ -23,6 +23,7 @@ vi.mock('@imajin/auth', async original => ({
 }));
 vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: mocks.sign }));
 vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: async () => 'did:imajin:node' }));
+vi.mock('@/src/lib/auth/kernel-signing-key', () => ({ getKernelSigningKeyDocument: mocks.keyDocument }));
 vi.mock('@/src/lib/kernel/lookup', () => ({ lookupIdentity: async (did: string) => ({ did, handle: did, name: did }) }));
 vi.mock('@imajin/bus', () => ({ publish: mocks.publish }));
 vi.mock('@/src/lib/chat/mentions', () => ({ processMentions: vi.fn() }));
@@ -40,6 +41,8 @@ import { GET as listRoute } from '@/app/connections/api/connections/route';
 import { POST as messageRoute } from '@/app/chat/api/d/[did]/messages/route';
 import { isConnected, canInitiateDm } from '@/src/lib/chat/connection-check';
 import { dmDid } from '@/src/lib/chat/conversation-did';
+import { instanceBindings } from '@/src/lib/auth/instance-bindings';
+import { readAgentConnections } from '../agent-connections';
 
 const pg = new PGlite();
 const database = drizzle(pg, { schema: { ...auth, ...graph, ...chat } });
@@ -88,6 +91,7 @@ beforeEach(async () => {
   mocks.auth.mockResolvedValue({ identity: { id: owner, subtype: 'human', tier: 'established' } });
   mocks.effective.mockResolvedValue({ ok: true, effectiveDid: agent, via: 'session' });
   mocks.publish.mockResolvedValue({});
+  mocks.keyDocument.mockReturnValue({ current: 'current', keys: [{ kid: 'current', publicKey: keys.publicKey }] });
   const real = await vi.importActual<typeof import('@/src/lib/auth/emit-mechanical-attestation')>('@/src/lib/auth/emit-mechanical-attestation');
   mocks.sign.mockImplementation(input => real.prepareMechanicalAttestation(input, undefined, {
     issuerDid: 'did:imajin:node', privateKey: keys.privateKey,
@@ -120,8 +124,10 @@ async function events() { return database.select().from(auth.attestations); }
 
 describe('owner-brokered agent connections', () => {
   it('lists only controlled agent/presence DIDs, never a grant or an unrelated identity', async () => {
+    await readAgentConnections({ id: owner } as Parameters<typeof readAgentConnections>[0]);
     const response = await GET(request('GET'));
     expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toMatchObject({
       ownerDid: owner, agents: [{ did: presence, subtype: 'presence' }, { did: agent, subtype: 'agent' }], connections: [],
     });
@@ -148,7 +154,8 @@ describe('owner-brokered agent connections', () => {
       expect.objectContaining({ memberDid: agent }), expect.objectContaining({ memberDid: presence }),
     ]);
     expect(await database.select().from(chat.messagesV2)).toEqual([expect.objectContaining({
-      contentType: 'system', content: expect.objectContaining({ actorDid: owner, text: 'Connected by @ryan. You can now DM each other.' }),
+      fromDid: 'did:imajin:node', contentType: 'system',
+      content: expect.objectContaining({ actorDid: owner, text: 'Connected by @ryan. You can now DM each other.' }),
     })]);
   });
 
@@ -228,6 +235,41 @@ describe('owner-brokered agent connections', () => {
     expect((await POST(request())).status).toBe(503);
     expect(await database.select().from(graph.connections)).toHaveLength(0);
     expect(await database.select().from(chat.messagesV2)).toHaveLength(0);
+  });
+});
+
+describe('signed bindings and rollback', () => {
+  it('rolls back the connection, conversation and messages if the attestation insert fails', async () => {
+    const record = await mocks.sign({ type: 'connection.accepted', subjectDid: presence,
+      contextId: null, contextType: 'connection', payload: {} });
+    mocks.sign.mockResolvedValueOnce({ ...record, id: null });
+    expect((await POST(request())).status).toBe(503);
+    expect(await database.select().from(graph.connections)).toHaveLength(0);
+    expect(await database.select().from(chat.conversationsV2)).toHaveLength(0);
+    expect(await database.select().from(chat.messagesV2)).toHaveLength(0);
+  });
+  it('returns an empty picker when no active owner/serviceOf relation remains', async () => {
+    await database.update(auth.identityMembers).set({ removedAt: new Date() });
+    expect(await GET(request('GET')).then(response => response.json())).toMatchObject({ agents: [], connections: [] });
+  });
+  it('recognizes signed instance serviceOf for presence without widening default instance lookups', async () => {
+    await database.update(auth.identityMembers).set({ removedAt: new Date() })
+      .where(eq(auth.identityMembers.memberDid, presence));
+    const event = {
+      type: 'instance.created', issuer: `did:imajin:${keys.publicKey.slice(0, 16)}`, subject: presence, scope: 'instance',
+      payload: { instanceId: 'instance', agentDid: presence, ownerDid: owner, sequence: 0,
+        context_id: 'instance', context_type: 'agent.instance', at: new Date().toISOString() },
+    };
+    const record = await mocks.sign({
+      type: event.type, subjectDid: presence, contextId: 'instance', contextType: 'agent.instance',
+      payload: { ...event.payload, signature: {
+        keyId: keys.publicKey, alg: 'ed25519', sig: crypto.signSync(canonicalize(event), keys.privateKey),
+      } },
+    });
+    await database.insert(auth.attestations).values({ ...record, issuerDid: event.issuer });
+    expect(await instanceBindings({ ownerDid: owner })).toEqual([]);
+    expect(await instanceBindings({ ownerDid: owner }, database, true)).toMatchObject([{ did: presence }]);
+    expect((await POST(request())).status).toBe(201);
   });
 });
 

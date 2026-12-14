@@ -6,6 +6,7 @@ import {
 import { createLogger } from '@imajin/logger';
 
 const log = createLogger('kernel');
+export const dynamic = 'force-dynamic';
 
 async function handle(request: NextRequest, method: 'GET' | 'POST' | 'DELETE') {
   const auth = await requireGrantPrincipal(request);
@@ -26,6 +27,12 @@ async function handle(request: NextRequest, method: 'GET' | 'POST' | 'DELETE') {
   }
 }
 
-export const GET = (request: NextRequest) => handle(request, 'GET');
-export const POST = (request: NextRequest) => handle(request, 'POST');
-export const DELETE = (request: NextRequest) => handle(request, 'DELETE');
+async function response(request: NextRequest, method: 'GET' | 'POST' | 'DELETE') {
+  const result = await handle(request, method);
+  result.headers.set('Cache-Control', 'no-store');
+  return result;
+}
+
+export const GET = (request: NextRequest) => response(request, 'GET');
+export const POST = (request: NextRequest) => response(request, 'POST');
+export const DELETE = (request: NextRequest) => response(request, 'DELETE');

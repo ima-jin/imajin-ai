@@ -710,6 +710,12 @@ function ProvisionWizard({
   );
 }
 
+async function readBrokerData(response: Response, ownerDid: string | undefined): Promise<AgentConnectionsData | null> {
+  if (!response.ok) return null;
+  const data: AgentConnectionsData = await response.json();
+  return data.ownerDid && data.ownerDid === ownerDid ? data : null;
+}
+
 export default function AgentsPage() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [agentConnections, setAgentConnections] = useState<AgentConnectionsData | null>(null);
@@ -766,8 +772,7 @@ export default function AgentsPage() {
 
       if (agentsRes.ok) {
         const data = await agentsRes.json();
-        const controlled: AgentConnectionsData | null = agentConnectionsRes.ok ? await agentConnectionsRes.json() : null;
-        const brokerData = controlled?.ownerDid && controlled.ownerDid === data.delegator?.did ? controlled : null;
+        const brokerData = await readBrokerData(agentConnectionsRes, data.delegator?.did);
         setAgentConnections(brokerData);
         const listed: Agent[] = data.agents || [];
         const missing = (brokerData?.agents ?? []).filter(agent => !listed.some(row => row.did === agent.did));
