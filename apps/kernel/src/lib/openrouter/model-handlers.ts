@@ -64,7 +64,8 @@ export function createOpenrouterModelHandlers(defaultBaseUrl: string): Openroute
     const models = (raw.data ?? [])
       .filter((model): model is RawOpenrouterModel & { id: string } => typeof model.id === 'string' && model.id.length > 0)
       .map(model => ({ id: model.id, name: model.id,
-        ...(model.context_length === undefined ? {} : { contextWindow: model.context_length }),
+        ...((model.context_length ?? model.top_provider?.context_length) === undefined ? {}
+          : { contextWindow: model.context_length ?? model.top_provider?.context_length }),
         ...(model.top_provider?.max_completion_tokens == null ? {} : { maxOutputTokens: model.top_provider.max_completion_tokens }),
       }));
     return { ok: true, models };

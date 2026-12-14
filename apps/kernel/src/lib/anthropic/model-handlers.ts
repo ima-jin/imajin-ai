@@ -24,6 +24,16 @@ interface RawAnthropicModelsPage {
   last_id?: string | null;
 }
 
+function modelOption(model: RawAnthropicModel): ModelOption | undefined {
+  if (typeof model.id !== 'string' || model.id.length === 0) return undefined;
+  return {
+    id: model.id, name: model.display_name ?? model.id,
+    ...(model.line ? { family: model.line } : {}),
+    ...(model.max_input_tokens == null ? {} : { contextWindow: model.max_input_tokens }),
+    ...(model.max_tokens == null ? {} : { maxOutputTokens: model.max_tokens }),
+  };
+}
+
 function anthropicHeaders(apiKey: string): Record<string, string> {
   return {
     'x-api-key': apiKey,
@@ -94,13 +104,8 @@ export async function listModels(creds: AnthropicCredentials): Promise<ModelList
     }
     const raw = (await res.json()) as RawAnthropicModelsPage;
     for (const model of raw.data ?? []) {
-      if (typeof model.id === 'string' && model.id.length > 0) {
-        models.push({ id: model.id, name: model.display_name ?? model.id,
-          ...(model.line ? { family: model.line } : {}),
-          ...(model.max_input_tokens == null ? {} : { contextWindow: model.max_input_tokens }),
-          ...(model.max_tokens == null ? {} : { maxOutputTokens: model.max_tokens }),
-        });
-      }
+      const option = modelOption(model);
+      if (option) models.push(option);
     }
     if (!raw.has_more || !raw.last_id) break;
     afterId = raw.last_id;
