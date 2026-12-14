@@ -30,6 +30,14 @@ describe('source-neutral staff workspace', () => {
     expect(tree.files.some(file => file.content === undefined)).toBe(false);
   });
 
+  it('renders safe filenames that shadow object prototype properties', () => {
+    const workspace = { ...manifestWorkspace,
+      templates: { ['__proto__']: '{{NAME}}' },
+      manifest: { version: 1 as const, files: [{ path: '__proto__', ownership: 'template' as const }] } };
+    const tree = renderOpenClaw(generateEnvelope({ ...staffInput, staffWorkspace: workspace }));
+    expect(tree.files.find(file => file.relativePath === 'openclaw/__proto__')?.content).toBe('Fixture Jin');
+  });
+
   it.each(['{{TELEGRAM}}', '{{MISSING}}', ''])('validates new manifest file contents %s', content => {
     expect(() => generateEnvelope({ ...staffInput, staffWorkspace: { ...manifestWorkspace,
       templates: { ...manifestWorkspace.templates, 'BOX.md': content } } })).toThrow();

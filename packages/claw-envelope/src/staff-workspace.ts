@@ -80,7 +80,7 @@ export function renderStaffWorkspace(
   };
   validateValues(values, input.timezone);
 
-  const workspace: Record<string, string> = {};
+  const workspace: Record<string, string> = Object.create(null);
   const manifest = input.manifest === undefined ? undefined : parseWorkspaceManifest(JSON.stringify(input.manifest));
   const files = manifest ? manifest.files.map(entry => entry.path) : STAFF_WORKSPACE_FILES;
   let bytes = 0;
