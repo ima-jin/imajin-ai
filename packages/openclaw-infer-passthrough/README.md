@@ -59,16 +59,16 @@ the caller's existing connector; a chat-default substitution returns 404.
 The kernel applies that connector's existing spend cap and records input tokens
 through the same `inference-passthrough` model ledger as chat.
 
-This transport does **not** by itself enable OpenClaw memory search. Owner boxes
-pin OpenClaw 2026.12.1, whose remote embedding client requires a credential or
+This transport does **not** by itself enable OpenClaw memory search. The owner-box
+runtime's remote embedding client requires a credential or
 Authorization header before issuing a request. A base URL and model alone are
 insufficient, and a static marker fails the agent JWT boundary. The provision
 bundle deliberately does not emit a non-working embeddings config.
 The pinned config keys live under top-level `memory.search`, not
 `agents.defaults.memorySearch`. Its explicit remote providers return unavailable
 on failure rather than FTS-only results; `fallback: "none"` is not a
-keyword-fallback adapter. The per-agent runtime credential adapter and keyword-only fallback
-verification are tracked in [the integration dependency](https://github.com/ima-jin/imajin-ai/issues/3551).
+keyword-fallback adapter. A per-agent runtime credential adapter and verified
+keyword-only fallback are required before enabling semantic memory in the bundle.
 Do not set a provider API key, persist a short-lived JWT, or switch to host-static
 mode to work around this boundary.
 
