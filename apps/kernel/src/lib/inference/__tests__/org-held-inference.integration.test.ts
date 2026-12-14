@@ -47,7 +47,7 @@ vi.mock('@imajin/config', async original => ({
   ...await original<typeof import('@imajin/config')>(), rateLimit: () => ({ limited: false }), getClientIP: () => '127.0.0.1',
 }));
 
-import { channelLinks, delegationGrants, identities, identityMembers } from '@/src/db/schemas/auth';
+import { channelLinks, delegationGrants, delegationGrantCapabilities, identities, identityMembers } from '@/src/db/schemas/auth';
 import { connectors, orgConnectionMemberGrants, orgConnectionSuspensions } from '@/src/db/schemas/connectors';
 import { vaultDelegationGrants } from '@/src/db/schemas/vault';
 import { nodeCustodyGrantFixture } from '@/src/lib/vault/__tests__/node-custody-fixture';
@@ -81,7 +81,7 @@ const APP = 'did:imajin:app';
 const AGENT = 'did:imajin:agent';
 const FIELD = `anthropic-api-key:${ORG}`;
 const credentialHash = (value: string) => createHash('sha256').update(value).digest('hex');
-const tables = [identities, identityMembers, delegationGrants, channelLinks, connectors, orgConnectionMemberGrants, orgConnectionSuspensions, vaultDelegationGrants];
+const tables = [identities, identityMembers, delegationGrants, delegationGrantCapabilities, channelLinks, connectors, orgConnectionMemberGrants, orgConnectionSuspensions, vaultDelegationGrants];
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let upstreamCalls = 0;
@@ -295,6 +295,7 @@ describe('self-discovery with real app auth, assignment and grant SQL (#3250)', 
     const response = await discoverSelf(req);
     expect(response.status).toBe(200);
     const body = await response.clone().json();
+    expect(body.delegatedConnectorsStatus).toEqual({ status: 'available' });
     const catalog = await usableModels(new NextRequest('https://kernel.test/infer/v1/models/usable', { headers: req.headers }));
     expect(catalog.status).toBe(200);
     expect(body.usableModels.map((row: { id: string }) => row.id))
@@ -327,6 +328,34 @@ describe('self-discovery with real app auth, assignment and grant SQL (#3250)', 
       ownerDid: MEMBER, usable: false, grantStatus: 'denied', configurationStatus: 'not-disclosed',
       fix: { href: '/auth/connectors/warp', actingDid: MEMBER },
     });
+  });
+  it.each([undefined, ORG])('keeps the card readable when delegated storage fails (actingAs=%s)', async actingAs => {
+    await database.insert(identityMembers).values({
+      identityDid: actingAs ?? MEMBER, memberDid: AGENT, role: 'agent', allowedServices: ['infer'],
+    });
+    const req = () => selfRequest(actingAs, actingAs ? undefined : MEMBER);
+    const available = await bodyAndParity(req());
+    await client.exec('ALTER TABLE auth.delegation_grant_capabilities RENAME TO unavailable_grant_capabilities');
+    try {
+      const response = await discoverSelf(req());
+      expect(response.status).toBe(200);
+      const body = await response.clone().json();
+      expect(body).toEqual({
+        ...available, delegatedConnectors: [],
+        delegatedConnectorsStatus: {
+          status: 'unavailable',
+          reason: {
+            code: 'delegated_connectors_unavailable',
+            message: 'Delegated connector discovery is temporarily unavailable.',
+          },
+        },
+      });
+      await assertPrivate(response);
+      expect(await response.text()).not.toContain('delegation_grant_capabilities');
+    } finally {
+      await client.exec('ALTER TABLE auth.unavailable_grant_capabilities RENAME TO delegation_grant_capabilities');
+    }
+    expect((await bodyAndParity(req())).delegatedConnectorsStatus).toEqual({ status: 'available' });
   });
   it('rechecks the member grant after revocation and names the exact existing control', async () => {
     await database.insert(identityMembers).values({ identityDid: MEMBER, memberDid: AGENT, role: 'agent' });
@@ -806,7 +835,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 beforeEach(async () => {
-  await client.exec('TRUNCATE auth.identities, auth.identity_members, auth.delegation_grants, auth.channel_links, kernel.connectors, kernel.org_connection_member_grants, kernel.org_connection_suspensions, kernel.vault_delegation_grants');
+  await client.exec('TRUNCATE auth.identities, auth.identity_members, auth.delegation_grants, auth.delegation_grant_capabilities, auth.channel_links, kernel.connectors, kernel.org_connection_member_grants, kernel.org_connection_suspensions, kernel.vault_delegation_grants');
   vi.clearAllMocks();
   h.key = randomUUID();
   upstreamCalls = 0;

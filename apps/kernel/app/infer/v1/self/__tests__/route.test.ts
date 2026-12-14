@@ -62,22 +62,53 @@ describe('GET /infer/v1/self', () => {
     const body = await (await GET(request())).json();
     expect(body.connectors).toEqual([own]);
     expect(body.delegatedConnectors).toEqual([delegated]);
+    expect(body.delegatedConnectorsStatus).toEqual({ status: 'available' });
     expect(h.delegated).toHaveBeenCalledWith(context);
     h.delegated.mockClear();
     const operator = await (await GET(new NextRequest('https://kernel.test/infer/v1/self?agents=1'))).json();
     expect(operator.cards[0]).not.toHaveProperty('delegatedConnectors');
+    expect(operator.cards[0]).not.toHaveProperty('delegatedConnectorsStatus');
     expect(h.delegated).not.toHaveBeenCalled();
   });
 
-  it('leaves the session response shape unchanged and fails closed on delegated storage errors', async () => {
+  it('leaves the session response shape unchanged and distinguishes an available empty delegated section', async () => {
     const body = await (await GET(request())).json();
     expect(body).not.toHaveProperty('delegatedConnectors');
+    expect(body).not.toHaveProperty('delegatedConnectorsStatus');
     expect(h.delegated).not.toHaveBeenCalled();
     h.auth.mockResolvedValue({ ok: true, context: { ownerDid: actor, appDid: actor } });
-    h.delegated.mockRejectedValue(new Error(randomUUID()));
+    const app = await (await GET(request())).json();
+    expect(app.delegatedConnectors).toEqual([]);
+    expect(app.delegatedConnectorsStatus).toEqual({ status: 'available' });
+  });
+  it.each([false, true])('degrades only delegated storage failures without leaking details (org: %s)', async actingAsOrg => {
+    const context = {
+      ownerDid: actingAsOrg ? org : actor, appDid: actor,
+      caller: { actorDid: actor, ...(actingAsOrg ? { actingAs: org } : {}) },
+    };
+    h.auth.mockResolvedValue({ ok: true, context });
+    const own = { provider: 'github', ownerDid: actor, configured: false, usable: false };
+    h.metadata.mockResolvedValue([own]);
+    const available = await (await GET(request())).json();
+    const privateValue = randomUUID();
+    h.delegated.mockRejectedValue(new Error(privateValue));
     const response = await GET(request());
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: 'self_discovery_unavailable' });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    const degraded = await response.json();
+    expect(degraded).toEqual({
+      ...available, delegatedConnectors: [],
+      delegatedConnectorsStatus: {
+        status: 'unavailable',
+        reason: {
+          code: 'delegated_connectors_unavailable',
+          message: 'Delegated connector discovery is temporarily unavailable.',
+        },
+      },
+    });
+    expect(JSON.stringify(degraded)).not.toContain(privateValue);
+    h.delegated.mockResolvedValue([]);
+    expect((await (await GET(request())).json()).delegatedConnectorsStatus).toEqual({ status: 'available' });
   });
   it('supports preflight and applies rate limiting before auth', async () => {
     expect((await OPTIONS(request())).status).toBe(204);
