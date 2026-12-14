@@ -407,14 +407,15 @@ describe('scope grants', () => {
       '/warp/api/scope-manifest': {
         manifestAssetId: null,
         activeScopes: [],
-        validScopes: ['warp:dispatch', 'demo:read'],
+        validScopes: ['warp:dispatch', 'warp:billing', 'demo:read'],
         secretSealed: false,
       },
     });
 
     render(<ConnectorDetail entry={entry} />);
 
-    const [dispatchToggle, freeToggle] = await screen.findAllByRole('checkbox');
+    const [dispatchToggle] = await screen.findAllByRole('checkbox');
+    const freeToggle = await screen.findByRole('checkbox', { name: /A read that unseals nothing/ });
     // The credential-spending scope still waits for the key…
     expect(dispatchToggle.hasAttribute('disabled')).toBe(true);
     // …while the credential-free one is grantable right now.

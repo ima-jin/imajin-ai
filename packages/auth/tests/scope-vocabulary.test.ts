@@ -330,6 +330,7 @@ describe('SCOPES is a faithful projection', () => {
   it.each([
     ['anthropic:billing', 'anthropic', 'anthropic-billing-api'],
     ['openai:billing', 'openai', 'openai-billing-api'],
+    ['moonshot:billing', 'moonshot', 'moonshot-billing-api'],
   ] satisfies Array<[Scope, ConnectorId, string]>)(
     'includes %s as an owner-only connector scope, distinct from its :infer sibling',
     (scope, id, surface) => {
@@ -422,7 +423,11 @@ describe('SCOPES is a faithful projection', () => {
    * made a read-only grant unreachable without a Warp Agent key.
    */
   it('leaves the Warp connector owning only what spends the sealed key', () => {
-    expect(scopesForConnector('warp').map((e) => e.scope)).toEqual(['warp:dispatch']);
+    expect(scopesForConnector('warp').map((e) => e.scope)).toEqual(['warp:dispatch', 'warp:billing']);
+    const billing = scopeEntry('warp:billing') as ConnectorScopeEntry;
+    expect(deriveScopeReleaseTier(billing)).toBe('owner-only');
+    expect(isCredentialFreeScope(billing)).toBe(false);
+    expect(scopesForSurface('mcp')).not.toContain('warp:billing');
   });
 
   it('marks discovery:read and the corpus scopes credential-free, and nothing that spends a key', () => {
