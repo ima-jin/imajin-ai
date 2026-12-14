@@ -209,6 +209,11 @@ describe('runProvision — validation', () => {
   it.each([
     ['fetch', 'Failed to fetch pinned staff bundle'],
     ['receipt', 'receipt mismatch'],
+    ['commit', 'receipt mismatch'],
+    ['repo', 'receipt mismatch'],
+    ['source-path', 'receipt mismatch'],
+    ['ownerDid', 'receipt mismatch'],
+    ['agentDid', 'receipt mismatch'],
     ['harness', 'Invalid pinned staff bundle'],
     ['path', 'Invalid rendered bundle path'],
     ['tokens', 'Unresolved workspace template token'],
@@ -217,6 +222,15 @@ describe('runProvision — validation', () => {
       model: { provider: 'fixture', via: 'kernel-passthrough', workspace: staffConfig } });
     const rendered = renderOpenClaw(generateEnvelope({ ...staffInput, ownerDid: provision.servingDid,
       agentDid: provision.agentDid!, staffWorkspace: { ...staffInput.staffWorkspace!, source: staffConfig.source } }));
+    if (['commit', 'repo', 'source-path', 'ownerDid', 'agentDid'].includes(failure)) {
+      rendered.files = rendered.files.map(file => {
+        if (!file.relativePath.endsWith('WORKSPACE-RECEIPT.json')) return file;
+        const receipt = JSON.parse(file.content);
+        if (failure === 'ownerDid' || failure === 'agentDid') receipt[failure] = 'did:imajin:foreign';
+        else receipt.source[failure === 'source-path' ? 'path' : failure] = 'mismatched';
+        return { ...file, content: JSON.stringify(receipt) };
+      });
+    }
     if (failure === 'receipt') rendered.files = rendered.files.filter(file => !file.relativePath.endsWith('WORKSPACE-RECEIPT.json'));
     if (failure === 'harness') rendered.harness = 'nanoclaw';
     if (failure === 'path') rendered.files = [...rendered.files, { relativePath: '../escape', content: 'bad' }];
