@@ -60,7 +60,8 @@ describe('shared picker discovery', () => {
 
   it('retains only the picked model on upstream rejection', async () => {
     vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 403 }));
-    expect(await expandUsableModels([brain('moonshot')])).toEqual([{ ...brain('moonshot'), picked: true }]);
+    expect(await expandUsableModels([brain('moonshot')])).toEqual([{ ...brain('moonshot'), picked: true,
+      contextWindow: null, maxOutputTokens: null }]);
     expect(await resolvePickerModel([brain('moonshot')], 'not-listed')).toBeUndefined();
   });
 
@@ -68,5 +69,46 @@ describe('shared picker discovery', () => {
     vi.mocked(fetch).mockRejectedValue(new Error('sensitive-provider-detail'));
     expect(await listBrainPickerModels(brain('moonshot'))).toEqual(['picked']);
     expect(JSON.stringify(warn.mock.calls)).not.toContain('sensitive-provider-detail');
+  });
+
+  it('filters offers but always retains the selected default, even if retired', async () => {
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ data: [{ id: 'offered' }, { id: 'hidden' }] }));
+    const card = { ...brain('openai'), offeredModelIds: ['offered'] };
+    expect((await expandUsableModels([card])).map(model => model.modelId)).toEqual(['picked', 'offered']);
+    expect((await expandUsableModels([{ ...card, offeredModelIds: [] }])).map(model => model.modelId)).toEqual(['picked']);
+    // Curation changes discovery, not the existing explicit-model routing contract.
+    expect(await resolvePickerModel([card], 'hidden')).toMatchObject({ modelId: 'hidden' });
+  });
+
+  it('carries Anthropic live limits and falls back only for missing metadata', async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({ data: [
+      { id: 'claude-haiku-4-5', max_input_tokens: 300000, max_tokens: 70000 },
+      { id: 'claude-sonnet-5-5' }, { id: 'unknown' },
+    ] }));
+    const models = await expandUsableModels([{ ...brain('anthropic'), modelId: 'unknown',
+      offeredModelIds: ['claude-haiku-4-5', 'claude-sonnet-5-5'] }]);
+    expect(models.map(({ modelId, contextWindow, maxOutputTokens }) => ({ modelId, contextWindow, maxOutputTokens }))).toEqual([
+      { modelId: 'unknown', contextWindow: null, maxOutputTokens: null },
+      { modelId: 'claude-haiku-4-5', contextWindow: 300000, maxOutputTokens: 70000 },
+      { modelId: 'claude-sonnet-5-5', contextWindow: 1000000, maxOutputTokens: 128000 },
+    ]);
+  });
+
+  it.each([
+    ['gemini', { models: [{ name: 'models/live', supportedGenerationMethods: ['generateContent'], inputTokenLimit: 2000, outputTokenLimit: 100 }] }],
+    ['openrouter', { data: [{ id: 'live', context_length: 2000, top_provider: { max_completion_tokens: 100 } }] }],
+    ['openai', { data: [{ id: 'live', context_length: 2000, max_output_tokens: 100 }] }],
+  ] as const)('preserves %s provider metadata', async (connector, response) => {
+    vi.mocked(fetch).mockResolvedValue(Response.json(response));
+    expect((await expandUsableModels([{ ...brain(connector), offeredModelIds: ['live'] }]))[1])
+      .toMatchObject({ modelId: 'live', contextWindow: 2000, maxOutputTokens: 100 });
+  });
+
+  it('takes limits from the actual routing winner rather than another card advertising the same id', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'shared', context_length: 9999 }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'shared', context_length: 2000 }] }));
+    const models = await expandUsableModels([brain('openai'), { ...brain('xai'), modelId: 'shared' }]);
+    expect(models.find(model => model.modelId === 'shared')).toMatchObject({ connector: 'xai', contextWindow: 2000 });
   });
 });

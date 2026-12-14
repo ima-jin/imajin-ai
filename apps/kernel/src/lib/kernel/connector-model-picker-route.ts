@@ -34,6 +34,9 @@ import { createLogger } from '@imajin/logger';
 import { corsHeaders, corsOptions } from '@/src/lib/kernel/cors';
 import { resolveConnectorOwnerDid } from '@/src/lib/kernel/connector-owner-did';
 import { notifyConnectorModelsChanged } from '@/src/lib/notify/connector-events';
+import { canEditConnectorModels } from './connector-model-owner';
+import { storeOfferedModelIds } from './connector-offered-models';
+import { defaultOfferedModelIds, validOfferedModelIds } from '@/src/lib/inference/offered-models';
 
 const log = createLogger('kernel');
 
@@ -41,6 +44,9 @@ const log = createLogger('kernel');
 export interface ModelOption {
   id: string;
   name: string;
+  family?: string;
+  contextWindow?: number | null;
+  maxOutputTokens?: number | null;
 }
 
 /** The minimum shape a provider's sealed credentials must carry for this factory. */
@@ -48,6 +54,7 @@ export interface ModelPickerCredentials {
   apiKey: string;
   baseUrl?: string;
   modelId?: string;
+  offeredModelIds?: string[];
 }
 
 /** Outcome of fetching a provider's model list. */
@@ -161,6 +168,30 @@ export function createConnectorModelPickerRoute<C extends ModelPickerCredentials
     };
   }
 
+  async function saveOffered(request: NextRequest, ownerDid: string, value: unknown, cors: Record<string, string>) {
+    if (!await canEditConnectorModels(request, ownerDid)) {
+      return NextResponse.json({ error: 'Connector owner session required' }, { status: 403, headers: cors });
+    }
+    if (!validOfferedModelIds(value)) {
+      return NextResponse.json({ error: 'offeredModelIds must be a unique array of non-empty model ids (maximum 2000)' }, { status: 400, headers: cors });
+    }
+    const lookup = await requireSealedKey(ownerDid, cors);
+    if (!lookup.ok) return lookup.response;
+    try {
+      const result = await opts.listModels(lookup.creds);
+      if (!result.ok) return NextResponse.json({ error: 'Model catalog unavailable' }, { status: 502, headers: cors });
+      const known = new Set([lookup.creds.modelId, ...result.models.map(model => model.id)]);
+      if (value.some(id => !known.has(id))) {
+        return NextResponse.json({ error: 'Unknown offered model id' }, { status: 400, headers: cors });
+      }
+      await storeOfferedModelIds(opts.id, ownerDid, value);
+    } catch {
+      return NextResponse.json({ error: 'Offered models unavailable' }, { status: 503, headers: cors });
+    }
+    await notifyConnectorModelsChanged(ownerDid, opts.id, 'catalog-update');
+    return NextResponse.json({ offeredModelIds: value }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+  }
+
   function OPTIONS(request: NextRequest): Promise<NextResponse> {
     return Promise.resolve(corsOptions(request) as NextResponse);
   }
@@ -213,10 +244,21 @@ export function createConnectorModelPickerRoute<C extends ModelPickerCredentials
       );
     }
 
-    return NextResponse.json(
-      { models: result.models, currentModelId: creds.modelId ?? null },
-      { headers: cors },
-    );
+    const canEditOfferedModels = await canEditConnectorModels(request, ownerDid);
+    const offeredModelIds = creds.offeredModelIds ?? defaultOfferedModelIds(result.models);
+    // The first owner discovery after sealing snapshots the current aliases.
+    // Rotation preserves this field; members/runtime reads never rewrite it.
+    if (canEditOfferedModels && creds.offeredModelIds === undefined) {
+      try {
+        await storeOfferedModelIds(opts.id, ownerDid, offeredModelIds);
+      } catch {
+        return NextResponse.json({ error: 'Offered models unavailable' }, { status: 503, headers: cors });
+      }
+    }
+    return NextResponse.json({
+      models: result.models, currentModelId: creds.modelId ?? null,
+      ...(canEditOfferedModels ? { offeredModelIds, canEditOfferedModels: true } : {}),
+    }, { headers: { ...cors, 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization, x-acting-as' } });
   }
 
   /**
@@ -235,14 +277,17 @@ export function createConnectorModelPickerRoute<C extends ModelPickerCredentials
     }
     const { ownerDid } = auth;
 
-    let body: { modelId?: unknown };
+    let body: { modelId?: unknown; offeredModelIds?: unknown };
     try {
-      body = (await request.json()) as { modelId?: unknown };
+      body = (await request.json()) as typeof body;
     } catch {
       return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400, headers: cors });
     }
 
-    const modelId = typeof body.modelId === 'string' ? body.modelId.trim() : '';
+    if (body && Object.hasOwn(body, 'offeredModelIds')) {
+      return saveOffered(request, ownerDid, body.offeredModelIds, cors);
+    }
+    const modelId = typeof body?.modelId === 'string' ? body.modelId.trim() : '';
     if (!modelId) {
       return NextResponse.json({ error: 'modelId must be a non-empty string' }, { status: 400, headers: cors });
     }

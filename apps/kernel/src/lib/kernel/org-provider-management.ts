@@ -20,6 +20,7 @@ import { readConnectorRegistration } from './connector-registry-store';
 import { resolveOrgSealProvenance } from './org-seal-provenance';
 import { isAgentCapableSubtype } from './connection-principal-policy';
 import { externalConnectionBody } from './external-mcp-route';
+import { loadOfferedModelIds } from './connector-offered-models';
 
 /** A management surface, not a new member/runtime credential authority. */
 async function requireManager(request: NextRequest): Promise<OrgConnectionActor> {
@@ -59,7 +60,8 @@ export function loadOrgPickerCredentials(actor: OrgConnectionActor) {
       || entry.custodyScheme !== 'delegation-grant') return undefined;
     const apiKey = await _applyDelegationGrant(entry, grant, getNodeXPrivateKey(), node.senderPubkey);
     const modelId = await loadAndUnseal(`anthropic-model-id:${actor.orgDid}`);
-    return { apiKey, ...(modelId ? { modelId } : {}) };
+    const offeredModelIds = await loadOfferedModelIds('anthropic', actor.orgDid);
+    return { apiKey, ...(modelId ? { modelId } : {}), ...(offeredModelIds === undefined ? {} : { offeredModelIds }) };
   });
 }
 

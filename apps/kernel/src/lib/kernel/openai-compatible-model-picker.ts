@@ -21,6 +21,8 @@ export interface OpenAiCompatibleCredentials {
 /** An entry in an OpenAI-compatible `/v1/models` response, narrowed to what is read. */
 interface RawOpenAiCompatibleModel {
   id?: string;
+  context_length?: number;
+  max_output_tokens?: number;
 }
 
 export interface OpenAiCompatibleModelHandlers<C extends OpenAiCompatibleCredentials> {
@@ -52,7 +54,10 @@ export function createOpenAiCompatibleModelHandlers<C extends OpenAiCompatibleCr
     const raw = (await res.json()) as { data?: RawOpenAiCompatibleModel[] };
     const models = (raw.data ?? [])
       .filter((model): model is { id: string } => typeof model.id === 'string' && model.id.length > 0)
-      .map((model) => ({ id: model.id, name: model.id }));
+      .map((model: RawOpenAiCompatibleModel & { id: string }) => ({ id: model.id, name: model.id,
+        ...(model.context_length === undefined ? {} : { contextWindow: model.context_length }),
+        ...(model.max_output_tokens === undefined ? {} : { maxOutputTokens: model.max_output_tokens }),
+      }));
     return { ok: true, models };
   }
 

@@ -30,6 +30,8 @@ import type { OpenAiCompatibleCredentials } from '@/src/lib/kernel/openai-compat
 /** An entry in OpenRouter's `GET /models` response, narrowed to what is read. */
 interface RawOpenrouterModel {
   id?: string;
+  context_length?: number;
+  top_provider?: { context_length?: number; max_completion_tokens?: number };
 }
 
 export interface OpenrouterModelHandlers {
@@ -59,7 +61,12 @@ export function createOpenrouterModelHandlers(defaultBaseUrl: string): Openroute
       return { ok: false, status: res.status, statusText: res.statusText };
     }
     const raw = (await res.json()) as { data?: RawOpenrouterModel[] };
-    const models = knownModelIds(raw).map((id) => ({ id, name: id }));
+    const models = (raw.data ?? [])
+      .filter((model): model is RawOpenrouterModel & { id: string } => typeof model.id === 'string' && model.id.length > 0)
+      .map(model => ({ id: model.id, name: model.id,
+        ...(model.context_length === undefined ? {} : { contextWindow: model.context_length }),
+        ...(model.top_provider?.max_completion_tokens == null ? {} : { maxOutputTokens: model.top_provider.max_completion_tokens }),
+      }));
     return { ok: true, models };
   }
 

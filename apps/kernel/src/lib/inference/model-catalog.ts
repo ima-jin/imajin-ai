@@ -5,19 +5,25 @@ import { listModels as listAnthropicModels } from '@/src/lib/anthropic/model-han
 import { listModels as listLocalModels } from '@/src/lib/local/model-handlers';
 import { createOpenAiCompatibleModelHandlers } from '@/src/lib/kernel/openai-compatible-model-picker';
 import { createOpenrouterModelHandlers } from '@/src/lib/openrouter/model-handlers';
-import type { ModelListResult } from '@/src/lib/kernel/connector-model-picker-route';
+import type { ModelListResult, ModelOption } from '@/src/lib/kernel/connector-model-picker-route';
+import { modelLimits, type ModelLimits } from './model-limits';
+import { defaultOfferedModelIds } from './offered-models';
 import type { ResolvedBrain } from './brain';
 import { forEachSequential } from '@/src/lib/async/sequential';
 
 const log = createLogger('kernel:inference:model-catalog');
 
 /** Credentials stay internal; the route returns only explicitly projected fields. */
-export interface UsableModel extends ResolvedBrain {
+export interface UsableModel extends ResolvedBrain, ModelLimits {
   picked: boolean;
 }
 
 /** Called only after the grant-aware brain probe establishes a usable sealed card. */
 export async function listBrainPickerModels(brain: ResolvedBrain): Promise<string[]> {
+  return (await listBrainPickerOptions(brain)).map(model => model.id);
+}
+
+async function listBrainPickerOptions(brain: ResolvedBrain): Promise<ModelOption[]> {
   const creds = { apiKey: brain.apiKey, baseUrl: brain.baseURL, pinnedIp: brain.pinnedIp };
   try {
     let result: ModelListResult;
@@ -38,12 +44,16 @@ export async function listBrainPickerModels(brain: ResolvedBrain): Promise<strin
         result = await createOpenAiCompatibleModelHandlers(brain.baseURL!).listModels(creds);
     }
     // Preserve the picked model during upstream outages or retirement.
-    if (result.ok) return [...new Set([brain.modelId, ...result.models.map((model) => model.id)])].filter(Boolean);
+    if (result.ok) {
+      const models = new Map(result.models.map(model => [model.id, model]));
+      const picked = models.get(brain.modelId) ?? { id: brain.modelId, name: brain.modelId };
+      return [picked, ...result.models.filter(model => model.id !== brain.modelId)].filter(model => Boolean(model.id));
+    }
   } catch {
     // Provider exceptions can carry credentials. Never log or return their contents.
     log.warn({ connector: brain.connector }, 'model picker unavailable — retaining picked model only');
   }
-  return brain.modelId ? [brain.modelId] : [];
+  return brain.modelId ? [{ id: brain.modelId, name: brain.modelId }] : [];
 }
 
 /**
@@ -56,12 +66,19 @@ export async function expandUsableModels(brains: readonly ResolvedBrain[]): Prom
     if (!picked.has(brain.modelId)) picked.set(brain.modelId, brain);
   }
   const models = new Map<string, UsableModel>();
+  const catalogs = new Map<ResolvedBrain, ModelOption[]>();
+  await forEachSequential(brains, async brain => { catalogs.set(brain, await listBrainPickerOptions(brain)); });
   await forEachSequential(brains, async (brain) => {
-    const pickerModels = await listBrainPickerModels(brain);
-    for (const modelId of pickerModels) {
+    const pickerModels = catalogs.get(brain)!;
+    const offered = new Set(brain.offeredModelIds ?? defaultOfferedModelIds(pickerModels));
+    for (const model of pickerModels) {
+      const modelId = model.id;
+      if (modelId !== brain.modelId && !offered.has(modelId)) continue;
       const winner = picked.get(modelId) ?? brain;
       if (models.has(modelId)) continue;
-      models.set(modelId, { ...winner, modelId, picked: winner.modelId === modelId });
+      const metadata = catalogs.get(winner)?.find(option => option.id === modelId);
+      models.set(modelId, { ...winner, modelId, picked: winner.modelId === modelId,
+        ...modelLimits(winner.connector, modelId, metadata) });
     }
   });
   return [...models.values()];

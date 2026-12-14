@@ -110,6 +110,12 @@ export interface ModelPickerRouteDeps {
 export function mockModelPickerRouteDeps(): ModelPickerRouteDeps {
   const resolveOwnerDid = vi.fn();
   const notifyModelsChanged = vi.fn();
+  vi.doMock('@/src/lib/kernel/connector-model-owner', () => ({
+    canEditConnectorModels: vi.fn().mockResolvedValue(false),
+  }));
+  vi.doMock('@/src/lib/kernel/connector-offered-models', () => ({
+    storeOfferedModelIds: vi.fn(),
+  }));
 
   vi.doMock('@/src/lib/kernel/connector-owner-did', () => ({
     resolveConnectorOwnerDid: resolveOwnerDid,

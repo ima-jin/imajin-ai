@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { credentials, registrant, appAuth, sessionAuth, orgBrain, picker, routeCandidates } = vi.hoisted(() => ({
-  credentials: new Map<string, { apiKey: string; modelId?: string }>(),
+  credentials: new Map<string, { apiKey: string; modelId?: string; offeredModelIds?: string[] }>(),
   registrant: vi.fn(),
   appAuth: vi.fn(),
   sessionAuth: vi.fn(),
@@ -177,6 +177,28 @@ afterEach(() => {
 });
 
 describe('#3198 principal-scoped sealed inference (real auth orchestration + brain walk)', () => {
+  it.each([MAIN, AGENT])('filters offers for %s without borrowing another principal list', async principal => {
+    credentials.set(principal, { apiKey: '', modelId: 'default-snapshot-20251001', offeredModelIds: ['claude-haiku-4-5', 'unmapped'] });
+    picker.mockResolvedValue({ ok: true, models: [
+      { id: 'hidden', name: 'Hidden' },
+      { id: 'claude-haiku-4-5', name: 'Haiku', contextWindow: 222222, maxOutputTokens: 55555 },
+      { id: 'unmapped', name: 'Unknown limits' },
+    ] });
+    const body = await (await GET(request(principal))).json();
+    expect(body.data.map((row: { id: string }) => row.id)).toEqual(['default-snapshot-20251001', 'claude-haiku-4-5', 'unmapped']);
+    expect(body.data.every((row: { imajin: { credentialDid: string } }) => row.imajin.credentialDid === principal)).toBe(true);
+    expect(body.data[0].imajin).toMatchObject({ picked: true, contextWindow: null, maxOutputTokens: null });
+    expect(body.data[1].imajin).toMatchObject({ picked: false, contextWindow: 222222, maxOutputTokens: 55555 });
+    expect(body.data[2].imajin).toMatchObject({ contextWindow: null, maxOutputTokens: null });
+    expect(JSON.stringify(body)).not.toContain('offeredModelIds');
+  });
+
+  it('keeps the default model with an explicitly empty offered list', async () => {
+    credentials.set(MAIN, { apiKey: '', modelId: 'main-model', offeredModelIds: [] });
+    picker.mockResolvedValue({ ok: true, models: [{ id: 'not-offered', name: 'Not offered' }] });
+    expect((await (await GET(request(MAIN))).json()).data.map((row: { id: string }) => row.id)).toEqual(['main-model']);
+  });
+
   it.each([MAIN, AGENT])('lists only the authenticated principal %s through usable and passthrough', async (principal) => {
     const model = credentials.get(principal)!.modelId;
     const direct = await GET(request(principal));
