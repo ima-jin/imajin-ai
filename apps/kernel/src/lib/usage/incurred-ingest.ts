@@ -31,6 +31,8 @@ export interface RawIncurredRow {
   model?: unknown;
   tokens_in?: unknown;
   tokens_out?: unknown;
+  tokens_cache_read?: unknown;
+  tokens_cache_write?: unknown;
   cost_usd?: unknown;
   external_id?: unknown;
   ts?: unknown;
@@ -48,6 +50,8 @@ export interface ValidatedIncurredRow {
   model?: string;
   tokensIn?: number;
   tokensOut?: number;
+  tokensCacheRead?: number;
+  tokensCacheWrite?: number;
   costUsd?: number;
   quantity?: number;
   unit?: string;
@@ -88,6 +92,10 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
 type FieldError = { ok: false; reason: string };
 type FieldOk<T> = { ok: true; value: T };
 
@@ -123,6 +131,8 @@ interface OptionalFields {
   model?: string;
   tokensIn?: number;
   tokensOut?: number;
+  tokensCacheRead?: number;
+  tokensCacheWrite?: number;
   costUsd?: number;
   quantity?: number;
   unit?: string;
@@ -136,6 +146,8 @@ const OPTIONAL_FIELD_RULES = [
   { rawKey: 'model', outKey: 'model', check: isNonEmptyString, message: 'model must be a string when present' },
   { rawKey: 'tokens_in', outKey: 'tokensIn', check: isFiniteNumber, message: 'tokens_in must be a number when present' },
   { rawKey: 'tokens_out', outKey: 'tokensOut', check: isFiniteNumber, message: 'tokens_out must be a number when present' },
+  { rawKey: 'tokens_cache_read', outKey: 'tokensCacheRead', check: isTokenCount, message: 'tokens_cache_read must be a non-negative safe integer when present' },
+  { rawKey: 'tokens_cache_write', outKey: 'tokensCacheWrite', check: isTokenCount, message: 'tokens_cache_write must be a non-negative safe integer when present' },
   { rawKey: 'cost_usd', outKey: 'costUsd', check: isFiniteNumber, message: 'cost_usd must be a number when present' },
   // #1148 emitter-agnostic quantity/unit — an emitter may report these
   // directly instead of (or alongside) tokens_in/tokens_out.

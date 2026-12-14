@@ -146,6 +146,10 @@ async function insertIncurredRow(row: ValidatedIncurredRow, principalDid: string
   const { provider, model } = deriveProviderModel(row);
   const { quantity, unit } = deriveQuantityUnit(row);
   const usageId = generateId('usage');
+  const pricing = row.tokensCacheRead !== undefined || row.tokensCacheWrite !== undefined ? {
+    cacheReadTokens: row.tokensCacheRead ?? 0,
+    cacheWriteTokens: row.tokensCacheWrite ?? 0,
+  } : undefined;
 
   const result = await db
     .insert(usageIncurred)
@@ -159,6 +163,7 @@ async function insertIncurredRow(row: ValidatedIncurredRow, principalDid: string
       model,
       tokensIn: row.tokensIn ?? null,
       tokensOut: row.tokensOut ?? null,
+      ...(pricing ? { pricing } : {}),
       costUsd: row.costUsd === undefined ? null : row.costUsd.toFixed(8),
       quantity: quantity === undefined ? null : quantity.toFixed(6),
       unit: unit ?? null,
@@ -181,7 +186,11 @@ async function insertIncurredRow(row: ValidatedIncurredRow, principalDid: string
   // is already durably written above, so a slow or failed publish must never
   // fail (or add latency to) the ingest response.
   if (wasInserted) {
-    publishUsageIncurred({ usageId, principalDid, resource: row.resource, quantity, unit, costUsd: row.costUsd, source: row.source }).catch(
+    publishUsageIncurred({
+      usageId, principalDid, resource: row.resource, quantity, unit, costUsd: row.costUsd, source: row.source,
+      provider, model, tokensIn: row.tokensIn, tokensOut: row.tokensOut, pricing,
+      sessionId: row.sessionId, externalId: row.externalId, agentDid: callerDid,
+    }).catch(
       (err: unknown) => {
         log.error({ err: String(err), usageId, principalDid, resource: row.resource }, 'usage.incurred bus publish failed — row already written');
       },

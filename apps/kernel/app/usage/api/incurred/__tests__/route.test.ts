@@ -163,6 +163,45 @@ describe('POST /usage/api/incurred — batch envelope validation', () => {
 });
 
 describe('POST /usage/api/incurred — session_id (#2726)', () => {
+  it.each(['anthropic', 'kimi', 'ollama'])('preserves %s gateway cost, cache counts and loop join while publishing once', async (provider) => {
+    mocks.getEmitter.mockResolvedValue({
+      source: 'openclaw-hooks', issuerDid: APP_DID, actingFor: ISSUER_DID, status: 'active',
+    });
+    const row = goodRow({
+      source: 'openclaw-hooks', resource: `model:${provider}/model`, provider, model: 'model',
+      session_id: 'openclaw.session:abc', external_id: 'run-1:turn-1', cost_usd: provider === 'ollama' ? 0 : 0.12,
+      tokens_cache_read: 100, tokens_cache_write: 20, quantity: 135, unit: 'tokens',
+    });
+    expect((await POST(makeRequest([row]))).status).toBe(202);
+    expect(mocks.insertValues[0]).toMatchObject({
+      principalDid: ISSUER_DID, source: 'openclaw-hooks', sessionId: 'openclaw.session:abc',
+      pricing: { cacheReadTokens: 100, cacheWriteTokens: 20 }, quantity: '135.000000',
+      costUsd: provider === 'ollama' ? '0.00000000' : '0.12000000',
+    });
+    expect(mocks.publishUsageIncurred).toHaveBeenCalledTimes(1);
+    expect(mocks.publishUsageIncurred).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'openclaw-hooks', principalDid: ISSUER_DID, provider, model: 'model',
+      sessionId: 'openclaw.session:abc', externalId: 'run-1:turn-1',
+      pricing: { cacheReadTokens: 100, cacheWriteTokens: 20 }, agentDid: APP_DID,
+    }));
+    await POST(makeRequest([row]));
+    expect(mocks.publishUsageIncurred).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['tokens_cache_read', 'tokens_cache_write'])('rejects invalid %s counts independently', async (field) => {
+    for (const value of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '10', null]) {
+      const result = await (await POST(makeRequest([goodRow({ [field]: value })]))).json();
+      expect(result.inserted).toBe(0);
+      expect(result.rejected[0].reason).toContain(field);
+    }
+    expect(mocks.insertValues).toHaveLength(0);
+  });
+
+  it.each(['tokens_cache_read', 'tokens_cache_write'])('preserves a standalone %s including zero', async (field) => {
+    await POST(makeRequest([goodRow({ [field]: 0 })]));
+    expect(mocks.insertValues[0].pricing).toEqual({ cacheReadTokens: 0, cacheWriteTokens: 0 });
+  });
+
   it('persists session_id onto the usage.incurred row', async () => {
     const res = await POST(makeRequest([goodRow({ session_id: 'sess-123' })]));
 
