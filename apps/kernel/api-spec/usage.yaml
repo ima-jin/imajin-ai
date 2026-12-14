@@ -22,6 +22,27 @@ info:
     or openai:billing separately. Pending custody is not connected.
     The operator-only /jin Spend lane shows billed connection status for both
     providers, including not connected when no usable admin key is sealed.
+    GET /usage/api/emitters retains its owner-only registry response and adds
+    health fields to each registration for the verified effective DID:
+    lastRowAt (all-time latest ledger createdAt or null), rows24h, rows7d,
+    joinRate7d (0..1 or null without rows), sourceActivity24h (integer or null),
+    lastError (null or {at, message}), health and reasons.
+    Join rate is row-weighted using registered loop/run IDs and signed event
+    aliases; missing session IDs are unmatched. Registered active emitters are
+    red when zero rows in the rolling 24h accompany independent source activity,
+    or the rolling 7d join rate is below 90%. Exactly 90% is not red.
+    Warp activity uses principal-scoped dispatch/resume events. Sources without
+    an independent reader report unknown activity, not invented inactivity.
+    Green means recent rows with no join alarm; idle means known zero activity
+    and no alarm; unknown and revoked are neutral. This is telemetry, not a gate.
+    lastError reads persisted sweep/ingest warnings from the past 7d and returns
+    only a fixed safe message and timestamp, never raw exception text. It is
+    null if no matching persisted log exists (including disabled app logging).
+    The same projection appears on /jin under the existing human-operator gate,
+    including registrations issued on the operator's behalf. Health ledger
+    reads remain scoped to the requesting principal, never a registry-supplied
+    identity override. Counts use ledger creation time, not sweep time; resumed
+    cumulative Warp rows retain their original creation timestamp.
 servers:
   - url: https://{node}.imajin.ai/{service}
     description: production node

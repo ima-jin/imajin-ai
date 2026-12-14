@@ -1,5 +1,5 @@
 /** Shared picker handlers for the connector card and usable inference catalog (#3027). */
-import type { ModelListResult, ModelProbeResult } from '@/src/lib/kernel/connector-model-picker-route';
+import type { ModelListResult, ModelProbeResult, ModelOption } from '@/src/lib/kernel/connector-model-picker-route';
 import type { GeminiCredentials } from './connector';
 
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -9,6 +9,8 @@ interface RawGeminiModel {
   name?: string;
   displayName?: string;
   supportedGenerationMethods?: string[];
+  inputTokenLimit?: number;
+  outputTokenLimit?: number;
 }
 
 /** Strip Google's `models/` resource prefix, e.g. `models/gemini-3.6-flash` → `gemini-3.6-flash`. */
@@ -17,14 +19,17 @@ function stripModelsPrefix(name: string): string {
 }
 
 /** Filter + normalise Google's raw model list down to what the picker needs. */
-function toModelOptions(raw: readonly RawGeminiModel[]): { id: string; name: string }[] {
-  const options: { id: string; name: string }[] = [];
+function toModelOptions(raw: readonly RawGeminiModel[]): ModelOption[] {
+  const options: ModelOption[] = [];
   for (const model of raw) {
     if (typeof model.name !== 'string' || model.name.length === 0) continue;
     if (!Array.isArray(model.supportedGenerationMethods)) continue;
     if (!model.supportedGenerationMethods.includes('generateContent')) continue;
     const id = stripModelsPrefix(model.name);
-    options.push({ id, name: model.displayName ?? id });
+    options.push({ id, name: model.displayName ?? id,
+      ...(model.inputTokenLimit === undefined ? {} : { contextWindow: model.inputTokenLimit }),
+      ...(model.outputTokenLimit === undefined ? {} : { maxOutputTokens: model.outputTokenLimit }),
+    });
   }
   return options;
 }

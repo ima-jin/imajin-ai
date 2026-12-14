@@ -33,6 +33,10 @@ vi.mock('@/src/lib/openai/billing-connector', () => ({
 vi.mock('../anthropic', () => ({ createAnthropicBilledUsageReader: mockCreateAnthropicReader }));
 vi.mock('../openai', () => ({ createOpenAIBilledUsageReader: mockCreateOpenAIReader }));
 vi.mock('../ingest', () => ({ ingestBilledUsage: mockIngestBilledUsage }));
+vi.mock('../statement-connectors', () => ({
+  warpBilling: { listOwners: async () => [], loadAdminApiKey: vi.fn() },
+  kimiBilling: { listOwners: async () => [], loadAdminApiKey: vi.fn() },
+}));
 
 import { runBilledUsageIngestion } from '../ingest-job';
 import { BillingApiError } from '../types';

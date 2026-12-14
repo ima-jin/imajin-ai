@@ -385,6 +385,15 @@ function hasConflictingConnectionPins(existing: ConnectionPins | null, added: Co
   return Object.entries(added ?? {}).some(([provider, slot]) => existing?.[provider] && existing[provider] !== slot);
 }
 
+async function activateGrantCapability(tx: DbExecutor, grantId: string, capability: string, existingId?: string) {
+  if (existingId) {
+    await tx.update(delegationGrantCapabilities).set({ status: 'active', revokedAt: null })
+      .where(eq(delegationGrantCapabilities.id, existingId));
+  } else {
+    await tx.insert(delegationGrantCapabilities).values({ id: generateId('gcap'), grantId, capability, status: 'active' });
+  }
+}
+
 /**
  * Add exactly one capability to an existing, active grant (#2108), mirroring
  * `revokeGrantCapability`'s per-capability granularity in the other
@@ -392,9 +401,10 @@ function hasConflictingConnectionPins(existing: ConnectionPins | null, added: Co
  * active grant — a revoked grant is a deliberate act and must be re-issued,
  * never resurrected via a capability add (mirrors `renewGrant`'s same rule).
  *
- * Idempotent: adding a capability the grant already actively holds is a
- * no-op that returns `{ added: false }` without writing a duplicate row or
- * lifecycle event. Re-adding a capability that was previously revoked on
+ * Idempotent unless a different connection pin is supplied: an active
+ * capability's provider pin can be set or changed in this same signed
+ * transaction without duplicating its row. Pins apply to every capability
+ * of that provider on the grant. Re-adding a capability previously revoked on
  * this grant reactivates the same `delegation_grant_capabilities` row
  * (extending the existing grant, per #2108's "extending is the better UX"
  * decision) rather than leaving an orphaned duplicate around — the unique
@@ -406,7 +416,7 @@ export function addGrantCapability(params: {
   requestedBy: string;
   actorDid?: string;
   connectionPins?: unknown;
-}): Promise<{ added: boolean } | LibError> {
+}): Promise<{ added: boolean; connectionPins?: ConnectionPins } | LibError> {
   return db.transaction(async (tx) => {
     const grant = await requireGrantDelegator(tx, {
       grantId: params.grantId,
@@ -432,42 +442,33 @@ export function addGrantCapability(params: {
       if (error instanceof ConnectionPinError) return { error: error.message, status: error.status };
       throw error;
     }
-    if (hasConflictingConnectionPins(grant.connectionPins, addedPins)) {
-      return { error: 'connection_pin_immutable: issue a new grant to change the connection', status: 409 };
-    }
-
     const [existing] = await tx
       .select({ id: delegationGrantCapabilities.id, status: delegationGrantCapabilities.status })
       .from(delegationGrantCapabilities)
       .where(and(eq(delegationGrantCapabilities.grantId, params.grantId), eq(delegationGrantCapabilities.capability, capability)))
       .limit(1);
 
-    if (existing?.status === 'active') {
-      if (addedPins && Object.keys(addedPins).some(provider => !grant.connectionPins?.[provider])) {
-        return { error: 'connection_pin_immutable: issue a new grant to pin an existing capability', status: 409 };
-      }
-      return { added: false };
+    const added = existing?.status !== 'active';
+    const pinsChanged = Object.entries(addedPins ?? {}).some(([provider, slot]) => grant.connectionPins?.[provider] !== slot);
+    if (!added && !pinsChanged) return { added: false };
+    if (added && hasConflictingConnectionPins(grant.connectionPins, addedPins)) {
+      return { error: 'Change the connection on an existing provider capability before adding another', status: 409 };
     }
     const connectionPins = { ...grant.connectionPins, ...addedPins };
-    if (addedPins) {
+    if (pinsChanged) {
       await tx.update(delegationGrants).set({ connectionPins, updatedAt: new Date() })
         .where(eq(delegationGrants.id, params.grantId));
     }
 
-    if (existing) {
-      await tx
-        .update(delegationGrantCapabilities)
-        .set({ status: 'active', revokedAt: null })
-        .where(eq(delegationGrantCapabilities.id, existing.id));
-    } else {
-      await tx.insert(delegationGrantCapabilities).values({ id: generateId('gcap'), grantId: params.grantId, capability, status: 'active' });
+    if (added) {
+      await activateGrantCapability(tx, params.grantId, capability, existing?.id);
     }
 
-    log.info({ grantId: params.grantId, delegatorDid: params.requestedBy, capability }, 'Delegation grant capability added');
+    log.info({ grantId: params.grantId, delegatorDid: params.requestedBy, capability, added, pinsChanged }, 'Delegation grant capability updated');
     await recordGrantEvent(tx, { grantId: params.grantId, event: 'capability_added', delegatorDid: grant.delegatorDid, actorDid: params.actorDid ?? params.requestedBy, capability,
       ...connectionPinEvidence(connectionPins) });
 
-    return { added: true };
+    return { added, ...(pinsChanged ? { connectionPins } : {}) };
   });
 }
 

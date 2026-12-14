@@ -21,6 +21,29 @@ export const staffWorkspace: StaffWorkspaceInput = {
   },
 };
 
+export const manifestWorkspace: StaffWorkspaceInput = {
+  ...staffWorkspace,
+  manifest: {
+    version: 1,
+    files: [
+      ...Object.keys(staffWorkspace.templates).map(path => ({
+        path, ownership: path === 'USER.md' || path === 'MEMORY.md' ? 'staff' as const : 'template' as const,
+      })),
+      { path: 'BOX.md', ownership: 'template' },
+      { path: 'skills/imajin/SKILL.md', ownership: 'template' },
+      { path: 'skills/imajin/support/example.json', ownership: 'template' },
+      { path: 'skills/personal/SKILL.md', ownership: 'staff' },
+    ],
+  },
+  templates: {
+    ...staffWorkspace.templates,
+    'BOX.md': '# {{NAME}} box\n{{OWNER_DID}} / {{AGENT_DID}}\n',
+    'skills/imajin/SKILL.md': '# {{NAME}} skill\n{{OWNER_DID}} / {{AGENT_DID}}\n',
+    'skills/imajin/support/example.json': '{"name":"{{NAME}}","owner":"{{OWNER_DID}}","agent":"{{AGENT_DID}}"}\n',
+    'skills/personal/SKILL.md': '# Staff skill seed for {{NAME}}\n',
+  },
+};
+
 export const staffInput: ContextEnvelopeInput = {
   agentDid: 'did:imajin:fixture-agent', ownerDid: 'did:imajin:fixture-owner', handle: 'fixture-jin',
   staffWorkspace,

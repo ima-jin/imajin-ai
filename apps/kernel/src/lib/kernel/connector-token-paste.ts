@@ -59,6 +59,7 @@ import {
   revokeVaultDelegationGrantsForConnector,
 } from '@/src/lib/vault';
 import { VaultDelegationError } from '@/src/lib/vault/errors';
+import { loadOfferedModelIds } from './connector-offered-models';
 import { getNodeSigningIdentity } from '@/src/lib/vault/sealing';
 import type { ConnectionPurpose } from './connection-holding';
 import {
@@ -99,6 +100,7 @@ export interface TokenPasteCredentials {
   apiKey: string;
   baseUrl?: string;
   modelId?: string;
+  offeredModelIds?: string[];
 }
 
 export interface ConnectorTokenPaste {
@@ -349,11 +351,13 @@ export function createConnectorTokenPaste(
       loadOptionalConfig(baseUrlField(ownerDid)),
       loadOptionalConfig(modelIdField(ownerDid)),
     ]);
+    const offeredModelIds = await loadOfferedModelIds(opts.id, ownerDid);
 
     return {
       apiKey,
       ...(baseUrl !== undefined && { baseUrl }),
       ...(modelId !== undefined && { modelId }),
+      ...(offeredModelIds !== undefined && { offeredModelIds }),
     };
   }
 

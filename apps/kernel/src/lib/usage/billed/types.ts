@@ -28,6 +28,8 @@ export interface BilledPeriod {
  * cost, cost without tokens, or (rarely) neither.
  */
 export interface BilledLine {
+  /** A dated bucket within a multi-day statement pull; absent for legacy aggregate readers. */
+  period?: BilledPeriod;
   model: string | null;
   tokensIn: number | null;
   tokensOut: number | null;

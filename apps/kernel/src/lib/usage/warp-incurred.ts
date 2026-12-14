@@ -13,12 +13,12 @@ import { createHash } from 'node:crypto';
 import { getClient } from '@imajin/db';
 import { createLogger } from '@imajin/logger';
 import type { WarpRunUsage } from '@/src/lib/warp/dispatch';
+import { readWarpCreditRate, type WarpCreditRate } from './warp-credit-rate';
+export { WARP_CREDIT_RATE_CONFIG } from './warp-credit-rate';
 
 const log = createLogger('kernel:usage:warp-incurred');
 export const WARP_INCURRED_SOURCE = 'adapter:warp';
 export const WARP_INCURRED_SINCE = '2026-10-19T00:00:00.000Z';
-export const WARP_CREDIT_RATE_CONFIG = 'usage.warp.credit-rate';
-const DEFAULT_RATE = { usd: 100, credits: 6500 };
 const RESOURCE = 'external:warp/run';
 
 export interface WarpUsageObservation {
@@ -38,12 +38,11 @@ function safeUsageComponents(usage: WarpRunUsage | null) {
     platformCost: safe(usage?.platformCost),
   };
 }
-interface CreditRate { usd: number; credits: number }
 interface MeterRow {
   id: string;
   quantity: string | null;
   cost_usd: string | null;
-  pricing: { credits: number | null; creditRate: CreditRate; previousCredits: number | null; previousCostUsd: number | null };
+  pricing: { credits: number | null; creditRate: WarpCreditRate; previousCredits: number | null; previousCostUsd: number | null };
 }
 
 /** Unknown usage is not free; malformed non-null components invalidate it. */
@@ -55,18 +54,6 @@ export function warpRunCredits(run: WarpUsageObservation): number | null {
   if (costs.some(cost => cost !== null && (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0))) return null;
   const total = costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0);
   return Number.isFinite(total) && total < 1e18 ? total : null;
-}
-
-async function creditRate(): Promise<CreditRate> {
-  const sql = getClient();
-  const [row] = await sql`SELECT value FROM registry.node_config WHERE key = ${WARP_CREDIT_RATE_CONFIG}`;
-  const value = row?.value ?? DEFAULT_RATE;
-  if (typeof value !== 'object' || !value || Array.isArray(value)) throw new Error('Warp meter unavailable');
-  const rate = value as CreditRate;
-  if (!Number.isFinite(rate.usd) || rate.usd <= 0 || !Number.isFinite(rate.credits) || rate.credits <= 0) {
-    throw new Error('Warp meter unavailable');
-  }
-  return { usd: rate.usd, credits: rate.credits };
 }
 
 async function publishChange(principalDid: string, run: WarpUsageObservation, row: MeterRow): Promise<void> {
@@ -96,7 +83,7 @@ export async function recordWarpRunUsage(principalDid: string, run: WarpUsageObs
   if (!['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(run.state ?? '') || !run.runId || !Number.isFinite(createdAt.getTime())
     || createdAt < new Date(WARP_INCURRED_SINCE)) return false;
   try {
-    const rate = await creditRate();
+    const rate = await readWarpCreditRate();
     const sql = getClient();
     const id = `usage_warp_${createHash('sha256').update(run.runId).digest('hex')}`;
     const pricing = {

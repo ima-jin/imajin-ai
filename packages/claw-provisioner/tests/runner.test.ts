@@ -7,13 +7,13 @@
  * happy-path assertions about what a real run *would* do.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runProvision, type ProvisionRecord } from '../src/runner';
 import * as publicApi from '../src/index';
 import { generateEnvelope, renderOpenClaw } from '@imajin/claw-envelope';
-import { staffConfig, staffInput } from '../../claw-envelope/tests/fixtures/staff-workspace';
+import { staffConfig, staffInput, manifestWorkspace } from '../../claw-envelope/tests/fixtures/staff-workspace';
 
 function makeProvision(overrides: Partial<ProvisionRecord> = {}): ProvisionRecord {
   return {
@@ -178,6 +178,31 @@ describe('runProvision — hosted, non-dry-run', () => {
 });
 
 describe('runProvision — validation', () => {
+  it.each(['did:imajin:person', 'did:imajin:org'])('preserves staged staff skills and USER while refreshing distributed skills for %s', async servingDid => {
+    const provision = makeProvision({ harness: 'openclaw', placement: 'local', servingDid,
+      model: { provider: 'fixture', via: 'kernel-passthrough', workspace: staffConfig } });
+    let rendered = renderOpenClaw(generateEnvelope({ ...staffInput, ownerDid: servingDid,
+      agentDid: provision.agentDid!, staffWorkspace: { ...manifestWorkspace, source: staffConfig.source } }));
+    const actingDid = servingDid.endsWith(':org') ? servingDid : undefined;
+    const impl = vi.fn(async (url, init) => {
+      expect(init?.headers).toEqual({ Authorization: 'Bearer unused', ...(actingDid ? { 'x-acting-as': actingDid } : {}) });
+      return Response.json(String(url).endsWith('/bundle') ? rendered : { provision });
+    }) as unknown as typeof fetch;
+    const outDir = makeTempDir();
+    const options = { kernelBaseUrl: 'https://kernel.example', provisionId: provision.id,
+      operatorToken: 'unused', actingDid, outDir, fetchImpl: impl };
+    await runProvision(options);
+    const workspace = join(outDir, 'openclaw');
+    writeFileSync(join(workspace, 'skills/personal/SKILL.md'), 'Staff skill\r\n');
+    writeFileSync(join(workspace, 'USER.md'), 'Staff user\r\n');
+    rendered = { ...rendered, files: rendered.files.map(file => file.relativePath === 'openclaw/skills/imajin/SKILL.md'
+      ? { ...file, content: 'Updated distributed skill\n' } : file) };
+    await runProvision(options);
+    expect(readFileSync(join(workspace, 'skills/personal/SKILL.md'), 'utf8')).toBe('Staff skill\r\n');
+    expect(readFileSync(join(workspace, 'USER.md'), 'utf8')).toBe('Staff user\r\n');
+    expect(readFileSync(join(workspace, 'skills/imajin/SKILL.md'), 'utf8')).toBe('Updated distributed skill\n');
+    expect(readFileSync(join(workspace, 'BOX.md'), 'utf8')).toContain(servingDid);
+  });
   it('refuses to overwrite an installed workspace with thin legacy instructions', async () => {
     const { impl } = fakeFetch(makeProvision({ harness: 'openclaw' }));
     await expect(runProvision({ kernelBaseUrl: 'https://kernel.example', provisionId: 'prov_1',

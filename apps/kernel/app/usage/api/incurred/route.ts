@@ -108,6 +108,7 @@ async function processRow(
   callerDid: string,
   emitterCache: Map<string, Awaited<ReturnType<typeof getEmitter>>>,
 ): Promise<RowOutcome> {
+  let principalDid = callerDid;
   try {
     if (!emitterCache.has(row.source)) {
       emitterCache.set(row.source, await getEmitter(row.source));
@@ -121,10 +122,11 @@ async function processRow(
       return { status: 'rejected', reason: "caller is not this emitter's issuer_did or acting_for" };
     }
 
-    const wasInserted = await insertIncurredRow(row, emitter.actingFor, callerDid);
+    principalDid = row.actingFor ?? emitter.actingFor ?? callerDid;
+    const wasInserted = await insertIncurredRow(row, principalDid, callerDid);
     return { status: wasInserted ? 'inserted' : 'skipped' };
   } catch (err) {
-    log.error({ err: String(err), source: row.source, externalId: row.externalId }, 'usage.incurred ingest row failed');
+    log.error({ errorType: err instanceof Error ? err.name : typeof err, source: row.source, principalDid }, 'usage.incurred ingest row failed');
     return { status: 'rejected', reason: 'internal error writing this row' };
   }
 }
@@ -140,11 +142,14 @@ async function processRow(
  * `agentDid` mirrors the passthrough's own convention (usage-ledger.ts): the
  * invoking identity, when it differs from who the spend is attributed to.
  */
-async function insertIncurredRow(row: ValidatedIncurredRow, emitterActingFor: string | null, callerDid: string): Promise<boolean> {
+async function insertIncurredRow(row: ValidatedIncurredRow, principalDid: string, callerDid: string): Promise<boolean> {
   const { provider, model } = deriveProviderModel(row);
   const { quantity, unit } = deriveQuantityUnit(row);
   const usageId = generateId('usage');
-  const principalDid = row.actingFor ?? emitterActingFor ?? callerDid;
+  const pricing = row.tokensCacheRead !== undefined || row.tokensCacheWrite !== undefined ? {
+    cacheReadTokens: row.tokensCacheRead ?? 0,
+    cacheWriteTokens: row.tokensCacheWrite ?? 0,
+  } : undefined;
 
   const result = await db
     .insert(usageIncurred)
@@ -158,6 +163,7 @@ async function insertIncurredRow(row: ValidatedIncurredRow, emitterActingFor: st
       model,
       tokensIn: row.tokensIn ?? null,
       tokensOut: row.tokensOut ?? null,
+      ...(pricing ? { pricing } : {}),
       costUsd: row.costUsd === undefined ? null : row.costUsd.toFixed(8),
       quantity: quantity === undefined ? null : quantity.toFixed(6),
       unit: unit ?? null,
@@ -180,7 +186,11 @@ async function insertIncurredRow(row: ValidatedIncurredRow, emitterActingFor: st
   // is already durably written above, so a slow or failed publish must never
   // fail (or add latency to) the ingest response.
   if (wasInserted) {
-    publishUsageIncurred({ usageId, principalDid, resource: row.resource, quantity, unit, costUsd: row.costUsd, source: row.source }).catch(
+    publishUsageIncurred({
+      usageId, principalDid, resource: row.resource, quantity, unit, costUsd: row.costUsd, source: row.source,
+      provider, model, tokensIn: row.tokensIn, tokensOut: row.tokensOut, pricing,
+      sessionId: row.sessionId, externalId: row.externalId, agentDid: callerDid,
+    }).catch(
       (err: unknown) => {
         log.error({ err: String(err), usageId, principalDid, resource: row.resource }, 'usage.incurred bus publish failed — row already written');
       },

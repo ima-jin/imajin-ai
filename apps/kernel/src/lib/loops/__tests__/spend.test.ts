@@ -47,6 +47,20 @@ async function usage(id: string, session: string | null, cost: number | null, ow
 }
 
 describe('registry usage join', () => {
+  it.each(['did:imajin:operator', 'did:imajin:business'])('joins every gateway-provider turn to its OpenClaw run and PR for %s', async (owner) => {
+    const loopId = 'openclaw.session:gateway';
+    await pg.query(`INSERT INTO kernel.loops(loop_id, principal, kind, refs) VALUES ($1,$2,$3,$4)`,
+      [loopId, owner, 'openclaw.session', JSON.stringify({ pr: 'ima-jin/imajin-ai#3135' })]);
+    await usage('anthropic', loopId, 0.006465, owner);
+    await usage('kimi', loopId, 0.00129, owner);
+    await usage('ollama', loopId, 0, owner);
+    await usage('foreign', loopId, 99, 'did:imajin:other');
+    const result = await readRegistrySpend(owner, from, to);
+    expect(result.runs).toHaveLength(1);
+    expect(result.runs[0].metered?.turns).toBe(3);
+    expect(result.runs[0].metered?.usd).toBeCloseTo(0.007755);
+    expect(result.prs[0].meteredUsd).toBeCloseTo(0.007755);
+  });
   it('uses unique signed subject refs across a run, without guessing among conflicting refs', async () => {
     await loop('run1', 'r1');
     await loop('review1', 'r1', undefined, { issue: 'o/r#9', pr: 'o/r#10' });

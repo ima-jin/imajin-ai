@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   resolveEffectiveDid: vi.fn(),
   listEmittersForIssuer: vi.fn(),
   upsertEmitter: vi.fn(),
+  health: vi.fn(),
 }));
 
 vi.mock('@imajin/auth', () => ({
@@ -26,6 +27,8 @@ vi.mock('@/src/lib/usage/emitters-store', () => ({
 
 import { GET, PUT, OPTIONS } from '../route';
 
+vi.mock('@/src/lib/usage/emitter-health', () => ({ readEmitterHealth: mocks.health }));
+
 const ISSUER = 'did:imajin:jin';
 
 function makeGetRequest() {
@@ -44,6 +47,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.resolveEffectiveDid.mockResolvedValue({ ok: true, effectiveDid: ISSUER, via: 'session', composedBy: null });
   mocks.listEmittersForIssuer.mockResolvedValue([]);
+  mocks.health.mockResolvedValue([]);
   mocks.upsertEmitter.mockResolvedValue({ source: 'adapter:claude-code', issuerDid: ISSUER });
 });
 
@@ -55,6 +59,20 @@ describe('OPTIONS /usage/api/emitters', () => {
 });
 
 describe('GET /usage/api/emitters', () => {
+  it.each([ISSUER, 'did:imajin:org'])('adds health using verified effective identity %s', async effectiveDid => {
+    mocks.resolveEffectiveDid.mockResolvedValue({ ok: true, effectiveDid });
+    const rows = [{ source: 'adapter:warp', status: 'active' }];
+    mocks.listEmittersForIssuer.mockResolvedValue(rows);
+    mocks.health.mockResolvedValue([{ source: 'adapter:warp', health: 'red', rows7d: 0, lastRowAt: null }]);
+    const res = await GET(makeGetRequest());
+    expect(mocks.health).toHaveBeenCalledWith(effectiveDid, rows);
+    expect(await res.json()).toEqual({ emitters: [{ ...rows[0], health: 'red', rows7d: 0, lastRowAt: null }] });
+  });
+  it('does not read health on denied act-as or scope', async () => {
+    mocks.resolveEffectiveDid.mockResolvedValue({ ok: false, status: 403, error: 'Forbidden' });
+    expect((await GET(makeGetRequest())).status).toBe(403);
+    expect(mocks.health).not.toHaveBeenCalled();
+  });
   it('fails closed on missing or invalid auth', async () => {
     mocks.resolveEffectiveDid.mockResolvedValue({ ok: false, status: 401, error: 'Unauthorized' });
 

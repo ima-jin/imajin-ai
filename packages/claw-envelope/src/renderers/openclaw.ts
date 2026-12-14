@@ -246,17 +246,23 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
   const kernelBaseUrl = opts.kernelBaseUrl ?? DEFAULT_KERNEL_BASE_URL;
   const contextBundle = opts.contextBundle ?? {};
   const hasBundleFiles = Object.keys(contextBundle).length > 0;
+  const workspace: Record<string, string> = {
+    'USER.md': userMd(envelope),
+    'memory/README.md': memoryReadmeMd(envelope),
+    'memory/context/README.md': memoryContextReadmeMd(envelope, hasBundleFiles),
+    ...envelope.workspace,
+  };
+  const workspaceNames = new Set([
+    'AGENTS.md', 'SOUL.md', 'MEMORY.md', 'USER.md', 'memory/README.md', 'memory/context/README.md',
+    ...Object.keys(workspace),
+  ]);
 
   const files: RenderedFile[] = [
-    { relativePath: 'envelope/SOUL.md', content: envelope.workspace['SOUL.md'] },
-    { relativePath: 'envelope/AGENTS.md', content: envelope.workspace['AGENTS.md'] },
-    { relativePath: 'envelope/MEMORY.md', content: envelope.workspace['MEMORY.md'] },
-    { relativePath: 'openclaw/AGENTS.md', content: envelope.workspace['AGENTS.md'] },
-    { relativePath: 'openclaw/SOUL.md', content: envelope.workspace['SOUL.md'] },
-    { relativePath: 'openclaw/MEMORY.md', content: envelope.workspace['MEMORY.md'] },
-    { relativePath: 'openclaw/USER.md', content: envelope.workspace['USER.md'] ?? userMd(envelope) },
-    { relativePath: 'openclaw/memory/README.md', content: memoryReadmeMd(envelope) },
-    { relativePath: 'openclaw/memory/context/README.md', content: memoryContextReadmeMd(envelope, hasBundleFiles) },
+    ...Object.entries(envelope.workspace)
+      .filter(([name]) => ['SOUL.md', 'AGENTS.md', 'MEMORY.md'].includes(name))
+      .map(([name, content]) => ({ relativePath: `envelope/${name}`, content })),
+    ...Array.from(workspaceNames).filter(name => workspace[name] !== undefined)
+      .map(name => ({ relativePath: `openclaw/${name}`, content: workspace[name] })),
     { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.controlUi?.publicOrigin) },
     { relativePath: 'openclaw/SETUP.md', content: setupMd(envelope) + (opts.controlUi ? `
 ## Owner-box HTTPS Control UI
@@ -276,11 +282,6 @@ See \`deploy/openclaw/README.md\` for registration, personal/org login, grant
 revocation, TLS, firewall and first-pairing checks before enabling ingress.
 ` : '') },
   ];
-  for (const [name, content] of Object.entries(envelope.workspace)) {
-    if (!['AGENTS.md', 'SOUL.md', 'MEMORY.md', 'USER.md'].includes(name)) {
-      files.push({ relativePath: `openclaw/${name}`, content });
-    }
-  }
   if (opts.controlUi) files.push(...controlFiles(envelope, kernelBaseUrl, opts.controlUi));
 
   for (const [name, content] of Object.entries(contextBundle)) {

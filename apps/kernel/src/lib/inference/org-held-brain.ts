@@ -1,6 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { db, connectors } from '@/src/db';
-import { _applyDelegationGrant, vaultService } from '@/src/lib/vault';
+import { _applyDelegationGrant, loadAndUnseal, vaultService } from '@/src/lib/vault';
+import { loadOfferedModelIds } from '@/src/lib/kernel/connector-offered-models';
 import { findNodeCustodyGrant } from '@/src/lib/vault/node-custody-grant';
 import { isExternalMcpField } from '@/src/lib/vault/field-grammar';
 import { getNodeSigningIdentity, getNodeXPrivateKey } from '@/src/lib/vault/sealing';
@@ -44,8 +45,11 @@ export function resolveOrgHeldBrain(context: VerifiedInferenceOrgContext, modelI
       }
       const apiKey = await _applyDelegationGrant(entry, custody, getNodeXPrivateKey(), node.senderPubkey);
       if (!apiKey || !isLiveConnection(custody)) throw unavailable();
+      const savedModelId = modelId || await loadAndUnseal(`anthropic-model-id:${orgDid}`) || '';
+      const offeredModelIds = await loadOfferedModelIds('anthropic', orgDid);
       return {
-        connector: 'anthropic', provider: 'anthropic', credentialDid: orgDid, modelId, apiKey,
+        connector: 'anthropic', provider: 'anthropic', credentialDid: orgDid, modelId: savedModelId, apiKey,
+        ...(offeredModelIds === undefined ? {} : { offeredModelIds }),
         ...(context.assignedAgentDid ? { actorDid: context.assignedAgentDid } : {}),
         orgUsage: {
           memberDid: context.assignedAgentDid ? orgDid : memberDid, orgDid,

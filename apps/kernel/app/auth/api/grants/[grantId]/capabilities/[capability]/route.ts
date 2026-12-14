@@ -5,9 +5,9 @@
  *
  * PUT /auth/api/grants/:grantId/capabilities/:capability — add a single
  * capability to an existing, active grant (#2108), the additive mirror of
- * the DELETE above. No request body: the capability comes entirely from the
- * path, exactly like DELETE. Idempotent — adding a capability the grant
- * already actively holds is a no-op 200.
+ * the DELETE above. An optional { connectionPins } body sets or changes an
+ * existing capability's provider pin in the same signed transaction.
+ * Idempotent when neither the capability nor its pin changes.
  *
  * Both verbs are session-authenticated; only the delegator who issued the
  * grant may revoke or add capabilities on it.

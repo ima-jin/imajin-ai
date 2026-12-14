@@ -1,5 +1,5 @@
 /** Shared picker handlers for the connector card and usable inference catalog (#3027). */
-import type { ModelListResult, ModelProbeResult } from '@/src/lib/kernel/connector-model-picker-route';
+import type { ModelListResult, ModelProbeResult, ModelOption } from '@/src/lib/kernel/connector-model-picker-route';
 import { ANTHROPIC_BASE_URL, type AnthropicCredentials } from './connector';
 
 /** Pinned the same way `lib/usage/billed/anthropic.ts` pins it for the Admin API. */
@@ -12,6 +12,9 @@ const MAX_LIST_PAGES = 20;
 interface RawAnthropicModel {
   id?: string;
   display_name?: string;
+  line?: string | null;
+  max_input_tokens?: number | null;
+  max_tokens?: number | null;
 }
 
 /** Shape of one page of Anthropic's `/v1/models` response. */
@@ -19,6 +22,16 @@ interface RawAnthropicModelsPage {
   data?: RawAnthropicModel[];
   has_more?: boolean;
   last_id?: string | null;
+}
+
+function modelOption(model: RawAnthropicModel): ModelOption | undefined {
+  if (typeof model.id !== 'string' || model.id.length === 0) return undefined;
+  return {
+    id: model.id, name: model.display_name ?? model.id,
+    ...(model.line ? { family: model.line } : {}),
+    ...(model.max_input_tokens == null ? {} : { contextWindow: model.max_input_tokens }),
+    ...(model.max_tokens == null ? {} : { maxOutputTokens: model.max_tokens }),
+  };
 }
 
 function anthropicHeaders(apiKey: string): Record<string, string> {
@@ -74,7 +87,7 @@ async function describeAnthropicError(res: { json: () => Promise<unknown> }, fal
  */
 export async function listModels(creds: AnthropicCredentials): Promise<ModelListResult> {
   const baseUrl = creds.baseUrl ?? ANTHROPIC_BASE_URL;
-  const models: { id: string; name: string }[] = [];
+  const models: ModelOption[] = [];
   let afterId: string | undefined;
 
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
@@ -91,9 +104,8 @@ export async function listModels(creds: AnthropicCredentials): Promise<ModelList
     }
     const raw = (await res.json()) as RawAnthropicModelsPage;
     for (const model of raw.data ?? []) {
-      if (typeof model.id === 'string' && model.id.length > 0) {
-        models.push({ id: model.id, name: model.display_name ?? model.id });
-      }
+      const option = modelOption(model);
+      if (option) models.push(option);
     }
     if (!raw.has_more || !raw.last_id) break;
     afterId = raw.last_id;

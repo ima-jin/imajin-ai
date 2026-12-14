@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   getClientIP: vi.fn(),
   getEmitter: vi.fn(),
   publishUsageIncurred: vi.fn(),
+  error: vi.fn(),
+  insertFailure: null as unknown,
   insertedIds: [] as Array<{ id: string } | undefined>,
   insertValues: [] as Record<string, unknown>[],
 }));
@@ -20,7 +22,7 @@ vi.mock('@imajin/config', () => ({
 }));
 
 vi.mock('@imajin/logger', () => ({
-  createLogger: () => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }),
+  createLogger: () => ({ error: mocks.error, info: vi.fn(), warn: vi.fn() }),
 }));
 
 vi.mock('@/src/lib/kernel/cors', () => ({
@@ -44,6 +46,7 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 async function mockReturning() {
+  if (mocks.insertFailure) throw mocks.insertFailure;
   const next = mocks.insertedIds.shift();
   return next ? [next] : [];
 }
@@ -92,6 +95,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.insertedIds.length = 0;
   mocks.insertValues.length = 0;
+  mocks.insertFailure = null;
   mocks.getClientIP.mockReturnValue('127.0.0.1');
   mocks.rateLimit.mockReturnValue({ limited: false, retryAfter: 0 });
   mocks.publishUsageIncurred.mockResolvedValue(undefined);
@@ -159,6 +163,45 @@ describe('POST /usage/api/incurred — batch envelope validation', () => {
 });
 
 describe('POST /usage/api/incurred — session_id (#2726)', () => {
+  it.each(['anthropic', 'kimi', 'ollama'])('preserves %s gateway cost, cache counts and loop join while publishing once', async (provider) => {
+    mocks.getEmitter.mockResolvedValue({
+      source: 'openclaw-hooks', issuerDid: APP_DID, actingFor: ISSUER_DID, status: 'active',
+    });
+    const row = goodRow({
+      source: 'openclaw-hooks', resource: `model:${provider}/model`, provider, model: 'model',
+      session_id: 'openclaw.session:abc', external_id: 'run-1:turn-1', cost_usd: provider === 'ollama' ? 0 : 0.12,
+      tokens_cache_read: 100, tokens_cache_write: 20, quantity: 135, unit: 'tokens',
+    });
+    expect((await POST(makeRequest([row]))).status).toBe(202);
+    expect(mocks.insertValues[0]).toMatchObject({
+      principalDid: ISSUER_DID, source: 'openclaw-hooks', sessionId: 'openclaw.session:abc',
+      pricing: { cacheReadTokens: 100, cacheWriteTokens: 20 }, quantity: '135.000000',
+      costUsd: provider === 'ollama' ? '0.00000000' : '0.12000000',
+    });
+    expect(mocks.publishUsageIncurred).toHaveBeenCalledTimes(1);
+    expect(mocks.publishUsageIncurred).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'openclaw-hooks', principalDid: ISSUER_DID, provider, model: 'model',
+      sessionId: 'openclaw.session:abc', externalId: 'run-1:turn-1',
+      pricing: { cacheReadTokens: 100, cacheWriteTokens: 20 }, agentDid: APP_DID,
+    }));
+    await POST(makeRequest([row]));
+    expect(mocks.publishUsageIncurred).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['tokens_cache_read', 'tokens_cache_write'])('rejects invalid %s counts independently', async (field) => {
+    for (const value of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '10', null]) {
+      const result = await (await POST(makeRequest([goodRow({ [field]: value })]))).json();
+      expect(result.inserted).toBe(0);
+      expect(result.rejected[0].reason).toContain(field);
+    }
+    expect(mocks.insertValues).toHaveLength(0);
+  });
+
+  it.each(['tokens_cache_read', 'tokens_cache_write'])('preserves a standalone %s including zero', async (field) => {
+    await POST(makeRequest([goodRow({ [field]: 0 })]));
+    expect(mocks.insertValues[0].pricing).toEqual({ cacheReadTokens: 0, cacheWriteTokens: 0 });
+  });
+
   it('persists session_id onto the usage.incurred row', async () => {
     const res = await POST(makeRequest([goodRow({ session_id: 'sess-123' })]));
 
@@ -235,6 +278,20 @@ describe('POST /usage/api/incurred — source/issuer validation', () => {
 });
 
 describe('POST /usage/api/incurred — insert + dedupe', () => {
+  it.each([
+    { actingFor: null, rowPrincipal: undefined, expected: APP_DID },
+    { actingFor: 'did:imajin:org', rowPrincipal: undefined, expected: 'did:imajin:org' },
+    { actingFor: null, rowPrincipal: 'did:imajin:row-org', expected: 'did:imajin:row-org' },
+  ])('attributes safe failure evidence to $expected', async ({ actingFor, rowPrincipal, expected }) => {
+    mocks.getEmitter.mockResolvedValue({ source: 'adapter:claude-code', issuerDid: APP_DID, actingFor, status: 'active' });
+    mocks.insertFailure = new Error('private-upstream-detail');
+    const response = await POST(makeRequest([goodRow({ acting_for: rowPrincipal })]));
+    expect(mocks.error).toHaveBeenCalledWith({
+      errorType: 'Error', source: 'adapter:claude-code', principalDid: expected,
+    }, 'usage.incurred ingest row failed');
+    expect(JSON.stringify(mocks.error.mock.calls)).not.toContain('private-upstream-detail');
+    expect((await response.json()).rejected).toEqual([{ index: 0, reason: 'internal error writing this row' }]);
+  });
   it('reports an inserted row and writes derived provider/model + quantity/unit for a model:* resource', async () => {
     const res = await POST(makeRequest([goodRow()]));
 

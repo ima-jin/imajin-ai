@@ -14,6 +14,7 @@ import AgentKeyHandoff from './agent-key-handoff';
 import GrantScopePicker, { readGrantConnectionPins, type GrantConnectionChoice } from './grant-scope-picker';
 import FirstGrantForm from './first-grant-form';
 import AgentConnections, { type AgentConnectionsData } from './agent-connections';
+import GrantCapabilityConnection from './grant-capability-connection';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
 const CHAT_BASE_URL = buildPublicUrlAbsolute('chat');
@@ -253,6 +254,7 @@ function GrantCard({
   onRevokeAll,
   onRenew,
   onAddCapability,
+  onPinCapability,
   connections,
 }: Readonly<{
   grant: Grant;
@@ -261,6 +263,7 @@ function GrantCard({
   onRevokeAll: (grantId: string) => void;
   onRenew: (grantId: string, ttlMs?: number) => void;
   onAddCapability: (grantId: string, capability: string, connectionPins?: Record<string, string>) => void;
+  onPinCapability: (grantId: string, capability: string, connectionPins: Record<string, string>) => void;
   connections: readonly GrantConnectionChoice[];
 }>) {
   const [expanded, setExpanded] = useState(false);
@@ -354,6 +357,14 @@ function GrantCard({
           >
             {cap.capability}
             {grant.connectionPins?.[cap.capability.split(':')[0]] && ` · ${grant.connectionPins[cap.capability.split(':')[0]]}`}
+            <GrantCapabilityConnection
+              capability={cap.capability}
+              grantId={grant.grantId}
+              connections={connections}
+              connectionPins={grant.connectionPins}
+              disabled={!canAct || cap.status !== 'active' || !!actionLoading}
+              onChange={pins => onPinCapability(grant.grantId, cap.capability, pins)}
+            />
             {canAct && cap.status === 'active' && (
               <button
                 type="button"
@@ -947,6 +958,18 @@ export default function AgentsPage() {
       actionKey: `add-cap-${grantId}`,
       successMessage: `Added ${capability}.`,
       failureMessage: 'Failed to add capability',
+    });
+  }
+
+  async function handlePinCapability(grantId: string, capability: string, connectionPins: Record<string, string>) {
+    await performCapabilityAction({
+      grantId,
+      capability,
+      method: 'PUT',
+      connectionPins,
+      actionKey: `pin-cap-${grantId}-${capability}`,
+      successMessage: `Updated connection for all ${capability.split(':')[0]} capabilities on this grant.`,
+      failureMessage: 'Failed to update connection',
     });
   }
 
@@ -1551,6 +1574,7 @@ export default function AgentsPage() {
                           onRevokeAll={handleRevokeAll}
                           onRenew={handleRenew}
                           onAddCapability={handleAddCapability}
+                          onPinCapability={handlePinCapability}
                           connections={grantConnections}
                         />
                       ))}

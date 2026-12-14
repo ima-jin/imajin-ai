@@ -39,6 +39,7 @@ export async function ingestBilledUsage(params: IngestBilledUsageParams): Promis
   // Sequential on purpose: upserts land in line order and the first failure
   // stops the remaining writes for this pull.
   await forEachSequential(lines, async (line) => {
+    const linePeriod = line.period ?? period;
     const billedUsd = line.billedUsd === null ? null : line.billedUsd.toFixed(8);
     // Deep-cloned so the value structurally satisfies `postgres`'s `JSONValue`
     // type — `line.raw` is `unknown` here (an adapter's own provider-shaped
@@ -50,7 +51,7 @@ export async function ingestBilledUsage(params: IngestBilledUsageParams): Promis
       INSERT INTO usage.billed
         (id, principal_did, provider, period_start, period_end, granularity, model, tokens_in, tokens_out, billed_usd, raw, fetched_at)
       VALUES
-        (${generateId('billed')}, ${principalDid}, ${provider}, ${period.start}, ${period.end}, ${granularity},
+        (${generateId('billed')}, ${principalDid}, ${provider}, ${linePeriod.start}, ${linePeriod.end}, ${granularity},
          ${line.model}, ${line.tokensIn}, ${line.tokensOut}, ${billedUsd}, ${sql.json(raw)}, now())
       ON CONFLICT (principal_did, provider, period_start, granularity, COALESCE(model, ''))
       DO UPDATE SET

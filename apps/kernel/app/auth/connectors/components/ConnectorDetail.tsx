@@ -42,6 +42,7 @@ import { BillingCredentialSection } from './BillingCredentialSection';
 import { ConnectorModeContext, ORG_PROVIDER_PARITY_URL, ProviderSectionNotice, sectionHeaders, useConnectorMode, useProviderSection, type ConnectorMode } from './ConnectorMode';
 import { OrgCredentialSection } from './OrgCredentialSection';
 import type { GoogleSetupView } from '@/src/lib/google/setup-content';
+import { OfferedModels } from './OfferedModels';
 
 // ── Types ─────────────────────────────────────────────────────
 
@@ -594,6 +595,8 @@ function ModelPickerSection({ route: personalRoute, stepNumber, provider }: Read
 }>) {
   const { route, disabled, note, orgDid, followUp, showControls } = useProviderSection(provider, 'models', personalRoute);
   const [models, setModels] = useState<ModelOption[]>([]);
+  const [offered, setOffered] = useState<string[]>([]);
+  const [canEditOffered, setCanEditOffered] = useState(false);
   const [selected, setSelected] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -609,9 +612,12 @@ function ModelPickerSection({ route: personalRoute, stepNumber, provider }: Read
         const data = await r.json().catch(() => ({})) as { error?: string };
         throw new Error(data.error ?? `${r.status} ${r.statusText}`);
       }
-      const data = await r.json() as { models?: ModelOption[]; currentModelId?: string | null };
+      const data = await r.json() as { models?: ModelOption[]; currentModelId?: string | null;
+        offeredModelIds?: string[]; canEditOfferedModels?: boolean };
       setModels(Array.isArray(data.models) ? data.models : []);
       setSelected(data.currentModelId ?? '');
+      setOffered(data.offeredModelIds ?? []);
+      setCanEditOffered(data.canEditOfferedModels === true);
     } catch (err: unknown) {
       setError(String(err));
     } finally {
@@ -675,6 +681,8 @@ function ModelPickerSection({ route: personalRoute, stepNumber, provider }: Read
       )}
       {showControls && <button type="button" disabled={disabled || loading || saving} onClick={() => { void load(); }}
         className="mt-2 text-xs text-gray-400 disabled:opacity-50">Test connection / refresh models</button>}
+      {showControls && canEditOffered && !disabled && !loading && !error && <OfferedModels
+        models={models} offered={offered} route={route} orgDid={orgDid} onSaved={setOffered} />}
     </div>
   );
 }

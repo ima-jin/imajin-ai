@@ -7,6 +7,9 @@
  * and upserts both into `usage.billed`. Wired to `GET /api/cron/usage-billed-ingest`,
  * scheduled daily in `apps/kernel/src/cron/schedule.ts` — same shape as the QuickBooks reconcile
  * sweep (`app/api/cron/quickbooks-reconcile/route.ts`).
+ * Warp and Kimi instead pull settled yesterday plus the last full vendor
+ * calendar month as dated daily buckets; Kimi waits for its 07:00 UTC+8
+ * publication boundary. This also backfills an owner's first connection.
  *
  * Fails open at both levels: an auth failure (401/403 — key missing or
  * insufficiently scoped) for one owner+provider is logged and skipped, and
@@ -19,6 +22,10 @@ import { listBillingGrantOwners as listAnthropicOwners, loadAnthropicBillingCred
 import { listBillingGrantOwners as listOpenaiOwners, loadOpenaiBillingCredentials } from '@/src/lib/openai/billing-connector';
 import { createAnthropicBilledUsageReader } from './anthropic';
 import { createOpenAIBilledUsageReader } from './openai';
+import { createWarpBilledUsageReader } from './warp';
+import { createKimiBilledUsageReader } from './kimi';
+import { warpBilling, kimiBilling } from './statement-connectors';
+import { settledKimiStatementWindows, settledStatementWindows } from './statement-periods';
 import { ingestBilledUsage } from './ingest';
 import { forEachSequential } from '@/src/lib/async/sequential';
 import { BillingApiError, type BilledUsageReader, type BilledPeriod, type BilledGranularity } from './types';
@@ -30,6 +37,7 @@ interface ProviderConfig {
   listOwners: () => Promise<string[]>;
   loadAdminApiKey: (ownerDid: string) => Promise<string | undefined>;
   buildReader: (adminApiKey: string) => BilledUsageReader;
+  windows?: (now: Date) => PullWindow[];
 }
 
 const PROVIDERS: readonly ProviderConfig[] = [
@@ -44,6 +52,18 @@ const PROVIDERS: readonly ProviderConfig[] = [
     listOwners: listOpenaiOwners,
     loadAdminApiKey: async (ownerDid) => (await loadOpenaiBillingCredentials(ownerDid))?.apiKey,
     buildReader: (adminApiKey) => createOpenAIBilledUsageReader({ adminApiKey }),
+  },
+  {
+    provider: 'warp',
+    ...warpBilling,
+    buildReader: (adminApiKey) => createWarpBilledUsageReader({ adminApiKey }),
+    windows: (now) => settledStatementWindows(now).map(period => ({ granularity: 'day', period })),
+  },
+  {
+    provider: 'kimi',
+    ...kimiBilling,
+    buildReader: (adminApiKey) => createKimiBilledUsageReader({ adminApiKey }),
+    windows: (now) => settledKimiStatementWindows(now).map(period => ({ granularity: 'day', period })),
   },
 ];
 
@@ -141,7 +161,7 @@ async function ingestOwnerProvider(
   }
 
   const reader = config.buildReader(adminApiKey);
-  const windows = [yesterdayWindow(now), monthToDateWindow(now)];
+  const windows = config.windows?.(now) ?? [yesterdayWindow(now), monthToDateWindow(now)];
   const rows: Array<BilledIngestResult | BilledIngestFailure> = [];
   // Sequential on purpose: the two windows hit the same rate-limited provider
   // billing API with one admin key — one pull at a time, yesterday first.
