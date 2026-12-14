@@ -70,6 +70,7 @@ export async function POST(request: NextRequest) {
       placement: placement as ProvisionPlacement,
       scopes,
       workspace: body.workspace,
+      memoryEmbeddings: body.memoryEmbeddings,
       model,
       idempotencyKey,
     });

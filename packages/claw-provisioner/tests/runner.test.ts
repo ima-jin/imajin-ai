@@ -67,6 +67,22 @@ describe('package barrel export (src/index.ts)', () => {
 });
 
 describe('runProvision — dry-run safety', () => {
+  it.each(['did:imajin:person', 'did:imajin:org'])('materializes the semantic config for effective owner %s without env credentials', async servingDid => {
+    const memoryEmbeddings = { connector: 'openai', model: 'text-embedding-3-small' };
+    const provision = makeProvision({ harness: 'openclaw', placement: 'local', servingDid,
+      model: { provider: 'unchanged-chat-provider', via: 'kernel-passthrough', memoryEmbeddings } });
+    const { impl, calls } = fakeFetch(provision);
+    const outDir = makeTempDir();
+    await runProvision({ kernelBaseUrl: 'https://kernel.test', provisionId: provision.id, operatorToken: 'unused',
+      actingDid: servingDid, outDir, fetchImpl: impl });
+    const document = JSON.parse(readFileSync(join(outDir, 'openclaw/openclaw.json'), 'utf8'));
+    expect(document.plugins.entries.imajin.config.memoryEmbeddings.main).toEqual(memoryEmbeddings);
+    expect(document.plugins.entries.imajin.config.agents.main.actAs).toBe(servingDid);
+    expect(document.memory.search).toMatchObject({ provider: 'imajin-memory', model: memoryEmbeddings.model,
+      remote: { baseUrl: 'http://127.0.0.1:8787/openai/v1', apiKey: 'imajin-local-proxy' } });
+    expect(calls[0].init?.headers).toMatchObject({ 'x-acting-as': servingDid });
+    expect(JSON.stringify(document)).not.toContain('Bearer ');
+  });
   it('materializes the owner-box ingress through the OpenClaw install path only', async () => {
     const controlUi = { publicOrigin: 'https://box.example', appId: 'app_box', keypairPath: '/home/imajin/agent.json' };
     const { impl } = fakeFetch(makeProvision({ harness: 'openclaw', placement: 'local' }));

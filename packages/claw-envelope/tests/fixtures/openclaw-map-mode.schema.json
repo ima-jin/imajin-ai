@@ -1,10 +1,22 @@
 {
-  "$comment": "Identity/config excerpt of ima-jin/openclaw-imajin-plugin openclaw.plugin.json at 4b81716b73e05a589848a384e341d3b87f264f01 (#155). Unused optional plugin settings omitted; agents/gatewayAgent required here to assert the runtime map-mode contract in addition to manifest validation.",
+  "$comment": "Identity/config excerpt of ima-jin/openclaw-imajin-plugin map mode plus the memoryEmbeddings contract from merged PR #207. Unused optional settings omitted; agents/gatewayAgent are required here to assert runtime map mode.",
   "type": "object",
   "additionalProperties": false,
   "required": ["nodeUrl", "agents", "gatewayAgent"],
   "properties": {
     "nodeUrl": { "type": "string" },
+    "memoryEmbeddings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["connector", "model"],
+        "properties": {
+          "connector": { "type": "string", "enum": ["openai", "xai", "zai", "openrouter"] },
+          "model": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$" }
+        }
+      }
+    },
     "did": { "type": "string" },
     "actAs": { "type": "string" },
     "keypairPath": { "type": "string" },

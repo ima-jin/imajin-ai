@@ -158,6 +158,32 @@ beforeEach(() => {
   issueGrantMock.mockResolvedValue({ grant: { grantId: 'grant_1', agentDid: AGENT_DID, delegatorDid: SERVING_DID, capabilities: ['messages:write'], audience: { type: 'all' }, expiry: '', issuedAt: '', revokedAt: null, capabilityRevocations: [], onBehalfOf: [] } });
 });
 
+describe('explicit provision memory choice', () => {
+  it.each([SERVING_DID, 'did:imajin:org'])('persists and re-renders only the choice for effective owner %s', async servingDid => {
+      identityStore.set(servingDid, { id: servingDid, handle: 'memory-owner' });
+      const memoryEmbeddings = { connector: 'openai', model: 'text-embedding-3-small' };
+      const row = await createProvision({ servingDid, name: 'Memory Agent', harness: 'openclaw',
+        placement: 'local', scopes: [], memoryEmbeddings });
+      expect(row.model).toMatchObject({ memoryEmbeddings });
+      const tree = await renderEnvelopeForRow(row);
+      const document = JSON.parse(tree.files.find(file => file.relativePath === 'openclaw/openclaw.json')!.content);
+      expect(document.memory.search.provider).toBe('imajin-memory');
+      expect(document.plugins.entries.imajin.config.memoryEmbeddings.main).toEqual(memoryEmbeddings);
+      expect(document.plugins.entries.imajin.config.agents.main.actAs).toBe(servingDid);
+  });
+  it.each([null, { connector: 'openai', model: 'auto' }])('refuses an invalid choice before minting %#', async memoryEmbeddings => {
+    await expect(createProvision({ servingDid: SERVING_DID, name: 'Memory', harness: 'openclaw',
+      placement: 'local', scopes: [], memoryEmbeddings })).rejects.toMatchObject({ status: 400 });
+    expect(mintAgentIdentityMock).not.toHaveBeenCalled();
+  });
+  it('does not silently discard the choice for an unsupported harness', async () => {
+    await expect(createProvision({ servingDid: SERVING_DID, name: 'Memory', harness: 'nanoclaw',
+      placement: 'local', scopes: [], memoryEmbeddings: { connector: 'openai', model: 'embedding' } }))
+      .rejects.toMatchObject({ status: 400 });
+    expect(mintAgentIdentityMock).not.toHaveBeenCalled();
+  });
+});
+
 describe('response-only local key handoff', () => {
   it.each(['nanoclaw', 'openclaw'] as const)('returns the %s key once, never through rows, bundles or events', async harness => {
     const input: CreateProvisionInput = {

@@ -23,7 +23,7 @@ import { generateId } from '@/src/lib/kernel/id';
 import { mintAgentIdentity, validateHandle, MintAgentIdentityError, type MintAgentIdentityResult } from './agent-identity';
 import { defaultAgentHandle } from './agent-handle';
 import { issueGrant, revokeGrant, listGrantsForAgent } from './grants';
-import { generateEnvelope, renderNanoClaw, renderOpenClaw, validateIntentScopes, validateStaffWorkspaceConfig, type ContextEnvelopeInput, type BrainVia, type RenderedTree, type StaffWorkspaceConfig } from '@imajin/claw-envelope';
+import { generateEnvelope, renderNanoClaw, renderOpenClaw, validateIntentScopes, validateStaffWorkspaceConfig, validateMemoryEmbeddings, type MemoryEmbeddingChoice, type ContextEnvelopeInput, type BrainVia, type RenderedTree, type StaffWorkspaceConfig } from '@imajin/claw-envelope';
 import { resolveStaffWorkspace } from './staff-template-source';
 import { publish } from '@imajin/bus';
 import { createLogger } from '@imajin/logger';
@@ -41,6 +41,15 @@ export class ProvisionError extends Error {
   }
 }
 
+function provisionModel(input: CreateProvisionInput, workspace?: StaffWorkspaceConfig, memoryEmbeddings?: MemoryEmbeddingChoice) {
+  return {
+    provider: input.model?.provider ?? 'anthropic:claude',
+    via: input.model?.via ?? 'kernel-passthrough',
+    ...(memoryEmbeddings ? { memoryEmbeddings } : {}),
+    ...(workspace ? { workspace } : {}),
+  };
+}
+
 export type ProvisionHarness = 'nanoclaw' | 'openclaw';
 export type ProvisionPlacement = 'hosted' | 'local';
 
@@ -48,6 +57,7 @@ const SUPPORTED_HARNESSES: readonly ProvisionHarness[] = ['nanoclaw', 'openclaw'
 const SUPPORTED_PLACEMENTS: readonly ProvisionPlacement[] = ['hosted', 'local'];
 
 export interface CreateProvisionInput {
+  memoryEmbeddings?: unknown;
   workspace?: unknown;
   /** The DID the new agent will belong to. The route layer must have already verified the caller acts directly as this DID. */
   servingDid: string;
@@ -87,6 +97,13 @@ function provisionWorkspaceConfig(value: unknown, harness: ProvisionHarness): St
   catch (error) { throw new ProvisionError(errorMessage(error), 400); }
 }
 
+function provisionMemoryConfig(value: unknown, harness: ProvisionHarness): MemoryEmbeddingChoice | undefined {
+  if (value === undefined) return undefined;
+  if (harness !== 'openclaw') throw new ProvisionError('Memory embeddings require OpenClaw', 400);
+  try { return validateMemoryEmbeddings(value); }
+  catch { throw new ProvisionError('Invalid memoryEmbeddings: supply only an explicit supported connector and model', 400); }
+}
+
 export function validateHarness(harness: unknown): asserts harness is ProvisionHarness {
   if (typeof harness !== 'string' || !SUPPORTED_HARNESSES.includes(harness as ProvisionHarness)) {
     throw new ProvisionError(`harness must be one of: ${SUPPORTED_HARNESSES.join(', ')}`, 400);
@@ -104,12 +121,13 @@ function envelopeInputFromRow(row: Pick<AgentProvisionRow, 'agentDid' | 'serving
   if (!row.agentDid) {
     throw new ProvisionError('Provision has no agent identity yet', 409);
   }
-  const model = row.model as { provider: string; via: BrainVia };
+  const model = row.model as { provider: string; via: BrainVia; memoryEmbeddings?: MemoryEmbeddingChoice };
   return {
     agentDid: row.agentDid,
     ownerDid: row.servingDid,
     handle: row.handle,
     intent: {
+      memoryEmbeddings: model.memoryEmbeddings,
       scopes: row.scopes as string[],
       busRoutes: [{ eventType: 'chat.message.received', description: 'Inbound DM dispatch to the runtime.' }],
       brain: {
@@ -197,6 +215,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
   validateHarness(input.harness);
   validatePlacement(input.placement);
   const workspace = provisionWorkspaceConfig(input.workspace, input.harness);
+  const memoryEmbeddings = provisionMemoryConfig(input.memoryEmbeddings, input.harness);
   if (!input.name || typeof input.name !== 'string' || input.name.trim().length === 0) {
     throw new ProvisionError('name is required', 400);
   }
@@ -217,8 +236,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
 
   const id = generateId('prov');
   const handle = await resolveProvisionHandle(input);
-  const model = { provider: input.model?.provider ?? 'anthropic:claude', via: input.model?.via ?? 'kernel-passthrough',
-    ...(workspace ? { workspace } : {}) };
+  const model = provisionModel(input, workspace, memoryEmbeddings);
 
   await db.insert(agentProvisions).values({
     id,

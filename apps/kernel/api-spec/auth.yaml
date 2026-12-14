@@ -3884,6 +3884,23 @@ paths:
                 placement: { type: string, enum: [hosted, local] }
                 scopes: { type: array, items: { type: string } }
                 model: { type: object }
+                memoryEmbeddings:
+                  type: object
+                  additionalProperties: false
+                  required: [connector, model]
+                  description: |
+                    OpenClaw-only explicit embedding choice on an existing connector.
+                    Stored with the non-secret model config and preserved by the bundle
+                    and provision runner. No provider/model is inferred when omitted.
+                    Renders memory.search provider imajin-memory pointed at the loopback
+                    passthrough with only its public compatibility marker, never a
+                    provider key or persisted bearer. Requires the installed Imajin
+                    embedding-provider and tool-result middleware capabilities approved.
+                    The plugin mints the agent's own infer:completions JWT and degrades
+                    unavailable embeddings to workspace-only keyword results with a warning.
+                  properties:
+                    connector: { type: string, enum: [openai, xai, zai, openrouter] }
+                    model: { type: string, pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$", description: Explicit embedding model ID; auto and default are refused. }
                 idempotencyKey: { type: string }
       responses:
         "201": { description: Provision with status and step history }

@@ -59,18 +59,27 @@ the caller's existing connector; a chat-default substitution returns 404.
 The kernel applies that connector's existing spend cap and records input tokens
 through the same `inference-passthrough` model ledger as chat.
 
-This transport does **not** by itself enable OpenClaw memory search. The owner-box
-runtime's remote embedding client requires a credential or
-Authorization header before issuing a request. A base URL and model alone are
-insufficient, and a static marker fails the agent JWT boundary. The provision
-bundle deliberately does not emit a non-working embeddings config.
-The pinned config keys live under top-level `memory.search`, not
-`agents.defaults.memorySearch`. Its explicit remote providers return unavailable
-on failure rather than FTS-only results; `fallback: "none"` is not a
-keyword-fallback adapter. A per-agent runtime credential adapter and verified
-keyword-only fallback are required before enabling semantic memory in the bundle.
-Do not set a provider API key, persist a short-lived JWT, or switch to host-static
-mode to work around this boundary.
+For semantic memory, supply the explicit existing connector and embedding model
+in `memoryEmbeddings` when creating an OpenClaw provision; see the
+[auth API specification](https://jin.imajin.ai/auth/api/spec). The bundle and
+provision runner retain that choice and render top-level `memory.search` with
+provider `imajin-memory`, plus the same per-agent choice in the enabled Imajin
+plugin. No vendor or model is inferred for records without a memory choice.
+
+Install the plugin with its embedding-provider and OpenClaw tool-result middleware
+capabilities approved. The rendered `apiKey: "imajin-local-proxy"` is only the
+public host-compatibility marker. It never authenticates a proxy request: the
+plugin's embedding adapter constructs fresh per-agent JWT headers at runtime.
+No provider key, bearer, Authorization header or JWT SecretRef belongs in the
+bundle or environment.
+
+The plugin's `memory_search` middleware handles unavailable embeddings, including
+404 and unreachable routes, with `mode: "keyword-only"` and a clear warning.
+Fallback reads only the calling agent's workspace memory files; it does not use
+another identity or vendor, transcripts, wiki, extra paths or symlinks.
+Successful semantic results are unchanged. Tool/policy errors and disabled search
+are not bypassed. `fallback: "none"` forbids vendor substitution; the middleware,
+not OpenClaw's remote-provider fallback, provides this degraded keyword recall.
 
 ### GitHub access
 

@@ -56,6 +56,15 @@ beforeEach(() => {
 });
 
 describe('POST /auth/api/agents/provision', () => {
+  it.each([OWNER, 'did:imajin:org'])('forwards the explicit memory choice only under verified owner %s', async servingDid => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, ...(servingDid === OWNER ? {} : { actingAs: servingDid, actingAsRole: 'owner' }) } });
+    createProvisionMock.mockResolvedValue({ provision: { id: 'prov_memory' } });
+    const memoryEmbeddings = { connector: 'openai', model: 'text-embedding-3-small' };
+    const response = await POST(makeRequest('POST', { servingDid, name: 'Memory', harness: 'openclaw',
+      placement: 'local', scopes: [], memoryEmbeddings }));
+    expect(response.status).toBe(201);
+    expect(createProvisionMock).toHaveBeenCalledWith(expect.objectContaining({ servingDid, actorDid: OWNER, memoryEmbeddings }));
+  });
   it('returns a provision collision as 409 with the add-suffix guidance, not a failed 201', async () => {
     requireAuthMock.mockResolvedValue({ identity: { id: OWNER } });
     createProvisionMock.mockRejectedValue(new ProvisionErrorMock('handle taken, add a suffix', 409));
