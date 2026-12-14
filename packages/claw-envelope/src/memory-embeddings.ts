@@ -1,7 +1,7 @@
 import type { MemoryEmbeddingChoice } from './types';
 
 // Intersection of the plugin's OpenAI-compatible families and kernel connectors.
-const CONNECTORS = ['openai', 'xai', 'zai', 'openrouter'];
+const CONNECTORS = new Set(['openai', 'xai', 'zai', 'openrouter']);
 
 /** Project only non-secret choices; reject credential/header/endpoint injection. */
 export function validateMemoryEmbeddings(value: unknown): MemoryEmbeddingChoice {
@@ -10,7 +10,7 @@ export function validateMemoryEmbeddings(value: unknown): MemoryEmbeddingChoice 
   }
   const choice = value as Record<string, unknown>;
   if (Object.keys(choice).some(key => key !== 'connector' && key !== 'model')
-    || typeof choice.connector !== 'string' || !CONNECTORS.includes(choice.connector)
+    || typeof choice.connector !== 'string' || !CONNECTORS.has(choice.connector)
     || typeof choice.model !== 'string' || !/^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(choice.model)
     || ['auto', 'default'].includes(choice.model.toLowerCase())) {
     throw new Error('memoryEmbeddings requires an explicit supported connector/model and no credentials');
