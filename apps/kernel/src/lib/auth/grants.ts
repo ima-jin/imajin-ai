@@ -385,6 +385,15 @@ function hasConflictingConnectionPins(existing: ConnectionPins | null, added: Co
   return Object.entries(added ?? {}).some(([provider, slot]) => existing?.[provider] && existing[provider] !== slot);
 }
 
+async function activateGrantCapability(tx: DbExecutor, grantId: string, capability: string, existingId?: string) {
+  if (existingId) {
+    await tx.update(delegationGrantCapabilities).set({ status: 'active', revokedAt: null })
+      .where(eq(delegationGrantCapabilities.id, existingId));
+  } else {
+    await tx.insert(delegationGrantCapabilities).values({ id: generateId('gcap'), grantId, capability, status: 'active' });
+  }
+}
+
 /**
  * Add exactly one capability to an existing, active grant (#2108), mirroring
  * `revokeGrantCapability`'s per-capability granularity in the other
@@ -451,13 +460,8 @@ export function addGrantCapability(params: {
         .where(eq(delegationGrants.id, params.grantId));
     }
 
-    if (added && existing) {
-      await tx
-        .update(delegationGrantCapabilities)
-        .set({ status: 'active', revokedAt: null })
-        .where(eq(delegationGrantCapabilities.id, existing.id));
-    } else if (added) {
-      await tx.insert(delegationGrantCapabilities).values({ id: generateId('gcap'), grantId: params.grantId, capability, status: 'active' });
+    if (added) {
+      await activateGrantCapability(tx, params.grantId, capability, existing?.id);
     }
 
     log.info({ grantId: params.grantId, delegatorDid: params.requestedBy, capability, added, pinsChanged }, 'Delegation grant capability updated');
