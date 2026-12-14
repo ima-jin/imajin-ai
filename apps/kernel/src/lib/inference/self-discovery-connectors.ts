@@ -1,7 +1,10 @@
 import { db } from '@/src/db';
 import { forEachSequential } from '@/src/lib/async/sequential';
 import { CONNECTOR_REGISTRY, type ConnectorEntry } from '@/src/lib/kernel/connector-registry';
-import { listConnectorRegistrations } from '@/src/lib/kernel/connector-registry-store';
+import { listConnectorRegistrations, readConnectorRegistration } from '@/src/lib/kernel/connector-registry-store';
+import { ConnectionPinError, grantScopeProvider, resolveGrantConnectionPin } from '@/src/lib/kernel/grant-connection-pins';
+import { withConnectorConnection } from '@/src/lib/kernel/connector-connection-context';
+import { readDiscoveryGrants } from './self-discovery-grants';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
 import { authorizeExternalMcpAccess } from '@/src/lib/kernel/external-mcp-authority';
 import { resolveConnectionPrincipal } from '@/src/lib/kernel/connection-principal';
@@ -50,7 +53,7 @@ function diagnostic(provider: string, family: ConnectorFamily, ownerDid: string,
     credentialStatus: 'not-probed',
   };
 }
-function deny(row: ConnectorDiagnostic, code: string, actingDid = row.ownerDid) {
+function deny<T extends ConnectorDiagnostic>(row: T, code: string, actingDid = row.ownerDid) {
   const controls: Record<string, { control: string; href: string }> = {
     agent_not_assigned: { control: 'Agents → assignment and allowed services', href: '/auth/agents' },
     service_not_allowed: { control: 'Agents → assignment and allowed services', href: '/auth/agents' },
@@ -153,7 +156,7 @@ async function httpRow(context: InferenceAuthContext, entry: ConnectorEntry, con
   row.usable = true;
   return row;
 }
-async function authorizedScopes(scopes: ConnectorEntry['scopes'], grant: (scope: string) => Promise<boolean>) {
+async function authorizedScopes(scopes: readonly { name: string }[], grant: (scope: string) => Promise<boolean>) {
   const allowed: string[] = [];
   await forEachSequential(scopes, async scope => {
     if (await grant(scope.name)) allowed.push(scope.name);
@@ -238,6 +241,78 @@ export async function listDiscoveryConnectorMetadata(context: InferenceAuthConte
       grantStatus: 'not-evaluated', usable: null,
       fix: { control: 'Connectors → configuration and grants', href: '/auth/connectors', actingDid: actorDid },
     });
+  });
+  return rows;
+}
+
+type DiscoveryGrant = Awaited<ReturnType<typeof readDiscoveryGrants>>[number];
+type DelegatedConnector = ConnectorDiagnostic & {
+  grantId: string; grantorDid: string; slot: string; grantedScopes: string[];
+  label?: string | null; accountEmail?: string | null;
+};
+
+async function delegatedScopeAuthority(context: InferenceAuthContext, row: DelegatedConnector, scopes: string[]) {
+  const authority = await httpConnectorAuthority(row.provider);
+  if (!authority && row.provider !== 'mcp') return deny(row, 'tool_scope_required');
+  row.authorizedScopes = await authorizedScopes(scopes.map(name => ({ name })), scope => row.provider === 'mcp'
+    ? resolveActiveMcpGrant(row.grantorDid, scope, context.appDid)
+    : authority!.grant(row.grantorDid, scope));
+  if (row.authorizedScopes.length === 0) return deny(row, 'tool_scope_required');
+  if (authority && !await httpCredentialAuthorized(authority, row.grantorDid)) return deny(row, 'credential_unavailable');
+  return { ...row, configured: true, configurationStatus: 'configured' as const, grantStatus: 'granted' as const, usable: true };
+}
+
+async function delegatedSlot(row: DelegatedConnector, pinned: boolean) {
+  const registration = await readConnectorRegistration(row.grantorDid, row.provider, row.slot);
+  if (!registration) return pinned ? 'connection_pin_unavailable' : undefined;
+  if (registration.orgSuspendedAt || registration.status === 'suspended') return 'connection_suspended';
+  if (registration.status !== 'active' || registration.revokedAt
+    || (registration.expiresAt && registration.expiresAt.getTime() <= Date.now())) return 'connection_pin_unavailable';
+  row.label = registration.label;
+  row.accountEmail = registration.accountEmail;
+}
+
+async function delegatedConnector(context: InferenceAuthContext, grant: DiscoveryGrant, provider: string, scopes: string[]) {
+  const slot = grant.connectionPins?.[provider] ?? 'primary';
+  const pinned = grant.connectionPins?.[provider] !== undefined;
+  const row: DelegatedConnector = {
+    ...diagnostic(provider, provider === 'mcp' ? 'mcp' : 'http', grant.grantorDid, false),
+    authority: 'delegated', grantId: grant.grantId, grantorDid: grant.grantorDid, slot, grantedScopes: scopes,
+    configurationStatus: 'not-disclosed',
+  };
+  const allowed = scopes.filter(scope => tokenAllows(context, scope));
+  if (allowed.length === 0) return deny(row, 'tool_scope_required');
+  // A target-bound grant is not blanket authority for this target-less card.
+  if (grant.audience.type !== 'all') return deny(row, 'grant_audience_required');
+  try {
+    await resolveGrantConnectionPin(grant.grantorDid, actor(context), provider, slot);
+    const unavailable = await delegatedSlot(row, pinned);
+    if (unavailable) return deny(row, unavailable);
+    return await withConnectorConnection(provider, grant.grantorDid, slot,
+      () => delegatedScopeAuthority(context, row, allowed), pinned);
+  } catch (error) {
+    if (error instanceof ConnectionPinError) return deny(row, error.message.split(':')[0]);
+    if (error instanceof ExternalMcpError && error.status === 403) return deny(row, error.code ?? 'tool_scope_required');
+    throw error;
+  }
+}
+
+/** Separate from own rows: only app-token grantees can enumerate their grants. */
+export async function listDiscoveryDelegatedConnectors(context: InferenceAuthContext) {
+  if (!context.appDid) return [];
+  const grants = await readDiscoveryGrants(actor(context));
+  const groups = new Map<string, { grant: DiscoveryGrant; provider: string; scopes: string[] }>();
+  for (const grant of grants) {
+    const provider = grantScopeProvider(grant.scope);
+    if (!provider) continue;
+    const key = `${grant.grantId}:${provider}`;
+    const group = groups.get(key) ?? { grant, provider, scopes: [] };
+    group.scopes.push(grant.scope);
+    groups.set(key, group);
+  }
+  const rows: Awaited<ReturnType<typeof delegatedConnector>>[] = [];
+  await forEachSequential(groups.values(), async ({ grant, provider, scopes }) => {
+    rows.push(await delegatedConnector(context, grant, provider, scopes));
   });
   return rows;
 }
