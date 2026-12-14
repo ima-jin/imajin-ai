@@ -181,17 +181,82 @@ describe('provider connection picker', () => {
       expect.objectContaining({ method: 'PUT', body: JSON.stringify({ connectionPins: { github: 'artifact' } }) }),
     ));
   });
-  it('shows an immutable existing pin, including an unavailable connection', async () => {
+  it('shows an unavailable existing pin and directs changes to its capability row', async () => {
     await renderAgentsPage([agent({ grants: [grant({
       connectionPins: { github: 'gone' },
       capabilities: [{ capability: 'github:read', status: 'active', revokedAt: null }],
     })] })]);
-    expect(screen.getByText('github:read · gone')).toBeDefined();
+    expect(screen.getByText('Connection: gone (unavailable)')).toBeDefined();
     fireEvent.change(screen.getByLabelText('Add capability to grant grant_1'), { target: { value: 'github:write' } });
     const picker = screen.getByLabelText('github connection') as HTMLSelectElement;
     expect(picker.disabled).toBe(true);
     expect(picker.value).toBe('gone');
     expect(screen.getByText('gone (unavailable)')).toBeDefined();
+    expect(screen.getByText('Grant pinned to gone; change it on an existing capability row.')).toBeDefined();
+  });
+  it.each([false, true])('sets and changes existing GitHub capability pins with reload in org context = %s', async isOrganization => {
+    const did = isOrganization ? 'did:imajin:artifact' : 'did:imajin:ryan';
+    const currentGrant = grant({
+      delegatorDid: did,
+      capabilities: ['github:read', 'github:write'].map(capability => ({ capability, status: 'active', revokedAt: null })),
+    });
+    const spy = installFetch([agent({ grants: [currentGrant] })], {
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: did, connections }),
+      '/auth/api/grants/grant_1/capabilities/': async (_url, init) => {
+        currentGrant.connectionPins = JSON.parse(String(init?.body)).connectionPins;
+        return Response.json({ added: false, connectionPins: currentGrant.connectionPins });
+      },
+    }, { did, name: 'Owner', isOrganization, actorDid: 'did:imajin:ryan' });
+    render(<AgentsPage />);
+    const label = 'Connection for github:read on grant grant_1';
+    const picker = await screen.findByLabelText(label) as HTMLSelectElement;
+    expect([...picker.options].map(option => option.text)).toEqual([
+      'Any connection (default primary)', 'Personal (primary)', 'Artifact only (artifact)',
+    ]);
+    for (const slot of ['artifact', 'primary']) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: slot } });
+      await waitFor(() => expect(spy).toHaveBeenCalledWith(
+        '/auth/api/grants/grant_1/capabilities/github%3Aread',
+        expect.objectContaining({
+          method: 'PUT', credentials: 'include',
+          body: JSON.stringify({ connectionPins: { github: slot } }),
+        }),
+      ));
+      await waitFor(() => expect((screen.getByLabelText(label) as HTMLSelectElement).value).toBe(slot));
+      expect((screen.getByLabelText('Connection for github:write on grant grant_1') as HTMLSelectElement).value).toBe(slot);
+    }
+  });
+  it.each([undefined, { github: 'primary' }])('shows the single connection label without a row picker for pin %j', async connectionPins => {
+    await renderAgentsPage([agent({ grants: [grant({
+      connectionPins, capabilities: [{ capability: 'github:read', status: 'active', revokedAt: null }],
+    })] })], {
+      '/auth/api/grants/connections': async () => Response.json({
+        ownerDid: 'did:imajin:ryan', connections: [connections[0], { provider: 'warp', slot: 'other', label: 'Other provider' }],
+      }),
+    });
+    expect(screen.queryByLabelText('Connection for github:read on grant grant_1')).toBeNull();
+    expect(screen.getByText('Connection: Personal (primary)')).toBeDefined();
+  });
+  it('hides existing row choices from a mismatched acting identity', async () => {
+    await renderAgentsPage([agent({ grants: [grant({
+      capabilities: [{ capability: 'github:read', status: 'active', revokedAt: null }],
+    })] })], {
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: 'did:imajin:foreign', connections }),
+    });
+    expect(screen.queryByLabelText('Connection for github:read on grant grant_1')).toBeNull();
+    expect(screen.queryByText('Connection: Personal (primary)')).toBeNull();
+  });
+  it('reports a rejected pin update and retains the saved selection', async () => {
+    await renderAgentsPage([agent({ grants: [grant({
+      connectionPins: { github: 'primary' },
+      capabilities: [{ capability: 'github:read', status: 'active', revokedAt: null }],
+    })] })], {
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: 'did:imajin:ryan', connections }),
+      '/auth/api/grants/grant_1/capabilities/': async () => Response.json({ error: 'Only the delegator may modify this grant' }, { status: 403 }),
+    });
+    fireEvent.change(screen.getByLabelText('Connection for github:read on grant grant_1'), { target: { value: 'artifact' } });
+    await screen.findByText('Only the delegator may modify this grant');
+    expect((screen.getByLabelText('Connection for github:read on grant grant_1') as HTMLSelectElement).value).toBe('primary');
   });
   it('never borrows choices from a different acting identity or shows a one-slot picker', async () => {
     await renderAgentsPage([agent({ grants: [] })], {

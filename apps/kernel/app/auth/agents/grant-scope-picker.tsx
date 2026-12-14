@@ -53,7 +53,7 @@ export default function GrantScopePicker({ excludedScopes, connections = [], con
             {pinned && !choices.some(choice => choice.slot === pinned) && <option value={pinned}>{pinned} (unavailable)</option>}
             {choices.map(choice => <option key={choice.slot} value={choice.slot}>{choice.label} ({choice.slot})</option>)}
           </select>
-          {pinned && <span>Grant pinned to {pinned}; issue a new grant to change it.</span>}
+          {pinned && <span>Grant pinned to {pinned}; change it on an existing capability row.</span>}
         </label>
       );
     })}

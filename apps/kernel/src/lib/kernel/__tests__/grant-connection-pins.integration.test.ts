@@ -28,7 +28,7 @@ vi.mock('../connector-owner-did', () => ({
   resolveConnectorOwnerDid: async () => ({ ok: true, ownerDid: h.owner, agentDid: h.agent }),
 }));
 import { connectors } from '@/src/db/schemas/connectors';
-import { delegationGrants, delegationGrantCapabilities } from '@/src/db/schemas/auth';
+import { delegationGrants, delegationGrantCapabilities, delegationGrantEvents, attestations } from '@/src/db/schemas/auth';
 import { issueGrant, addGrantCapability, introspectGrant, listGrantsForAgent, listGrantsForDelegator, listGrantDetailsForDelegator, renewGrant } from '../../auth/grants';
 import { validateConnectionPins, resolveGrantConnectionPin } from '../grant-connection-pins';
 import { withToolConnection } from '../../mcp/connection-selector';
@@ -63,10 +63,10 @@ beforeEach(async () => {
   }));
 });
 
-async function slot(slotName = 'work', status = 'active', ownerDid = h.owner, provider = 'github') {
+async function slot(slotName = 'work', status = 'active', ownerDid = h.owner, provider = 'github', purpose: 'inference' | 'billing' = 'inference') {
   await harness.db.insert(connectors).values({
     id: `${ownerDid}-${provider}-${slotName}`, ownerDid, provider, slot: slotName, label: slotName,
-    purpose: 'inference', status, channel: provider, connectorDid: `did:imajin:${provider}-connector`,
+    purpose, status, channel: provider, connectorDid: `did:imajin:${provider}-connector`,
     scopes: [], createdAt: new Date(), updatedAt: new Date(),
   });
 }
@@ -125,7 +125,7 @@ describe('grant pin lifecycle', () => {
   });
   it.each(['did:imajin:human', 'did:imajin:org'])('persists and signs pins for %s through issue and add routes', async owner => {
     h.owner = owner;
-    h.principal.mockResolvedValue({ identity: { id: 'did:imajin:human', actingAs: owner } });
+    h.principal.mockResolvedValue({ identity: { id: 'did:imajin:human', ...(owner === 'did:imajin:org' ? { actingAs: owner } : {}) } });
     await slot();
     const response = await issueRoute(new Request('https://node.test/auth/api/grants', {
       method: 'POST', body: JSON.stringify({ agentDid: h.agent, capabilities: ['github:read'], audience: { type: 'all' }, connectionPins: { github: 'work' } }),
@@ -150,7 +150,7 @@ describe('grant pin lifecycle', () => {
     await slot();
     await slot('other');
     const id = await grant(null, ['messages:read']);
-    expect(await addGrantCapability({ grantId: id, requestedBy: h.owner, capability: 'github:read', connectionPins: { github: 'work' } })).toEqual({ added: true });
+    expect(await addGrantCapability({ grantId: id, requestedBy: h.owner, capability: 'github:read', connectionPins: { github: 'work' } })).toEqual({ added: true, connectionPins: { github: 'work' } });
     expect(await addGrantCapability({ grantId: id, requestedBy: h.owner, capability: 'github:write', connectionPins: { github: 'other' } })).toMatchObject({ status: 409 });
     expect(await addGrantCapability({ grantId: id, requestedBy: 'did:imajin:intruder', capability: 'github:write', connectionPins: { github: 'work' } })).toMatchObject({ status: 403 });
     expect(await resolveGrantConnectionPin(h.owner, h.agent, 'github')).toBe('work');
@@ -168,11 +168,9 @@ describe('grant pin lifecycle', () => {
       await expect(validateConnectionPins(h.owner, ['github:read'], { github: name })).rejects.toThrow('connection_pin_unavailable');
     }
   });
-  it('keeps active capability pins immutable and rejects malformed add bodies', async () => {
+  it('rejects malformed add bodies and pins for another provider', async () => {
     await slot();
     const id = await grant(null);
-    expect(await addGrantCapability({ grantId: id, requestedBy: h.owner, capability: 'github:read',
-      connectionPins: { github: 'work' } })).toMatchObject({ status: 409 });
     for (const body of ['{', 'null', '[]', '"work"']) {
       const response = await addRoute(new Request('https://node.test/add', { method: 'PUT', body }), {
         params: Promise.resolve({ grantId: id, capability: 'github:write' }),
@@ -181,6 +179,88 @@ describe('grant pin lifecycle', () => {
     }
     expect(await addGrantCapability({ grantId: id, requestedBy: h.owner, capability: 'github:write',
       connectionPins: { google: 'work' } })).toMatchObject({ status: 400 });
+  });
+  it.each(['did:imajin:human', 'did:imajin:org'])('sets and changes existing github:* pins for %s through the signed PUT', async owner => {
+    h.owner = owner;
+    h.principal.mockResolvedValue({ identity: { id: 'did:imajin:human', ...(owner === 'did:imajin:org' ? { actingAs: owner } : {}) } });
+    await slot();
+    await slot('artifact');
+    await slot('primary', 'active', owner, 'warp');
+    const id = await grant({ warp: 'primary' }, ['github:read', 'github:write', 'warp:dispatch']);
+    const capabilitiesBefore = await harness.db.select().from(delegationGrantCapabilities);
+    for (const pin of ['work', 'artifact']) {
+      h.signing.mockClear();
+      const response = await addRoute(new Request('https://node.test/repin', {
+        method: 'PUT', body: JSON.stringify({ connectionPins: { github: pin } }),
+      }), { params: Promise.resolve({ grantId: id, capability: 'github%3Aread' }) });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ added: false, connectionPins: { warp: 'primary', github: pin } });
+      expect((await listGrantDetailsForDelegator(owner))[0].connectionPins).toEqual({ warp: 'primary', github: pin });
+      expect(await harness.db.select().from(delegationGrantCapabilities)).toEqual(capabilitiesBefore);
+      expect(await resolveGrantConnectionPin(owner, h.agent, 'github')).toBe(pin);
+      expect(h.signing).toHaveBeenCalledTimes(1);
+      expect(h.signing).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'delegation.grant.capability_added',
+        subjectDid: owner,
+        payload: expect.objectContaining({
+          grantId: id, capability: 'github:read', delegatorDid: owner, actorDid: 'did:imajin:human',
+          connectionPins: { warp: 'primary', github: pin },
+        }),
+      }), undefined);
+    }
+    h.signing.mockClear();
+    for (const connectionPins of [{ github: 'artifact' }, null, undefined, {}]) {
+      const response = await addRoute(new Request('https://node.test/repin', {
+        method: 'PUT', body: JSON.stringify({ connectionPins }),
+      }), { params: Promise.resolve({ grantId: id, capability: 'github:read' }) });
+      expect(await response.json()).toEqual({ added: false });
+    }
+    expect(h.signing).not.toHaveBeenCalled();
+    expect((await listGrantsForDelegator(owner))[0].connectionPins?.github).toBe('artifact');
+  });
+  it.each(['did:imajin:human', 'did:imajin:org'])('refuses a non-owner repin for %s without writes', async owner => {
+    h.owner = owner;
+    await slot();
+    await slot('artifact');
+    const id = await grant();
+    h.principal.mockResolvedValue({ identity: { id: 'did:imajin:intruder', actingAs: owner } });
+    h.signing.mockClear();
+    const response = await addRoute(new Request('https://node.test/repin', {
+      method: 'PUT', body: JSON.stringify({ connectionPins: { github: 'artifact' } }),
+    }), { params: Promise.resolve({ grantId: id, capability: 'github:read' }) });
+    expect(response.status).toBe(403);
+    expect((await listGrantsForDelegator(owner))[0].connectionPins).toEqual({ github: 'work' });
+    expect(h.signing).not.toHaveBeenCalled();
+  });
+  it('rolls back a repin and its history when signing fails', async () => {
+    await slot();
+    await slot('artifact');
+    const id = await grant();
+    const events = await harness.db.select().from(delegationGrantEvents);
+    const proofs = await harness.db.select().from(attestations);
+    h.signing.mockRejectedValueOnce(new Error('signing unavailable'));
+    await expect(addRoute(new Request('https://node.test/repin', {
+      method: 'PUT', body: JSON.stringify({ connectionPins: { github: 'artifact' } }),
+    }), { params: Promise.resolve({ grantId: id, capability: 'github:read' }) })).rejects.toThrow('signing unavailable');
+    expect((await listGrantsForDelegator(h.owner))[0].connectionPins).toEqual({ github: 'work' });
+    expect(await harness.db.select().from(delegationGrantEvents)).toEqual(events);
+    expect(await harness.db.select().from(attestations)).toEqual(proofs);
+  });
+  it.each(['missing', 'foreign', 'inactive', 'wrong-provider', 'malformed', 'wrong-scope'])('refuses %s repin without changing authority or signing', async scenario => {
+    await slot();
+    const id = await grant();
+    if (scenario === 'foreign') await slot('artifact', 'active', 'did:imajin:foreign');
+    if (scenario === 'inactive') await slot('artifact', 'suspended');
+    if (scenario === 'wrong-provider') await slot('artifact', 'active', h.owner, 'google');
+    const connectionPins = scenario === 'malformed' ? { github: '' }
+      : scenario === 'wrong-scope' ? { google: 'artifact' } : { github: 'artifact' };
+    h.signing.mockClear();
+    const response = await addRoute(new Request('https://node.test/repin', {
+      method: 'PUT', body: JSON.stringify({ connectionPins }),
+    }), { params: Promise.resolve({ grantId: id, capability: 'github:read' }) });
+    expect(response.status).toBe(['malformed', 'wrong-scope'].includes(scenario) ? 400 : 403);
+    expect((await listGrantsForDelegator(h.owner))[0].connectionPins).toEqual({ github: 'work' });
+    expect(h.signing).not.toHaveBeenCalled();
   });
 });
 
@@ -263,16 +343,25 @@ describe('shared HTTP and MCP pin enforcement', () => {
 describe('acting-identity picker metadata', () => {
   it.each(['did:imajin:human', 'did:imajin:org'])('lists only live non-secret owner-held slots for %s', async owner => {
     h.owner = owner;
-    h.principal.mockResolvedValue({ identity: { id: 'did:imajin:human', actingAs: owner } });
+    h.principal.mockResolvedValue({ identity: { id: 'did:imajin:human', ...(owner === 'did:imajin:org' ? { actingAs: owner } : {}) } });
     await slot();
     await slot('primary');
+    await slot('billing', 'active', owner, 'github', 'billing');
+    await slot('inference', 'active', owner, 'anthropic');
     await slot('removed', 'removed');
     await slot('suspended', 'suspended');
     await slot('foreign', 'active', 'did:imajin:foreign');
+    await slot('revoked-at');
+    await slot('org-suspended');
+    await slot('expired');
+    await harness.db.update(connectors).set({ revokedAt: new Date() }).where(eq(connectors.slot, 'revoked-at'));
+    await harness.db.update(connectors).set({ orgSuspendedAt: new Date() }).where(eq(connectors.slot, 'org-suspended'));
+    await harness.db.update(connectors).set({ expiresAt: new Date(0) }).where(eq(connectors.slot, 'expired'));
     const response = await choices(new Request('https://node.test/auth/api/grants/connections'));
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toEqual({ ownerDid: owner, connections: [
       { provider: 'github', slot: 'work', label: 'work' }, { provider: 'github', slot: 'primary', label: 'primary' },
+      { provider: 'github', slot: 'billing', label: 'billing' }, { provider: 'anthropic', slot: 'inference', label: 'inference' },
     ] });
   });
   it('refuses unauthorized picker reads', async () => {
