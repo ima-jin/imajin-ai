@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   assertNoTemplateTokens, generateEnvelope, renderNanoClaw, renderOpenClaw, STAFF_WORKSPACE_FILES,
   WORKSPACE_MANIFEST, parseWorkspaceManifest, MAX_MANIFEST_BYTES, MAX_WORKSPACE_FILE_BYTES,
@@ -106,6 +107,15 @@ describe('source-neutral staff workspace', () => {
 });
 
 describe('workspace manifest validation', () => {
+  it('keeps the documented manifest example valid with explicit ownership', () => {
+    const docs = readFileSync(new URL('../../../deploy/openclaw/README.md', import.meta.url), 'utf8');
+    const section = docs.split('### Template manifest and ownership')[1];
+    const example = section.split('```json\n')[1].split('```')[0];
+    const manifest = parseWorkspaceManifest(example);
+    expect(manifest.files).toContainEqual({ path: 'BOX.md', ownership: 'template' });
+    expect(manifest.files).toContainEqual({ path: 'USER.md', ownership: 'staff' });
+    expect(manifest.files).toContainEqual({ path: 'skills/imajin/SKILL.md', ownership: 'template' });
+  });
   it.each([
     '/etc/passwd', '../outside.md', 'skills/../../outside.md', 'skills/../outside.md',
     'C:/outside.md', '\\\\server\\file', 'skills\\outside.md', 'skills//SKILL.md',

@@ -161,8 +161,10 @@ ASCII letters, digits, underscores, dots, hyphens and `/` separators. Absolute,
 drive/UNC, backslash, empty, `.`/`..`, hidden segments, duplicate (case-insensitive)
 and file/directory-conflicting paths are rejected. Runtime filenames
 (`openclaw.json`, `SETUP.md`, `control-proxy.json`, `Caddyfile`) and generated
-manifest/receipt/first-run metadata names are reserved. Source symlink responses
-and symlinked local apply paths are refused. Never put keys or secrets in any
+manifest/receipt/first-run metadata names are reserved. The kernel checks pinned
+Git tree modes for every path component before reading contents, refusing
+symlinks and submodules even when GitHub's Contents API would follow them.
+Symlinked local apply paths are also refused. Never put keys or secrets in any
 template, manifest or rendered file.
 
 Only a missing manifest (GitHub 404) selects legacy mode: fetch the original

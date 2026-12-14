@@ -19,7 +19,14 @@ function fileResponse(path: string, patch: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   credential.mockResolvedValue(randomUUID());
-  transport.mockImplementation(async (_request, target) => fileResponse(target.path.split('?')[0].split('/contents/')[1]));
+  transport.mockImplementation(async (_request, target) => {
+    if (target.path.includes('/git/trees/')) return Response.json({ tree: [
+      { path: 'templates', type: 'tree', mode: '040000', sha: 'b'.repeat(40) },
+      { path: 'staff-jin', type: 'tree', mode: '040000', sha: 'c'.repeat(40) },
+      ...[WORKSPACE_MANIFEST, ...STAFF_WORKSPACE_FILES].map(path => ({ path, type: 'blob', mode: '100644', sha: 'd'.repeat(40) })),
+    ] });
+    return fileResponse(target.path.split('?')[0].split('/contents/')[1]);
+  });
 });
 
 describe('pinned staff template source', () => {
@@ -27,11 +34,12 @@ describe('pinned staff template source', () => {
     const workspace = await resolveStaffWorkspace(ownerDid, 'Provision name', staffConfig);
     expect(workspace.templates).toEqual(staffWorkspace.templates);
     expect(workspace.name).toBe('Provision name');
-    expect(transport).toHaveBeenCalledTimes(9);
+    expect(transport).toHaveBeenCalledTimes(12);
     expect(credential).toHaveBeenCalledTimes(9);
+    const contents = transport.mock.calls.filter(([, target]) => target.path.includes('/contents/'));
     for (const [index, name] of [WORKSPACE_MANIFEST, ...STAFF_WORKSPACE_FILES].entries()) {
       expect(credential).toHaveBeenNthCalledWith(index + 1, ownerDid, 'github:fixture-org/staff-policy', 'github:work');
-      const [request, target] = transport.mock.calls[index];
+      const [request, target] = contents[index];
       expect(request.method).toBe('GET');
       expect(target.path).toBe(`/repos/fixture-org/staff-policy/contents/templates/staff-jin/${name}?ref=${'a'.repeat(40)}`);
     }
@@ -45,7 +53,7 @@ describe('pinned staff template source', () => {
     await resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig);
     credential.mockRejectedValueOnce(new Error('Connector revoked'));
     await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('Connector revoked');
-    expect(transport).toHaveBeenCalledTimes(9);
+    expect(transport).toHaveBeenCalledTimes(12);
   });
 
   it('fails closed on missing connector access without trying a node or personal credential', async () => {
@@ -58,6 +66,33 @@ describe('pinned staff template source', () => {
   it.each([401, 403, 404, 502])('reports missing private repository access on upstream %s', async status => {
     transport.mockResolvedValue(new Response(null, { status }));
     await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('owner GitHub connector needs repository read access');
+  });
+
+  it.each([
+    ['templates', 'blob', '120000', 'b'.repeat(40)],
+    ['staff-jin', 'commit', '160000', 'c'.repeat(40)],
+    ['AGENTS.md', 'blob', '120000', 'd'.repeat(40)],
+    [WORKSPACE_MANIFEST, 'blob', '120000', 'd'.repeat(40)],
+    ['AGENTS.md', 'blob', '100644', 'not-a-sha'],
+  ])('rejects symlink/gitlink or malformed tree entry %s without following it', async (path, type, mode, sha) => {
+    transport.mockImplementation(async (_request, target) => {
+      if (target.path.includes('/contents/')) return new Response(null, { status: 404 });
+      const entries = new Map([
+        ['templates', { path: 'templates', type: 'tree', mode: '040000', sha: 'b'.repeat(40) }],
+        ['staff-jin', { path: 'staff-jin', type: 'tree', mode: '040000', sha: 'c'.repeat(40) }],
+        ['AGENTS.md', { path: 'AGENTS.md', type: 'blob', mode: '100644', sha: 'd'.repeat(40) }],
+      ]);
+      entries.set(path, { path, type, mode, sha });
+      return Response.json({ tree: [...entries.values()] });
+    });
+    await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('Invalid pinned staff template file');
+    const contents = transport.mock.calls.filter(([, target]) => target.path.includes('/contents/'));
+    expect(contents).toHaveLength(0);
+  });
+
+  it.each([{ truncated: true, tree: [] }, { tree: null }])('rejects incomplete pinned trees %j', async data => {
+    transport.mockResolvedValue(Response.json(data));
+    await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('Invalid pinned staff template tree');
   });
 
   it.each(['did:imajin:human', 'did:imajin:org'])('reads manifest then nested files serially with owner %s at the pin', async ownerDid => {
@@ -87,21 +122,21 @@ describe('pinned staff template source', () => {
 
   it.each(['/etc/passwd', '../outside.md', 'skills/../outside.md'])('rejects manifest path %s before fetching entries', async path => {
     const content = JSON.stringify({ version: 1, files: [{ path, ownership: 'template' }] });
-    transport.mockResolvedValue(fileResponse(`templates/staff-jin/${WORKSPACE_MANIFEST}`, {
+    const read = vi.fn(async () => fileResponse(`templates/staff-jin/${WORKSPACE_MANIFEST}`, {
       content: Buffer.from(content).toString('base64'), size: Buffer.byteLength(content),
     }));
-    await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('path');
-    expect(transport).toHaveBeenCalledTimes(1);
+    await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig, read)).rejects.toThrow('path');
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('does not fall back on malformed or oversized manifest content', async () => {
     for (const content of ['{', ' '.repeat(65537)]) {
-      transport.mockResolvedValue(fileResponse(`templates/staff-jin/${WORKSPACE_MANIFEST}`, {
+      const read = vi.fn(async () => fileResponse(`templates/staff-jin/${WORKSPACE_MANIFEST}`, {
         content: Buffer.from(content).toString('base64'), size: Buffer.byteLength(content),
       }));
-      await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow();
+      await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig, read)).rejects.toThrow();
+      expect(read).toHaveBeenCalledTimes(1);
     }
-    expect(transport).toHaveBeenCalledTimes(2);
   });
 
   it.each([WORKSPACE_MANIFEST, 'AGENTS.md'])('rejects invalid UTF-8 in %s', async name => {
@@ -127,7 +162,8 @@ describe('pinned staff template source', () => {
     { content: 'x'.repeat(360001) },
     { size: 1, content: Buffer.from('longer than one byte').toString('base64') },
   ])('rejects unsafe or oversized file metadata %j', async patch => {
-    transport.mockResolvedValue(fileResponse('templates/staff-jin/AGENTS.md', patch));
-    await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig)).rejects.toThrow('Invalid pinned staff template file');
+    const read = vi.fn(async (_owner, _config, path) => path.endsWith(WORKSPACE_MANIFEST)
+      ? new Response(null, { status: 404 }) : fileResponse(path, patch));
+    await expect(resolveStaffWorkspace(staffInput.ownerDid, 'Name', staffConfig, read)).rejects.toThrow('Invalid pinned staff template file');
   });
 });
