@@ -80,6 +80,13 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function provisionWorkspaceConfig(value: unknown, harness: ProvisionHarness): StaffWorkspaceConfig | undefined {
+  if (value === undefined) return undefined;
+  if (harness !== 'openclaw') throw new ProvisionError('Staff workspace requires OpenClaw', 400);
+  try { return validateStaffWorkspaceConfig(value); }
+  catch (error) { throw new ProvisionError(errorMessage(error), 400); }
+}
+
 export function validateHarness(harness: unknown): asserts harness is ProvisionHarness {
   if (typeof harness !== 'string' || !SUPPORTED_HARNESSES.includes(harness as ProvisionHarness)) {
     throw new ProvisionError(`harness must be one of: ${SUPPORTED_HARNESSES.join(', ')}`, 400);
@@ -189,12 +196,7 @@ async function resolveProvisionHandle(input: Pick<CreateProvisionInput, 'serving
 export async function createProvision(input: CreateProvisionInput): Promise<CreateProvisionResult> {
   validateHarness(input.harness);
   validatePlacement(input.placement);
-  let workspace: StaffWorkspaceConfig | undefined;
-  if (input.workspace !== undefined) {
-    if (input.harness !== 'openclaw') throw new ProvisionError('Staff workspace requires OpenClaw', 400);
-    try { workspace = validateStaffWorkspaceConfig(input.workspace); }
-    catch (error) { throw new ProvisionError(errorMessage(error), 400); }
-  }
+  const workspace = provisionWorkspaceConfig(input.workspace, input.harness);
   if (!input.name || typeof input.name !== 'string' || input.name.trim().length === 0) {
     throw new ProvisionError('name is required', 400);
   }

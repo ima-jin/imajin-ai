@@ -66,6 +66,95 @@ See [`docs/agents/openclaw-first-boot.md`](../../docs/agents/openclaw-first-boot
 for the full research trail, architecture, and what could/couldn't be
 verified end-to-end in this sandbox.
 
+## Staff workspace: pinned Artifact-owned templates
+
+The staff policy remains in the private `artifactadsinc/artifact-jin` repository,
+under `templates/staff-jin/`. It is never copied into this repository. When
+creating a provision with `POST /auth/api/agents/provision`, add a `workspace`
+configuration alongside `name`, `servingDid`, `harness: "openclaw"`, `placement`,
+`scopes`, and `model`:
+
+```json
+{
+  "workspace": {
+    "source": {
+      "repo": "artifactadsinc/artifact-jin",
+      "path": "templates/staff-jin",
+      "commit": "<reviewed full lowercase 40-character commit SHA>",
+      "connectorRef": "github:work"
+    },
+    "role": "The staff member's provisioned role",
+    "timezone": "America/Toronto"
+  }
+}
+```
+
+The configuration is stored in the provision's existing `model` JSON, not a new
+database column. `name` comes from the provision's display name. The owner DID is
+`servingDid`, never the authenticating human when they are acting as an org.
+The kernel fetches the eight named Markdown files at that exact commit for each
+bundle render. Mutable branches/tags and unsafe paths are refused. Supported
+tokens are `NAME`, `ROLE`, `TIMEZONE`, `OWNER_DID`, and `AGENT_DID`, in double
+braces; any surviving double-brace token fails the entire render. Templates with
+the retired Telegram token fail too; its removal is owned by Artifact.
+
+The selected owner's existing GitHub OAuth connection must have live
+`github:read`, allow the repository in its disclosure allowlist, and have private
+repository access in GitHub. Resolution reuses the existing connector's
+owner/slot/vault gate; there is no node token, PAT, personal-identity fallback,
+or GitHub credential in the bundle. A missing/revoked connection or a GitHub
+401/403/404 fails the render. The sandbox cannot establish the live Artifact
+connection's access; Jin must confirm it after merge.
+
+`GET /auth/api/agents/provision/<id>/bundle` renders configured staff provisions
+for their owner (including configured hosted provisions). Pass `x-acting-as`
+for an owning org. `openclaw/WORKSPACE-RECEIPT.json` records the source repo,
+path, full commit, owner DID and agent DID. The runner checks that receipt
+against the provision before writing. The receipt is a local provenance record,
+not an authorization credential. USER's generated section lists fresh live
+grant IDs/capabilities for this exact owner and agent; expired/revoked grants
+and revoked capabilities are excluded. It never manufactures IDs from scopes.
+
+Artifact's canon section remains as written in its template. This path does not
+fetch a canon digest or add Imajin canon.
+
+### Re-render / apply to an existing workspace
+
+Use the same configured provision again; do not mint a replacement identity to
+refresh its files. Stop its agent runtime and back up the workspace before
+applying to avoid concurrent agent edits. Run as the workspace's unprivileged
+owner with `OPERATOR_TOKEN` already in the environment (never put it in argv):
+
+```bash
+pnpm --filter @imajin/claw-provisioner run run \
+  --kernel-url "$KERNEL_BASE_URL" --provision-id "$PROVISION_ID" \
+  --acting-as "$OWNER_DID" --out-dir "$BUNDLE_DIR" \
+  --workspace-dir "$OPENCLAW_WORKSPACE" --dry-run
+```
+
+Omit `--acting-as` for personal ownership. Remove `--dry-run` to apply. The
+explicit workspace mode never starts compose, sends a boot callback, or replaces
+the installed `openclaw.json`, key material, Control UI or passthrough config.
+Do not combine a pinned staff bundle with the Control UI generation flags;
+configure that independently. Review the resulting files before restarting.
+
+Template-owned files (AGENTS, SOUL, IDENTITY, HEARTBEAT, README) and the receipt
+are refreshed. USER's exact human prefix is retained; only the section beginning
+with the `imajin:principal-and-grants` HTML marker is regenerated. An older USER
+without that marker is treated entirely as human-owned and retained before the
+new generated section. MEMORY and existing files anywhere under `memory/` are
+create-only; unknown staff files are never removed. No continuity file is
+re-templated. The same preservation applies to a reused staging directory.
+
+After first-run answers are saved, either the agent removes BOOTSTRAP itself or
+the operator repeats the apply command with `--first-run-answered`. This removes
+BOOTSTRAP and writes `.imajin-first-run-complete`; subsequent applies do not
+restore it. An existing IDENTITY with no BOOTSTRAP also records completion.
+A dry run does neither. The runtime must remain stopped throughout the apply;
+symlinked workspace paths are refused. `applyWorkspace()` from
+`@imajin/claw-provisioner` provides the same behavior for an already-rendered
+kernel tree without downloading or executing anything.
+
 ## Owner-box Control UI behind Imajin login
 
 The owner needs only a desktop HTTPS browser, not a Tailscale client, Telegram,

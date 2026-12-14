@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as clawEnvelope from '@imajin/claw-envelope';
-import { staffWorkspace } from '../../../../../../packages/claw-envelope/tests/fixtures/staff-workspace';
+import { staffConfig, staffWorkspace } from '../../../../../../packages/claw-envelope/tests/fixtures/staff-workspace';
 type Row = Record<string, unknown>;
 type Predicate = (row: Row) => boolean;
 
@@ -585,6 +585,46 @@ describe('recordBootStatus', () => {
 });
 
 describe('renderEnvelopeForRow', () => {
+  it.each([SERVING_DID, 'did:imajin:org'])('renders with the stored pin and fresh grants only for owner %s', async servingDid => {
+    identityStore.set(servingDid, { id: servingDid, handle: 'owner' });
+    const provision = await createProvision({
+      servingDid, name: 'Provision Name', harness: 'openclaw', placement: 'local',
+      scopes: ['messages:write'], workspace: staffConfig,
+    });
+    expect(provision.model).toMatchObject({ workspace: staffConfig });
+    expect(resolveStaffMock).toHaveBeenCalledWith(servingDid, 'Provision Name', staffConfig);
+    const live = { grantId: 'grant_live', agentDid: AGENT_DID, delegatorDid: servingDid,
+      capabilities: ['messages:read'], status: 'active', revokedAt: null,
+      expiresAt: new Date(Date.now() + 60000).toISOString() };
+    listGrantsMock.mockResolvedValue([
+      live,
+      { ...live, grantId: 'grant_foreign', delegatorDid: 'did:imajin:foreign' },
+      { ...live, grantId: 'grant_other_agent', agentDid: 'did:imajin:other' },
+      { ...live, grantId: 'grant_expired', expiresAt: '2020-01-01' },
+      { ...live, grantId: 'grant_revoked', status: 'revoked' },
+      { ...live, grantId: 'grant_revoked_at', revokedAt: '2020-01-01' },
+    ]);
+    const rendered = await renderEnvelopeForRow(provision);
+    const user = rendered.files.find(file => file.relativePath === 'openclaw/USER.md')!.content;
+    expect(user).toContain('grant_live');
+    expect(user).not.toMatch(/grant_(foreign|other_agent|expired|revoked)|grant_1|messages:write|filled in after issuance/);
+    listGrantsMock.mockResolvedValue([]);
+    const next = await renderEnvelopeForRow(provision);
+    expect(next.files.find(file => file.relativePath === 'openclaw/USER.md')!.content).not.toContain('grant_live');
+    listGrantsMock.mockRejectedValueOnce(new Error('Grant store unavailable'));
+    await expect(renderEnvelopeForRow(provision)).rejects.toThrow('Grant store unavailable');
+  });
+
+  it('rejects invalid config and unsupported staff harness before minting or writing', async () => {
+    const input: CreateProvisionInput = {
+      servingDid: SERVING_DID, name: 'Staff', harness: 'openclaw', placement: 'local', scopes: [],
+      workspace: { ...staffConfig, source: { ...staffConfig.source, commit: 'main' } },
+    };
+    await expect(createProvision(input)).rejects.toThrow('full commit SHA');
+    await expect(createProvision({ ...input, harness: 'nanoclaw', workspace: staffConfig })).rejects.toThrow('requires OpenClaw');
+    expect(mintAgentIdentityMock).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
+  });
   it('throws a 409 ProvisionError when the row has no agent identity yet', async () => {
     await expect(
       renderEnvelopeForRow({

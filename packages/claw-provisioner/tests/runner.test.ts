@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runProvision, type ProvisionRecord } from '../src/runner';
 import * as publicApi from '../src/index';
+import { generateEnvelope, renderOpenClaw } from '@imajin/claw-envelope';
+import { staffConfig, staffInput } from '../../claw-envelope/tests/fixtures/staff-workspace';
 
 function makeProvision(overrides: Partial<ProvisionRecord> = {}): ProvisionRecord {
   return {
@@ -37,6 +39,7 @@ function fakeFetch(provision: ProvisionRecord) {
     }
     return { ok: true, status: 200, json: async () => ({ provision }) } as unknown as Response;
   });
+
   return { impl: impl as unknown as typeof fetch, calls };
 }
 
@@ -175,6 +178,58 @@ describe('runProvision — hosted, non-dry-run', () => {
 });
 
 describe('runProvision — validation', () => {
+  it('never runs compose or sends a boot callback when applying to an installed workspace', async () => {
+    const provision = makeProvision({ harness: 'openclaw', placement: 'hosted' });
+    const { impl, calls } = fakeFetch(provision);
+    const execCompose = vi.fn();
+    const result = await runProvision({ kernelBaseUrl: 'https://kernel.example', provisionId: provision.id,
+      operatorToken: 'unused', runnerToken: 'unused', workspaceDir: makeTempDir(), outDir: makeTempDir(),
+      firstRunAnswered: true, fetchImpl: impl, execCompose });
+    expect(execCompose).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(result.composeRan).toBe(false);
+    expect(result.callbackSent).toBe(false);
+  });
+  it('applies a kernel-resolved pinned bundle with its receipt, forwarding the acting org', async () => {
+    const provision = makeProvision({ harness: 'openclaw', placement: 'local',
+      servingDid: 'did:imajin:org', model: { provider: 'fixture', via: 'kernel-passthrough', workspace: staffConfig } });
+    const rendered = renderOpenClaw(generateEnvelope({ ...staffInput, ownerDid: provision.servingDid,
+      agentDid: provision.agentDid!, staffWorkspace: { ...staffInput.staffWorkspace!, source: staffConfig.source } }));
+    const impl = vi.fn(async (url, init) => {
+      expect(init?.headers).toMatchObject({ 'x-acting-as': provision.servingDid });
+      return Response.json(String(url).endsWith('/bundle') ? rendered : { provision });
+    }) as unknown as typeof fetch;
+    const workspaceDir = makeTempDir();
+    const result = await runProvision({
+      kernelBaseUrl: 'https://kernel.example', provisionId: provision.id, operatorToken: 'unused',
+      actingDid: provision.servingDid, workspaceDir, outDir: makeTempDir(), fetchImpl: impl,
+    });
+    expect(result.composeRan).toBe(false);
+    expect(readFileSync(join(workspaceDir, 'README.md'), 'utf8')).toContain('Fixture role');
+    expect(JSON.parse(readFileSync(join(workspaceDir, 'WORKSPACE-RECEIPT.json'), 'utf8')).source).toEqual(staffConfig.source);
+  });
+
+  it.each([
+    ['fetch', 'Failed to fetch pinned staff bundle'],
+    ['receipt', 'receipt mismatch'],
+    ['harness', 'Invalid pinned staff bundle'],
+    ['path', 'Invalid rendered bundle path'],
+    ['tokens', 'Unresolved workspace template token'],
+  ])('refuses a bad pinned bundle (%s) before writing', async (failure, message) => {
+    const provision = makeProvision({ harness: 'openclaw', placement: 'local',
+      model: { provider: 'fixture', via: 'kernel-passthrough', workspace: staffConfig } });
+    const rendered = renderOpenClaw(generateEnvelope({ ...staffInput, ownerDid: provision.servingDid,
+      agentDid: provision.agentDid!, staffWorkspace: { ...staffInput.staffWorkspace!, source: staffConfig.source } }));
+    if (failure === 'receipt') rendered.files = rendered.files.filter(file => !file.relativePath.endsWith('WORKSPACE-RECEIPT.json'));
+    if (failure === 'harness') rendered.harness = 'nanoclaw';
+    if (failure === 'path') rendered.files = [...rendered.files, { relativePath: '../escape', content: 'bad' }];
+    if (failure === 'tokens') rendered.files = [...rendered.files, { relativePath: 'openclaw/HEARTBEAT.md', content: '{{BAD}}' }];
+    const impl = vi.fn(async url => String(url).endsWith('/bundle')
+      ? failure === 'fetch' ? new Response(null, { status: 403 }) : Response.json(rendered)
+      : Response.json({ provision })) as unknown as typeof fetch;
+    await expect(runProvision({ kernelBaseUrl: 'https://kernel.example', provisionId: provision.id,
+      operatorToken: 'unused', dryRun: true, fetchImpl: impl })).rejects.toThrow(message);
+  });
   it('throws for an unsupported harness', async () => {
     const provision = makeProvision({ harness: 'agent-zero' });
     const { impl } = fakeFetch(provision);

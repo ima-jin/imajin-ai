@@ -37,22 +37,8 @@ function mergeUser(existing: string, incoming: string): string {
  * stopped to avoid concurrent agent writes. All inputs are checked before
  * writes; continuity is create-only and USER's human prefix is byte-preserved.
  */
-export function applyWorkspace(
-  directory: string,
-  tree: RenderedTree,
-  options: { dryRun?: boolean; firstRunAnswered?: boolean } = {},
-): string[] {
-  if (tree.harness !== 'openclaw') throw new Error('Workspace apply requires OpenClaw');
-  const root = resolve(directory);
-  assertRegularPath(root);
+function workspaceWrites(root: string, tree: RenderedTree, completed: boolean) {
   const files = tree.files.filter(file => isWorkspaceFile(file.relativePath));
-  const marker = join(root, COMPLETED);
-  const bootstrap = join(root, 'BOOTSTRAP.md');
-  assertRegularPath(marker);
-  assertRegularPath(bootstrap);
-  const completed = options.firstRunAnswered || existsSync(marker)
-    // The agent's first-run flow may remove BOOTSTRAP itself; never resurrect it.
-    || (existsSync(join(root, 'IDENTITY.md')) && !existsSync(bootstrap));
   const pending: { path: string; content: string }[] = [];
   for (const file of files) {
     const name = file.relativePath.slice('openclaw/'.length);
@@ -69,11 +55,30 @@ export function applyWorkspace(
       ? mergeUser(readFileSync(path, 'utf8'), file.content) : file.content;
     pending.push({ path, content });
   }
+  return pending;
+}
+
+export function applyWorkspace(
+  directory: string,
+  tree: RenderedTree,
+  options: { dryRun?: boolean; firstRunAnswered?: boolean } = {},
+): string[] {
+  if (tree.harness !== 'openclaw') throw new Error('Workspace apply requires OpenClaw');
+  const root = resolve(directory);
+  assertRegularPath(root);
+  const marker = join(root, COMPLETED);
+  const bootstrap = join(root, 'BOOTSTRAP.md');
+  assertRegularPath(marker);
+  assertRegularPath(bootstrap);
+  const completed = options.firstRunAnswered || existsSync(marker)
+    // The agent's first-run flow may remove BOOTSTRAP itself; never resurrect it.
+    || (existsSync(join(root, 'IDENTITY.md')) && !existsSync(bootstrap));
+  const pending = workspaceWrites(root, tree, completed);
   if (completed && !existsSync(marker)) pending.push({ path: marker, content: 'First run answered.\n' });
   if (!options.dryRun) {
     for (const file of pending) {
-      mkdirSync(dirname(file.path), { recursive: true });
-      writeFileSync(file.path, file.content, 'utf8');
+      mkdirSync(dirname(file.path), { recursive: true, mode: 0o700 });
+      writeFileSync(file.path, file.content, { encoding: 'utf8', mode: 0o600 });
     }
     if (completed && existsSync(bootstrap)) unlinkSync(bootstrap);
   }

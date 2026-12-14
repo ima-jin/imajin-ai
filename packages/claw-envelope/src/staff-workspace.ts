@@ -18,6 +18,15 @@ export interface StaffWorkspaceInput {
   source?: StaffTemplateSource;
 }
 
+function validateValues(values: Record<string, string>, timezone: string): void {
+  for (const value of Object.values(values)) {
+    if (typeof value !== 'string' || !value.trim()) throw new Error('Staff workspace values must be non-empty strings');
+    assertNoTemplateTokens(value);
+  }
+  try { new Intl.DateTimeFormat('en', { timeZone: timezone }); }
+  catch { throw new Error('Invalid staff workspace timezone'); }
+}
+
 export const PRINCIPAL_SECTION = '\n<!-- imajin:principal-and-grants -->';
 
 export function assertNoTemplateTokens(content: string): void {
@@ -53,12 +62,7 @@ export function renderStaffWorkspace(
     NAME: input.name, ROLE: input.role, TIMEZONE: input.timezone,
     OWNER_DID: ownerDid, AGENT_DID: agentDid,
   };
-  for (const value of Object.values(values)) {
-    if (typeof value !== 'string' || !value.trim()) throw new Error('Staff workspace values must be non-empty strings');
-    assertNoTemplateTokens(value);
-  }
-  try { new Intl.DateTimeFormat('en', { timeZone: input.timezone }); }
-  catch { throw new Error('Invalid staff workspace timezone'); }
+  validateValues(values, input.timezone);
 
   const workspace: Record<string, string> = {};
   for (const file of STAFF_WORKSPACE_FILES) {

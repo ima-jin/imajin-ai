@@ -130,6 +130,21 @@ describe('GET /auth/api/agents/provision/[id]/bundle', () => {
     expect(renderEnvelopeForRowMock).not.toHaveBeenCalled();
   });
 
+  it('allows the owning org to download its configured pinned hosted staff bundle', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, actingAs: 'did:imajin:org' } });
+    getProvisionMock.mockResolvedValue({ servingDid: 'did:imajin:org', placement: 'hosted',
+      harness: 'openclaw', model: { workspace: { source: { commit: 'a'.repeat(40) } } } });
+    renderEnvelopeForRowMock.mockResolvedValue({ harness: 'openclaw', files: [], manualSteps: [] });
+    expect((await GET(makeRequest(), ctx())).status).toBe(200);
+  });
+
+  it('does not download a personal bundle while acting as another organization', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, actingAs: 'did:imajin:other-org' } });
+    getProvisionMock.mockResolvedValue({ servingDid: OWNER, placement: 'local' });
+    expect((await GET(makeRequest(), ctx())).status).toBe(403);
+    expect(renderEnvelopeForRowMock).not.toHaveBeenCalled();
+  });
+
   it('returns 400 for a hosted-placement provision', async () => {
     requireAuthMock.mockResolvedValue({ identity: { id: OWNER } });
     getProvisionMock.mockResolvedValue({ id: 'prov_1', servingDid: OWNER, placement: 'hosted' });

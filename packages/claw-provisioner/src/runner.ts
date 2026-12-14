@@ -159,40 +159,50 @@ async function defaultExecCompose(args: readonly string[], cwd: string): Promise
   });
 }
 
-export async function runProvision(opts: RunProvisionOptions): Promise<RunProvisionResult> {
+async function pinnedBundle(provision: ProvisionRecord, opts: RunProvisionOptions): Promise<RenderedTree> {
   const fetchImpl = opts.fetchImpl ?? fetch;
-  const dryRun = opts.dryRun ?? false;
-
-  const { provision, delegationGrants } = await fetchProvision(opts.kernelBaseUrl, opts.provisionId, opts.operatorToken, fetchImpl, opts.actingDid);
-
-  if (!isSupportedHarness(provision.harness)) {
-    // Deliberately doesn't interpolate provision.harness (kernel-response data) into the message - see envelopeInputFor's comment above.
-    throw new Error(`harness is not yet implemented by the runner - only ${SUPPORTED_HARNESSES.join(', ')} are supported`);
+  const response = await fetchImpl(`${stripTrailingSlash(opts.kernelBaseUrl)}/auth/api/agents/provision/${encodeURIComponent(opts.provisionId)}/bundle`, {
+    headers: { Authorization: `Bearer ${opts.operatorToken}`, ...(opts.actingDid ? { 'x-acting-as': opts.actingDid } : {}) },
+  });
+  if (!response.ok) throw new Error('Failed to fetch pinned staff bundle');
+  const rendered = await response.json() as RenderedTree;
+  if (rendered.harness !== 'openclaw' || !Array.isArray(rendered.files)) throw new Error('Invalid pinned staff bundle');
+  const receipt = rendered.files.find(file => file.relativePath === 'openclaw/WORKSPACE-RECEIPT.json');
+  if (!receipt) throw new Error('Pinned staff bundle receipt mismatch');
+  const metadata = JSON.parse(receipt.content);
+  const expected = provision.model.workspace!.source;
+  if (metadata.source?.commit !== expected.commit || metadata.source?.repo !== expected.repo
+    || metadata.source?.path !== expected.path || metadata.ownerDid !== provision.servingDid
+    || metadata.agentDid !== provision.agentDid) {
+    throw new Error('Pinned staff bundle receipt mismatch');
   }
-  const harness = provision.harness;
+  return rendered;
+}
 
+async function provisionTree(provision: ProvisionRecord, harness: ProvisionHarness, grants: readonly DelegationGrantRef[], opts: RunProvisionOptions) {
   if ((provision.model.workspace || opts.workspaceDir) && harness !== 'openclaw') throw new Error('Staff workspace apply requires OpenClaw');
-  const envelope = generateEnvelope({ ...envelopeInputFor(provision), delegationGrants });
   if (opts.controlUi && harness !== 'openclaw') throw new Error('Control UI ingress requires OpenClaw');
   if (provision.model.workspace && opts.controlUi) throw new Error('Configure Control UI separately when applying a pinned staff bundle');
-  let rendered = renderForHarness(harness, envelope, opts.kernelBaseUrl, opts.controlUi);
-  if (provision.model.workspace) {
-    const response = await fetchImpl(`${stripTrailingSlash(opts.kernelBaseUrl)}/auth/api/agents/provision/${encodeURIComponent(opts.provisionId)}/bundle`, {
-      headers: { Authorization: `Bearer ${opts.operatorToken}`, ...(opts.actingDid ? { 'x-acting-as': opts.actingDid } : {}) },
-    });
-    if (!response.ok) throw new Error('Failed to fetch pinned staff bundle');
-    rendered = await response.json() as RenderedTree;
-    if (rendered.harness !== 'openclaw' || !Array.isArray(rendered.files)) throw new Error('Invalid pinned staff bundle');
-    const receipt = rendered.files.find(file => file.relativePath === 'openclaw/WORKSPACE-RECEIPT.json');
-    if (!receipt || JSON.parse(receipt.content).source?.commit !== provision.model.workspace.source.commit) {
-      throw new Error('Pinned staff bundle receipt mismatch');
-    }
-  }
+  const envelope = generateEnvelope({ ...envelopeInputFor(provision), delegationGrants: grants });
+  const rendered = provision.model.workspace ? await pinnedBundle(provision, opts)
+    : renderForHarness(harness, envelope, opts.kernelBaseUrl, opts.controlUi);
   for (const file of rendered.files) {
     if (!/^[a-zA-Z0-9_./-]+$/.test(file.relativePath)
       || file.relativePath.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Invalid rendered bundle path');
     assertNoTemplateTokens(file.content);
   }
+  return rendered;
+}
+
+export async function runProvision(opts: RunProvisionOptions): Promise<RunProvisionResult> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const dryRun = opts.dryRun ?? false;
+  const { provision, delegationGrants } = await fetchProvision(opts.kernelBaseUrl, opts.provisionId, opts.operatorToken, fetchImpl, opts.actingDid);
+  if (!isSupportedHarness(provision.harness)) {
+    throw new Error(`harness is not yet implemented by the runner - only ${SUPPORTED_HARNESSES.join(', ')} are supported`);
+  }
+  const harness = provision.harness;
+  const rendered = await provisionTree(provision, harness, delegationGrants, opts);
   const outDir = opts.outDir ?? join('deploy', harness, 'rendered', assertSafeHandle(provision.handle));
 
   const filesWritten: string[] = [];
@@ -215,7 +225,7 @@ export async function runProvision(opts: RunProvisionOptions): Promise<RunProvis
   }
 
   let composeRan = false;
-  if (provision.placement === 'hosted' && !dryRun) {
+  if (provision.placement === 'hosted' && !dryRun && !opts.workspaceDir) {
     const composeDir = opts.composeDir ?? join('deploy', harness);
     const exec = opts.execCompose ?? defaultExecCompose;
     await exec(['build'], composeDir);
@@ -224,7 +234,7 @@ export async function runProvision(opts: RunProvisionOptions): Promise<RunProvis
   }
 
   let callbackSent = false;
-  if (provision.placement === 'hosted' && !dryRun && opts.runnerToken) {
+  if (provision.placement === 'hosted' && !dryRun && opts.runnerToken && !opts.workspaceDir) {
     // Use the operator-supplied `opts.provisionId` (already validated by the CLI, and the same
     // id the GET above was scoped to) rather than the server-returned `provision.id`, so the
     // callback URL is never built from unsanitized/tainted response data (SonarCloud tssecurity:S7044/S8476).

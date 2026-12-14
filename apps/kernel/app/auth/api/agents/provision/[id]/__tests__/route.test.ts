@@ -91,6 +91,24 @@ describe('GET /auth/api/agents/provision/[id]', () => {
     const res = await GET(makeRequest('GET'), ctx());
     expect(res.status).toBe(200);
   });
+
+  it('uses the acting organization rather than the signed-in personal DID for grant metadata', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, actingAs: 'did:imajin:org' } });
+    const provision = { id: 'prov_org', servingDid: 'did:imajin:org', agentDid: AGENT };
+    getProvisionMock.mockResolvedValue(provision);
+    grantRefsMock.mockResolvedValue([{ capability: 'messages:read', grantId: 'grant_org_live' }]);
+    const response = await GET(makeRequest('GET'), ctx());
+    expect(response.status).toBe(200);
+    expect(grantRefsMock).toHaveBeenCalledWith(provision);
+    expect((await response.json()).delegationGrants[0].grantId).toBe('grant_org_live');
+  });
+
+  it('does not fall back to personal ownership when acting as a different organization', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, actingAs: 'did:imajin:other-org' } });
+    getProvisionMock.mockResolvedValue({ id: 'prov_personal', servingDid: OWNER, agentDid: AGENT });
+    expect((await GET(makeRequest('GET'), ctx())).status).toBe(403);
+    expect(grantRefsMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('DELETE /auth/api/agents/provision/[id]', () => {

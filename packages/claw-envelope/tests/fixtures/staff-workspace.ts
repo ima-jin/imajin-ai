@@ -1,4 +1,10 @@
-import type { ContextEnvelopeInput, StaffWorkspaceInput } from '../../src/index';
+import type { ContextEnvelopeInput, StaffWorkspaceInput, StaffWorkspaceConfig } from '../../src/index';
+
+export const staffConfig: StaffWorkspaceConfig = {
+  source: { repo: 'fixture-org/staff-policy', path: 'templates/staff-jin',
+    commit: 'a'.repeat(40), connectorRef: 'github:work' },
+  role: 'Fixture role', timezone: 'America/Toronto',
+};
 
 /** Synthetic fixture, NOT Artifact's staff template or replacement staff policy. */
 export const staffWorkspace: StaffWorkspaceInput = {
