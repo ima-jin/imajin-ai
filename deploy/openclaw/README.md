@@ -135,6 +135,8 @@ pnpm --filter @imajin/claw-provisioner run run \
 Omit `--acting-as` for personal ownership. Remove `--dry-run` to apply. The
 explicit workspace mode never starts compose, sends a boot callback, or replaces
 the installed `openclaw.json`, key material, Control UI or passthrough config.
+It refuses a provision without a pinned staff source rather than overwriting
+staff policy with the legacy generic instructions.
 Do not combine a pinned staff bundle with the Control UI generation flags;
 configure that independently. Review the resulting files before restarting.
 

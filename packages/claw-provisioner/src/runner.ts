@@ -180,6 +180,7 @@ async function pinnedBundle(provision: ProvisionRecord, opts: RunProvisionOption
 }
 
 async function provisionTree(provision: ProvisionRecord, harness: ProvisionHarness, grants: readonly DelegationGrantRef[], opts: RunProvisionOptions) {
+  if (opts.workspaceDir && !provision.model.workspace) throw new Error('Installed workspace apply requires a pinned staff template source');
   if ((provision.model.workspace || opts.workspaceDir) && harness !== 'openclaw') throw new Error('Staff workspace apply requires OpenClaw');
   if (opts.controlUi && harness !== 'openclaw') throw new Error('Control UI ingress requires OpenClaw');
   if (provision.model.workspace && opts.controlUi) throw new Error('Configure Control UI separately when applying a pinned staff bundle');

@@ -178,20 +178,13 @@ describe('runProvision — hosted, non-dry-run', () => {
 });
 
 describe('runProvision — validation', () => {
-  it('never runs compose or sends a boot callback when applying to an installed workspace', async () => {
-    const provision = makeProvision({ harness: 'openclaw', placement: 'hosted' });
-    const { impl, calls } = fakeFetch(provision);
-    const execCompose = vi.fn();
-    const result = await runProvision({ kernelBaseUrl: 'https://kernel.example', provisionId: provision.id,
-      operatorToken: 'unused', runnerToken: 'unused', workspaceDir: makeTempDir(), outDir: makeTempDir(),
-      firstRunAnswered: true, fetchImpl: impl, execCompose });
-    expect(execCompose).not.toHaveBeenCalled();
-    expect(calls).toHaveLength(1);
-    expect(result.composeRan).toBe(false);
-    expect(result.callbackSent).toBe(false);
+  it('refuses to overwrite an installed workspace with thin legacy instructions', async () => {
+    const { impl } = fakeFetch(makeProvision({ harness: 'openclaw' }));
+    await expect(runProvision({ kernelBaseUrl: 'https://kernel.example', provisionId: 'prov_1',
+      operatorToken: 'unused', workspaceDir: makeTempDir(), fetchImpl: impl })).rejects.toThrow('requires a pinned staff template source');
   });
-  it('applies a kernel-resolved pinned bundle with its receipt, forwarding the acting org', async () => {
-    const provision = makeProvision({ harness: 'openclaw', placement: 'local',
+  it.each(['local', 'hosted'] as const)('applies a pinned %s bundle without running compose or sending a boot callback', async placement => {
+    const provision = makeProvision({ harness: 'openclaw', placement,
       servingDid: 'did:imajin:org', model: { provider: 'fixture', via: 'kernel-passthrough', workspace: staffConfig } });
     const rendered = renderOpenClaw(generateEnvelope({ ...staffInput, ownerDid: provision.servingDid,
       agentDid: provision.agentDid!, staffWorkspace: { ...staffInput.staffWorkspace!, source: staffConfig.source } }));
@@ -200,11 +193,15 @@ describe('runProvision — validation', () => {
       return Response.json(String(url).endsWith('/bundle') ? rendered : { provision });
     }) as unknown as typeof fetch;
     const workspaceDir = makeTempDir();
+    const execCompose = vi.fn();
     const result = await runProvision({
       kernelBaseUrl: 'https://kernel.example', provisionId: provision.id, operatorToken: 'unused',
+      runnerToken: 'unused', execCompose, firstRunAnswered: true,
       actingDid: provision.servingDid, workspaceDir, outDir: makeTempDir(), fetchImpl: impl,
     });
     expect(result.composeRan).toBe(false);
+    expect(result.callbackSent).toBe(false);
+    expect(execCompose).not.toHaveBeenCalled();
     expect(readFileSync(join(workspaceDir, 'README.md'), 'utf8')).toContain('Fixture role');
     expect(JSON.parse(readFileSync(join(workspaceDir, 'WORKSPACE-RECEIPT.json'), 'utf8')).source).toEqual(staffConfig.source);
   });
