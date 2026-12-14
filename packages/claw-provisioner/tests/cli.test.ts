@@ -75,6 +75,7 @@ describe('parseArgs', () => {
       outDir: '/tmp/out',
       composeDir: '/tmp/compose',
       dryRun: true,
+      workspaceDir: undefined, firstRunAnswered: false, actingDid: undefined,
     });
   });
 });

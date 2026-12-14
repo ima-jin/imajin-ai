@@ -19,19 +19,14 @@
  * plugin (`openclaw-imajin-plugin`, a sibling repo), wired entirely through
  * `openclaw.json` config — no source-tree fork, no copy step.
  *
- * `USER.md` is NOT a `ContextEnvelope.workspace` field — imajin-ai#1758's
- * `WorkspaceFiles` type only carries the three files NanoClaw's real persona
- * surface consumes (`SOUL.md`/`AGENTS.md`/`MEMORY.md`). Per imajin-ai#2186's
- * "no new envelope schema unless truly unavoidable" constraint, `USER.md` is
- * derived here entirely from EXISTING `ContextEnvelope` fields already
- * consumed elsewhere (`ownerDid` — the same field NanoClaw's env template
- * already renders; `delegationGrants`; `busRoutes`) rather than adding a
- * field to `WorkspaceFiles`: avoidable, so avoided. No envelope schema change
- * ships in this renderer.
+ * A staff workspace supplies USER's human section and all policy files
+ * through the envelope. Otherwise USER is derived from identity and live
+ * grant references. Workspace application preserves staff-owned continuity.
  */
 import { createHash } from 'node:crypto';
 import type { ContextEnvelope, RenderedFile, RenderedTree } from '../types';
 import { controlGateway, controlFiles, type OpenClawControlOptions } from './openclaw-control';
+import { assertNoTemplateTokens, principalAndGrants } from '../staff-workspace';
 
 const HARNESS = 'openclaw';
 
@@ -62,13 +57,6 @@ export interface RenderOpenClawOptions {
 }
 
 function userMd(envelope: ContextEnvelope): string {
-  const grantList =
-    envelope.delegationGrants
-      .map((g) => {
-        const noteSuffix = g.note ? ` — ${g.note}` : '';
-        return `- \`${g.capability}\`${noteSuffix}`;
-      })
-      .join('\n') || '- (none requested)';
   const busRouteList =
     envelope.busRoutes.map((r) => `- \`${r.eventType}\` — ${r.description}`).join('\n') || '- (none)';
   return `# USER.md — ${envelope.handle}
@@ -78,15 +66,10 @@ action this agent takes is scoped by the grants below — nothing implicit,
 nothing beyond what the principal has actually delegated (imajin-ai#1922
 use-not-see).
 
-## Principal
-- Owner DID: \`${envelope.ownerDid}\`
-- Agent DID: \`${envelope.agentDid}\`
-
-## What this agent may do on the principal's behalf
-${grantList}
-
 ## How the principal reaches this agent
 ${busRouteList}
+
+${principalAndGrants(envelope.ownerDid, envelope.agentDid, envelope.delegationGrants)}
 `;
 }
 
@@ -271,7 +254,7 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
     { relativePath: 'openclaw/AGENTS.md', content: envelope.workspace['AGENTS.md'] },
     { relativePath: 'openclaw/SOUL.md', content: envelope.workspace['SOUL.md'] },
     { relativePath: 'openclaw/MEMORY.md', content: envelope.workspace['MEMORY.md'] },
-    { relativePath: 'openclaw/USER.md', content: userMd(envelope) },
+    { relativePath: 'openclaw/USER.md', content: envelope.workspace['USER.md'] ?? userMd(envelope) },
     { relativePath: 'openclaw/memory/README.md', content: memoryReadmeMd(envelope) },
     { relativePath: 'openclaw/memory/context/README.md', content: memoryContextReadmeMd(envelope, hasBundleFiles) },
     { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.controlUi?.publicOrigin) },
@@ -293,6 +276,11 @@ See \`deploy/openclaw/README.md\` for registration, personal/org login, grant
 revocation, TLS, firewall and first-pairing checks before enabling ingress.
 ` : '') },
   ];
+  for (const [name, content] of Object.entries(envelope.workspace)) {
+    if (!['AGENTS.md', 'SOUL.md', 'MEMORY.md', 'USER.md'].includes(name)) {
+      files.push({ relativePath: `openclaw/${name}`, content });
+    }
+  }
   if (opts.controlUi) files.push(...controlFiles(envelope, kernelBaseUrl, opts.controlUi));
 
   for (const [name, content] of Object.entries(contextBundle)) {
@@ -310,5 +298,6 @@ revocation, TLS, firewall and first-pairing checks before enabling ingress.
       : "OpenClaw's own model provider is independent of this envelope's brain.via/model fields (unlike NanoClaw's ANTHROPIC_BASE_URL passthrough) — see openclaw/SETUP.md step 4.",
   ];
 
+  for (const file of files) assertNoTemplateTokens(file.content);
   return { harness: HARNESS, files, manualSteps };
 }

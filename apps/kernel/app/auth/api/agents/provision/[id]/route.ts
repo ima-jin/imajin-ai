@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getProvision, revokeProvision } from '@/src/lib/auth/agent-provisioner';
+import { getProvision, revokeProvision, provisionGrantRefs } from '@/src/lib/auth/agent-provisioner';
 import { resolveCallerIdentity, isCallerIdentityError } from '@/src/lib/auth/require-caller-did';
 import { createLogger } from '@imajin/logger';
 import { AgentLifecycleError } from '@/src/lib/auth/agent-lifecycle-error';
@@ -29,7 +29,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (provision.servingDid !== callerDid && provision.agentDid !== callerDid) {
       return NextResponse.json({ error: 'Not authorized to view this provision' }, { status: 403 });
     }
-    return NextResponse.json({ provision });
+    return NextResponse.json({ provision, delegationGrants: await provisionGrantRefs(provision) });
   } catch (error) {
     log.error({ err: String(error) }, '[agents/provision/id] Get error');
     return NextResponse.json({ error: 'Failed to fetch provision' }, { status: 500 });

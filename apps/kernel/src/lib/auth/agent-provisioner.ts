@@ -22,8 +22,9 @@ import { db, identities, agentProvisions, type AgentProvisionRow, type AgentProv
 import { generateId } from '@/src/lib/kernel/id';
 import { mintAgentIdentity, validateHandle, MintAgentIdentityError, type MintAgentIdentityResult } from './agent-identity';
 import { defaultAgentHandle } from './agent-handle';
-import { issueGrant, revokeGrant } from './grants';
-import { generateEnvelope, renderNanoClaw, renderOpenClaw, validateIntentScopes, type ContextEnvelopeInput, type BrainVia, type RenderedTree } from '@imajin/claw-envelope';
+import { issueGrant, revokeGrant, listGrantsForAgent } from './grants';
+import { generateEnvelope, renderNanoClaw, renderOpenClaw, validateIntentScopes, validateStaffWorkspaceConfig, type ContextEnvelopeInput, type BrainVia, type RenderedTree, type StaffWorkspaceConfig } from '@imajin/claw-envelope';
+import { resolveStaffWorkspace } from './staff-template-source';
 import { publish } from '@imajin/bus';
 import { createLogger } from '@imajin/logger';
 import { nodeUrl } from '@/src/lib/http/node-url';
@@ -47,6 +48,7 @@ const SUPPORTED_HARNESSES: readonly ProvisionHarness[] = ['nanoclaw', 'openclaw'
 const SUPPORTED_PLACEMENTS: readonly ProvisionPlacement[] = ['hosted', 'local'];
 
 export interface CreateProvisionInput {
+  workspace?: unknown;
   /** The DID the new agent will belong to. The route layer must have already verified the caller acts directly as this DID. */
   servingDid: string;
   /** Human who authenticated, not the effective org delegator. */
@@ -113,9 +115,23 @@ function envelopeInputFromRow(row: Pick<AgentProvisionRow, 'agentDid' | 'serving
   };
 }
 
-/** Full render (file contents included) for a provision — used by the bundle route and the runner, never persisted to the DB row (which keeps only the file-name manifest). */
-export function renderEnvelopeForRow(row: AgentProvisionRow): RenderedTree {
-  const envelope = generateEnvelope(envelopeInputFromRow(row));
+/** Read-only projection: never trust the provision's historical grantId/scopes as live authority. */
+export async function provisionGrantRefs(row: Pick<AgentProvisionRow, 'agentDid' | 'servingDid'>) {
+  if (!row.agentDid) return [];
+  const grants = await listGrantsForAgent(row.agentDid);
+  return grants
+    .filter(grant => grant.agentDid === row.agentDid && grant.delegatorDid === row.servingDid
+      && grant.status === 'active' && !grant.revokedAt && Date.parse(grant.expiresAt) > Date.now())
+    .flatMap(grant => grant.capabilities.map(capability => ({ capability, grantId: grant.grantId })));
+}
+
+/** Resolve owner-configured policy at its pin on every bundle render; never vendor or cache credentials. */
+export async function renderEnvelopeForRow(row: AgentProvisionRow): Promise<RenderedTree> {
+  const input = envelopeInputFromRow(row);
+  const config = (row.model as { workspace?: StaffWorkspaceConfig }).workspace;
+  const workspace = config ? await resolveStaffWorkspace(row.servingDid, row.displayName ?? row.handle, config) : undefined;
+  const envelope = generateEnvelope({ ...input, delegationGrants: await provisionGrantRefs(row),
+    ...(workspace ? { staffWorkspace: workspace } : {}) });
   if (row.harness === 'nanoclaw') return renderNanoClaw(envelope);
   if (row.harness === 'openclaw') return renderOpenClaw(envelope, { kernelBaseUrl: nodeUrl() });
   throw new ProvisionError(`harness '${row.harness}' is not yet implemented`, 501);
@@ -173,6 +189,12 @@ async function resolveProvisionHandle(input: Pick<CreateProvisionInput, 'serving
 export async function createProvision(input: CreateProvisionInput): Promise<CreateProvisionResult> {
   validateHarness(input.harness);
   validatePlacement(input.placement);
+  let workspace: StaffWorkspaceConfig | undefined;
+  if (input.workspace !== undefined) {
+    if (input.harness !== 'openclaw') throw new ProvisionError('Staff workspace requires OpenClaw', 400);
+    try { workspace = validateStaffWorkspaceConfig(input.workspace); }
+    catch (error) { throw new ProvisionError(errorMessage(error), 400); }
+  }
   if (!input.name || typeof input.name !== 'string' || input.name.trim().length === 0) {
     throw new ProvisionError('name is required', 400);
   }
@@ -193,7 +215,8 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
 
   const id = generateId('prov');
   const handle = await resolveProvisionHandle(input);
-  const model = { provider: input.model?.provider ?? 'anthropic:claude', via: input.model?.via ?? 'kernel-passthrough' };
+  const model = { provider: input.model?.provider ?? 'anthropic:claude', via: input.model?.via ?? 'kernel-passthrough',
+    ...(workspace ? { workspace } : {}) };
 
   await db.insert(agentProvisions).values({
     id,
@@ -247,7 +270,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
   let finalStatus: string;
   try {
     const row = (await getProvision(id))!;
-    const rendered = renderEnvelopeForRow(row);
+    const rendered = await renderEnvelopeForRow(row);
     const manifest: AgentProvisionEnvelopeManifest = {
       files: rendered.files.map((f) => ({ relativePath: f.relativePath })),
       manualSteps: [...rendered.manualSteps],

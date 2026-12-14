@@ -35,11 +35,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (provision.servingDid !== callerDid) {
       return NextResponse.json({ error: "Not authorized to download this provision's bundle" }, { status: 403 });
     }
-    if (provision.placement !== 'local') {
+    if (provision.placement !== 'local' && !(provision.model as { workspace?: unknown })?.workspace) {
       return NextResponse.json({ error: "Only placement: 'local' provisions have a downloadable bundle - 'hosted' provisions are materialized by the runner" }, { status: 400 });
     }
 
-    const envelope = renderEnvelopeForRow(provision);
+    const envelope = await renderEnvelopeForRow(provision);
     const rendered = provision.harness === 'openclaw' ? await addPassthroughBundle(envelope) : envelope;
     return NextResponse.json({ harness: rendered.harness, files: rendered.files, manualSteps: rendered.manualSteps });
   } catch (error) {

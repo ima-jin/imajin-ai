@@ -5,6 +5,7 @@
  * particular harness's on-disk layout.
  */
 import { isKnownGrantScope, type GrantScope } from '@imajin/auth';
+import { assertNoTemplateTokens, renderStaffWorkspace } from './staff-workspace';
 import type {
   ContextEnvelope,
   ContextEnvelopeInput,
@@ -89,9 +90,9 @@ export function generateEnvelope(input: ContextEnvelopeInput): ContextEnvelope {
     );
   }
 
-  const delegationGrants: DelegationGrantRef[] = valid.map((capability) => ({
+  const delegationGrants: readonly DelegationGrantRef[] = input.delegationGrants ?? valid.map((capability) => ({
     capability,
-    note: 'Issued via POST /auth/api/grants at bootstrap time — grantId is filled in after issuance.',
+    note: 'Requested capability, not an issued grant.',
   }));
 
   const via = input.intent.brain.via ?? 'kernel-passthrough';
@@ -113,15 +114,20 @@ export function generateEnvelope(input: ContextEnvelopeInput): ContextEnvelope {
     });
   }
 
+  const workspace = input.staffWorkspace
+    ? renderStaffWorkspace(input.staffWorkspace, input.ownerDid, input.agentDid, delegationGrants)
+    : {
+      'SOUL.md': soulMd(input.handle, input.intent.purpose),
+      'AGENTS.md': agentsMd(input),
+      'MEMORY.md': memoryMd(input.handle),
+    };
+  for (const content of Object.values(workspace)) assertNoTemplateTokens(content);
+
   return {
     agentDid: input.agentDid,
     ownerDid: input.ownerDid,
     handle: input.handle,
-    workspace: {
-      'SOUL.md': soulMd(input.handle, input.intent.purpose),
-      'AGENTS.md': agentsMd(input),
-      'MEMORY.md': memoryMd(input.handle),
-    },
+    workspace: workspace as ContextEnvelope['workspace'],
     config: {
       model: {
         placement: input.intent.brain.placement,

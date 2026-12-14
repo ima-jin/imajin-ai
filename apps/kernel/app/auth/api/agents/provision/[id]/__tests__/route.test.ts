@@ -3,10 +3,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { requireAuthMock, getProvisionMock, revokeProvisionMock } = vi.hoisted(() => ({
+const { requireAuthMock, getProvisionMock, revokeProvisionMock, grantRefsMock } = vi.hoisted(() => ({
   requireAuthMock: vi.fn(),
   getProvisionMock: vi.fn(),
   revokeProvisionMock: vi.fn(),
+  grantRefsMock: vi.fn(),
 }));
 
 vi.mock('@imajin/auth', () => ({
@@ -17,6 +18,7 @@ vi.mock('@imajin/auth', () => ({
 vi.mock('@/src/lib/auth/agent-provisioner', () => ({
   getProvision: getProvisionMock,
   revokeProvision: revokeProvisionMock,
+  provisionGrantRefs: grantRefsMock,
 }));
 
 import { GET, DELETE } from '../route';
@@ -37,6 +39,7 @@ function ctx(id = 'prov_1') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  grantRefsMock.mockResolvedValue([]);
 });
 
 describe('GET /auth/api/agents/provision/[id]', () => {
@@ -78,7 +81,7 @@ describe('GET /auth/api/agents/provision/[id]', () => {
 
     const res = await GET(makeRequest('GET'), ctx());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ provision: { id: 'prov_1', servingDid: OWNER, agentDid: AGENT } });
+    expect(await res.json()).toEqual({ provision: { id: 'prov_1', servingDid: OWNER, agentDid: AGENT }, delegationGrants: [] });
   });
 
   it('returns the provision for the minted agent DID itself', async () => {

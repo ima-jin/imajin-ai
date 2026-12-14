@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as clawEnvelope from '@imajin/claw-envelope';
+import { staffWorkspace } from '../../../../../../packages/claw-envelope/tests/fixtures/staff-workspace';
 type Row = Record<string, unknown>;
 type Predicate = (row: Row) => boolean;
 
@@ -41,10 +42,13 @@ const { mintAgentIdentityMock, MintAgentIdentityErrorMock } = vi.hoisted(() => {
   return { mintAgentIdentityMock, MintAgentIdentityErrorMock };
 });
 
-const { issueGrantMock, revokeGrantMock } = vi.hoisted(() => ({
+const { issueGrantMock, revokeGrantMock, listGrantsMock, resolveStaffMock } = vi.hoisted(() => ({
   issueGrantMock: vi.fn(),
   revokeGrantMock: vi.fn(),
+  listGrantsMock: vi.fn(),
+  resolveStaffMock: vi.fn(),
 }));
+vi.mock('../staff-template-source', () => ({ resolveStaffWorkspace: resolveStaffMock }));
 
 const { publishMock } = vi.hoisted(() => ({ publishMock: vi.fn().mockResolvedValue(undefined) }));
 const { revokeAgentMock } = vi.hoisted(() => ({ revokeAgentMock: vi.fn() }));
@@ -118,6 +122,7 @@ vi.mock('@/src/lib/auth/agent-identity', async importOriginal => ({
 }));
 
 vi.mock('@/src/lib/auth/grants', () => ({
+  listGrantsForAgent: listGrantsMock,
   issueGrant: (...args: unknown[]) => issueGrantMock(...args),
   revokeGrant: (...args: unknown[]) => revokeGrantMock(...args),
 }));
@@ -141,6 +146,8 @@ beforeEach(() => {
   identityStore.set(SERVING_DID, { id: SERVING_DID, handle: 'ryan' });
   identityStore.set('did:imajin:someone-else', { id: 'did:imajin:someone-else', handle: 'other' });
   vi.clearAllMocks();
+  listGrantsMock.mockResolvedValue([]);
+  resolveStaffMock.mockResolvedValue(staffWorkspace);
   mintAgentIdentityMock.mockResolvedValue({
     did: AGENT_DID,
     handle: 'travel-agent-abc123',
@@ -165,7 +172,7 @@ describe('response-only local key handoff', () => {
     expect(mintAgentIdentityMock).toHaveBeenCalledTimes(1);
     for (const value of [
       [...store.values()], await getProvision(first.provision.id), await listProvisions(SERVING_DID),
-      renderEnvelopeForRow(first.provision), publishMock.mock.calls,
+      await renderEnvelopeForRow(first.provision), publishMock.mock.calls,
       logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls,
     ]) {
       expect(JSON.stringify(value).includes(minted.keypair.privateKey)).toBe(false);
@@ -578,8 +585,8 @@ describe('recordBootStatus', () => {
 });
 
 describe('renderEnvelopeForRow', () => {
-  it('throws a 409 ProvisionError when the row has no agent identity yet', () => {
-    expect(() =>
+  it('throws a 409 ProvisionError when the row has no agent identity yet', async () => {
+    await expect(
       renderEnvelopeForRow({
         harness: 'nanoclaw',
         agentDid: null,
@@ -588,11 +595,11 @@ describe('renderEnvelopeForRow', () => {
         scopes: [],
         model: { provider: 'anthropic:claude', via: 'kernel-passthrough' },
       } as never),
-    ).toThrow('Provision has no agent identity yet');
+    ).rejects.toThrow('Provision has no agent identity yet');
   });
 
-  it('renders an openclaw harness successfully', () => {
-    const rendered = renderEnvelopeForRow({
+  it('renders an openclaw harness successfully', async () => {
+    const rendered = await renderEnvelopeForRow({
       harness: 'openclaw',
       agentDid: AGENT_DID,
       servingDid: SERVING_DID,
@@ -604,8 +611,8 @@ describe('renderEnvelopeForRow', () => {
     expect(rendered.files.some((f) => f.relativePath === 'openclaw/openclaw.json')).toBe(true);
   });
 
-  it('throws a 501 ProvisionError for a harness outside the supported set', () => {
-    expect(() =>
+  it('throws a 501 ProvisionError for a harness outside the supported set', async () => {
+    await expect(
       renderEnvelopeForRow({
         harness: 'agent-zero',
         agentDid: AGENT_DID,
@@ -614,6 +621,6 @@ describe('renderEnvelopeForRow', () => {
         scopes: [],
         model: { provider: 'anthropic:claude', via: 'kernel-passthrough' },
       } as never),
-    ).toThrow(/not yet implemented/);
+    ).rejects.toThrow(/not yet implemented/);
   });
 });

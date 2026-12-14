@@ -69,6 +69,7 @@ export async function POST(request: NextRequest) {
       harness: harness as ProvisionHarness,
       placement: placement as ProvisionPlacement,
       scopes,
+      workspace: body.workspace,
       model,
       idempotencyKey,
     });

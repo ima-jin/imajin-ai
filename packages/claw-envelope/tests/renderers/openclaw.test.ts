@@ -64,8 +64,7 @@ describe('renderOpenClaw', () => {
     const userMd = tree.files.find((f) => f.relativePath === 'openclaw/USER.md');
     expect(userMd?.content).toContain(input.ownerDid);
     expect(userMd?.content).toContain(input.agentDid);
-    expect(userMd?.content).toContain('messages:read');
-    expect(userMd?.content).toContain('messages:write');
+    expect(userMd?.content).toContain('No live delegated capabilities');
     expect(userMd?.content).toContain('chat.message.received');
   });
 

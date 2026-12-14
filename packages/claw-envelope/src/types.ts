@@ -93,6 +93,10 @@ export interface EnvelopeIntent {
 }
 
 export interface ContextEnvelopeInput {
+  /** Optional source-neutral staff template set; source authorization is the caller's responsibility. */
+  staffWorkspace?: import('./staff-workspace').StaffWorkspaceInput;
+  /** Live grant snapshot supplied by the kernel; an empty array means no live grants. */
+  delegationGrants?: readonly DelegationGrantRef[];
   agentDid: string;
   ownerDid: string;
   /** Display handle for the instance (e.g. `'nanoclaw-poc'`) — used in generated docs, not identity. */
@@ -102,6 +106,7 @@ export interface ContextEnvelopeInput {
 
 /** Harness-agnostic workspace file skeleton — filenames are RFC-31's own vocabulary. */
 export interface WorkspaceFiles {
+  [file: string]: string;
   'SOUL.md': string;
   'AGENTS.md': string;
   'MEMORY.md': string;
