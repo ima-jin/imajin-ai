@@ -73,6 +73,7 @@ export interface BrainCredentialContext {
  * not a brain. It must never be logged or returned to a caller.
  */
 export interface ResolvedBrain {
+  offeredModelIds?: string[];
   actorDid?: string;
   /** Allowlisted attribution only; no vault field or credential reference. */
   orgUsage?: { memberDid: string; orgDid: string; grantId?: string; connectionId: string };
@@ -103,6 +104,7 @@ export interface ResolvedBrain {
 
 /** Credentials as returned by a connector's `load*Credentials` helper. */
 interface SealedCredentials {
+  offeredModelIds?: string[];
   apiKey: string;
   baseUrl?: string;
   modelId?: string;
@@ -540,6 +542,7 @@ function buildUsableBrain(
     provider: connector.provider,
     modelId,
     apiKey: creds.apiKey,
+    ...(creds.offeredModelIds === undefined ? {} : { offeredModelIds: creds.offeredModelIds }),
     ...(baseURL === undefined ? {} : { baseURL }),
     ...(creds.pinnedIp === undefined ? {} : { pinnedIp: creds.pinnedIp }),
   };

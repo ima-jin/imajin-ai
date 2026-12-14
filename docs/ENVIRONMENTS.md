@@ -11,8 +11,8 @@ See [deploy posture](ops/DEPLOY-POSTURE.md) and the
 `deploy/ecosystem.dev.config.js` and `deploy/ecosystem.prod.config.js` are the
 version-controlled pm2 definitions. The kernel processes are `dev-jin` on port
 3000 and `prod-jin` on port 7000. Their cron schedulers are separate processes.
-The production file also retains obsolete split-service entries; they do not
-establish live services or justify configuring those ports as kernel upstreams.
+The production file declares only `prod-jin` and `prod-kernel-cron`; independent
+apps are not kernel deploy targets or kernel readiness dependencies.
 
 Events, coffee, dykil, links, learn and market run from independently owned
 `ima-jin/<app>` repositories and use their own deployment runbooks. Do not add
@@ -207,9 +207,14 @@ links 3102/7102, learn 3103/7103 and market 3104/7104, with their corresponding
 path prefixes. They remain app-repository responsibilities, not kernel workspace
 entries or live-host evidence. Configuration paths and actual process ownership
 must be checked against those owned runbooks before a host change.
-The ecosystem also records fixready at 3400/7400 and karaoke at 3401/7401.
-Their own repositories own database names, credentials and deployment; do not
-treat this port convention as a shared-database access grant.
+Fixready (3400/7400), karaoke (3401/7401) and scorecard (3402/7402) are also
+independently owned apps, not entries in the kernel production ecosystem.
+Their production PM2 entries and deploy procedures live in
+[imajin-fixready](https://github.com/ima-jin/imajin-fixready/blob/main/DEPLOY.md),
+[imajin-karaoke](https://github.com/ima-jin/imajin-karaoke/blob/main/DEPLOY.md) and
+[imajin-scorecard](https://github.com/ima-jin/imajin-scorecard/blob/main/DEPLOY.md).
+They own database names, credentials and deployment; do not treat this port
+convention as a shared-database access grant.
 
 Common public settings include `NEXT_PUBLIC_DOMAIN`, `NEXT_PUBLIC_BASE_URL` and
 `NEXT_PUBLIC_SERVICE_PREFIX`. `APP_URL` is an origin, not a path. `VAULT_PATH`

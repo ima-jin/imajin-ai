@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   db: null as unknown, key: '', get: vi.fn(), unseal: vi.fn(), usage: vi.fn(),
   log: vi.fn(), personal: vi.fn(), fallback: vi.fn(), session: vi.fn(), deniedScope: false, upstreamMode: 'normal',
   tokenDid: '', complete: vi.fn(),
+  config: vi.fn(),
 }));
 vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/auth'), ...await import('@/src/db/schemas/connectors'),
@@ -19,6 +20,7 @@ vi.mock('@/src/db', async () => ({
 }));
 vi.mock('@/src/lib/vault', () => ({
   vaultService: { get: h.get }, _applyDelegationGrant: h.unseal,
+  loadAndUnseal: h.config,
 }));
 vi.mock('@/src/lib/vault/sealing', () => ({
   getNodeSigningIdentity: () => ({ senderDid: 'did:imajin:node', senderPubkey: 'node-public' }),
@@ -65,7 +67,7 @@ import { POST as completions } from '@/app/infer/v1/chat/completions/route';
 import type { InferenceRoute } from '../route-discovery';
 import type { ConnectionCaller } from '@/src/lib/kernel/connection-principal-policy';
 import { resolveOrgHeldBrain } from '../org-held-brain';
-import { resolveBrain } from '../brain';
+import { resolveBrain, listUsableModels } from '../brain';
 import { authorizeExternalMcp } from '@/src/lib/kernel/external-mcp';
 import { GET as warpRuns } from '@/app/warp/api/runs/route';
 import { resolveAgentAuthority } from '@/src/lib/auth/agent-authority';
@@ -845,6 +847,7 @@ beforeEach(async () => {
   h.session.mockResolvedValue({ error: 'No session', status: 401 });
   h.get.mockResolvedValue({ senderPubkey: 'node-public', custodyScheme: 'delegation-grant' });
   h.unseal.mockImplementation(async () => h.key);
+  h.config.mockResolvedValue(undefined);
   h.usage.mockResolvedValue(undefined);
   h.complete.mockImplementation(async brain => Response.json({ model: brain.modelId }));
   h.personal.mockResolvedValue({ apiKey: randomUUID(), modelId: 'personal-model' });
@@ -907,6 +910,30 @@ beforeEach(async () => {
 });
 
 describe('prod-shaped sealed Anthropic org resolution (#3313)', () => {
+  it.each([true, false])('uses only org-sealed offers and the org default for assignedAgent=%s', async assigned => {
+    h.config.mockImplementation(async (field: string) => ({
+      [`anthropic-model-id:${ORG}`]: 'org-default',
+      [`anthropic-offered-model-ids:${ORG}`]: '[]',
+      [`anthropic-offered-model-ids:${MEMBER}`]: '["claude-org-model"]',
+    })[field]);
+    const catalog = await listUsableModels({ orgContext: await context(assigned) });
+    expect(catalog.map(model => model.modelId)).toEqual(['org-default']);
+    expect(catalog[0]).toMatchObject({ credentialDid: ORG, picked: true, contextWindow: null, maxOutputTokens: null });
+    expect(h.config.mock.calls.every(([field]) => field.endsWith(ORG))).toBe(true);
+    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.fallback).not.toHaveBeenCalled();
+    h.config.mockImplementation(async (field: string) => ({
+      [`anthropic-model-id:${ORG}`]: 'org-default',
+      [`anthropic-offered-model-ids:${ORG}`]: '["claude-org-model"]',
+    })[field]);
+    expect((await listUsableModels({ orgContext: await contextForExisting(assigned) })).map(model => model.modelId))
+      .toEqual(['org-default', 'claude-org-model']);
+  });
+
+  function contextForExisting(assigned: boolean) {
+    return Promise.resolve(assigned ? { memberDid: AGENT, orgDid: ORG, assignedAgentDid: AGENT } : { memberDid: MEMBER, orgDid: ORG });
+  }
+
   it.each([
     { assigned: true, missing: 'loader' }, { assigned: true, missing: 'time' }, { assigned: true, missing: 'both' },
     { assigned: false, missing: 'loader' }, { assigned: false, missing: 'time' }, { assigned: false, missing: 'both' },

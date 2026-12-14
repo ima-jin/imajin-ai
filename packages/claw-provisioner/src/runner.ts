@@ -33,7 +33,7 @@ import {
   type StaffWorkspaceConfig,
   assertNoTemplateTokens,
 } from '@imajin/claw-envelope';
-import { applyWorkspace, isWorkspaceFile } from './workspace';
+import { applyWorkspace, isWorkspaceFile, workspaceManifest } from './workspace';
 
 export type ProvisionHarness = 'nanoclaw' | 'openclaw';
 
@@ -214,9 +214,10 @@ export async function runProvision(opts: RunProvisionOptions): Promise<RunProvis
   }
   // Protect continuity in staged bundles too, not only when applying to an installed workspace.
   const stagedWorkspace = harness === 'openclaw' ? join(outDir, 'openclaw') : undefined;
+  const manifest = workspaceManifest(rendered);
   if (stagedWorkspace) filesWritten.push(...applyWorkspace(stagedWorkspace, rendered, { dryRun, firstRunAnswered: opts.firstRunAnswered }));
   for (const file of rendered.files) {
-    if (stagedWorkspace && isWorkspaceFile(file.relativePath)) continue;
+    if (stagedWorkspace && isWorkspaceFile(file.relativePath, manifest)) continue;
     const fullPath = join(outDir, file.relativePath);
     if (!dryRun) {
       mkdirSync(dirname(fullPath), { recursive: true });

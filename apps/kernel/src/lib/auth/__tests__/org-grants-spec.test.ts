@@ -47,7 +47,7 @@ describe('served grants /spec act-as contract (#2997)', () => {
     expect(issue.description).toContain('/api/cron/grant-audit-retry');
     expect(issue.description).toContain('never restore authority');
   });
-  it('documents optional pins, immutable capability bindings and owner-scoped connection choices', async () => {
+  it('documents optional signed re-pins and all-purpose owner-scoped connection choices', async () => {
     const spec = await servedSpec();
     const issue = spec.paths['/api/grants'].post;
     expect(issue.requestBody.content['application/json'].schema.properties.connectionPins).toBeDefined();
@@ -56,7 +56,12 @@ describe('served grants /spec act-as contract (#2997)', () => {
     expect(spec.components.schemas.DelegationGrant.properties.connectionPins).toBeDefined();
     const add = spec.paths['/api/grants/{grantId}/capabilities/{capability}'].put;
     expect(add.requestBody.required).toBe(false);
-    expect(add.requestBody.content['application/json'].schema.properties.connectionPins.description).toContain('immutable');
+    expect(add.requestBody.content['application/json'].schema.properties.connectionPins.description).toContain("Set or change an active capability's pin");
+    expect(add.description).toContain('all capabilities of that provider');
+    expect(add.description).toContain('signed delegation.grant.capability_added');
+    expect(add.responses['200'].content['application/json'].schema.properties.connectionPins).toBeDefined();
+    expect(spec.paths['/api/grants/connections'].get.description).toContain('every connector purpose');
+    expect(spec.paths['/api/grants/connections'].get.description).toContain('held by actingAs ?? identity.id');
     expect(spec.paths['/api/grants/connections'].get.security).toEqual([{ cookieAuth: [] }, { bearerAuth: [] }]);
   });
 });

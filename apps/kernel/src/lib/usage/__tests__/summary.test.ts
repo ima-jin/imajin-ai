@@ -69,6 +69,21 @@ function enqueue(incurred: unknown[], billed: unknown[], rollup: unknown[]) {
 }
 
 describe('readUsageSummary', () => {
+  it.each(['did:imajin:owner', 'did:imajin:business'])('includes gateway Anthropic and Kimi in the weekly incurred summary for %s', async (principalDid) => {
+    enqueue([
+      { provider: 'anthropic', costUsd: '0.00646500' },
+      { provider: 'kimi', costUsd: '0.00129000' },
+      { provider: 'ollama', costUsd: '0.00000000' },
+    ], [], []);
+    const from = new Date('2026-12-07T00:00:00Z');
+    const to = new Date('2026-12-14T00:00:00Z');
+    const result = await readUsageSummary({ principalDid, from, to, windowLabel: '2026-12-07..2026-12-13' });
+    expect(result.incurred.byProvider).toEqual({ anthropic: 0.006465, kimi: 0.00129, ollama: 0 });
+    expect(result.incurred.total).toBeCloseTo(0.007755);
+    expect(whereCalls[0]).toEqual({ and: [
+      { eq: ['principal_did', principalDid] }, { gte: ['created_at', from] }, { lt: ['created_at', to] },
+    ] });
+  });
   it('preserves legacy day-only billed API filtering and omits optional new views', async () => {
     enqueue([], [{ provider: 'warp', source: 'api', granularity: 'run', billedUsd: '1.23456789' }], []);
     const result = await readUsageSummary({ principalDid: PRINCIPAL_DID, from: FROM, to: TO, windowLabel: '2026-08' });

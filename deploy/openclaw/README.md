@@ -1,5 +1,7 @@
 # deploy/openclaw
 
+Direct gateway LLM usage is emitted by the sibling `ima-jin/openclaw-imajin-plugin` through `/usage/api/incurred`, not the inference passthrough; see its [`docs/gateway-usage.md`](https://github.com/ima-jin/openclaw-imajin-plugin/blob/main/docs/gateway-usage.md) for registration and retry setup.
+
 Support for `harness: 'openclaw'`, `placement: 'hosted'` (imajin-ai#2186,
 RFC-31 Phase 1). Unlike `deploy/nanoclaw/` (imajin-ai#1932), this directory
 does **not** ship a `Dockerfile`/`docker-compose.yml` yet — see "Why no
@@ -92,8 +94,9 @@ configuration alongside `name`, `servingDid`, `harness: "openclaw"`, `placement`
 The configuration is stored in the provision's existing `model` JSON, not a new
 database column. `name` comes from the provision's display name. The owner DID is
 `servingDid`, never the authenticating human when they are acting as an org.
-The kernel fetches the eight named Markdown files at that exact commit for each
-bundle render. Mutable branches/tags and unsafe paths are refused. Supported
+The kernel fetches `WORKSPACE-MANIFEST.json` from the template root at that exact
+commit, then fetches its listed files serially using the same owner connector
+and pin. Mutable branches/tags and unsafe paths are refused. Supported
 tokens are `NAME`, `ROLE`, `TIMEZONE`, `OWNER_DID`, and `AGENT_DID`, in double
 braces; any surviving double-brace token fails the entire render. Templates with
 the retired Telegram token fail too; its removal is owned by Artifact.
@@ -118,6 +121,59 @@ and revoked capabilities are excluded. It never manufactures IDs from scopes.
 Artifact's canon section remains as written in its template. This path does not
 fetch a canon digest or add Imajin canon.
 
+### Template manifest and ownership
+
+The template root may declare an explicit file list (paths are relative to that
+root, not the repository root). For example:
+
+```json
+{
+  "version": 1,
+  "files": [
+    { "path": "AGENTS.md", "ownership": "template" },
+    { "path": "SOUL.md", "ownership": "template" },
+    { "path": "BOX.md", "ownership": "template" },
+    { "path": "skills/imajin/SKILL.md", "ownership": "template" },
+    { "path": "skills/imajin/support/example.json", "ownership": "template" },
+    { "path": "USER.md", "ownership": "staff" },
+    { "path": "MEMORY.md", "ownership": "staff" }
+  ]
+}
+```
+
+List every file to ship; there is no glob expansion or recursive discovery.
+All listed files, including nested skills and support files, receive the same
+token substitution and validation. `USER.md`, if listed, must contain only the
+human section; the kernel appends the principal/live-grant snapshot at render time.
+The bundle carries the validated manifest at `openclaw/WORKSPACE-MANIFEST.json`.
+
+`template` means re-render and overwrite on every apply. `staff` means seed only
+when absent, then preserve the entire file byte-for-byte (including USER's initial
+grant snapshot). Everything not listed is staff-owned; staff-authored skills and
+files removed from a newer manifest are never overwritten or removed. Ownership
+is explicit, not inferred from the filename: mark USER, MEMORY and continuity
+seeds `staff`, and the distributed skill pack `template`.
+Existing `memory/` is not populated with missing staff-owned seed files.
+The manifest and provenance receipt are generated metadata, refreshed on apply.
+Runtime config, keys and Control UI files are never workspace-apply targets.
+
+Limits: manifest UTF-8 JSON ≤64 KiB, 1–256 entries, each path ≤256 characters;
+file UTF-8 text ≤256 KiB and ≤4 MiB total before rendering. Paths use only
+ASCII letters, digits, underscores, dots, hyphens and `/` separators. Absolute,
+drive/UNC, backslash, empty, `.`/`..`, hidden segments, duplicate (case-insensitive)
+and file/directory-conflicting paths are rejected. Runtime filenames
+(`openclaw.json`, `SETUP.md`, `control-proxy.json`, `Caddyfile`) and generated
+manifest/receipt/first-run metadata names are reserved. The kernel checks pinned
+Git tree modes for every path component before reading contents, refusing
+symlinks and submodules even when GitHub's Contents API would follow them.
+Symlinked local apply paths are also refused. Never put keys or secrets in any
+template, manifest or rendered file.
+
+Only a missing manifest (GitHub 404) selects legacy mode: fetch the original
+eight root files (AGENTS, BOOTSTRAP, HEARTBEAT, IDENTITY, MEMORY, README, SOUL,
+USER, all `.md`) and retain their previous apply behavior below. An invalid
+manifest, invalid UTF-8, oversized file, or access failure never selects fallback.
+
 ### Re-render / apply to an existing workspace
 
 Use the same configured provision again; do not mint a replacement identity to
@@ -140,7 +196,8 @@ staff policy with the legacy generic instructions.
 Do not combine a pinned staff bundle with the Control UI generation flags;
 configure that independently. Review the resulting files before restarting.
 
-Template-owned files (AGENTS, SOUL, IDENTITY, HEARTBEAT, README) and the receipt
+For manifest templates, the explicit ownership rules above apply. For legacy
+templates without a manifest, AGENTS, SOUL, IDENTITY, HEARTBEAT, README and the receipt
 are refreshed. USER's exact human prefix is retained; only the section beginning
 with the `imajin:principal-and-grants` HTML marker is regenerated. An older USER
 without that marker is treated entirely as human-owned and retained before the
@@ -151,7 +208,7 @@ applies to a reused staging directory.
 
 After first-run answers are saved, either the agent removes BOOTSTRAP itself or
 the operator repeats the apply command with `--first-run-answered`. This removes
-BOOTSTRAP and writes `.imajin-first-run-complete`; subsequent applies do not
+template-owned BOOTSTRAP and writes `.imajin-first-run-complete`; subsequent applies do not
 restore it. An existing IDENTITY with no BOOTSTRAP also records completion.
 A dry run does neither. The runtime must remain stopped throughout the apply;
 symlinked workspace paths are refused. `applyWorkspace()` from

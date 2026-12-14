@@ -2,14 +2,87 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, unlink
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { generateEnvelope, PRINCIPAL_SECTION, renderOpenClaw } from '@imajin/claw-envelope';
+import { generateEnvelope, PRINCIPAL_SECTION, renderOpenClaw, WORKSPACE_MANIFEST, type RenderedTree } from '@imajin/claw-envelope';
 import { applyWorkspace } from '../src/workspace';
-import { staffInput } from '../../claw-envelope/tests/fixtures/staff-workspace';
+import { staffInput, manifestWorkspace } from '../../claw-envelope/tests/fixtures/staff-workspace';
 
 const tree = () => renderOpenClaw(generateEnvelope(staffInput));
 const directory = () => mkdtempSync(join(tmpdir(), 'staff-apply-'));
 
 describe('workspace apply', () => {
+  const manifestTree = () => renderOpenClaw(generateEnvelope({ ...staffInput, staffWorkspace: manifestWorkspace }));
+
+  it('installs nested template content and preserves all staff-owned bytes on repeat apply', () => {
+    const dir = directory();
+    const first = manifestTree();
+    applyWorkspace(dir, first);
+    for (const name of ['BOX.md', 'skills/imajin/SKILL.md', 'skills/imajin/support/example.json', WORKSPACE_MANIFEST]) {
+      expect(existsSync(join(dir, name))).toBe(true);
+    }
+    const staffFiles = ['USER.md', 'MEMORY.md', 'skills/personal/SKILL.md', 'memory/today.md', 'skills/custom/SKILL.md'];
+    mkdirSync(join(dir, 'skills/custom'), { recursive: true });
+    staffFiles.forEach(name => writeFileSync(join(dir, name), Buffer.from(`Staff bytes: ${name}\r\n\0no trailing newline`)));
+    const before = staffFiles.map(name => readFileSync(join(dir, name)));
+    const next = manifestTree();
+    next.files = next.files.map(file => file.relativePath.startsWith('openclaw/skills/')
+      || file.relativePath === 'openclaw/BOX.md' || file.relativePath === 'openclaw/USER.md'
+      ? { ...file, content: `Updated ${file.relativePath}\n` } : file);
+    applyWorkspace(dir, next, { dryRun: true });
+    expect(readFileSync(join(dir, 'BOX.md'), 'utf8')).not.toContain('Updated');
+    applyWorkspace(dir, next);
+    expect(readFileSync(join(dir, 'BOX.md'), 'utf8')).toBe('Updated openclaw/BOX.md\n');
+    expect(readFileSync(join(dir, 'skills/imajin/SKILL.md'), 'utf8')).toBe('Updated openclaw/skills/imajin/SKILL.md\n');
+    staffFiles.forEach((name, index) => expect(readFileSync(join(dir, name))).toEqual(before[index]));
+    expect(existsSync(join(dir, 'openclaw.json'))).toBe(false);
+  });
+
+  it('uses ownership flags, not filename heuristics', () => {
+    const dir = directory();
+    const workspace = { ...manifestWorkspace, manifest: { version: 1 as const, files: [
+      { path: 'BOX.md', ownership: 'staff' as const },
+      { path: 'MEMORY.md', ownership: 'template' as const },
+      { path: 'BOOTSTRAP.md', ownership: 'staff' as const },
+    ] } };
+    const rendered = renderOpenClaw(generateEnvelope({ ...staffInput, staffWorkspace: workspace }));
+    applyWorkspace(dir, rendered);
+    writeFileSync(join(dir, 'BOX.md'), 'staff box');
+    writeFileSync(join(dir, 'MEMORY.md'), 'old template memory');
+    writeFileSync(join(dir, 'BOOTSTRAP.md'), 'staff bootstrap');
+    applyWorkspace(dir, rendered, { firstRunAnswered: true });
+    expect(readFileSync(join(dir, 'BOX.md'), 'utf8')).toBe('staff box');
+    expect(readFileSync(join(dir, 'BOOTSTRAP.md'), 'utf8')).toBe('staff bootstrap');
+    expect(readFileSync(join(dir, 'MEMORY.md'), 'utf8')).toBe('# Continuity for Fixture Jin\n');
+  });
+
+  it('preserves files removed from a newer manifest and unlisted incoming staff files', () => {
+    const dir = directory();
+    applyWorkspace(dir, manifestTree());
+    const minimal = renderOpenClaw(generateEnvelope({ ...staffInput, staffWorkspace: { ...manifestWorkspace,
+      manifest: { version: 1, files: [{ path: 'BOX.md', ownership: 'template' }] } } }));
+    minimal.files = [...minimal.files, { relativePath: 'openclaw/skills/imajin/SKILL.md', content: 'new unlisted' }];
+    const before = readFileSync(join(dir, 'skills/imajin/SKILL.md'));
+    applyWorkspace(dir, minimal);
+    expect(readFileSync(join(dir, 'skills/imajin/SKILL.md'))).toEqual(before);
+  });
+
+  it.each(['/outside.md', '../outside.md', 'skills/../outside.md', 'openclaw.json'])('rejects unsafe manifest entry %s before any write', path => {
+    const dir = directory();
+    const rendered = manifestTree();
+    rendered.files = rendered.files.map(file => file.relativePath === `openclaw/${WORKSPACE_MANIFEST}`
+      ? { ...file, content: JSON.stringify({ version: 1, files: [{ path, ownership: 'template' }] }) } : file);
+    expect(() => applyWorkspace(dir, rendered)).toThrow('path');
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('refuses nested skill symlinks and duplicate manifests before any write', () => {
+    const dir = directory();
+    symlinkSync(directory(), join(dir, 'skills'));
+    expect(() => applyWorkspace(dir, manifestTree())).toThrow('symbolic links');
+    expect(existsSync(join(dir, 'BOX.md'))).toBe(false);
+    const duplicate: RenderedTree = manifestTree();
+    duplicate.files = [...duplicate.files, duplicate.files.find(file => file.relativePath === `openclaw/${WORKSPACE_MANIFEST}`)!];
+    expect(() => applyWorkspace(directory(), duplicate)).toThrow('Duplicate workspace manifest');
+  });
   it('does not seed new files into an already staff-owned memory directory', () => {
     const dir = directory();
     mkdirSync(join(dir, 'memory'));

@@ -122,6 +122,8 @@ function toModelList(brains: readonly UsableModel[]) {
         credentialDid: brain.credentialDid,
         servable: true,
         picked: brain.picked,
+        contextWindow: brain.contextWindow ?? null,
+        maxOutputTokens: brain.maxOutputTokens ?? null,
         // USD per million tokens, identical to usage-ledger estimates.
         // Cache rates are not known by that table; do not invent them here.
         pricing: getTokenRateUsd(brain.connector, brain.modelId),

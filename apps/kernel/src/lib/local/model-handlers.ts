@@ -18,6 +18,8 @@ const MODELS_TIMEOUT_MS = 15_000;
 
 interface RawModel {
   id?: string;
+  max_model_len?: number;
+  max_output_tokens?: number;
 }
 
 function authHeaders(creds: LocalCredentials): Record<string, string> {
@@ -48,7 +50,10 @@ export async function listModels(creds: LocalCredentials): Promise<ModelListResu
   const raw = (await res.json()) as { data?: RawModel[] };
   const models = (raw.data ?? [])
     .filter((model): model is { id: string } => typeof model.id === 'string' && model.id.length > 0)
-    .map((model) => ({ id: model.id, name: model.id }));
+    .map((model: RawModel & { id: string }) => ({ id: model.id, name: model.id,
+      ...(model.max_model_len === undefined ? {} : { contextWindow: model.max_model_len }),
+      ...(model.max_output_tokens === undefined ? {} : { maxOutputTokens: model.max_output_tokens }),
+    }));
   return { ok: true, models };
 }
 
