@@ -106,6 +106,23 @@ Both environment variables are optional in `.env.example`, so `check-env` does n
 
 Coffee, dykil, events, learn, links and market own their source, registration, setup and deployment. Use their owned repository runbooks rather than removed workspace targets. Public routing prefixes and port assignments are in [environment configuration](../ENVIRONMENTS.md).
 
+The kernel production ecosystem declares exactly `prod-jin` and
+`prod-kernel-cron`. Fixready, karaoke and scorecard own `prod-fixready` (7400),
+`prod-karaoke` (7401) and `prod-scorecard` (7402) in their respective
+`ima-jin/imajin-<app>` repositories, each with `ecosystem.prod.config.cjs`,
+`scripts/deploy-prod.sh` and `DEPLOY.md`. Merge those app-owned deploy paths
+before releasing the kernel inventory change. Removing an ecosystem entry does
+not delete or stop its existing PM2 process.
+
+`deploy-prod.yml` reconciles declared processes from the ecosystem file. Its
+shared selector also selects existing, non-stopped `prod-*` processes not in
+that file and restarts them by name, retaining their saved app-owned definitions.
+Thus kernel deploys previously reconciled these three sidecars from the kernel
+file and still restart running copies by name after removal, like coffee.
+Intentionally stopped copies stay stopped; absent copies are started by their
+own repository's deploy, not by the kernel. Production readiness and health
+inventory remains strictly the kernel-declared apps, with no missing-app waiver.
+
 Do not restore a removed kernel app copy as rollback. Deploy the app's reviewed prior ref with matching build and dependencies, verify its working directory, listener and prefixed health, and persist its process definition. Source extraction is not proof of an app's import or end-to-end acceptance.
 
 App tables and recorded migration history remain intact. The kernel migration runner owns kernel schemas; each standalone app owns its current schema contract and migrations. Do not drop application schemas or normalize historical ledger rows during a deployment.

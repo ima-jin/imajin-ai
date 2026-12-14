@@ -153,7 +153,9 @@ jobs:
           fi
           echo "✅ prod-jin restarted from $ECOSYSTEM_FILE"
 
-          # Everything else declared here (prod-auth, prod-registry, …).
+          # Everything else declared here (currently only prod-kernel-cron).
+          # fixready, karaoke and scorecard also own their repo-local PM2 configs
+          # and deploys. Existing running copies still restart by name below.
           # learn (#2503), coffee (#2500), market (#2512) and dykil (#2523) run from their own
           # repos now; their pm2 entries are no longer in the ecosystem file, so if the operator
           # keeps the prod-learn / prod-coffee / prod-market / prod-dykil names pm2 still lists,
