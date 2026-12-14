@@ -8,6 +8,9 @@
 import { runProvision } from './runner';
 
 interface ParsedArgs {
+  workspaceDir?: string;
+  firstRunAnswered?: boolean;
+  actingDid?: string;
   controlUi?: { publicOrigin: string; appId: string; keypairPath: string };
   provisionId: string;
   kernelBaseUrl: string;
@@ -30,6 +33,9 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const outDir = get('--out-dir');
   const composeDir = get('--compose-dir');
   const dryRun = argv.includes('--dry-run');
+  const workspaceDir = get('--workspace-dir');
+  const firstRunAnswered = argv.includes('--first-run-answered');
+  const actingDid = get('--acting-as');
   const publicOrigin = get('--control-origin');
   const appId = get('--control-app-id');
   const keypairPath = get('--control-keypair-path');
@@ -43,12 +49,16 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (!operatorToken) throw new Error('--operator-token (or OPERATOR_TOKEN) is required');
 
   return { provisionId, kernelBaseUrl, operatorToken, runnerToken, outDir, composeDir, dryRun,
+    workspaceDir, firstRunAnswered, actingDid,
     ...(hasControl ? { controlUi: { publicOrigin: publicOrigin!, appId: appId!, keypairPath: keypairPath! } } : {}) };
 }
 
 export async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const result = await runProvision({
+    workspaceDir: args.workspaceDir,
+    firstRunAnswered: args.firstRunAnswered,
+    actingDid: args.actingDid,
     controlUi: args.controlUi,
     kernelBaseUrl: args.kernelBaseUrl,
     provisionId: args.provisionId,

@@ -3,10 +3,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { requireAuthMock, getProvisionMock, revokeProvisionMock } = vi.hoisted(() => ({
+const { requireAuthMock, getProvisionMock, revokeProvisionMock, grantRefsMock } = vi.hoisted(() => ({
   requireAuthMock: vi.fn(),
   getProvisionMock: vi.fn(),
   revokeProvisionMock: vi.fn(),
+  grantRefsMock: vi.fn(),
 }));
 
 vi.mock('@imajin/auth', () => ({
@@ -17,6 +18,7 @@ vi.mock('@imajin/auth', () => ({
 vi.mock('@/src/lib/auth/agent-provisioner', () => ({
   getProvision: getProvisionMock,
   revokeProvision: revokeProvisionMock,
+  provisionGrantRefs: grantRefsMock,
 }));
 
 import { GET, DELETE } from '../route';
@@ -37,6 +39,7 @@ function ctx(id = 'prov_1') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  grantRefsMock.mockResolvedValue([]);
 });
 
 describe('GET /auth/api/agents/provision/[id]', () => {
@@ -78,7 +81,7 @@ describe('GET /auth/api/agents/provision/[id]', () => {
 
     const res = await GET(makeRequest('GET'), ctx());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ provision: { id: 'prov_1', servingDid: OWNER, agentDid: AGENT } });
+    expect(await res.json()).toEqual({ provision: { id: 'prov_1', servingDid: OWNER, agentDid: AGENT }, delegationGrants: [] });
   });
 
   it('returns the provision for the minted agent DID itself', async () => {
@@ -87,6 +90,24 @@ describe('GET /auth/api/agents/provision/[id]', () => {
 
     const res = await GET(makeRequest('GET'), ctx());
     expect(res.status).toBe(200);
+  });
+
+  it('uses the acting organization rather than the signed-in personal DID for grant metadata', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, actingAs: 'did:imajin:org' } });
+    const provision = { id: 'prov_org', servingDid: 'did:imajin:org', agentDid: AGENT };
+    getProvisionMock.mockResolvedValue(provision);
+    grantRefsMock.mockResolvedValue([{ capability: 'messages:read', grantId: 'grant_org_live' }]);
+    const response = await GET(makeRequest('GET'), ctx());
+    expect(response.status).toBe(200);
+    expect(grantRefsMock).toHaveBeenCalledWith(provision);
+    expect((await response.json()).delegationGrants[0].grantId).toBe('grant_org_live');
+  });
+
+  it('does not fall back to personal ownership when acting as a different organization', async () => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, actingAs: 'did:imajin:other-org' } });
+    getProvisionMock.mockResolvedValue({ id: 'prov_personal', servingDid: OWNER, agentDid: AGENT });
+    expect((await GET(makeRequest('GET'), ctx())).status).toBe(403);
+    expect(grantRefsMock).not.toHaveBeenCalled();
   });
 });
 

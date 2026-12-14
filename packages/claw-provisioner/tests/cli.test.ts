@@ -20,6 +20,13 @@ afterEach(() => {
 });
 
 describe('parseArgs', () => {
+  it('parses the explicit workspace apply, acting identity and first-run completion flags', () => {
+    const args = parseArgs(['--provision-id', 'prov_staff', '--kernel-url', 'https://kernel.example',
+      '--operator-token', 'unused', '--workspace-dir', '/home/staff/workspace',
+      '--acting-as', 'did:imajin:org', '--first-run-answered', '--dry-run']);
+    expect(args).toMatchObject({ workspaceDir: '/home/staff/workspace', actingDid: 'did:imajin:org',
+      firstRunAnswered: true, dryRun: true });
+  });
   it('requires all owner-box control options together and preserves the explicit selection', () => {
     expect(() => parseArgs(['--control-origin', 'https://box.example'])).toThrow('Control UI requires');
     const args = parseArgs([
@@ -75,6 +82,7 @@ describe('parseArgs', () => {
       outDir: '/tmp/out',
       composeDir: '/tmp/compose',
       dryRun: true,
+      workspaceDir: undefined, firstRunAnswered: false, actingDid: undefined,
     });
   });
 });

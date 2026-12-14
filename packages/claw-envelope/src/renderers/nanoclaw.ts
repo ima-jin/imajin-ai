@@ -28,6 +28,7 @@
  *   - Env: only variable NAMES are ever rendered — no secret values.
  */
 import type { ContextEnvelope, RenderedFile, RenderedTree } from '../types';
+import { assertNoTemplateTokens } from '../staff-workspace';
 
 const HARNESS = 'nanoclaw';
 
@@ -209,5 +210,6 @@ export function renderNanoClaw(envelope: ContextEnvelope, opts: RenderNanoClawOp
       : "Mint the app.authorized attestation granting this agent's app DID infer:completions scope, and set its attestationId/principalDid on the infer-passthrough shim's \"anthropic\" route entry (owner consent step — cannot be automated away).",
   ];
 
+  for (const file of files) assertNoTemplateTokens(file.content);
   return { harness: HARNESS, files, manualSteps };
 }

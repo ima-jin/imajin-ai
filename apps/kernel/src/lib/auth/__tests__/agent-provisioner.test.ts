@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as clawEnvelope from '@imajin/claw-envelope';
+import { staffConfig, staffWorkspace } from '../../../../../../packages/claw-envelope/tests/fixtures/staff-workspace';
 type Row = Record<string, unknown>;
 type Predicate = (row: Row) => boolean;
 
@@ -41,10 +42,13 @@ const { mintAgentIdentityMock, MintAgentIdentityErrorMock } = vi.hoisted(() => {
   return { mintAgentIdentityMock, MintAgentIdentityErrorMock };
 });
 
-const { issueGrantMock, revokeGrantMock } = vi.hoisted(() => ({
+const { issueGrantMock, revokeGrantMock, listGrantsMock, resolveStaffMock } = vi.hoisted(() => ({
   issueGrantMock: vi.fn(),
   revokeGrantMock: vi.fn(),
+  listGrantsMock: vi.fn(),
+  resolveStaffMock: vi.fn(),
 }));
+vi.mock('../staff-template-source', () => ({ resolveStaffWorkspace: resolveStaffMock }));
 
 const { publishMock } = vi.hoisted(() => ({ publishMock: vi.fn().mockResolvedValue(undefined) }));
 const { revokeAgentMock } = vi.hoisted(() => ({ revokeAgentMock: vi.fn() }));
@@ -118,6 +122,7 @@ vi.mock('@/src/lib/auth/agent-identity', async importOriginal => ({
 }));
 
 vi.mock('@/src/lib/auth/grants', () => ({
+  listGrantsForAgent: listGrantsMock,
   issueGrant: (...args: unknown[]) => issueGrantMock(...args),
   revokeGrant: (...args: unknown[]) => revokeGrantMock(...args),
 }));
@@ -141,6 +146,8 @@ beforeEach(() => {
   identityStore.set(SERVING_DID, { id: SERVING_DID, handle: 'ryan' });
   identityStore.set('did:imajin:someone-else', { id: 'did:imajin:someone-else', handle: 'other' });
   vi.clearAllMocks();
+  listGrantsMock.mockResolvedValue([]);
+  resolveStaffMock.mockResolvedValue(staffWorkspace);
   mintAgentIdentityMock.mockResolvedValue({
     did: AGENT_DID,
     handle: 'travel-agent-abc123',
@@ -165,7 +172,7 @@ describe('response-only local key handoff', () => {
     expect(mintAgentIdentityMock).toHaveBeenCalledTimes(1);
     for (const value of [
       [...store.values()], await getProvision(first.provision.id), await listProvisions(SERVING_DID),
-      renderEnvelopeForRow(first.provision), publishMock.mock.calls,
+      await renderEnvelopeForRow(first.provision), publishMock.mock.calls,
       logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls,
     ]) {
       expect(JSON.stringify(value).includes(minted.keypair.privateKey)).toBe(false);
@@ -578,8 +585,48 @@ describe('recordBootStatus', () => {
 });
 
 describe('renderEnvelopeForRow', () => {
-  it('throws a 409 ProvisionError when the row has no agent identity yet', () => {
-    expect(() =>
+  it.each([SERVING_DID, 'did:imajin:org'])('renders with the stored pin and fresh grants only for owner %s', async servingDid => {
+    identityStore.set(servingDid, { id: servingDid, handle: 'owner' });
+    const provision = await createProvision({
+      servingDid, name: 'Provision Name', harness: 'openclaw', placement: 'local',
+      scopes: ['messages:write'], workspace: staffConfig,
+    });
+    expect(provision.model).toMatchObject({ workspace: staffConfig });
+    expect(resolveStaffMock).toHaveBeenCalledWith(servingDid, 'Provision Name', staffConfig);
+    const live = { grantId: 'grant_live', agentDid: AGENT_DID, delegatorDid: servingDid,
+      capabilities: ['messages:read'], status: 'active', revokedAt: null,
+      expiresAt: new Date(Date.now() + 60000).toISOString() };
+    listGrantsMock.mockResolvedValue([
+      live,
+      { ...live, grantId: 'grant_foreign', delegatorDid: 'did:imajin:foreign' },
+      { ...live, grantId: 'grant_other_agent', agentDid: 'did:imajin:other' },
+      { ...live, grantId: 'grant_expired', expiresAt: '2020-01-01' },
+      { ...live, grantId: 'grant_revoked', status: 'revoked' },
+      { ...live, grantId: 'grant_revoked_at', revokedAt: '2020-01-01' },
+    ]);
+    const rendered = await renderEnvelopeForRow(provision);
+    const user = rendered.files.find(file => file.relativePath === 'openclaw/USER.md')!.content;
+    expect(user).toContain('grant_live');
+    expect(user).not.toMatch(/grant_(foreign|other_agent|expired|revoked)|grant_1|messages:write|filled in after issuance/);
+    listGrantsMock.mockResolvedValue([]);
+    const next = await renderEnvelopeForRow(provision);
+    expect(next.files.find(file => file.relativePath === 'openclaw/USER.md')!.content).not.toContain('grant_live');
+    listGrantsMock.mockRejectedValueOnce(new Error('Grant store unavailable'));
+    await expect(renderEnvelopeForRow(provision)).rejects.toThrow('Grant store unavailable');
+  });
+
+  it('rejects invalid config and unsupported staff harness before minting or writing', async () => {
+    const input: CreateProvisionInput = {
+      servingDid: SERVING_DID, name: 'Staff', harness: 'openclaw', placement: 'local', scopes: [],
+      workspace: { ...staffConfig, source: { ...staffConfig.source, commit: 'main' } },
+    };
+    await expect(createProvision(input)).rejects.toThrow('full commit SHA');
+    await expect(createProvision({ ...input, harness: 'nanoclaw', workspace: staffConfig })).rejects.toThrow('requires OpenClaw');
+    expect(mintAgentIdentityMock).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
+  });
+  it('throws a 409 ProvisionError when the row has no agent identity yet', async () => {
+    await expect(
       renderEnvelopeForRow({
         harness: 'nanoclaw',
         agentDid: null,
@@ -588,11 +635,11 @@ describe('renderEnvelopeForRow', () => {
         scopes: [],
         model: { provider: 'anthropic:claude', via: 'kernel-passthrough' },
       } as never),
-    ).toThrow('Provision has no agent identity yet');
+    ).rejects.toThrow('Provision has no agent identity yet');
   });
 
-  it('renders an openclaw harness successfully', () => {
-    const rendered = renderEnvelopeForRow({
+  it('renders an openclaw harness successfully', async () => {
+    const rendered = await renderEnvelopeForRow({
       harness: 'openclaw',
       agentDid: AGENT_DID,
       servingDid: SERVING_DID,
@@ -604,8 +651,8 @@ describe('renderEnvelopeForRow', () => {
     expect(rendered.files.some((f) => f.relativePath === 'openclaw/openclaw.json')).toBe(true);
   });
 
-  it('throws a 501 ProvisionError for a harness outside the supported set', () => {
-    expect(() =>
+  it('throws a 501 ProvisionError for a harness outside the supported set', async () => {
+    await expect(
       renderEnvelopeForRow({
         harness: 'agent-zero',
         agentDid: AGENT_DID,
@@ -614,6 +661,6 @@ describe('renderEnvelopeForRow', () => {
         scopes: [],
         model: { provider: 'anthropic:claude', via: 'kernel-passthrough' },
       } as never),
-    ).toThrow(/not yet implemented/);
+    ).rejects.toThrow(/not yet implemented/);
   });
 });
