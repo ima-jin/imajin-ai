@@ -68,7 +68,7 @@ export async function expandUsableModels(brains: readonly ResolvedBrain[]): Prom
   const models = new Map<string, UsableModel>();
   const catalogs = new Map<ResolvedBrain, ModelOption[]>();
   await forEachSequential(brains, async brain => { catalogs.set(brain, await listBrainPickerOptions(brain)); });
-  await forEachSequential(brains, async (brain) => {
+  for (const brain of brains) {
     const pickerModels = catalogs.get(brain)!;
     const offered = new Set(brain.offeredModelIds ?? defaultOfferedModelIds(pickerModels));
     for (const model of pickerModels) {
@@ -80,7 +80,7 @@ export async function expandUsableModels(brains: readonly ResolvedBrain[]): Prom
       models.set(modelId, { ...winner, modelId, picked: winner.modelId === modelId,
         ...modelLimits(winner.connector, modelId, metadata) });
     }
-  });
+  }
   return [...models.values()];
 }
 
