@@ -6131,7 +6131,7 @@ paths:
       summary: Non-secret connection choices for the verified grant delegator
       description: |
         Uses the same direct-session and org-controller boundary as grant issuance.
-        Lists live inference-purpose registrations held by actingAs ?? identity.id,
+        Lists live registrations of every connector purpose held by actingAs ?? identity.id,
         never the personal session's connections when acting as an organization.
         Returns only ownerDid and connections [{provider, slot, label}], with no-store.
       security:
@@ -6272,7 +6272,7 @@ paths:
       summary: Add one capability to an existing, active grant (#2108), the additive mirror of DELETE below
       description: |
         Idempotent: adding a capability the grant already actively holds is a
-        no-op 200 (`added: false`). Re-adding a capability previously revoked
+        no-op 200 (`added: false`) unless its provider pin changes. Re-adding a capability previously revoked
         on this grant reactivates it on the same grant rather than issuing a
         sibling grant. Validated against the same closed capability registry
         as `POST /api/grants`. Same auth as the DELETE below — only the
@@ -6282,7 +6282,11 @@ paths:
         non-agent identity. actingFor is refused. The delegator is
         identity.actingAs ?? identity.id; actorDid is the authenticated human.
         Actual changes atomically emit signed delegation.grant.capability_added
-        evidence naming both, with capability. No-op 200 emits no event.
+        evidence naming both, with capability and the resulting connectionPins.
+        An existing active capability can set or change its provider pin without
+        adding a capability row (`added: false`, `connectionPins` returned).
+        This changes the pin for all capabilities of that provider on the grant;
+        other provider pins are preserved. No-op 200 emits no event.
       requestBody:
         required: false
         content:
@@ -6292,7 +6296,7 @@ paths:
               properties:
                 connectionPins:
                   type: [object, "null"]
-                  description: Optional pin for the added capability's provider; existing pins remain immutable.
+                  description: Optional exact live owner-held slot for this capability's provider. Set or change an active capability's pin; null or omission preserves pins, never unpins.
                   additionalProperties: { type: string }
       security:
         - cookieAuth: []
@@ -6315,6 +6319,10 @@ paths:
                 type: object
                 properties:
                   added: { type: boolean }
+                  connectionPins:
+                    type: object
+                    description: Resulting provider pins when a pin changed.
+                    additionalProperties: { type: string }
         "400":
           description: Unknown capability — not in the closed registry
           content:
