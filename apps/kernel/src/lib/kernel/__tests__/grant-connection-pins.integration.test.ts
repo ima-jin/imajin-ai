@@ -232,6 +232,34 @@ describe('grant pin lifecycle', () => {
     expect((await listGrantsForDelegator(owner))[0].connectionPins).toEqual({ github: 'work' });
     expect(h.signing).not.toHaveBeenCalled();
   });
+  it('does not use the personal context to modify an org grant even for its controller', async () => {
+    h.owner = 'did:imajin:org';
+    await slot();
+    await slot('artifact');
+    const id = await grant();
+    h.principal.mockResolvedValue({ identity: { id: 'did:imajin:human' } });
+    h.signing.mockClear();
+    const response = await addRoute(new Request('https://node.test/repin', {
+      method: 'PUT', body: JSON.stringify({ connectionPins: { github: 'artifact' } }),
+    }), { params: Promise.resolve({ grantId: id, capability: 'github:read' }) });
+    expect(response.status).toBe(403);
+    expect((await listGrantsForDelegator(h.owner))[0].connectionPins).toEqual({ github: 'work' });
+    expect(h.signing).not.toHaveBeenCalled();
+  });
+  it('does not repin or resurrect a revoked grant', async () => {
+    await slot();
+    await slot('artifact');
+    const id = await grant();
+    await harness.db.update(delegationGrants).set({ status: 'revoked', revokedAt: new Date() })
+      .where(eq(delegationGrants.id, id));
+    h.signing.mockClear();
+    const response = await addRoute(new Request('https://node.test/repin', {
+      method: 'PUT', body: JSON.stringify({ connectionPins: { github: 'artifact' } }),
+    }), { params: Promise.resolve({ grantId: id, capability: 'github:read' }) });
+    expect(response.status).toBe(409);
+    expect((await listGrantDetailsForDelegator(h.owner))[0]).toMatchObject({ status: 'revoked', connectionPins: { github: 'work' } });
+    expect(h.signing).not.toHaveBeenCalled();
+  });
   it('rolls back a repin and its history when signing fails', async () => {
     await slot();
     await slot('artifact');

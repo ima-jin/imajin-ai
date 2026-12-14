@@ -460,7 +460,7 @@ export function addGrantCapability(params: {
       await tx.insert(delegationGrantCapabilities).values({ id: generateId('gcap'), grantId: params.grantId, capability, status: 'active' });
     }
 
-    log.info({ grantId: params.grantId, delegatorDid: params.requestedBy, capability }, 'Delegation grant capability added');
+    log.info({ grantId: params.grantId, delegatorDid: params.requestedBy, capability, added, pinsChanged }, 'Delegation grant capability updated');
     await recordGrantEvent(tx, { grantId: params.grantId, event: 'capability_added', delegatorDid: grant.delegatorDid, actorDid: params.actorDid ?? params.requestedBy, capability,
       ...connectionPinEvidence(connectionPins) });
 
