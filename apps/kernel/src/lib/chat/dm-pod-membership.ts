@@ -62,7 +62,7 @@ export async function resolveDmSendRecipient(
     return { ok: false, status: 400, error: 'Invalid recipientDid' };
   }
   if (parseConversationDid(conversationDid).type !== 'dm' || recipientDid) {
-    return { ok: true, recipientDid: recipientDid as string | null ?? null };
+    return { ok: true, recipientDid: recipientDid ?? null };
   }
   const pair = await findDmPodPair(conversationDid, senderDid);
   return pair

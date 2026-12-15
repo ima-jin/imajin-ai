@@ -487,6 +487,28 @@ async function postBareMessage(conversationDid: string, recipientDid?: unknown) 
 }
 
 describe('DM membership recovery and delivery', () => {
+  it('accept links the existing canonical DM without rewriting its name or history', async () => {
+    const did = dmDid(org, person);
+    await database.insert(chat.conversationsV2).values({ did, type: 'dm', name: 'Existing DM', createdBy: person });
+    await database.insert(chat.conversationMembers).values({ conversationDid: did, memberDid: person });
+    await database.insert(chat.messagesV2).values({
+      id: 'prior-message', conversationDid: did, fromDid: person, content: { text: 'Prior message' },
+    });
+    const conversationsBefore = await database.select().from(chat.conversationsV2);
+    const messagesBefore = await database.select().from(chat.messagesV2);
+    await create();
+    asRecipient();
+    expect((await transition('accept')).status).toBe(201);
+    expect(await database.select().from(chat.conversationsV2)).toEqual(conversationsBefore);
+    expect(await database.select().from(chat.messagesV2)).toEqual(messagesBefore);
+    expect((await database.select().from(chat.conversationMembers)).map(row => row.memberDid).sort())
+      .toEqual([org, person].sort());
+    expect(await database.select().from(graph.podsInConnections)).toEqual([
+      expect.objectContaining({ conversationDid: did }),
+    ]);
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
   it.each([controller, org])('owner %s → own agent after direct accept sends one agent notification', async ownerDid => {
     await database.update(auth.identities).set({ subtype: 'agent' }).where(eq(auth.identities.id, person));
     mocks.effective.mockResolvedValue({ ok: true, effectiveDid: ownerDid, via: 'session', composedBy: null });
@@ -611,6 +633,15 @@ describe('single-member DM data repair', () => {
     const before = await Promise.all(tables.map(table => database.select().from(table)));
     expect(await repairSingleMemberDms()).toBe(0);
     expect(await Promise.all(tables.map(table => database.select().from(table)))).toEqual(before);
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
+  it('serializes concurrent repair attempts without duplicate members or attestations', async () => {
+    await seedLegacy();
+    await seedPod();
+    expect((await Promise.all([repairSingleMemberDms(), repairSingleMemberDms()])).sort()).toEqual([0, 1]);
+    expect(await database.select().from(chat.conversationMembers)).toHaveLength(2);
+    expect(await database.select().from(auth.attestations)).toHaveLength(1);
     expect(mocks.notify).not.toHaveBeenCalled();
   });
 
