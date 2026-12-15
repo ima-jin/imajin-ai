@@ -230,6 +230,47 @@ OpenClaw's grant surface reuses `@imajin/auth`'s existing
 harness-agnostic (sourced from that same registry for `nanoclaw`), so no new
 scopes were needed.
 
+## Staff workspaces and semantic memory
+
+OpenClaw staff provisions record `workspace.source` (repository, path, full
+commit SHA and connector reference), role and timezone in existing provision
+configuration. The kernel resolves the verified personal/org owner's live
+GitHub OAuth read authority and disclosure allowlist at that pin; it never
+borrows node credentials or the human controller's personal connector.
+Template policy remains template-owned. Rendered files carry both DIDs and
+fresh active grant IDs/capabilities, not guessed IDs from requested scopes.
+
+`WORKSPACE-MANIFEST.json` lists explicit files, including nested skills/support
+text, with `template` or `staff` ownership. Template files refresh on apply;
+staff files seed once and remain byte-identical. Unlisted files remain untouched.
+Only a missing manifest selects the legacy eight-file rendering behavior,
+which refreshes USER's generated section while preserving its human section
+and MEMORY/memory. Invalid paths, tokens, symlinks or size bounds fail closed.
+The [staff workspace contract](../../deploy/openclaw/README.md#staff-workspace-pinned-artifact-owned-templates)
+owns the schema, receipt checks, dry-run/apply and first-run completion rules.
+Workspace-only apply does not mint a new identity, start compose, send callbacks
+or replace runtime config/keys.
+
+An API provision may explicitly choose `memoryEmbeddings: {connector, model}`
+using an existing compatible connector and embedding model; absent choices do
+not infer a vendor/model for legacy provisions. OpenClaw bundles configure
+`memory.search` with `provider: "imajin-memory"`, that model, `fallback: "none"`
+and the loopback passthrough. Its sole `apiKey` value, `imajin-local-proxy`,
+is a public compatibility marker, not a credential. The plugin constructs
+fresh agent JWTs; no provider key, bearer, secret header or JWT reference is
+rendered into config or added to box environment.
+
+Enable the compatible Imajin plugin and approve its embedding-provider and
+tool-result middleware capabilities. Embedding calls use existing inference
+authority, connector spend cap and signed model-usage budget with the agent
+as signer and the verified serving principal, not a new budget line. On missing,
+unreachable or denied embeddings, plugin middleware supplies `keyword-only`
+workspace results with a narrower-corpus warning, not a tool error, another
+identity/vendor, transcripts or wiki fallback. See the
+[embeddings transport guide](../../packages/openclaw-infer-passthrough/README.md#memory-embeddings).
+Source support does not prove a plugin is installed or semantic search works
+on a particular box.
+
 ## 9. Model on your own LAN? That's local placement, not a connector URL.
 
 The hosted kernel cannot and will not reach private-range hosts behind a

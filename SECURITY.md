@@ -132,13 +132,41 @@ close them as the work lands. As of this writing:
   untrusted local/shared-host-network workloads or bypass the proxy with a
   public gateway/Funnel. See the [Control UI runbook](deploy/openclaw/README.md).
 - **Connection pins constrain selection, not grant authority.** Optional signed
-  provider-to-slot pins on delegation grants are immutable. MCP connector tools
+  provider-to-slot pins on delegation grants can be re-pinned only by their
+  verified personal/org owner through a signed atomic capability update.
+  The change applies to all capabilities of that provider on the grant;
+  unrelated pins/capabilities remain, and omission/null/empty updates cannot
+  clear a pin. All-purpose slot metadata is not credential access. MCP connector tools
   and HTTP scope-manifest resolution enforce applicable live pins without
   primary fallback on mismatch, unavailable slots or conflict; an unpinned
   sibling cannot widen a pin. Personal and org choices belong to the verified
   acting delegator. This does not alter inference selection or the GitHub
   proxy's separate audience-PAT binding. Expiry labels are derived on reads;
   they do not change stored grants or enforcement.
+- **Agent connections require owner-key proof.** Connecting or disconnecting
+  two controlled agent/presence identities needs a fresh five-minute single-use
+  human signature bound to the acting owner, pair and action. Org brokering
+  requires its current human owner with auth access, not an ordinary member,
+  admin-only role or agent delegate. The node witnesses that proof; agents
+  remain distinct signers and are not promoted. Disconnect retains history and
+  does not guarantee revocation of an existing DM thread.
+- **Discovery is not provider verification.** App-token `delegatedConnectors`
+  exposes only the authenticated grantee's live authority metadata, not keys,
+  tokens or vault references. Denied/conflicting/missing pins fail closed;
+  target-bound audiences are not blanket authority. Optional grant-store
+  failure is explicit and does not erase identity/own connector/model results.
+  Offered models curate discovery, not explicit-model authorization; only
+  connector owners edit the list, including authorized org owner/admin context.
+- **Staff templates and semantic memory retain custody boundaries.** Pinned
+  staff source uses the verified owner's existing GitHub OAuth grant and repo
+  disclosure allowlist, with no node or personal fallback. Manifest paths,
+  source Git tree modes, tokens, sizes and local symlinks are validated;
+  apply preserves staff-owned continuity and does not replace runtime keys.
+  Memory embeddings require an explicit existing connector/model and fresh
+  agent auth through the passthrough; the rendered compatibility marker is
+  public, not a credential. Approved plugin middleware degrades only to
+  workspace keyword search, never another vendor/identity or transcript corpus.
+  See the [provisioner guide](docs/agents/envelope-provisioner.md#staff-workspaces-and-semantic-memory).
 - **`.fair` manifests are machine-readable commercial instructions, not legal instruments.** They
   do not by themselves establish copyright ownership, resolve disputes, or carry tax/jurisdiction
   semantics.

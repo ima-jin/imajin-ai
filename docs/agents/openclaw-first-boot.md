@@ -18,10 +18,24 @@ Reloading still loses the response-only key; provision reads and idempotent
 retries cannot recover it. An acknowledgment does not prove safe file storage.
 The owner and defaults use the verified personal or organization acting identity.
 Install OpenClaw and the Imajin plugin using their supported installation paths.
-Place the bundle's `openclaw/AGENTS.md`, `SOUL.md`, `MEMORY.md`, `USER.md` and
-`memory/` in this agent's OpenClaw workspace. Merge its plugin block into the
+For pinned staff provisions, use the [workspace manifest and apply contract](../../deploy/openclaw/README.md#staff-workspace-pinned-artifact-owned-templates)
+to install the complete listed instruction/skill tree and verify its source
+receipt. Re-apply refreshes template-owned files, preserves staff-owned
+continuity and never replaces runtime config/keys; only a missing manifest
+uses legacy eight-file behavior. For generic bundles, place the supplied
+workspace files in this agent's workspace. Merge its plugin block into the
 actual gateway config instead of replacing unrelated plugin settings.
 The generated `SETUP.md` covers the workspace and identity steps.
+
+An explicit provision `memoryEmbeddings` choice enables semantic memory with
+the compatible plugin's approved embedding-provider and tool-result middleware
+capabilities. It uses the local passthrough and the existing connector budget;
+the rendered `imajin-local-proxy` marker is public, not a provider credential.
+Unavailable embeddings produce workspace-only `keyword-only` results and a
+narrower-corpus warning through plugin middleware. No choice is inferred for
+older provisions. Follow the [provisioner guide](envelope-provisioner.md#staff-workspaces-and-semantic-memory)
+and generated SETUP, rather than adding a key or switching provider to bypass
+a refused request.
 
 The plugin requires map mode: `gatewayAgent: "main"` selects `agents.main`.
 That entry contains the agent `did`, the verified personal or organization owner
