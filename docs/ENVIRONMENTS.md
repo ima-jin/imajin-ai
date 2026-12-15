@@ -52,6 +52,16 @@ SSH public keys arrive through the authenticated install selection; they are not
 a node-wide authorized-key environment setting. These contracts do not establish
 that any host is deployed, interactive SSH works, or a template has chat access.
 
+Provision-record staff workspaces are separate from owner-box template execution:
+they record a full source commit, path and the verified owner's GitHub OAuth
+connector, with no new environment secret or node-token fallback. Manifest-owned
+instructions/skills and staff-owned continuity follow the
+[workspace contract](../deploy/openclaw/README.md#staff-workspace-pinned-artifact-owned-templates).
+An explicit `memoryEmbeddings` connector/model choice uses the existing
+agent-mode passthrough and budget; do not add provider keys or static JWT headers
+to box config/environment. Plugin capabilities and keyword fallback are described
+in [first boot](agents/openclaw-first-boot.md).
+
 ## Database isolation
 
 Use a separate database and credential per environment. The recorded kernel
@@ -225,6 +235,14 @@ requires the configured per-environment path. Health exposes only vault status,
 path, entry count, last-loaded time and bootstrap state, never field names/values.
 
 ## App-owned secrets and restarts
+
+Provider-billed usage uses separate vault-held billing credentials and live
+`warp:billing`/`moonshot:billing` grants, not dispatch/inference keys or new
+environment knobs. Vendor eligibility/reporting and publication delays still
+apply. Direct gateway usage additionally needs the compatible plugin and explicit
+`openclaw-hooks` emitter registration; source presence does not enable it.
+See [cost reporting](DEVELOPER.md#incurred-only-cost-reports) before comparing
+incurred observations, billed statements and emitter health.
 
 Apps declare secret names/kinds in `imajin.app.json`. Manifest sync adds slots
 only. Random values require signed Generate; existing/operator-supplied strings
