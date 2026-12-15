@@ -14,6 +14,7 @@ on:
 # reviewer: repo admin). Anyone with write access can dispatch; the job holds
 # until a reviewer approves the pending deployment — from anywhere, no ssh.
 # The run log is the record of what was deployed, by whom, approved by whom.
+# npm publishing must follow a successful production-gated deploy.
 concurrency:
   group: deploy-prod
   cancel-in-progress: false
