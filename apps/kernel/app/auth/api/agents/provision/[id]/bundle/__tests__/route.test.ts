@@ -15,6 +15,11 @@ const { requireAuthMock, getProvisionMock, renderEnvelopeForRowMock } = vi.hoist
 }));
 const { addBundleMock } = vi.hoisted(() => ({ addBundleMock: vi.fn() }));
 vi.mock('@/src/lib/auth/passthrough-bundle', () => ({ addPassthroughBundle: addBundleMock }));
+const { prepareWakeMock } = vi.hoisted(() => ({ prepareWakeMock: vi.fn() }));
+vi.mock('@/src/lib/auth/provision-wake-hook', () => ({
+  needsProvisionWakeHook: (row: { harness: string }) => row.harness === 'openclaw',
+  prepareProvisionWakeHook: prepareWakeMock,
+}));
 
 vi.mock('@imajin/auth', () => ({
   requireAuth: requireAuthMock,
@@ -38,7 +43,7 @@ vi.mock('@/src/lib/auth/agent-provisioner', () => ({
   ProvisionError: ProvisionErrorMock,
 }));
 
-import { GET } from '../route';
+import { GET, POST } from '../route';
 
 const OWNER = 'did:imajin:ryan';
 const ENDPOINT = 'http://localhost:3000/auth/api/agents/provision/prov_1/bundle';
@@ -56,6 +61,51 @@ function ctx(id = 'prov_1') {
 beforeEach(() => {
   vi.clearAllMocks();
   addBundleMock.mockImplementation(async rendered => rendered);
+});
+
+describe('POST bundle wake preparation', () => {
+  it.each([OWNER, 'did:imajin:org'])('prepares only for the verified effective owner %s', async servingDid => {
+      requireAuthMock.mockResolvedValue({ identity: { id: OWNER, ...(servingDid === OWNER ? {}
+        : { actingAs: servingDid, actingAsRole: 'admin' }) } });
+      getProvisionMock.mockResolvedValue({ servingDid, placement: 'local', harness: 'openclaw', agentDid: 'did:imajin:staff' });
+      prepareWakeMock.mockResolvedValueOnce({ grantId: 'vdg_fake_ref' });
+      const response = await POST(makeRequest(), ctx());
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(await response.json()).toEqual({ grantId: 'vdg_fake_ref', status: 'sealed' });
+      expect(prepareWakeMock).toHaveBeenCalledWith('prov_1', servingDid);
+  });
+  it.each([
+    { id: OWNER, actingFor: OWNER },
+    { id: OWNER, actingAs: 'did:imajin:org', actingAsRole: 'member' },
+    { id: OWNER, subtype: 'agent' },
+  ])('refuses delegated or non-admin grant management %#', async identity => {
+    requireAuthMock.mockResolvedValue({ identity });
+    expect((await POST(makeRequest(), ctx())).status).toBe(403);
+    expect(prepareWakeMock).not.toHaveBeenCalled();
+  });
+  it.each([
+    [null, 404],
+    [{ servingDid: 'did:imajin:other' }, 403],
+    [{ servingDid: OWNER, status: 'revoked' }, 403],
+    [{ servingDid: OWNER, harness: 'nanoclaw', agentDid: 'did:imajin:staff' }, 400],
+    [{ servingDid: OWNER, harness: 'openclaw', placement: 'local' }, 400],
+  ])('refuses missing, revoked, foreign or unsupported provisions %#', async (row, status) => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER } });
+    getProvisionMock.mockResolvedValue(row);
+    expect((await POST(makeRequest(), ctx())).status).toBe(status);
+    expect(prepareWakeMock).not.toHaveBeenCalled();
+  });
+  it('propagates unauthenticated requests and redacts vault failure details', async () => {
+    requireAuthMock.mockResolvedValueOnce({ error: 'Unauthorized', status: 401 });
+    expect((await POST(makeRequest(), ctx())).status).toBe(401);
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER } });
+    getProvisionMock.mockResolvedValue({ servingDid: OWNER, placement: 'local', harness: 'openclaw', agentDid: 'did:imajin:staff' });
+    prepareWakeMock.mockRejectedValueOnce(new Error('vault private failure detail'));
+    const response = await POST(makeRequest(), ctx());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'Unable to prepare sealed wake hook' });
+  });
 });
 
 describe('GET /auth/api/agents/provision/[id]/bundle', () => {

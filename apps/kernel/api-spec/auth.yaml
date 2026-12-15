@@ -3909,6 +3909,73 @@ paths:
         "403": { description: Caller cannot provision for the selected principal }
         "409": { description: Handle already taken }
 
+  /api/agents/provision/{id}/bundle:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [auth]
+      operationId: prepareAgentWakeHook
+      summary: Prepare a sealed OpenClaw wake hook for an existing provision
+      description: |
+        Empty request body. Requires the provision's verified effective owner;
+        organization callers must be owner/admin with auth-service access and
+        send X-Acting-As. Agents, delegated callers and revoked provisions are
+        refused. Retains the existing identity and provision. Generates the opaque
+        bearer only inside the kernel vault mint/provision path, seals it through
+        static-secret delegation custody, and grants only the agent DID access.
+        Repeated calls reuse the same grant; unavailable grants or orphan fields
+        require explicit vault renewal, never silent rotation. Tier 1 custody
+        is refused. Returns identifiers only, with Cache-Control no-store.
+        Fetch the bundle afterwards and run its seal-wake-hook.mjs as the
+        gateway OS user/profile with an existing agent-authenticated bearer in
+        IMAJIN_AGENT_TOKEN. Delivery uses the existing purpose-bound grant
+        list/fetch/ack routes; the helper pipes the value directly into the
+        sealed store on stdin and never prints or persists plaintext.
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Wake bearer sealed, or existing active grant reused
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, grantId]
+                properties:
+                  status: { type: string, enum: [sealed] }
+                  grantId: { type: string }
+        "400": { description: Not an OpenClaw provision or no agent identity }
+        "401": { description: Authentication required }
+        "403": { description: Not the effective owner, insufficient org role, agent delegation or revoked provision }
+        "404": { description: Provision not found }
+        "409": { description: Unable to prepare sealed wake hook; no secret details returned }
+    get:
+      tags: [auth]
+      operationId: downloadAgentProvisionBundle
+      summary: Download a local-placement or pinned staff bundle
+      description: |
+        Requires the provision's effective owner (X-Acting-As for an org).
+        OpenClaw configuration is verified before delivery: both top-level
+        wsNotifications and agents.main.wsNotifications contain connection-request
+        and chat-message scopes, canonical main-session routing and a hookToken
+        SecretRef matching the Gateway hooks.token. Missing configuration fails
+        closed. Bundles contain references and the sealing helper, never bearers.
+        Merge the plugin block AND top-level hooks, then seal before restarting.
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200": { description: Rendered harness, files and manualSteps }
+        "400": { description: Hosted provision without a pinned staff workspace }
+        "401": { description: Authentication required }
+        "403": { description: Not the effective owner or revoked provision }
+        "404": { description: Provision not found }
+        "500": { description: Bundle rendering or verification failed }
+
   /api/agents/adopt:
     post:
       tags: [auth]

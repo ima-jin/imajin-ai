@@ -258,6 +258,7 @@ describe('runProvision — validation', () => {
     ['harness', 'Invalid pinned staff bundle'],
     ['path', 'Invalid rendered bundle path'],
     ['tokens', 'Unresolved workspace template token'],
+    ['notifications', 'notification configuration missing'],
   ])('refuses a bad pinned bundle (%s) before writing', async (failure, message) => {
     const provision = makeProvision({ harness: 'openclaw', placement: 'local',
       model: { provider: 'fixture', via: 'kernel-passthrough', workspace: staffConfig } });
@@ -276,6 +277,12 @@ describe('runProvision — validation', () => {
     if (failure === 'harness') rendered.harness = 'nanoclaw';
     if (failure === 'path') rendered.files = [...rendered.files, { relativePath: '../escape', content: 'bad' }];
     if (failure === 'tokens') rendered.files = [...rendered.files, { relativePath: 'openclaw/HEARTBEAT.md', content: '{{BAD}}' }];
+    if (failure === 'notifications') {
+      const file = rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!;
+      const config = JSON.parse(file.content);
+      delete config.plugins.entries.imajin.config.agents.main.wsNotifications;
+      file.content = JSON.stringify(config);
+    }
     const impl = vi.fn(async url => String(url).endsWith('/bundle')
       ? failure === 'fetch' ? new Response(null, { status: 403 }) : Response.json(rendered)
       : Response.json({ provision })) as unknown as typeof fetch;
