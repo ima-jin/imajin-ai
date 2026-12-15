@@ -24,11 +24,13 @@ protection or deploy by pulling source on the production host.
    `tag-release.yml` detects that release through merge history, tags the result
    and explicitly dispatches production deployment against the tag.
 4. `deploy-prod.yml` still waits for the existing `production` Environment
-   reviewer approval. Tag creation does not bypass that gate.
-5. A separate `publish-npm` job calls the reusable publish workflow with
-   `package: all`, `registries: npmjs` and the exact release tag. No manual
-   publish step is needed for a release; npm publishing does not wait for the
-   deployment approval.
+   reviewer approval and must deploy successfully. Tag creation does not bypass
+   that gate; a failed, cancelled or skipped deploy publishes nothing.
+5. Its dependent `publish-npm` job calls the reusable publish workflow with
+   `package: all`, `registries: npmjs` and the exact deployed SHA, resolved from
+   `github.event.inputs.ref || github.ref_name` at deploy time. No manual publish
+   step is needed. `tag-release.yml` only tags, dispatches deployment and handles
+   close-out; it never publishes npm packages.
 
 Release close-out is automatic: a separate `close-out` job
 creates the GitHub Release with generated notes and
@@ -79,9 +81,11 @@ Auth errors, server errors, malformed data and network uncertainty fail closed.
 Packages publish in dependency order and stop at the first failure. Re-running a
 partially failed job resumes unpublished packages, not silent partial success.
 
-An authorized backfill may dispatch `publish-packages.yml` for selected packages
-and registries using the version already committed at its selected ref. Dry-run
-validates packaging, not registry credentials or Trusted Publisher configuration.
+Manual `publish-packages.yml` dispatches support packaging dry runs and the
+GitHub Packages mirror. Real npm publication is rejected unless called by
+`deploy-prod.yml` with the deployed commit SHA; the legacy fallback cannot bypass
+this check. Dry-run validates packaging, not registry credentials or Trusted
+Publisher configuration.
 
 ## Trusted Publishing and provenance
 
@@ -90,13 +94,25 @@ npm CLI in the workflow. It asserts a supported CLI floor before publishing;
 consult that source and [npm's Trusted Publishing documentation](https://docs.npmjs.com/trusted-publishers/)
 for current tooling requirements instead of copying a tool-version history here.
 
-For each package, configure npm's GitHub Actions Trusted Publisher for
-`ima-jin/imajin-ai`, with no Environment name for this publish job, and permit
-the workflow's actual `npm publish` action. Automatic release publication is
-called from `tag-release.yml`; manual backfills use `publish-packages.yml`.
-Confirm reusable-workflow issuer matching and supported publisher count in npm's
-current documentation/UI, then prove each intended path with a real publication.
-A successful manual dispatch does not prove the automatic release path.
+On all 12 packages (`cid tokens config ui vault-core db fair auth-client media
+onboard auth logger`), Ryan configures npm's GitHub Actions Trusted Publisher:
+- Repository owner: `ima-jin`; repository: `imajin-ai`.
+- Workflow filename: `deploy-prod.yml` (the caller, not `publish-packages.yml`).
+- Environment name: `production`.
+- Direct publish: allowed (not staged publishing).
+
+Replace the previous `tag-release.yml` / no-environment publisher; do not retain
+an alternate ungated npm publisher. GitHub Actions does not permit `environment`
+on a reusable-workflow call. The actual `publish` job in `publish-packages.yml`
+therefore declares `production` for npmjs, so its OIDC token carries that
+environment claim; the GitHub Packages-only path has no environment. The caller
+grants `id-token: write` and waits for the production deploy through `needs: deploy`.
+The existing production approval gates this release path, not tag creation.
+GitHub evaluates protection rules per job: the sequential publishing job may
+request another approval for the same `production` environment after deployment.
+Do not bypass or weaken its protection rules to avoid that prompt; reconciling
+a strict single-approval requirement with separate environment-bound jobs needs
+an operator decision.
 
 `scripts/publish-package.sh` tries OIDC with a throwaway npm config that has no
 static auth token. npmjs publication uses public access and provenance. If that
@@ -110,6 +126,12 @@ the preparation script supplies missing metadata. Inspect the package's publishe
 provenance and the real job log: expect `Authenticated via OIDC Trusted Publishing`
 without a fallback warning. An already-published skip proves no auth path.
 See [npm provenance](https://docs.npmjs.com/generating-provenance-statements/).
+
+On the next real release, after the production approval and successful deploy,
+inspect all 12 package logs for that OIDC success message with no fallback
+warning, and each package's npm provenance for `deploy-prod.yml` and the deployed
+SHA. A skipped version does not prove OIDC. Do not manually dispatch a workflow
+to test publishing.
 
 Retire the legacy token only after every publishable package has succeeded via
 the automatic release's OIDC path with no fallback warning. The scope owner then

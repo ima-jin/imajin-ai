@@ -27,12 +27,12 @@ describe('resolvePublishParams', () => {
     expect(result).toEqual({ list: SDK_PACKAGES, doNpmjs: false, doGhp: true, dryRun: false });
   });
 
-  it('a workflow_call from tag-release.yml (#2578) is input-driven: push on refs/heads/main, package=all, npmjs only', () => {
+  it('a workflow_call from deploy-prod.yml is input-driven: release tag push, package=all, npmjs only', () => {
     // Inside a reusable workflow github.event_name/github.ref are the CALLER's,
-    // so tag-release.yml's call arrives as a push on main with real inputs.
+    // so deploy-prod.yml's call arrives with its release event and real inputs.
     const result = resolvePublishParams({
       eventName: 'push',
-      ref: 'refs/heads/main',
+      ref: 'refs/tags/v0.9.1',
       inputPackage: 'all',
       inputRegistries: 'npmjs',
       inputDryRun: 'false',

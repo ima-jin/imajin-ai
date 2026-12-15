@@ -77,23 +77,23 @@ deliberately no second, competing bump path here.
    published — see "Smoke-testing a published version" below.
 
 **npmjs.org is automatic (#2578):** when the release PR merges,
-`tag-release.yml` tags `vX.Y.Z` and, in the same run, publishes every
+`tag-release.yml` tags `vX.Y.Z` and dispatches `deploy-prod.yml`. Only after
+production approval and a successful deploy does that workflow publish every
 publishable package (the four above plus the rest of `ALL_PACKAGES`) to
-npmjs.org at that version by calling `publish-packages.yml` — nobody has to
-remember to run it. A version already on npm is skipped, so re-running is safe;
-a failed publish fails the run. See `docs/npm-publishing.md`'s "Automatic npm
-publish on a release tag". The `packages-v*` tag above remains the GitHub
+npmjs.org by calling `publish-packages.yml` on the exact deployed SHA.
+A version already on npm is skipped, so retrying is safe; a failed publish
+fails the run. See `docs/npm-publishing.md`'s "Cutting a release".
+The `packages-v*` tag above remains the GitHub
 Packages path for the four SDK packages. npmjs publishes authenticate with OIDC
 Trusted Publishing and carry provenance (#1589); the one-time npmjs.org operator
 setup and the `NPM_TOKEN` fallback/cut-over are in `docs/npm-publishing.md`'s
-"npm Trusted Publishing (OIDC)".
+"Trusted Publishing and provenance": caller `deploy-prod.yml`, environment
+`production`, direct publish allowed.
 
-Ad hoc publishes outside a release (backfilling a package, or a one-off
-re-publish) still go through `workflow_dispatch` on the same workflow, which is
-safe to run against versions that already exist. Like the tag path, `workflow_dispatch`
-has no version-bump input either — every publish, for every package, ships
-exactly the version already committed in that package's `package.json`. Bump
-it in a normal PR, merge, *then* dispatch/tag.
+Ad hoc dispatches of the publish workflow support dry runs and the GitHub
+Packages mirror only. Real npm publication requires the successful production
+deploy caller, including when the optional legacy token is configured. There is
+no version-bump input: publication uses the version committed at the deployed SHA.
 
 ## Consumer: installing from GitHub Packages
 

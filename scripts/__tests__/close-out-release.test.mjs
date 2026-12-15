@@ -198,10 +198,12 @@ describe('workflow and operator docs contract', () => {
   });
 
   it('keeps npm publishing independent of a failed close-out job', () => {
-    const publish = workflow.jobs['publish-npm'];
-    expect(publish.needs).toBe('tag-and-deploy');
+    const prod = YAML.parse(readFileSync(new URL('../../.github/workflows/deploy-prod.yml', import.meta.url), 'utf8'));
+    const publish = prod.jobs['publish-npm'];
+    expect(workflow.jobs['publish-npm']).toBeUndefined();
+    expect(publish.needs).toBe('deploy');
     expect(publish.needs).not.toContain('close-out');
-    expect(publish.if).toBe("${{ needs.tag-and-deploy.outputs.is_release == 'true' }}");
+    expect(publish.if).toBeUndefined();
   });
 
   it('preserves the existing automatic and recovery triggers', () => {
