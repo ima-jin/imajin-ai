@@ -250,6 +250,28 @@ describe('issue #2995 operator acceptance across real import, vault and delegati
     await db.update(vaultDelegationGrants).set({ status: 'revoked' });
     expect(await receivedZoneGrants(request).then(r => r.json())).toEqual({ grants: [] });
   });
+  it('excludes an expired active grant from the grantee route without fetching the credential', async () => {
+    const grant = await sealForAgent();
+    const request = new NextRequest('https://kernel.test/cloudflare/api/grants');
+    expect((await receivedZoneGrants(request).then(r => r.json())).grants).toHaveLength(1);
+    await db.update(delegationGrants).set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(delegationGrants.id, grant.id));
+    const providerCalls = vi.mocked(fetch).mock.calls.length;
+    const credentials = await db.select().from(vaultDelegationGrants);
+
+    const result = await receivedZoneGrants(request);
+    const body = await result.json();
+    visible.push(body);
+    expect(result.status).toBe(200);
+    expect(result.headers.get('Cache-Control')).toBe('no-store');
+    expect(body).toEqual({ grants: [] });
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(providerCalls);
+    expect(await db.select().from(vaultDelegationGrants)).toEqual(credentials);
+    const [expired] = await db.select().from(delegationGrants).where(eq(delegationGrants.id, grant.id));
+    expect(expired.status).toBe('active');
+    expect(expired.lastUsedAt).toBeNull();
+  });
+
   it('allows the current group human controller to grant, list, renew and revoke on /jin without repasting a token', async () => {
     await sealForAgent();
     h.identity = { id: HUMAN, scope: 'actor', subtype: 'human' };
