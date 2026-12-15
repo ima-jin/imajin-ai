@@ -224,7 +224,8 @@ this demonstrates polling and grouping, not a live plugin/gateway round trip.
 ## Incurred-only cost reports
 
 The cost report is **our meter**, not an invoice reader. It keeps `usage.incurred` separate from `usage.billed`: incurred reports do not add billed readers, balance polling or receipt ingestion.
-Compare the meter report with vendor invoices by hand for the same UTC period.
+Compare the meter report with the separate billed/reconciliation view over the
+same period; vendor statements keep their own calendar boundaries.
 Discover the contract at `/usage/api/spec` (`apps/kernel/api-spec/usage.yaml`).
 
 The existing authenticated `GET /usage/api/summary` accepts:
@@ -274,6 +275,51 @@ Unknown models use the explicitly estimated connector fallback rate; missing
 token counts stay unpriced. Moonshot JSON and SSE use our rate card, never an
 upstream `usage.cost` or account balance. The existing OpenRouter-specific
 explicit-cost contract is unchanged.
+
+### Gateway observations and emitter health
+
+The companion OpenClaw plugin emits direct Anthropic, Kimi and Ollama assistant
+turns as signed `usage.incurred`, carrying agent/session/external IDs and bounded
+cache read/write counts. It excludes Imajin-routed turns already metered by
+the passthrough. Enable the compatible plugin and explicitly register
+`openclaw-hooks` with the existing emitter control and approved `usage:emit`
+authority; installation does not take over the source automatically. A private
+retry outbox preserves delivery through outages, and ingestion deduplicates
+before publishing. Follow the plugin's
+[gateway usage guide](https://github.com/ima-jin/openclaw-imajin-plugin/blob/main/docs/gateway-usage.md);
+tests do not prove live delivery latency or loop-match coverage.
+
+The owner-scoped emitter registry and operator-only Spend lane expose the same
+last-row timestamp, 24-hour/seven-day counts, row-weighted loop join rate,
+independent activity and sanitized persisted failure evidence. Red means no
+rows in 24 hours despite observed activity, or less than 90% joined over seven
+days; null-session rows are unmatched. Idle, unknown and revoked are distinct.
+Only `adapter:warp` currently has independent dispatch/resume activity evidence;
+other sources do not invent inactivity. Failure evidence needs retained logging.
+
+### Provider-billed statements
+
+Warp enterprise credit statements and Kimi/Moonshot global-USD daily bills
+populate `usage.billed` independently of the incurred meter. Seal billing-only
+keys through the provider billing-key controls with active `warp:billing` or
+`moonshot:billing` grants under the verified personal or acting-org owner.
+Never substitute dispatch/inference credentials or a node/personal fallback.
+
+Warp needs an enterprise-admin key and Enterprise Usage Reporting enabled;
+the vendor cannot report earlier usage retroactively. Credit conversion shares
+`usage.warp.credit-rate` with the incurred meter and retains rate evidence.
+Kimi needs a verified organization and Admin key with vendor `billing:read`.
+Its reader uses the global USD endpoint and outer total, including non-token
+charges, not a China/CNY endpoint or balance snapshot. UTC+8 day boundaries and
+the 07:00 publication delay are retained, so compare instants rather than UTC
+date labels alone.
+
+The existing billed-ingest cron pulls settled yesterday and backfills the last
+complete vendor-calendar month. Repeated ingestion upserts daily provider-wide
+rows (`model: null`); it never invents per-model allocation or bills when
+credentials/data are unavailable. Consult the [usage spec](https://jin.imajin.ai/usage/api/spec)
+for reconciliation and auth, and keep this view out of incurred-only budget
+arithmetic.
 
 ## Private-record consumers
 

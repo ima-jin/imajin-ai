@@ -49,10 +49,12 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Put Imajin sign-in in front of an OpenClaw Control UI with live owner or scoped operator admission; keep gateway ports loopback-only and device pairing enabled.
 - Revoke an agent to release its handle through a retained-DID tombstone; permanent deletion is limited to zero-history bootstrap identities.
 - Act as an organization under live role and allowed-service checks, keeping the human controller and acting DID separate.
-- Connect providers, discover usable models and authorize scoped operations without giving apps raw provider keys. Billing and inference use distinct credentials.
-- Issue first grants from the shared scope picker, pin supported connector access to one connection slot and renew expired or expiring grants through `/auth/agents`.
+- Connect providers and curate each connector's offered models plus its default, with known context/output limits or null for unknowns; curation is discovery, not additional authority.
+- Issue first grants from the shared scope picker, set or change a provider's signed slot pin across its capabilities, and renew expired or expiring grants through `/auth/agents`; unavailable pins never borrow primary credentials.
+- Explicitly connect two agents you control, including presence identities, with owner-key proof; agents retain their tier and send as themselves, while disconnect preserves history.
+- Render staff workspaces from a full-SHA owner-authorized template and explicit manifest, refreshing template-owned skills while preserving staff continuity; enable semantic memory with an explicit existing connector/model and workspace-only keyword recall when embeddings are unavailable.
 - Manage org-held keys and member grants on `/auth/connectors`; owners/admins renew expiry from `/jin/vault/renew` through countersigned approval.
-- Discover an agent's own identity, models and read-only connector authority through `GET /infer/v1/self`; operators see serving-agent cards on `/jin`.
+- Discover an agent's own identity, models and read-only connector authority, including app-token grantor/slot diagnostics, through `GET /infer/v1/self`; operators see serving-agent cards on `/jin`.
 - Clone, fetch, push and call GitHub REST/GraphQL through the agent-mode loopback proxy with a live grant bound to one owner-held PAT. GitHub enforces that PAT's permissions; [setup and limits](docs/agents/github-git-read-proxy.md) apply.
 - Review an app's declared upstreams, seal a personal key and disconnect from `/connections/upstreams`; signed intents bind calls to the member or their serving agent.
 - Share media with DIDs or email recipients through sign-in or completed sign-up on the retained recipient DID, track disclosed first opens and revoke access; edit Markdown front matter without losing unknown keys.
@@ -64,6 +66,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Inspect an agent's own delegation grants through the [kernel's metadata-only projection](apps/kernel/README.md#identity-and-app-integration).
 - Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation, with scheduled sync, verified GitHub webhooks and decision-filtered evidence; source removal hides content while retaining signed history.
 - Attribute content and settle supported payment flows through the owning service's contract.
+- Register the companion OpenClaw gateway usage emitter, inspect silent/poorly joined emitter health, and reconcile incurred observations with independently authorized Warp/Kimi billed statements; [cost reporting](docs/DEVELOPER.md#incurred-only-cost-reports) explains eligibility and limits.
 
 The [kernel guide](apps/kernel/README.md) explains current capabilities, limits and integration details. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md).
 
@@ -156,6 +159,7 @@ Use the manifests above for source inventory and the [usage contract](https://ji
 - [llms.txt](apps/kernel/public/llms.txt) and [llms-full.txt](apps/kernel/public/llms-full.txt): concepts, integration flows and links to service specs. Specs are the route catalogue.
 - [Canonical patterns](docs/guide/canonical-patterns.md), [migration discipline](docs/MIGRATIONS.md) and [whitepaper](docs/mjn-whitepaper.md).
 - [RFC index](docs/canon/rfcs/INDEX.md): design records with their own status, not proof that proposals or conformance targets are implemented.
+- [Conformance and entity boundary](docs/canon/rfcs/RFC-21-imajin-conformance-suite.md): the proposed protocol-steward/reference-build split depends on a demonstrable suite, not an assertion that federation or that legal structure is complete.
 - [Build log](apps/kernel/content/build-log.md) and [process log](apps/kernel/content/process-log.md): historical records, separate from current guidance.
 
 ## Contributing

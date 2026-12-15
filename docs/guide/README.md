@@ -40,6 +40,10 @@
 - **[Vault SSH deploy](../deploy/vault-ssh-deploy.md)** — purpose-scoped certificates, GitHub OIDC and host/runner requirements.
 - **[Inference release deployment](../../deploy/infer-passthrough/README.md)** — exact-SHA production evidence, mint-backed health and rollback.
 - **[Agent provisioning](../agents/envelope-provisioner.md#choose-the-handle)** — owner-prefixed handles, blocking Local key download/acknowledgment, revocation and bootstrap-only deletion limits.
+- **[Staff workspaces and memory](../agents/envelope-provisioner.md#staff-workspaces-and-semantic-memory)** — pinned owner-authorized templates, manifest ownership, semantic embeddings and workspace-only degraded recall.
+- **[Agent grants and connections](../../apps/kernel/README.md#identity-and-app-integration)** — signed provider-wide re-pinning and explicit owner-signed connections between controlled agents.
+- **[Model and connector discovery](../../apps/kernel/README.md#connectors-and-inference)** — owner-curated offers, known/null limits and metadata-only delegated connector diagnostics.
+- **[Usage evidence](../DEVELOPER.md#incurred-only-cost-reports)** — gateway observations, emitter health and separately authorized Warp/Kimi billed statements.
 - **[Business owner boxes](../../deploy/owner-box/README.md)** — one-time encrypted claim, pinned-template installation, derived readiness cards, profile SSH keys and owner-confirmed tailnet access; distinct from Local key downloads.
 - **[OpenClaw browser access](../../deploy/openclaw/README.md)** — Imajin sign-in, live owner/operator admission, loopback gateway and explicit device pairing.
 - **[Agent GitHub access](../agents/github-git-read-proxy.md)** — clone/fetch/push and REST/GraphQL under an exact PAT-bound owner grant; GitHub enforces the PAT's permissions.
