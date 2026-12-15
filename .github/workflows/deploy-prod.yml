@@ -23,6 +23,8 @@ jobs:
   deploy:
     runs-on: [self-hosted, imajin]
     environment: production
+    outputs:
+      deployed_sha: ${{ steps.source.outputs.sha }}
     defaults:
       run:
         working-directory: /home/jin/prod/imajin-ai
@@ -34,12 +36,16 @@ jobs:
 
     steps:
       - name: Pull latest
+        id: source
+        env:
+          DEPLOY_REF: ${{ github.event.inputs.ref || github.ref_name }}
         run: |
           # --prune/--prune-tags: stale remote-tracking refs (e.g. a deleted
           # `docs` branch) block fetching a new nested branch like `docs/foo`
           # with a D/F ref conflict (see #2239).
           git fetch --prune --prune-tags origin --tags
-          git reset --hard ${{ github.event.inputs.ref || github.ref_name }}
+          git reset --hard "$DEPLOY_REF"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Sync pm2 ecosystem config
         # Copied before the build so any cold start during build.sh uses current
@@ -240,3 +246,24 @@ jobs:
           if [ -n "${PM2_DEPLOY_STOPPED_FILE:-}" ]; then
             rm -f -- "$PM2_DEPLOY_STOPPED_FILE"
           fi
+
+  publish-npm:
+    name: Publish packages to npmjs
+    needs: deploy
+    # Default success() blocks publication after failed, cancelled or skipped
+    # deploys. Never replace it with always().
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    # Reusable callers cannot declare environment; the actual publishing job
+    # declares production. npm matches this caller AND that environment.
+    uses: ./.github/workflows/publish-packages.yml
+    with:
+      package: all
+      registries: npmjs
+      # A branch can move during deploy; publish its resolved SHA instead.
+      ref: ${{ needs.deploy.outputs.deployed_sha }}
+    secrets:
+      # Optional fallback; retirement requires a real OIDC release first.
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

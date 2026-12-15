@@ -50,9 +50,9 @@ on:
         required: false
         type: boolean
         default: false
-  # Called by tag-release.yml after it creates a `vX.Y.Z` release tag, with
-  # package=all registries=npmjs (#2578) — the same publish logic as a manual
-  # dispatch, not a copy of it. `workflow_call` has no `choice` input type, so
+  # Called by deploy-prod.yml after its production deploy succeeds, with
+  # package=all registries=npmjs and the deployed SHA.
+  # `workflow_call` has no `choice` input type, so
   # these are plain strings; the values are the same ones the dispatch choices
   # offer and are resolved by scripts/resolve-publish-params.mjs.
   workflow_call:
@@ -71,7 +71,7 @@ on:
         type: boolean
         default: false
       ref:
-        description: "Git ref to check out and publish from (the release tag). Empty = the caller's ref."
+        description: "Git ref to check out (npm releases require the resolved deployed SHA). Empty = the caller's ref."
         required: false
         type: string
         default: ""
@@ -106,6 +106,10 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # Environment belongs on the job executing npm, not the reusable call.
+    # The GitHub Packages-only mirror stays outside the production gate.
+    environment:
+      name: ${{ (inputs.registries == 'npmjs' || inputs.registries == 'both') && 'production' || '' }}
     permissions:
       contents: read
       # Required to publish to npm.pkg.github.com with the ephemeral
@@ -182,6 +186,21 @@ jobs:
           INPUT_REGISTRIES: ${{ inputs.registries }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: node scripts/resolve-publish-params.mjs
+
+      # Even the legacy token must not provide a second npm publication path.
+      # Manual dry runs and the GitHub Packages mirror remain available.
+      - name: Require production deploy caller for npm publication
+        if: steps.params.outputs.do_npmjs == 'true' && steps.params.outputs.dry_run != 'true'
+        env:
+          CALLER_WORKFLOW: ${{ github.workflow_ref }}
+          REPOSITORY: ${{ github.repository }}
+          PUBLISH_REF: ${{ inputs.ref }}
+        run: |
+          if [[ "$CALLER_WORKFLOW" != "$REPOSITORY/.github/workflows/deploy-prod.yml@"* ]] ||
+             [[ ! "$PUBLISH_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::npm publication requires deploy-prod.yml after a successful production deploy, pinned to its deployed SHA."
+            exit 1
+          fi
 
       # A selected package's dts build resolves its @imajin/* workspace
       # deps' types (e.g. vault-core → cid, config → tokens, ui → config/fair).

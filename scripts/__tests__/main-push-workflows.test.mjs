@@ -103,7 +103,8 @@ if [ "$1" = merge-base ] && [ "$OUTCOME" = not-ancestor ]; then exit 1; fi
     expect(workflow('sonarcloud-fork.yml').jobs.scan.if).toBe("github.event.workflow_run.event == 'pull_request'");
     expect(Object.keys(workflow('release.yml').on)).toEqual(['workflow_dispatch']);
     expect(workflow('tag-release.yml').on.push).toEqual({ branches: ['main'] });
-    expect(workflow('tag-release.yml').jobs['publish-npm'].uses).toBe('./.github/workflows/publish-packages.yml');
+    expect(workflow('tag-release.yml').jobs['publish-npm']).toBeUndefined();
+    expect(workflow('deploy-prod.yml').jobs['publish-npm'].uses).toBe('./.github/workflows/publish-packages.yml');
     expect(workflow('deploy-prod.yml').on.push).toEqual({ tags: ['v*'] });
     expect(workflow('deploy-prod.yml').jobs.deploy.environment).toBe('production');
     expect(workflow('publish-packages.yml').on.push).toEqual({ tags: ['packages-v*'] });
