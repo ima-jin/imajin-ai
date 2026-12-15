@@ -20,6 +20,7 @@ export async function listCloudflareZoneGrants(agentDid: string) {
     .where(and(
       eq(delegationGrants.agentDid, agentDid),
       eq(delegationGrants.status, 'active'),
+      // schemas/auth.ts declares expires_at .notNull(), so this cannot drop a live null-expiry grant.
       gt(delegationGrants.expiresAt, new Date()),
       eq(delegationGrantCapabilities.status, 'active'),
       inArray(delegationGrantCapabilities.capability, [...CLOUDFLARE_CAPABILITIES]),
