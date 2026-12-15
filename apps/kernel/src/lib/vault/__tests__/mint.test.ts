@@ -56,6 +56,7 @@ vi.mock('@/src/lib/kernel/id', () => ({
 }));
 
 vi.mock('../index', () => ({
+  vaultService: { set: vi.fn().mockResolvedValue(undefined) },
   sealAndGrantStaticSecret: mockSealAndGrantStaticSecret,
   revokeStaticSecretGrant: mockRevokeStaticSecretGrant,
 }));
@@ -105,7 +106,8 @@ vi.mock('drizzle-orm', () => ({
   eq: (_col: unknown, value: unknown) => ({ __eq: value }),
 }));
 
-import { mintKeypair, revokeMintedKey, mintedKeyField, emitMintedEvents, emitRevokedEvents, emitWithdrawnEvents } from '../mint.js';
+import { mintKeypair, mintProvisionHookToken, revokeMintedKey, mintedKeyField, emitMintedEvents, emitRevokedEvents, emitWithdrawnEvents } from '../mint.js';
+import { vaultService, type DbExecutor } from '../index';
 
 const PUBLIC_KEY = 'a'.repeat(64);
 const PRIVATE_KEY = 'b'.repeat(64);
@@ -125,6 +127,30 @@ beforeEach(() => {
 // row returns.
 
 describe('mintKeypair', () => {
+  it('mints an opaque wake bearer inside the vault, returning only a grant identifier', async () => {
+    const tx = {} as DbExecutor;
+    const result = await mintProvisionHookToken({ field: 'openclaw-wake:did:imajin:agent',
+      purpose: 'openclaw-wake:did:imajin:agent', principalDid: 'did:imajin:org',
+      agentDid: 'did:imajin:agent', tx });
+    expect(result).toEqual({ grantId: 'vdg_test' });
+    expect(mockGenerateKeypair).not.toHaveBeenCalled();
+    expect(mockSealAndGrantStaticSecret).toHaveBeenCalledWith(
+      'openclaw-wake:did:imajin:agent', expect.any(String),
+      { principalDid: 'did:imajin:org', granteeDid: 'did:imajin:agent',
+        purpose: 'openclaw-wake:did:imajin:agent', oneTime: false, tx },
+    );
+    expect(vaultService.set).toHaveBeenCalledWith({});
+    // No literal token fixture or token value is inspected or printed.
+    expect(Object.keys(result)).toEqual(['grantId']);
+  });
+
+  it('refuses a pending wake grant and does not persist its entry', async () => {
+    mockSealAndGrantStaticSecret.mockResolvedValueOnce({ entry: {}, grantId: null });
+    await expect(mintProvisionHookToken({ field: 'openclaw-wake:did:imajin:agent',
+      purpose: 'openclaw-wake:did:imajin:agent', principalDid: 'did:imajin:org',
+      agentDid: 'did:imajin:agent', tx: {} as DbExecutor })).rejects.toThrow('active vault');
+    expect(vaultService.set).not.toHaveBeenCalled();
+  });
   it('derives the DID from the generated public key', async () => {
     const result = await mintKeypair({
       purpose: 'corpus-identity',

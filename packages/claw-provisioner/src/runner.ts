@@ -33,6 +33,7 @@ import {
   type DelegationGrantRef,
   type StaffWorkspaceConfig,
   assertNoTemplateTokens,
+  verifyOpenClawNotifications,
 } from '@imajin/claw-envelope';
 import { applyWorkspace, isWorkspaceFile, workspaceManifest } from './workspace';
 
@@ -192,6 +193,7 @@ async function provisionTree(provision: ProvisionRecord, harness: ProvisionHarne
   const envelope = generateEnvelope({ ...envelopeInputFor(provision), delegationGrants: grants });
   const rendered = provision.model.workspace ? await pinnedBundle(provision, opts)
     : renderForHarness(harness, envelope, opts.kernelBaseUrl, opts.controlUi);
+  if (harness === 'openclaw') verifyOpenClawNotifications(rendered, provision.agentDid!);
   for (const file of rendered.files) {
     if (!/^[a-zA-Z0-9_./-]+$/.test(file.relativePath)
       || file.relativePath.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Invalid rendered bundle path');

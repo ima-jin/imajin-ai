@@ -49,6 +49,11 @@ const { issueGrantMock, revokeGrantMock, listGrantsMock, resolveStaffMock } = vi
   resolveStaffMock: vi.fn(),
 }));
 vi.mock('../staff-template-source', () => ({ resolveStaffWorkspace: resolveStaffMock }));
+const { prepareWakeMock } = vi.hoisted(() => ({ prepareWakeMock: vi.fn() }));
+vi.mock('../provision-wake-hook', () => ({
+  needsProvisionWakeHook: (row: Row) => row.harness === 'openclaw',
+  prepareProvisionWakeHook: prepareWakeMock,
+}));
 
 const { publishMock } = vi.hoisted(() => ({ publishMock: vi.fn().mockResolvedValue(undefined) }));
 const { revokeAgentMock } = vi.hoisted(() => ({ revokeAgentMock: vi.fn() }));
@@ -147,6 +152,7 @@ beforeEach(() => {
   identityStore.set('did:imajin:someone-else', { id: 'did:imajin:someone-else', handle: 'other' });
   vi.clearAllMocks();
   listGrantsMock.mockResolvedValue([]);
+  prepareWakeMock.mockResolvedValue({ grantId: 'vdg_fake_ref' });
   resolveStaffMock.mockResolvedValue(staffWorkspace);
   mintAgentIdentityMock.mockResolvedValue({
     did: AGENT_DID,
@@ -611,6 +617,28 @@ describe('recordBootStatus', () => {
 });
 
 describe('renderEnvelopeForRow', () => {
+  it('fails provision verification when a renderer omits wsNotifications', async () => {
+    const render = vi.spyOn(clawEnvelope, 'renderOpenClaw').mockReturnValueOnce({
+      harness: 'openclaw', files: [{ relativePath: 'openclaw/openclaw.json', content: '{}' }], manualSteps: [],
+    });
+    try {
+      const provision = await createProvision({ servingDid: SERVING_DID, name: 'Missing wake',
+        harness: 'openclaw', placement: 'local', scopes: [] });
+      expect(provision.status).toBe('failed');
+      expect(provision.steps.at(-1)).toMatchObject({ step: 'render_envelope', status: 'error' });
+      expect(publishMock).not.toHaveBeenCalled();
+    } finally { render.mockRestore(); }
+  });
+
+  it('fails closed on vault preparation without persisting vault error details', async () => {
+    prepareWakeMock.mockRejectedValueOnce(new Error('vault failure detail'));
+    const provision = await createProvision({ servingDid: SERVING_DID, name: 'Vault unavailable',
+      harness: 'openclaw', placement: 'local', scopes: [] });
+    expect(provision.status).toBe('failed');
+    expect(JSON.stringify(provision)).not.toContain('vault failure detail');
+    expect(provision.steps.at(-1)?.error).toBe('Unable to prepare sealed wake hook');
+  });
+
   it.each([SERVING_DID, 'did:imajin:org'])('renders with the stored pin and fresh grants only for owner %s', async servingDid => {
     identityStore.set(servingDid, { id: servingDid, handle: 'owner' });
     const provision = await createProvision({

@@ -28,6 +28,8 @@ import type { ContextEnvelope, RenderedFile, RenderedTree } from '../types';
 import { controlGateway, controlFiles, type OpenClawControlOptions } from './openclaw-control';
 import { assertNoTemplateTokens, principalAndGrants } from '../staff-workspace';
 import { memorySearchConfig, validateMemoryEmbeddings } from '../memory-embeddings';
+import { OPENCLAW_MAIN_SESSION, OPENCLAW_NOTIFICATION_SCOPES, openClawWakeReference, openClawWakePurpose } from '../openclaw-notifications';
+import { wakeHookSealer } from './openclaw-wake-sealer';
 
 const HARNESS = 'openclaw';
 
@@ -118,19 +120,35 @@ function keypairStoreName(envelope: ContextEnvelope): string {
 function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, publicOrigin?: string): string {
   const embeddings = envelope.config.memoryEmbeddings
     ? validateMemoryEmbeddings(envelope.config.memoryEmbeddings) : undefined;
+  const wsNotifications = {
+    injectScopes: [...OPENCLAW_NOTIFICATION_SCOPES],
+    targetSession: OPENCLAW_MAIN_SESSION,
+    sessionPerWake: false,
+    hookToken: openClawWakeReference(envelope.agentDid),
+  };
   const config = {
     ...(embeddings ? { memory: { search: memorySearchConfig(embeddings) } } : {}),
     gateway: publicOrigin ? controlGateway(publicOrigin) : { bind: 'loopback' },
+    hooks: {
+      enabled: true,
+      token: openClawWakeReference(envelope.agentDid),
+      allowedAgentIds: ['main'],
+      allowRequestSessionKey: true,
+      allowedSessionKeyPrefixes: [OPENCLAW_MAIN_SESSION],
+    },
     plugins: {
       entries: {
         imajin: {
           enabled: true,
+          hooks: { allowConversationAccess: true },
           config: {
             ...(embeddings ? { memoryEmbeddings: { main: embeddings } } : {}),
             nodeUrl: kernelBaseUrl,
             gatewayAgent: 'main',
+            wsNotifications,
             agents: {
               main: {
+                wsNotifications,
                 did: envelope.agentDid,
                 actAs: envelope.ownerDid,
                 keypair: { source: 'store', provider: 'default', id: keypairStoreName(envelope) },
@@ -206,6 +224,31 @@ command, a shell variable, shell history, logs, or any rendered file.
 (\`source: "store"\`, \`provider: "default"\`); its store name must match
 \`^[A-Z][A-Z0-9_]*$\`. If you change that name, update both the sealing command
 and the SecretRef id.
+
+### Notification wake token
+
+Merge the generated top-level \`hooks\` block as well as the plugin block.
+Both \`hooks.token\` and \`wsNotifications.hookToken\` reference the same
+sealed-store entry, \`${openClawWakeReference(envelope.agentDid).id}\`.
+The target is the canonical main session \`agent:main:main\`; fixed-session
+routing is deliberate. Connection requests and chat messages are allowlisted;
+chat handling requires the corresponding plugin consumer.
+
+Provisioning mints and seals the bearer inside the kernel vault, owned by
+\`${envelope.ownerDid}\` and granted only to \`${envelope.agentDid}\`, with purpose
+\`${openClawWakePurpose(envelope.agentDid)}\`. Never generate a replacement in
+a shell or paste a value into config. For an existing provision, first POST
+\`/auth/api/agents/provision/{id}/bundle\` as its effective owner (send
+\`x-acting-as\` for an organization); this prepares the grant without replacing
+the agent identity. GET the bundle again afterwards.
+
+Before gateway restart, run \`node seal-wake-hook.mjs\` from the staged
+\`openclaw/\` directory as the gateway OS user/profile. Supply an existing
+agent-authenticated bearer through \`IMAJIN_AGENT_TOKEN\`, never argv; the
+helper lists only that agent's purpose-bound grant, fetches over HTTPS, and
+pipes the value directly to \`openclaw secrets store set\` on stdin. It prints
+no response body or token and acknowledges only after the store accepts it.
+Do not run it with shell tracing or HTTP debug logging enabled.
 
 ### Passthrough compatibility fields (not plugin authentication)
 
@@ -287,6 +330,7 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
     ...Array.from(workspaceNames).filter(name => workspace[name] !== undefined)
       .map(name => ({ relativePath: `openclaw/${name}`, content: workspace[name] })),
     { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.controlUi?.publicOrigin) },
+    { relativePath: 'openclaw/seal-wake-hook.mjs', content: wakeHookSealer(kernelBaseUrl, openClawWakePurpose(envelope.agentDid), openClawWakeReference(envelope.agentDid).id) },
     { relativePath: 'openclaw/SETUP.md', content: setupMd(envelope) + (opts.controlUi ? `
 ## Owner-box HTTPS Control UI
 

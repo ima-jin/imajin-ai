@@ -29,6 +29,8 @@ import { publish } from '@imajin/bus';
 import { createLogger } from '@imajin/logger';
 import { nodeUrl } from '@/src/lib/http/node-url';
 import { revokeAgent } from './agent-lifecycle';
+import { needsProvisionWakeHook, prepareProvisionWakeHook } from './provision-wake-hook';
+import { verifyOpenClawNotifications } from '@imajin/claw-envelope';
 
 const log = createLogger('kernel');
 
@@ -39,6 +41,13 @@ export class ProvisionError extends Error {
     this.status = status;
     this.name = 'ProvisionError';
   }
+}
+
+async function prepareWakeForRow(row: AgentProvisionRow, steps: AgentProvisionStep[]): Promise<AgentProvisionStep[]> {
+  if (!needsProvisionWakeHook(row)) return steps;
+  try { await prepareProvisionWakeHook(row.id, row.servingDid); }
+  catch { throw new ProvisionError('Unable to prepare sealed wake hook', 409); }
+  return (await getProvision(row.id))!.steps;
 }
 
 function provisionModel(input: CreateProvisionInput, workspace?: StaffWorkspaceConfig, memoryEmbeddings?: MemoryEmbeddingChoice) {
@@ -158,7 +167,11 @@ export async function renderEnvelopeForRow(row: AgentProvisionRow): Promise<Rend
   const envelope = generateEnvelope({ ...input, delegationGrants: await provisionGrantRefs(row),
     ...(workspace ? { staffWorkspace: workspace } : {}) });
   if (row.harness === 'nanoclaw') return renderNanoClaw(envelope);
-  if (row.harness === 'openclaw') return renderOpenClaw(envelope, { kernelBaseUrl: nodeUrl() });
+  if (row.harness === 'openclaw') {
+    const rendered = renderOpenClaw(envelope, { kernelBaseUrl: nodeUrl() });
+    verifyOpenClawNotifications(rendered, row.agentDid!);
+    return rendered;
+  }
   throw new ProvisionError(`harness '${row.harness}' is not yet implemented`, 501);
 }
 
@@ -290,6 +303,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
   let finalStatus: string;
   try {
     const row = (await getProvision(id))!;
+    steps = await prepareWakeForRow(row, steps);
     const rendered = await renderEnvelopeForRow(row);
     const manifest: AgentProvisionEnvelopeManifest = {
       files: rendered.files.map((f) => ({ relativePath: f.relativePath })),

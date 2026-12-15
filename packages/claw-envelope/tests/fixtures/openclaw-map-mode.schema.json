@@ -5,6 +5,29 @@
   "required": ["nodeUrl", "agents", "gatewayAgent"],
   "properties": {
     "nodeUrl": { "type": "string" },
+    "wsNotifications": {
+      "type": "object",
+      "properties": {
+        "injectScopes": { "type": "array", "items": { "type": "string" } },
+        "targetSession": { "type": "string" },
+        "sessionPerWake": { "type": "boolean" },
+        "hookToken": {
+          "oneOf": [
+            { "type": "string" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source", "provider", "id"],
+              "properties": {
+                "source": { "type": "string", "enum": ["env", "file", "exec", "store"] },
+                "provider": { "type": "string" },
+                "id": { "type": "string" }
+              }
+            }
+          ]
+        }
+      }
+    },
     "memoryEmbeddings": {
       "type": "object",
       "additionalProperties": {
@@ -32,6 +55,7 @@
         "additionalProperties": false,
         "required": ["did", "keypair"],
         "properties": {
+          "wsNotifications": { "$ref": "#/properties/wsNotifications" },
           "did": { "type": "string", "pattern": "^did:imajin:[A-Za-z0-9:_-]+$" },
           "actAs": { "type": "string", "pattern": "^did:imajin:[A-Za-z0-9:_-]+$" },
           "keypair": {

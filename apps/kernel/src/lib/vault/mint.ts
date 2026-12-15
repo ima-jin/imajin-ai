@@ -28,6 +28,7 @@
  * deferred to a later revocation tier (see the #2242 PR description).
  */
 import { generateKeypair, emitAttestation } from '@imajin/auth';
+import { randomBytes } from 'node:crypto';
 import { MINTED_KEY_NAMESPACE, SSH_CA_NAMESPACE, isSshCaField } from './field-grammar';
 import { publish } from '@imajin/bus';
 import { createLogger } from '@imajin/logger';
@@ -38,6 +39,19 @@ import { sealAndGrantStaticSecret, revokeStaticSecretGrant, vaultService, type D
 import type { VaultAuthorization } from './authorization';
 
 const log = createLogger('kernel');
+
+/** Opaque local Gateway bearer, not an agent signing key. Only identifiers leave the vault. */
+export async function mintProvisionHookToken(params: {
+  field: string; purpose: string; principalDid: string; agentDid: string; tx: DbExecutor;
+}): Promise<{ grantId: string }> {
+  const { entry, grantId } = await sealAndGrantStaticSecret(params.field, randomBytes(32).toString('hex'), {
+    principalDid: params.principalDid, granteeDid: params.agentDid,
+    purpose: params.purpose, oneTime: false, tx: params.tx,
+  });
+  if (!grantId) throw new Error('Wake hook requires an active vault delegation grant');
+  await vaultService.set(entry);
+  return { grantId };
+}
 
 /**
  * did:imajin DID derived from an Ed25519 public key.

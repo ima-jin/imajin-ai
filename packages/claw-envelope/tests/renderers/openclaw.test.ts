@@ -46,6 +46,7 @@ describe('renderOpenClaw', () => {
       'openclaw/memory/README.md',
       'openclaw/memory/context/README.md',
       'openclaw/openclaw.json',
+      'openclaw/seal-wake-hook.mjs',
       'openclaw/SETUP.md',
     ]);
   });
@@ -83,6 +84,7 @@ describe('renderOpenClaw', () => {
     expect(parsed.plugins.entries.imajin.enabled).toBe(true);
     expect(config.gatewayAgent).toBe('main');
     expect(config.agents.main).toEqual({
+      wsNotifications: config.wsNotifications,
       did: input.agentDid,
       actAs: input.ownerDid,
       keypair: { source: 'store', provider: 'default', id: expect.stringMatching(/^[A-Z][A-Z0-9_]*$/) },

@@ -1,0 +1,57 @@
+import { createHash } from 'node:crypto';
+import type { RenderedTree } from './types';
+
+export const OPENCLAW_NOTIFICATION_SCOPES = ['connection:request-received', 'chat:message'] as const;
+export const OPENCLAW_MAIN_SESSION = 'agent:main:main';
+
+/** Non-secret, agent-bound identifiers shared by provisioning and the local sealer. */
+export function openClawWakeReference(agentDid: string) {
+  const hash = createHash('sha256').update(agentDid).digest('hex').toUpperCase();
+  return { source: 'store', provider: 'default', id: `IMAJIN_AGENT_${hash}_WAKE_HOOK` } as const;
+}
+
+export function openClawWakePurpose(agentDid: string): string {
+  return `openclaw-wake:${agentDid}`;
+}
+
+function matchesWakeReference(value: unknown, agentDid: string): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const ref = value as Record<string, unknown>;
+  const reference = openClawWakeReference(agentDid);
+  return Object.keys(ref).length === 3 && ref.source === reference.source
+    && ref.provider === reference.provider && ref.id === reference.id;
+}
+
+function validNotifications(value: unknown, agentDid: string): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const config = value as Record<string, unknown>;
+  const scopes = config.injectScopes;
+  return Array.isArray(scopes) && OPENCLAW_NOTIFICATION_SCOPES.every(scope => scopes.includes(scope))
+    && config.targetSession === OPENCLAW_MAIN_SESSION && config.sessionPerWake === false
+    && matchesWakeReference(config.hookToken, agentDid);
+}
+
+function only(value: unknown, expected: string): boolean {
+  return Array.isArray(value) && value.length === 1 && value[0] === expected;
+}
+
+function validHooks(value: unknown, agentDid: string): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const hooks = value as Record<string, unknown>;
+  return hooks.enabled === true && matchesWakeReference(hooks.token, agentDid)
+    && only(hooks.allowedAgentIds, 'main') && hooks.allowRequestSessionKey === true
+    && only(hooks.allowedSessionKeyPrefixes, OPENCLAW_MAIN_SESSION);
+}
+
+/** Fail closed before a provision is reported rendered or a bundle is applied. */
+export function verifyOpenClawNotifications(tree: RenderedTree, agentDid: string): void {
+  const file = tree.files.find(file => file.relativePath === 'openclaw/openclaw.json');
+  if (!file) throw new Error('OpenClaw notification configuration missing');
+  const config = JSON.parse(file.content);
+  const plugin = config?.plugins?.entries?.imajin;
+  if (!validNotifications(plugin?.config?.wsNotifications, agentDid)
+    || !validNotifications(plugin?.config?.agents?.main?.wsNotifications, agentDid)
+    || plugin?.hooks?.allowConversationAccess !== true || !validHooks(config.hooks, agentDid)) {
+    throw new Error('OpenClaw notification configuration missing or invalid');
+  }
+}

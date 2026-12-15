@@ -29,3 +29,4 @@ export { renderNanoClaw, groupFolderFor } from './renderers/nanoclaw';
 export type { RenderNanoClawOptions } from './renderers/nanoclaw';
 export { renderOpenClaw } from './renderers/openclaw';
 export type { RenderOpenClawOptions } from './renderers/openclaw';
+export { openClawWakeReference, openClawWakePurpose, verifyOpenClawNotifications } from './openclaw-notifications';
