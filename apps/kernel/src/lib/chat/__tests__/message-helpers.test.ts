@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   updated: [] as Record<string, unknown>[],
   unfurlLinks: vi.fn(),
   registryUrl: vi.fn(),
+  findDmPodPair: vi.fn(),
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -60,8 +61,9 @@ vi.mock('../dm-guard', () => ({
 
 vi.mock('../unfurl', () => ({ unfurlLinks: h.unfurlLinks }));
 vi.mock('@/src/lib/apps/registry-url', () => ({ resolveRegistryAppBaseUrl: h.registryUrl }));
+vi.mock('../dm-pod-membership', () => ({ findDmPodPair: h.findDmPodPair }));
 
-import { ensureConversation, triggerLinkUnfurl, resolveConversationName } from '../message-helpers';
+import { ensureConversation, ensureDmMembers, triggerLinkUnfurl, resolveConversationName } from '../message-helpers';
 
 const ALICE = 'did:imajin:alice';
 const BOB = 'did:imajin:bob';
@@ -74,6 +76,28 @@ beforeEach(() => {
   h.canonicalDmConversationDid.mockReset();
   h.unfurlLinks.mockReset().mockResolvedValue([]);
   h.registryUrl.mockReset().mockResolvedValue(null);
+  h.findDmPodPair.mockReset().mockResolvedValue(null);
+});
+
+describe('ensureDmMembers', () => {
+  it('recovers only a matching sender pod pair when no recipient was provided', async () => {
+    h.findDmPodPair.mockResolvedValue({ recipientDid: BOB });
+    await ensureDmMembers(CANONICAL, ALICE, null);
+    expect(h.findDmPodPair).toHaveBeenCalledWith(CANONICAL, ALICE);
+    expect(h.inserted).toEqual([{
+      table: 'conversation_members', conversationDid: CANONICAL, memberDid: BOB, role: 'member',
+    }]);
+  });
+  it('does not guess from conversation creator or historical messages', async () => {
+    await ensureDmMembers(CANONICAL, ALICE, null);
+    expect(h.inserted).toEqual([]);
+  });
+  it('uses an explicit recipient and leaves group conversations alone', async () => {
+    await ensureDmMembers(CANONICAL, ALICE, BOB);
+    await ensureDmMembers('did:imajin:group:example', ALICE, BOB);
+    expect(h.findDmPodPair).not.toHaveBeenCalled();
+    expect(h.inserted).toHaveLength(1);
+  });
 });
 
 describe('event conversation names use the registry', () => {

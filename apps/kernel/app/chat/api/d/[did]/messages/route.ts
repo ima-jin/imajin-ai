@@ -15,6 +15,7 @@ import {
   triggerLinkUnfurl,
 } from '@/src/lib/chat/message-helpers';
 import { resolveDmConversationTarget } from '@/src/lib/chat/dm-guard';
+import { resolveDmSendRecipient } from '@/src/lib/chat/dm-pod-membership';
 
 import { checkAccess } from '@/src/lib/kernel/access';
 import { getChainByImajinDid } from '@/src/lib/auth/dfos';
@@ -187,7 +188,10 @@ export async function POST(
 
   try {
     const body = await request.json();
-    const { content, replyToMessageId, mediaType, mediaPath, mediaAssetId, mediaMeta, conversationName, recipientDid } = body;
+    const { content, replyToMessageId, mediaType, mediaPath, mediaAssetId, mediaMeta, conversationName } = body;
+    const recipient = await resolveDmSendRecipient(requestedDid, effectiveDid, body.recipientDid);
+    if (!recipient.ok) return errorResponse(recipient.error, recipient.status, cors);
+    const { recipientDid } = recipient;
 
     // Canonical DM key + connection gate (#1649, #855). Everything downstream
     // uses the resolved DID, never the raw URL param.
@@ -279,13 +283,15 @@ export async function POST(
 
     // Enrich with sender identity subtype
     let senderSubtype: string | null = null;
+    let senderName = effectiveDid.slice(0, 16);
     if (message) {
       const [senderIdentity] = await db
-        .select({ subtype: identities.subtype })
+        .select({ subtype: identities.subtype, handle: identities.handle, name: identities.name })
         .from(identities)
         .where(eq(identities.id, effectiveDid))
         .limit(1);
       senderSubtype = senderIdentity?.subtype ?? null;
+      senderName = senderIdentity?.handle || senderIdentity?.name || senderName;
     }
     const enrichedMessage = message ? { ...message, senderSubtype } : null;
 
@@ -306,7 +312,7 @@ export async function POST(
       conversationDid: did,
       messageId,
       senderDid: effectiveDid,
-      senderName: identity.handle || identity.id.slice(0, 16),
+      senderName,
       content,
     });
 
@@ -314,7 +320,7 @@ export async function POST(
     notifyMessageRecipients({
       conversationDid: did,
       senderDid: effectiveDid,
-      senderName: identity.handle || identity.name || identity.id.slice(0, 16),
+      senderName,
       messagePreview: resolvePreviewText(content),
     });
 

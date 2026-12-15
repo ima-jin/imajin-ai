@@ -5,9 +5,10 @@ import { requireAuth, resolveEffectiveDid } from '@imajin/auth';
 import { createLogger } from '@imajin/logger';
 import { buildPublicUrlAbsolute, rateLimit } from '@imajin/config';
 import { publish } from '@imajin/bus';
-import { db, identities, invites, connections, pods, podMembers, attestations } from '@/src/db';
+import { db, identities, invites, connections, pods, podMembers, attestations, conversationsV2, conversationMembers } from '@/src/db';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import { generateId } from '@/src/lib/kernel/id';
+import { dmDid } from '@/src/lib/chat/conversation-did';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Invite = typeof invites.$inferSelect;
@@ -88,6 +89,7 @@ async function signedEvent(tx: Transaction, invite: Invite, actor: Actor, type: 
       fromDid: invite.fromDid, toDid: invite.toDid, actorDid: actor.actorDid,
       composedBy: actor.composedBy, effectiveDid: actor.did,
       invite_code: invite.code, delivery: 'direct',
+      ...(type === 'connection.accepted' ? { conversationDid: dmDid(invite.fromDid, invite.toDid!) } : {}),
     },
   });
   await tx.insert(attestations).values(row);
@@ -211,8 +213,15 @@ export async function transitionDirectInvite(request: Request, original: Invite,
       return { ok: true };
     }
     await assertNotConnected(tx, didA, didB);
+    const conversationDid = dmDid(didA, didB);
+    await tx.insert(conversationsV2).values({
+      did: conversationDid, type: 'dm', createdBy: invite.fromDid,
+    }).onConflictDoNothing();
+    await tx.insert(conversationMembers).values([didA, didB].map(memberDid => ({
+      conversationDid, memberDid, role: 'member',
+    }))).onConflictDoNothing();
     const pod = { id: generateId('pod_'), name: `${invite.fromHandle || invite.fromDid} ↔ ${actor.did}` };
-    await tx.insert(pods).values({ ...pod, ownerDid: invite.fromDid, type: 'personal', visibility: 'private' });
+    await tx.insert(pods).values({ ...pod, ownerDid: invite.fromDid, type: 'personal', visibility: 'private', conversationDid });
     await tx.insert(podMembers).values([
       { podId: pod.id, did: invite.fromDid, role: 'member', addedBy: invite.fromDid },
       { podId: pod.id, did: actor.did, role: 'member', addedBy: actor.did },

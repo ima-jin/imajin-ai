@@ -1,9 +1,10 @@
-import { eq, and, ne } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { db, conversationsV2, conversationMembers, messagesV2 } from '@/src/db';
 import { parseConversationDid } from '@/src/lib/chat/conversation-did';
 import { canonicalDmConversationDid } from '@/src/lib/chat/dm-guard';
 import { unfurlLinks } from '@/src/lib/chat/unfurl';
 import { resolveRegistryAppBaseUrl } from '@/src/lib/apps/registry-url';
+import { findDmPodPair } from './dm-pod-membership';
 
 /**
  * Resolve the display name for a new conversation.
@@ -86,8 +87,7 @@ export async function ensureConversation(
  *
  * Discovery order:
  *   1. `recipientDid` if provided by the client
- *   2. Conversation `createdBy` (if it isn't the sender)
- *   3. First message from someone other than the sender
+ *   2. Sender's active two-member personal connection pod, with matching hash
  *
  * Cognitive complexity: 7 (≤ 15)
  */
@@ -98,23 +98,7 @@ export async function ensureDmMembers(
 ): Promise<void> {
   if (parseConversationDid(did).type !== 'dm') return;
 
-  let otherDid = recipientDid;
-
-  if (!otherDid) {
-    const conv = await db.query.conversationsV2.findFirst({ where: eq(conversationsV2.did, did) });
-    if (conv?.createdBy && conv.createdBy !== effectiveDid) {
-      otherDid = conv.createdBy;
-    }
-  }
-
-  if (!otherDid) {
-    const [otherMsg] = await db
-      .select({ fromDid: messagesV2.fromDid })
-      .from(messagesV2)
-      .where(and(eq(messagesV2.conversationDid, did), ne(messagesV2.fromDid, effectiveDid)))
-      .limit(1);
-    otherDid = otherMsg?.fromDid ?? null;
-  }
+  const otherDid = recipientDid ?? (await findDmPodPair(did, effectiveDid))?.recipientDid;
 
   if (otherDid) {
     await db.insert(conversationMembers).values({

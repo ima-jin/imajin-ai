@@ -12,10 +12,11 @@ import * as auth from '@/src/db/schemas/auth';
 import * as graph from '@/src/db/schemas/connections';
 import * as notify from '@/src/db/schemas/notify';
 import * as profile from '@/src/db/schemas/profile';
+import * as chat from '@/src/db/schemas/chat-v2';
 
 const mocks = vi.hoisted(() => ({
   db: null as unknown, effective: vi.fn(), actor: vi.fn(), sign: vi.fn(), push: vi.fn(), rate: vi.fn(),
-  publish: vi.fn(), error: vi.fn(),
+  publish: vi.fn(), error: vi.fn(), notify: vi.fn(),
 }));
 vi.mock('@imajin/logger', async (original) => ({
   ...await original<typeof import('@imajin/logger')>(),
@@ -29,6 +30,7 @@ vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/notify'),
   ...await import('@/src/db/schemas/connections'),
   ...await import('@/src/db/schemas/profile'),
+  ...await import('@/src/db/schemas/chat-v2'),
   invites: (await import('@/src/db/schemas/connections')).invitesInConnections,
   pods: (await import('@/src/db/schemas/connections')).podsInConnections,
   podMembers: (await import('@/src/db/schemas/connections')).podMembersInConnections,
@@ -45,6 +47,12 @@ vi.mock('@/src/lib/kernel/session', () => ({
   getSessionFromCookies: async () => ({ did: 'did:dfos:person', handle: 'Person' }),
 }));
 vi.mock('@imajin/bus', () => ({ publish: mocks.publish }));
+vi.mock('@imajin/notify', () => ({ send: mocks.notify }));
+vi.mock('@/src/lib/kernel/access', () => ({ checkAccess: async () => ({ allowed: true }) }));
+vi.mock('@/src/lib/chat/mentions', () => ({ processMentions: vi.fn() }));
+vi.mock('@/src/lib/chat/unfurl', () => ({ unfurlLinks: async () => [] }));
+vi.mock('@/src/lib/apps/registry-url', () => ({ resolveRegistryAppBaseUrl: async () => null }));
+vi.mock('@/src/lib/auth/dfos', () => ({ getChainByImajinDid: async () => null }));
 vi.mock('@/src/lib/mail/send', () => ({ sendKernelEmail: vi.fn() }));
 vi.mock('@/src/lib/auth/claimable-stub', () => ({
   resolveOrMintInviteTarget: vi.fn(), withNoDisclosure: (row: unknown) => row,
@@ -61,28 +69,33 @@ import { createDirectInvite, directInviteResponse, listIncomingDirectInvites, tr
 import * as inviteRoutes from '@/app/connections/api/invites/route';
 import * as codeRoutes from '@/app/connections/api/invites/[code]/route';
 import { POST as acceptRoute } from '@/app/connections/api/invites/[code]/accept/route';
+import { POST as sendMessage } from '@/app/chat/api/d/[did]/messages/route';
+import { dmDid } from '@/src/lib/chat/conversation-did';
+import { findDmPodPair, resolveDmSendRecipient } from '@/src/lib/chat/dm-pod-membership';
+import { repairSingleMemberDms } from '@/src/lib/chat/repair-dm-membership';
 
 const pg = new PGlite();
 const signingKeys = crypto.generateKeypair();
-const database = drizzle(pg);
+const database = drizzle(pg, { schema: { ...auth, ...graph, ...chat } });
 const org = 'did:imajin:org';
 const person = 'did:dfos:person';
 const controller = 'did:imajin:owner';
 const request = new Request('http://localhost/connections/api/invites');
 const tables = [auth.identities, auth.attestations, graph.invitesInConnections, graph.connections, graph.podsInConnections,
-  graph.podMembersInConnections, notify.notifications, notify.preferences, profile.profiles];
+  graph.podMembersInConnections, notify.notifications, notify.preferences, profile.profiles,
+  chat.conversationsV2, chat.conversationMembers, chat.messagesV2];
 
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 beforeAll(async () => {
   mocks.db = database;
-  await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA connections; CREATE SCHEMA notify; CREATE SCHEMA profile;');
+  await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA connections; CREATE SCHEMA notify; CREATE SCHEMA profile; CREATE SCHEMA chat;');
   // Mirror current columns, including defaults, without depending on unrelated migrations.
   for (const table of tables) {
     const config = getTableConfig(table);
     const columns = config.columns.map((column) => {
       const type = column.getSQLType();
       let fallback = '';
-      if (column.hasDefault) {
+      if (column.hasDefault && type !== 'serial') {
         if (type.includes('timestamp')) fallback = ' DEFAULT now()';
         else if (type === 'integer') fallback = ' DEFAULT 0';
         else if (type === 'boolean') fallback = ' DEFAULT false';
@@ -90,12 +103,13 @@ beforeAll(async () => {
         else if (type.endsWith('[]')) fallback = " DEFAULT '{}'";
         else fallback = " DEFAULT ''";
       }
-      return `"${column.name}" ${type}${fallback}`;
+      return `"${column.name}" ${type}${fallback}${column.primary ? ' PRIMARY KEY' : ''}`;
     });
     const pk = config.primaryKeys[0]?.columns.map((column) => `"${column.name}"`);
     if (pk) columns.push(`PRIMARY KEY (${pk.join(',')})`);
     await pg.exec(`CREATE TABLE "${config.schema}"."${config.name}" (${columns.join(',')});`);
   }
+  await pg.exec('CREATE UNIQUE INDEX ON chat.conversation_members (conversation_did, member_did)');
 });
 afterAll(async () => { await pg.close(); });
 afterEach(() => {
@@ -114,6 +128,12 @@ beforeEach(async () => {
   mocks.push.mockResolvedValue(false);
   mocks.publish.mockResolvedValue({});
   mocks.rate.mockReturnValue({ limited: false });
+  mocks.notify.mockReset().mockImplementation(async (input) => {
+    await database.insert(notify.notifications).values({
+      id: `notification-${mocks.notify.mock.calls.length}`, recipientDid: input.to, scope: input.scope,
+      title: input.title, body: input.body, data: input.data,
+    });
+  });
   vi.stubEnv('NEXT_PUBLIC_CONNECTIONS_URL', 'https://node.example.com/connections');
   const real = await vi.importActual<typeof import('@/src/lib/auth/emit-mechanical-attestation')>('@/src/lib/auth/emit-mechanical-attestation');
   mocks.sign.mockImplementation((input) => real.prepareMechanicalAttestation(input, undefined, {
@@ -223,6 +243,15 @@ describe('direct requests persisted lifecycle', () => {
     expect((await transition('accept')).status).toBe(201);
     expect(await database.select().from(graph.connections)).toHaveLength(1);
     expect(await database.select().from(graph.podMembersInConnections)).toHaveLength(2);
+    const conversationDid = dmDid(org, person);
+    expect(await database.select().from(graph.podsInConnections)).toEqual([
+      expect.objectContaining({ conversationDid }),
+    ]);
+    expect(await database.select().from(chat.conversationsV2)).toEqual([
+      expect.objectContaining({ did: conversationDid, type: 'dm', createdBy: org }),
+    ]);
+    expect((await database.select().from(chat.conversationMembers)).map(row => row.memberDid).sort())
+      .toEqual([org, person].sort());
     expect(await storedInvite()).toMatchObject({ status: 'accepted', usedCount: 1 });
     expect((await database.select().from(auth.attestations)).map((row) => row.type)).toEqual(['connection.invited', 'connection.accepted']);
     for (const event of await database.select().from(auth.attestations)) expect(verifyEvent(event)).toBe(true);
@@ -271,6 +300,8 @@ describe('direct requests persisted lifecycle', () => {
     expect(await storedInvite()).toMatchObject({ status: 'pending', usedCount: 0 });
     expect(await database.select().from(graph.connections)).toHaveLength(0);
     expect(await database.select().from(graph.podsInConnections)).toHaveLength(0);
+    expect(await database.select().from(chat.conversationsV2)).toEqual([]);
+    expect(await database.select().from(chat.conversationMembers)).toEqual([]);
   });
   it('requires authentication even with a leaked direct code', async () => {
     await create();
@@ -384,7 +415,14 @@ describe.each(['header', 'cookie'] as const)('direct request service gate (%s ac
         expect(event.payload).toMatchObject({ actorDid: controller, effectiveDid: org });
         expect(verifyEvent(event)).toBe(true);
       }
-      if (route.name === 'accept') expect(await storedInvite()).toMatchObject({ consumedBy: org, status: 'accepted' });
+      if (route.name === 'accept') {
+        expect(await storedInvite()).toMatchObject({ consumedBy: org, status: 'accepted' });
+        expect(await database.select().from(graph.podsInConnections)).toEqual([
+          expect.objectContaining({ conversationDid: dmDid(person, org) }),
+        ]);
+        expect((await database.select().from(chat.conversationMembers)).map(row => row.memberDid).sort())
+          .toEqual([org, person].sort());
+      }
       if (route.name === 'decline') expect(await storedInvite()).toMatchObject({ status: 'declined' });
       if (route.name === 'cancel') expect(await storedInvite()).toMatchObject({ status: 'revoked' });
       if (['create', 'accept', 'decline', 'cancel'].includes(route.name)) {
@@ -424,6 +462,199 @@ it('accepts a personal direct request only as its recipient, never via an org-to
   expect(await storedInvite()).toMatchObject({ status: 'pending', usedCount: 0 });
   expect((await acceptRoute(routeRequest('POST', {}, 'none'), props)).status).toBe(201);
   expect(await storedInvite()).toMatchObject({ consumedBy: person, status: 'accepted' });
+});
+
+async function seedPod(
+  dids = [controller, person],
+  options: { ownerDid?: string; type?: string; conversationDid?: string; removedDid?: string } = {},
+) {
+  const podId = 'pod-legacy';
+  await database.insert(graph.podsInConnections).values({
+    id: podId, name: 'Connection', ownerDid: options.ownerDid ?? dids[0],
+    type: options.type ?? 'personal', conversationDid: options.conversationDid ?? null,
+  });
+  await database.insert(graph.podMembersInConnections).values(dids.map(did => ({
+    podId, did, removedAt: options.removedDid === did ? new Date().toISOString() : null,
+  })));
+  return podId;
+}
+
+async function postBareMessage(conversationDid: string, recipientDid?: unknown) {
+  return sendMessage(new NextRequest(`https://kernel.test/chat/api/d/${conversationDid}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ content: { type: 'text', text: 'hello agent' }, recipientDid }),
+  }), { params: Promise.resolve({ did: conversationDid }) });
+}
+
+describe('DM membership recovery and delivery', () => {
+  it('accept links the existing canonical DM without rewriting its name or history', async () => {
+    const did = dmDid(org, person);
+    await database.insert(chat.conversationsV2).values({ did, type: 'dm', name: 'Existing DM', createdBy: person });
+    await database.insert(chat.conversationMembers).values({ conversationDid: did, memberDid: person });
+    await database.insert(chat.messagesV2).values({
+      id: 'prior-message', conversationDid: did, fromDid: person, content: { text: 'Prior message' },
+    });
+    const conversationsBefore = await database.select().from(chat.conversationsV2);
+    const messagesBefore = await database.select().from(chat.messagesV2);
+    await create();
+    asRecipient();
+    expect((await transition('accept')).status).toBe(201);
+    expect(await database.select().from(chat.conversationsV2)).toEqual(conversationsBefore);
+    expect(await database.select().from(chat.messagesV2)).toEqual(messagesBefore);
+    expect((await database.select().from(chat.conversationMembers)).map(row => row.memberDid).sort())
+      .toEqual([org, person].sort());
+    expect(await database.select().from(graph.podsInConnections)).toEqual([
+      expect.objectContaining({ conversationDid: did }),
+    ]);
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
+  it.each([controller, org])('owner %s → own agent after direct accept sends one agent notification', async ownerDid => {
+    await database.update(auth.identities).set({ subtype: 'agent' }).where(eq(auth.identities.id, person));
+    mocks.effective.mockResolvedValue({ ok: true, effectiveDid: ownerDid, via: 'session', composedBy: null });
+    expect((await create()).status).toBe(201);
+    asRecipient();
+    expect((await transition('accept')).status).toBe(201);
+    mocks.actor.mockResolvedValue({ identity: {
+      id: controller, actingAs: ownerDid === org ? org : undefined, tier: 'established',
+    } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})));
+    const conversationDid = dmDid(ownerDid, person);
+    expect((await postBareMessage(conversationDid)).status).toBe(201);
+    await vi.waitFor(async () => expect(await database.select().from(notify.notifications)).toHaveLength(1));
+    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(await database.select().from(notify.notifications)).toEqual([
+      expect.objectContaining({
+        recipientDid: person, scope: 'chat:message',
+        data: expect.objectContaining({ senderDid: ownerDid, conversationDid }),
+        title: `Message from ${ownerDid === org ? 'business' : 'owner'}`,
+      }),
+    ]);
+    expect(await database.select().from(chat.messagesV2)).toEqual([
+      expect.objectContaining({ conversationDid, fromDid: ownerDid }),
+    ]);
+  });
+
+  it('recovers an unlinked legacy pod in either direction and repairs membership on send', async () => {
+    await seedPod();
+    const did = dmDid(controller, person);
+    await database.insert(chat.conversationsV2).values({ did, createdBy: controller, type: 'dm' });
+    await database.insert(chat.conversationMembers).values({ conversationDid: did, memberDid: controller });
+    expect(await resolveDmSendRecipient(did, person, null)).toEqual({ ok: true, recipientDid: controller });
+    mocks.actor.mockResolvedValue({ identity: { id: controller, tier: 'established' } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})));
+    expect((await postBareMessage(did)).status).toBe(201);
+    await vi.waitFor(() => expect(mocks.notify).toHaveBeenCalledTimes(1));
+    expect((await database.select().from(chat.conversationMembers)).map(row => row.memberDid).sort())
+      .toEqual([controller, person].sort());
+  });
+
+  it.each([
+    { label: 'no pod', dids: [] },
+    { label: 'someone else’s pair', dids: [org, person] },
+    { label: 'group pod', dids: [controller, person], type: 'group' },
+    { label: 'three-member personal pod', dids: [controller, person, org] },
+    { label: 'removed sender', dids: [controller, person], removedDid: controller },
+    { label: 'removed recipient', dids: [controller, person], removedDid: person },
+    { label: 'owner outside pair', dids: [controller, person], ownerDid: org },
+    { label: 'wrong stored link', dids: [controller, person], conversationDid: 'did:imajin:dm:wrong' },
+    { label: 'wrong hash', dids: [controller, org] },
+    { label: 'one member', dids: [controller] },
+  ])('refuses $label before creating any chat rows', async ({ dids, ...options }) => {
+    if (dids.length) await seedPod(dids, options);
+    mocks.actor.mockResolvedValue({ identity: { id: controller, tier: 'established' } });
+    const response = await postBareMessage(dmDid(controller, person));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'recipientDid required' });
+    expect(await database.select().from(chat.conversationsV2)).toEqual([]);
+    expect(await database.select().from(chat.conversationMembers)).toEqual([]);
+    expect(await database.select().from(chat.messagesV2)).toEqual([]);
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
+  it.each([42, {}, '', 'person'])('rejects invalid recipientDid %j before writes', async recipientDid => {
+    mocks.actor.mockResolvedValue({ identity: { id: controller, tier: 'established' } });
+    const response = await postBareMessage(dmDid(controller, person), recipientDid);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Invalid recipientDid' });
+    expect(await database.select().from(chat.conversationsV2)).toEqual([]);
+  });
+
+  it('does not confuse a personal session with its selected org pair', async () => {
+    await seedPod();
+    expect(await findDmPodPair(dmDid(controller, person), org)).toBeNull();
+    expect(await resolveDmSendRecipient('did:imajin:group:room', org, null))
+      .toEqual({ ok: true, recipientDid: null });
+    expect(await resolveDmSendRecipient(dmDid(controller, person), controller, person))
+      .toEqual({ ok: true, recipientDid: person });
+  });
+});
+
+describe('single-member DM data repair', () => {
+  async function seedLegacy(type = 'dm', did = dmDid(controller, person), memberDid = controller) {
+    await database.insert(chat.conversationsV2).values({ did, createdBy: memberDid, type, name: 'Keep this name' });
+    await database.insert(chat.conversationMembers).values({ conversationDid: did, memberDid });
+    await database.insert(chat.messagesV2).values({
+      id: 'historical', conversationDid: did, fromDid: memberDid, content: { text: 'Keep this message' },
+    });
+    return did;
+  }
+
+  it.each([false, true])('repairs only the missing member and NULL pod link, idempotently (linked=%s)', async linked => {
+    const did = await seedLegacy();
+    await seedPod(undefined, linked ? { conversationDid: did } : {});
+    const beforeConversations = await database.select().from(chat.conversationsV2);
+    const beforeMessages = await database.select().from(chat.messagesV2);
+    expect(await repairSingleMemberDms()).toBe(1);
+    expect(await repairSingleMemberDms()).toBe(0);
+    expect((await database.select().from(chat.conversationMembers)).map(row => row.memberDid).sort())
+      .toEqual([controller, person].sort());
+    expect(await database.select().from(graph.podsInConnections)).toEqual([
+      expect.objectContaining({ conversationDid: did }),
+    ]);
+    expect(await database.select().from(chat.conversationsV2)).toEqual(beforeConversations);
+    expect(await database.select().from(chat.messagesV2)).toEqual(beforeMessages);
+    const events = await database.select().from(auth.attestations);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: 'chat.dm.membership.repaired', contextId: did });
+    expect(verifyEvent(events[0])).toBe(true);
+    expect(mocks.notify).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
+    expect(await database.select().from(notify.notifications)).toEqual([]);
+  });
+
+  it.each(['no matching pod', 'healthy', 'departed', 'group', 'unrelated member'])('leaves %s unchanged', async scenario => {
+    const did = await seedLegacy(scenario === 'group' ? 'group' : 'dm', undefined, scenario === 'unrelated member' ? org : controller);
+    if (scenario !== 'no matching pod') await seedPod();
+    if (scenario === 'healthy') {
+      await database.insert(chat.conversationMembers).values({ conversationDid: did, memberDid: person });
+    }
+    if (scenario === 'departed') await database.update(chat.conversationMembers).set({ leftAt: new Date() });
+    const before = await Promise.all(tables.map(table => database.select().from(table)));
+    expect(await repairSingleMemberDms()).toBe(0);
+    expect(await Promise.all(tables.map(table => database.select().from(table)))).toEqual(before);
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
+  it('serializes concurrent repair attempts without duplicate members or attestations', async () => {
+    await seedLegacy();
+    await seedPod();
+    expect((await Promise.all([repairSingleMemberDms(), repairSingleMemberDms()])).sort()).toEqual([0, 1]);
+    expect(await database.select().from(chat.conversationMembers)).toHaveLength(2);
+    expect(await database.select().from(auth.attestations)).toHaveLength(1);
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
+  it('rolls back membership and pod link when attestation signing fails', async () => {
+    await seedLegacy();
+    await seedPod();
+    mocks.sign.mockRejectedValueOnce(new Error('signing unavailable'));
+    await expect(repairSingleMemberDms()).rejects.toThrow('signing unavailable');
+    expect(await database.select().from(chat.conversationMembers)).toHaveLength(1);
+    expect(await database.select().from(graph.podsInConnections)).toEqual([
+      expect.objectContaining({ conversationDid: null }),
+    ]);
+  });
 });
 
 it('keeps legacy link acceptance personal even when an org with unlisted services is selected', async () => {
