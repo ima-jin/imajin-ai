@@ -33,7 +33,10 @@ beforeEach(() => {
     harness: 'openclaw', placement: 'local', model: {}, steps: [], status: 'envelope_rendered' };
   mocks.grants = [];
   mocks.get.mockResolvedValue(null);
-  mocks.mint.mockResolvedValue({ grantId: 'vdg_fake_ref' });
+  mocks.mint.mockImplementation(async params => {
+    await params.record('vdg_fake_ref');
+    return { grantId: 'vdg_fake_ref' };
+  });
   mocks.attest.mockResolvedValue({});
 });
 

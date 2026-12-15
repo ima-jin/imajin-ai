@@ -131,7 +131,10 @@ describe('mintKeypair', () => {
     const tx = {} as DbExecutor;
     const result = await mintProvisionHookToken({ field: 'openclaw-wake:did:imajin:agent',
       purpose: 'openclaw-wake:did:imajin:agent', principalDid: 'did:imajin:org',
-      agentDid: 'did:imajin:agent', tx });
+      agentDid: 'did:imajin:agent', tx, record: async grantId => {
+        expect(grantId).toBe('vdg_test');
+        expect(vaultService.set).not.toHaveBeenCalled();
+      } });
     expect(result).toEqual({ grantId: 'vdg_test' });
     expect(mockGenerateKeypair).not.toHaveBeenCalled();
     expect(mockSealAndGrantStaticSecret).toHaveBeenCalledWith(
@@ -148,7 +151,15 @@ describe('mintKeypair', () => {
     mockSealAndGrantStaticSecret.mockResolvedValueOnce({ entry: {}, grantId: null });
     await expect(mintProvisionHookToken({ field: 'openclaw-wake:did:imajin:agent',
       purpose: 'openclaw-wake:did:imajin:agent', principalDid: 'did:imajin:org',
-      agentDid: 'did:imajin:agent', tx: {} as DbExecutor })).rejects.toThrow('active vault');
+      agentDid: 'did:imajin:agent', tx: {} as DbExecutor, record: vi.fn() })).rejects.toThrow('active vault');
+    expect(vaultService.set).not.toHaveBeenCalled();
+  });
+  it('does not persist an orphaned vault entry when bookkeeping fails', async () => {
+    await expect(mintProvisionHookToken({ field: 'openclaw-wake:did:imajin:agent',
+      purpose: 'openclaw-wake:did:imajin:agent', principalDid: 'did:imajin:org',
+      agentDid: 'did:imajin:agent', tx: {} as DbExecutor,
+      record: async () => { throw new Error('record unavailable'); },
+    })).rejects.toThrow('record unavailable');
     expect(vaultService.set).not.toHaveBeenCalled();
   });
   it('derives the DID from the generated public key', async () => {

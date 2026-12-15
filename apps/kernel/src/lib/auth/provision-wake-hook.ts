@@ -24,6 +24,7 @@ export async function prepareProvisionWakeHook(id: string, ownerDid: string): Pr
     const [existing] = await tx.select().from(vaultDelegationGrants).where(and(
       eq(vaultDelegationGrants.field, purpose), eq(vaultDelegationGrants.subject, ownerDid),
       eq(vaultDelegationGrants.grantedTo, row.agentDid),
+      eq(vaultDelegationGrants.status, 'active'),
     )).limit(1);
     if (existing) {
       if (existing.status !== 'active' || existing.purpose !== purpose
@@ -33,18 +34,19 @@ export async function prepareProvisionWakeHook(id: string, ownerDid: string): Pr
     }
     // Never silently rotate an existing field or strand another grant.
     if (await vaultService.get(purpose)) throw new Error('Wake field already exists; explicit vault renewal is required');
-    const minted = await mintProvisionHookToken({
+    return mintProvisionHookToken({
       field: purpose, purpose, principalDid: ownerDid, agentDid: row.agentDid, tx,
+      record: async grantId => {
+        await emitAttestation({
+          issuer_did: getNodeSigningIdentity().senderDid, subject_did: row.agentDid!,
+          type: 'vault.secret.generated', context_id: grantId, context_type: 'agent.provision',
+          payload: { purpose, grantId, provisionId: id, ownerDid },
+        });
+        await tx.update(agentProvisions).set({
+          steps: [...row.steps, { step: 'seal_wake_hook', status: 'ok', at: new Date().toISOString() }],
+          updatedAt: new Date(),
+        }).where(eq(agentProvisions.id, id));
+      },
     });
-    await emitAttestation({
-      issuer_did: getNodeSigningIdentity().senderDid, subject_did: row.agentDid,
-      type: 'vault.secret.generated', context_id: minted.grantId, context_type: 'agent.provision',
-      payload: { purpose, grantId: minted.grantId, provisionId: id, ownerDid },
-    });
-    await tx.update(agentProvisions).set({
-      steps: [...row.steps, { step: 'seal_wake_hook', status: 'ok', at: new Date().toISOString() }],
-      updatedAt: new Date(),
-    }).where(eq(agentProvisions.id, id));
-    return minted;
   });
 }

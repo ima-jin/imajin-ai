@@ -43,12 +43,15 @@ const log = createLogger('kernel');
 /** Opaque local Gateway bearer, not an agent signing key. Only identifiers leave the vault. */
 export async function mintProvisionHookToken(params: {
   field: string; purpose: string; principalDid: string; agentDid: string; tx: DbExecutor;
+  record: (grantId: string) => Promise<void>;
 }): Promise<{ grantId: string }> {
   const { entry, grantId } = await sealAndGrantStaticSecret(params.field, randomBytes(32).toString('hex'), {
     principalDid: params.principalDid, granteeDid: params.agentDid,
     purpose: params.purpose, oneTime: false, tx: params.tx,
   });
   if (!grantId) throw new Error('Wake hook requires an active vault delegation grant');
+  await params.record(grantId);
+  // The vault file cannot roll back: persist last, as required by the static-secret tx contract.
   await vaultService.set(entry);
   return { grantId };
 }
