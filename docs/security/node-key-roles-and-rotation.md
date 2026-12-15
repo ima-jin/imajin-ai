@@ -652,6 +652,7 @@ file: ``- `path` — role``.
 - `apps/kernel/app/auth/.well-known/kernel-signing-key/route.ts` — S2
 - `apps/corpus/src/middleware/access-claim.ts` — S2 (verifier; public keys only)
 - `apps/kernel/src/lib/auth/emit-mechanical-attestation.ts` — S3
+- `apps/kernel/src/lib/auth/provision-wake-hook.ts` — S3/D2 (node-witnessed wake-bearer generation for the effective owner, granted only to the agent DID through existing vault custody; the bearer is independent of the node signing key and never rendered; node-root rotation requires restoring existing custody through the reviewed rotation procedure, never silently minting a replacement)
 - `apps/kernel/src/lib/auth/instance-event-signing.ts` — S3/S5 (node-signed instance lifecycle envelopes and atomic attestations; owner business and real controller are payload subjects, never impersonated signers; retained envelopes carry their signing public key for historical verification)
 - `apps/kernel/src/lib/auth/box-claims.ts` — S3/D2 (node-signed issue/approve/consume attestations and X25519 public-key admission; independent human owner proof is required; node-root rotation invalidates pending ten-minute claims rather than trusting history under a new key)
 - `apps/kernel/src/lib/auth/box-install.ts` — S3 (node-signed redeploy selections and receipts retaining the independently verified box-agent signature; the agent key stays on the box; current-node verification fails closed after root rotation until instance/claim history is supported by the reviewed key-history migration)
