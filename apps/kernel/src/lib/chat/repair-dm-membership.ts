@@ -20,7 +20,7 @@ export async function repairSingleMemberDms(): Promise<number> {
   return repaired;
 }
 
-async function repairSingleMemberDm(conversationDid: string): Promise<boolean> {
+function repairSingleMemberDm(conversationDid: string): Promise<boolean> {
   return db.transaction(async tx => {
     // Serialize repair attempts without touching the existing conversation.
     await tx.select({ did: conversationsV2.did }).from(conversationsV2)
