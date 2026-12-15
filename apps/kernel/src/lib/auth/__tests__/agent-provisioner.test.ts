@@ -16,9 +16,11 @@ type Predicate = (row: Row) => boolean;
 
 interface DescSpec { __desc: string }
 
-const { store, identityStore, AGENT_PROVISIONS_TABLE } = vi.hoisted(() => {
+const { store, identityStore, memberStore, MEMBERS_TABLE, AGENT_PROVISIONS_TABLE } = vi.hoisted(() => {
   const store = new Map<string, Record<string, unknown>>();
   const identityStore = new Map<string, Record<string, unknown>>();
+  const memberStore = new Map<string, Record<string, unknown>>();
+  const MEMBERS_TABLE = { identityDid: 'identityDid', memberDid: 'memberDid', removedAt: 'removedAt' };
   const AGENT_PROVISIONS_TABLE = {
     __table: 'agent_provisions',
     id: 'id', servingDid: 'servingDid', delegatorDid: 'delegatorDid', agentDid: 'agentDid',
@@ -27,7 +29,7 @@ const { store, identityStore, AGENT_PROVISIONS_TABLE } = vi.hoisted(() => {
     envelopeManifest: 'envelopeManifest', grantId: 'grantId', idempotencyKey: 'idempotencyKey',
     createdAt: 'createdAt', updatedAt: 'updatedAt', revokedAt: 'revokedAt',
   };
-  return { store, identityStore, AGENT_PROVISIONS_TABLE };
+  return { store, identityStore, memberStore, MEMBERS_TABLE, AGENT_PROVISIONS_TABLE };
 });
 
 const { mintAgentIdentityMock, MintAgentIdentityErrorMock } = vi.hoisted(() => {
@@ -64,7 +66,8 @@ vi.mock('drizzle-orm', async (importOriginal) => {
   const eq = (column: string, value: unknown): Predicate => (row) => row[column] === value;
   const and = (...preds: Predicate[]): Predicate => (row) => preds.every((p) => p(row));
   const desc = (column: string): DescSpec => ({ __desc: column });
-  return { ...actual, eq, and, desc };
+  const isNull = (column: string): Predicate => row => row[column] == null;
+  return { ...actual, eq, and, desc, isNull };
 });
 
 function sortByDesc(rows: Row[], spec?: DescSpec): Row[] {
@@ -94,7 +97,8 @@ vi.mock('@/src/db', () => ({
     }),
     select: () => ({
       from: (table: unknown) => ({
-        where: (predicate: Predicate) => queryable([...(table === AGENT_PROVISIONS_TABLE ? store : identityStore).values()].filter(predicate)),
+        where: (predicate: Predicate) => queryable([...(table === AGENT_PROVISIONS_TABLE ? store
+          : table === MEMBERS_TABLE ? memberStore : identityStore).values()].filter(predicate)),
       }),
     }),
     update: () => ({
@@ -109,7 +113,8 @@ vi.mock('@/src/db', () => ({
     }),
   },
   agentProvisions: AGENT_PROVISIONS_TABLE,
-  identities: { id: 'id', handle: 'handle' },
+  identities: { id: 'id', handle: 'handle', scope: 'scope', subtype: 'subtype', suspendedAt: 'suspendedAt' },
+  identityMembers: MEMBERS_TABLE,
 }));
 
 vi.mock('@/src/lib/kernel/id', () => {
@@ -148,7 +153,8 @@ const AGENT_DID = 'did:imajin:new-agent';
 beforeEach(() => {
   store.clear();
   identityStore.clear();
-  identityStore.set(SERVING_DID, { id: SERVING_DID, handle: 'ryan' });
+  memberStore.clear();
+  identityStore.set(SERVING_DID, { id: SERVING_DID, handle: 'ryan', scope: 'actor', subtype: 'human' });
   identityStore.set('did:imajin:someone-else', { id: 'did:imajin:someone-else', handle: 'other' });
   vi.clearAllMocks();
   listGrantsMock.mockResolvedValue([]);
@@ -716,5 +722,69 @@ describe('renderEnvelopeForRow', () => {
         model: { provider: 'anthropic:claude', via: 'kernel-passthrough' },
       } as never),
     ).rejects.toThrow(/not yet implemented/);
+  });
+});
+
+describe('organization employee binding', () => {
+  const orgDid = 'did:imajin:employer';
+  const input: CreateProvisionInput = {
+    servingDid: orgDid, actorDid: SERVING_DID, name: 'Employee Jin',
+    harness: 'openclaw', placement: 'local', scopes: [], idempotencyKey: 'employee-once',
+  };
+  function employeeFixture(scope = 'business') {
+    identityStore.set(orgDid, { id: orgDid, handle: 'employer', scope });
+    memberStore.set('employee', { identityDid: orgDid, memberDid: SERVING_DID, role: 'member', removedAt: null });
+  }
+  it.each(['business', 'community', 'family'])('binds the caller, not the serving %s org, and preserves the binding on replay', async scope => {
+    employeeFixture(scope);
+    const row = await createProvision(input);
+    expect(row.employeeDid).toBe(SERVING_DID);
+    expect(row.servingDid).toBe(orgDid);
+    expect((await getProvision(row.id))?.employeeDid).toBe(SERVING_DID);
+    expect((await listProvisions(orgDid))[0].employeeDid).toBe(SERVING_DID);
+    expect((await createProvision({ ...input, employeeDid: SERVING_DID })).employeeDid).toBe(SERVING_DID);
+    expect(mintAgentIdentityMock).toHaveBeenCalledTimes(1);
+    expect(publishMock).toHaveBeenCalledWith('agent.provisioned', expect.objectContaining({
+      payload: expect.objectContaining({ servingDid: orgDid, employeeDid: SERVING_DID }),
+    }));
+  });
+  it.each([orgDid, 'did:imajin:other-employee', null, 42, {}])('rejects employee override %j before any write', async employeeDid => {
+    employeeFixture();
+    await expect(createProvision({ ...input, employeeDid })).rejects.toMatchObject({ status: 400, message: 'employee_acceptance_required' });
+    expect(store.size).toBe(0);
+    expect(mintAgentIdentityMock).not.toHaveBeenCalled();
+  });
+  it.each(['nonmember', 'removed', 'suspended', 'bot', 'wrong org', 'org actor', 'missing actor'])('rejects %s employees before writing', async failure => {
+    employeeFixture();
+    if (failure === 'nonmember') memberStore.clear();
+    if (failure === 'removed') memberStore.get('employee')!.removedAt = new Date();
+    if (failure === 'suspended') identityStore.get(SERVING_DID)!.suspendedAt = new Date();
+    if (failure === 'bot') identityStore.get(SERVING_DID)!.subtype = 'agent';
+    if (failure === 'wrong org') memberStore.get('employee')!.identityDid = 'did:imajin:foreign-org';
+    const actorDid = failure === 'org actor' ? orgDid : failure === 'missing actor' ? undefined : SERVING_DID;
+    await expect(createProvision({ ...input, actorDid })).rejects.toMatchObject({ status: 403 });
+    expect(store.size).toBe(0);
+    expect(mintAgentIdentityMock).not.toHaveBeenCalled();
+  });
+  it('does not rebind an existing provision through another employee or legacy idempotency replay', async () => {
+    employeeFixture();
+    const row = await createProvision(input);
+    store.set(row.id, { ...store.get(row.id), employeeDid: 'did:imajin:other-employee' });
+    await expect(createProvision(input)).rejects.toMatchObject({ status: 400, message: 'employee_acceptance_required' });
+    expect(store.get(row.id)?.employeeDid).toBe('did:imajin:other-employee');
+    store.set(row.id, { ...store.get(row.id), employeeDid: null });
+    await expect(createProvision(input)).rejects.toMatchObject({ status: 400, message: 'employee_acceptance_required' });
+  });
+  it('rechecks employee membership before returning an idempotent replay', async () => {
+    employeeFixture();
+    await createProvision(input);
+    memberStore.get('employee')!.removedAt = new Date();
+    await expect(createProvision(input)).rejects.toMatchObject({ status: 403 });
+    expect(store.size).toBe(1);
+  });
+  it('leaves personal provisions nullable without inventing org membership', async () => {
+    const row = await createProvision({ ...input, servingDid: SERVING_DID });
+    expect(row.employeeDid).toBeNull();
+    expect(memberStore.size).toBe(0);
   });
 });

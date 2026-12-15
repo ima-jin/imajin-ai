@@ -201,7 +201,7 @@ describe('business agent instance registry', () => {
     expect(verifyInstanceEvent(event)).toBe(true);
     expect(await listServiceOf(instance.agentDid)).toEqual([ORG]);
     expect(await listServingAgents(ORG)).toMatchObject([{ did: instance.agentDid }]);
-    expect((await controllersOf(instance.agentDid))?.controllers.get(ORG)).toBe('owner');
+    expect((await controllersOf(instance.agentDid))?.controllers.has(ORG)).toBe(false);
     expect(await database.select().from(identityMembers)).toEqual([]);
     expect(await resolveAgentAuthority(instance.agentDid, ORG)).toEqual({ allowed: false, via: 'none' });
     const [grant] = await database.select().from(vaultDelegationGrants);
@@ -1093,7 +1093,7 @@ describe('owner-box claim ceremony', () => {
       return;
     }
     const publicKey = publicSshKey();
-    const added = await changeProfileSshKey(ORG, HUMAN, 'add', publicKey);
+    const added = await changeProfileSshKey(HUMAN, HUMAN, 'add', publicKey);
     expect(await runInstall(cfg, options)).toEqual({ changed: true });
     const initial = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
     const keyEvent = initial.installEvents.findLast((row: { payload: { step: string; status: string } }) =>
@@ -1118,7 +1118,7 @@ describe('owner-box claim ceremony', () => {
       expect(identity).not.toHaveProperty('tailnet');
     }
     expect(fetchSource).toHaveBeenCalledTimes(1);
-    await changeProfileSshKey(ORG, HUMAN, 'remove', added.keys[0].fingerprint);
+    await changeProfileSshKey(HUMAN, HUMAN, 'remove', added.keys[0].fingerprint);
     expect((await redeployInstall(request({}), context(instance.instanceId))).status).toBe(201);
     expect(await runInstall(cfg, options)).toEqual({ changed: true });
     expect(await readFile(authorizedPath, 'utf8')).toBe('');

@@ -2,7 +2,7 @@ import { db } from '@/src/db';
 import { listProfileSshKeys } from '@/src/lib/profile/ssh-keys';
 import { controllersOf } from './agent-controllers';
 
-/** Current owner, org owners/admins, and explicitly granted runtime operators only. */
+/** Personal owner, active employee, org owners/admins, and explicit runtime operators. */
 export async function boxAccessKeys(ownerDid: string, agentDid: string, reader: Pick<typeof db, 'select'> = db) {
   const resolved = await controllersOf(agentDid, reader);
   if (!resolved || resolved.ownerDid !== ownerDid) return [];

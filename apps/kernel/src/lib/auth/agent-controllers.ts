@@ -2,8 +2,9 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db, agentProvisions, identities, identityMembers } from '@/src/db';
 import { listGrantsForDelegator } from './grants';
 import { instanceBindings } from './instance-bindings';
+import { isActiveOrgEmployee } from './agent-employee';
 
-export type ControllerVia = 'owner' | 'org_owner' | 'org_admin' | 'runtime_operate';
+export type ControllerVia = 'owner' | 'employee' | 'org_owner' | 'org_admin' | 'runtime_operate';
 type Reader = Pick<typeof db, 'select'>;
 
 async function addOrgControllers(ownerDid: string, controllers: Map<string, ControllerVia>, reader: Reader) {
@@ -20,6 +21,12 @@ async function addOrgControllers(ownerDid: string, controllers: Map<string, Cont
   }
 }
 
+async function addEmployee(ownerDid: string, employeeDid: string | null, controllers: Map<string, ControllerVia>, reader: Reader) {
+  if (employeeDid && await isActiveOrgEmployee(ownerDid, employeeDid, reader)) {
+    controllers.set(employeeDid, 'employee');
+  }
+}
+
 async function addRuntimeControllers(ownerDid: string, agentDid: string, controllers: Map<string, ControllerVia>, reader: Reader) {
   const grants = await listGrantsForDelegator(ownerDid, reader);
   for (const grant of grants) {
@@ -32,22 +39,23 @@ async function addRuntimeControllers(ownerDid: string, agentDid: string, control
   }
 }
 
-async function agentOwner(agentDid: string, reader: Reader): Promise<string | null> {
+async function agentOwner(agentDid: string, reader: Reader) {
   const provisions = await reader.select().from(agentProvisions).where(eq(agentProvisions.agentDid, agentDid));
   // An existing provision, including a retirement or ambiguity, is authoritative.
   if (provisions.length) {
     const [provision] = provisions;
     return provisions.length === 1 && !provision.revokedAt && provision.status !== 'revoked'
-      ? provision.servingDid : null;
+      ? { ownerDid: provision.servingDid, employeeDid: provision.employeeDid } : null;
   }
   const bindings = await instanceBindings({ agentDid }, reader);
-  return bindings.length === 1 ? bindings[0].ownerDid : null;
+  return bindings.length === 1 ? { ownerDid: bindings[0].ownerDid, employeeDid: null } : null;
 }
 
 /**
  * Fresh storage-only authority; no actAs, registry/config owner, or membership
  * fallback for an unbound agent. null means unknown/inactive agent.
- * Precedence: owner, org owner, org admin, runtime operator. No cache.
+ * Precedence: personal owner, employee, org owner, org admin, runtime operator.
+ * Org DIDs themselves are never controllers. No cache.
  */
 export async function controllersOf(agentDid: string, reader: Reader = db) {
   const [agent] = await reader.select({ id: identities.id }).from(identities).where(and(
@@ -56,16 +64,21 @@ export async function controllersOf(agentDid: string, reader: Reader = db) {
   )).limit(1);
   if (!agent) return null;
   const controllers = new Map<string, ControllerVia>();
-  const ownerDid = await agentOwner(agentDid, reader);
-  if (!ownerDid) return { ownerDid, controllers };
+  const binding = await agentOwner(agentDid, reader);
+  if (!binding) return { ownerDid: null, controllers };
+  const { ownerDid, employeeDid } = binding;
   const [owner] = await reader.select({ scope: identities.scope }).from(identities)
     .where(and(eq(identities.id, ownerDid), isNull(identities.suspendedAt))).limit(1);
   if (!owner) return { ownerDid, controllers };
-  controllers.set(ownerDid, 'owner');
-  if (['business', 'community', 'family'].includes(owner.scope)) {
+  const isOrg = ['business', 'community', 'family'].includes(owner.scope);
+  if (isOrg) {
+    await addEmployee(ownerDid, employeeDid, controllers, reader);
     await addOrgControllers(ownerDid, controllers, reader);
+  } else {
+    controllers.set(ownerDid, 'owner');
   }
   await addRuntimeControllers(ownerDid, agentDid, controllers, reader);
+  if (isOrg) controllers.delete(ownerDid);
   const live = await reader.select({ did: identities.id }).from(identities)
     .where(and(inArray(identities.id, [...controllers.keys()]), isNull(identities.suspendedAt)));
   const liveDids = new Set(live.map(identity => identity.did));

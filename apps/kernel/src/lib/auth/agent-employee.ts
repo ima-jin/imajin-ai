@@ -1,0 +1,19 @@
+import { and, eq, isNull } from 'drizzle-orm';
+import { db, identities, identityMembers } from '@/src/db';
+
+/** Employee authority is a live human membership, never the serving org itself. */
+export async function isActiveOrgEmployee(
+  orgDid: string, employeeDid: string, reader: Pick<typeof db, 'select'> = db,
+): Promise<boolean> {
+  if (employeeDid === orgDid) return false;
+  const [employee] = await reader.select({ did: identities.id }).from(identities).where(and(
+    eq(identities.id, employeeDid), eq(identities.scope, 'actor'),
+    eq(identities.subtype, 'human'), isNull(identities.suspendedAt),
+  )).limit(1);
+  if (!employee) return false;
+  const [membership] = await reader.select({ did: identityMembers.memberDid }).from(identityMembers).where(and(
+    eq(identityMembers.identityDid, orgDid), eq(identityMembers.memberDid, employeeDid),
+    isNull(identityMembers.removedAt),
+  )).limit(1);
+  return Boolean(membership);
+}

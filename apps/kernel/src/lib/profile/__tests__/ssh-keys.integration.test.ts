@@ -32,6 +32,7 @@ import { parse } from 'yaml';
 
 const HUMAN = 'did:imajin:sshhuman', ORG = 'did:imajin:sshorg', OPERATOR = 'did:imajin:sshop', AGENT = 'did:imajin:sshagent';
 const ADMIN = 'did:imajin:sshadmin', MEMBER = 'did:imajin:sshmember', BOT = 'did:imajin:sshbot';
+const EMPLOYEE = 'did:imajin:sshemployee';
 const tables = [identities, identityMembers, attestations, profiles, delegationGrants, delegationGrantCapabilities, agentProvisions];
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
@@ -69,7 +70,7 @@ beforeEach(async () => {
     const config = getTableConfig(table);
     await client.exec(`TRUNCATE "${config.schema}"."${config.name}"`);
   }
-  await database.insert(identities).values([HUMAN, ORG, OPERATOR, AGENT, ADMIN, MEMBER, BOT].map(id => ({
+  await database.insert(identities).values([HUMAN, ORG, OPERATOR, AGENT, ADMIN, MEMBER, BOT, EMPLOYEE].map(id => ({
     id, publicKey: 'public-only', scope: id === ORG ? 'business' : 'actor',
     subtype: id === ORG ? null : [AGENT, BOT].includes(id) ? 'agent' : 'human',
   })));
@@ -186,10 +187,10 @@ async function accessFixture() {
 }
 it('pulls only current owner and named runtime operator keys; profile removal is immediately visible', async () => {
   const keys = await accessFixture();
-  expect(await boxAccessKeys(ORG, AGENT)).toEqual([...keys].sort((a, b) => a.localeCompare(b, 'en')));
+  expect(await boxAccessKeys(ORG, AGENT)).toEqual(keys.slice(1).sort((a, b) => a.localeCompare(b, 'en')));
   const operator = (await listProfileSshKeys(OPERATOR))[0];
   await changeProfileSshKey(OPERATOR, OPERATOR, 'remove', operator.fingerprint);
-  expect(await boxAccessKeys(ORG, AGENT)).toEqual(keys.slice(0, 2).sort((a, b) => a.localeCompare(b, 'en')));
+  expect(await boxAccessKeys(ORG, AGENT)).toEqual([keys[1]]);
 });
 it.each(['expired', 'revoked', 'capability', 'audience', 'suspended'])('excludes a %s operator on the next pull', async failure => {
   const keys = await accessFixture();
@@ -198,14 +199,14 @@ it.each(['expired', 'revoked', 'capability', 'audience', 'suspended'])('excludes
   if (failure === 'capability') await database.update(delegationGrantCapabilities).set({ status: 'revoked' });
   if (failure === 'audience') await database.update(delegationGrants).set({ audience: { type: 'dids', values: [HUMAN] } });
   if (failure === 'suspended') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, OPERATOR));
-  expect(await boxAccessKeys(ORG, AGENT)).toEqual(keys.slice(0, 2).sort((a, b) => a.localeCompare(b, 'en')));
+  expect(await boxAccessKeys(ORG, AGENT)).toEqual([keys[1]]);
 });
 it.each(['removed', 'member', 'restricted'])('excludes a %s owner membership on the next pull', async failure => {
   const keys = await accessFixture();
   if (failure === 'removed') await database.update(identityMembers).set({ removedAt: new Date() });
   if (failure === 'member') await database.update(identityMembers).set({ role: 'member' });
   if (failure === 'restricted') await database.update(identityMembers).set({ allowedServices: ['pay'] });
-  expect(await boxAccessKeys(ORG, AGENT)).toEqual([keys[0], keys[2]].sort((a, b) => a.localeCompare(b, 'en')));
+  expect(await boxAccessKeys(ORG, AGENT)).toEqual([keys[2]]);
 });
 it('advertises all owner key operations in the profile spec', async () => {
   const spec = parse(await readFile('apps/kernel/api-spec/profile.yaml', 'utf8'));
@@ -226,13 +227,15 @@ async function controllerFixture() {
   await database.insert(identityMembers).values([
     { identityDid: ORG, memberDid: ADMIN, role: 'admin' },
     { identityDid: ORG, memberDid: MEMBER, role: 'member' },
+    { identityDid: ORG, memberDid: EMPLOYEE, role: 'member' },
   ]);
+  await database.update(agentProvisions).set({ employeeDid: EMPLOYEE });
   h.auth = { identity: { id: AGENT, subtype: 'agent' } };
   return keys;
 }
 
 it.each([
-  { did: ORG, via: 'owner' }, { did: HUMAN, via: 'org_owner' },
+  { did: ORG, via: null }, { did: HUMAN, via: 'org_owner' }, { did: EMPLOYEE, via: 'employee' },
   { did: ADMIN, via: 'org_admin' }, { did: OPERATOR, via: 'runtime_operate' },
   { did: MEMBER, via: null }, { did: BOT, via: null }, { did: 'did:imajin:nonmember', via: null },
 ])('returns exact command authority for $did via $via without exposing keys', async ({ did, via }) => {
@@ -249,13 +252,13 @@ it('adds admin SSH keys only, preserving sorted deduplication and stored-owner b
   const keys = await controllerFixture(), adminKey = publicSshKey();
   await database.insert(profiles).values({ did: ADMIN, displayName: 'Admin' });
   await changeProfileSshKey(ADMIN, ADMIN, 'add', adminKey);
-  await changeProfileSshKey(ADMIN, ADMIN, 'add', keys[0]);
-  expect(await boxAccessKeys(ORG, AGENT)).toEqual([...keys, adminKey].sort((a, b) => a.localeCompare(b, 'en')));
+  await changeProfileSshKey(ADMIN, ADMIN, 'add', keys[1]);
+  expect(await boxAccessKeys(ORG, AGENT)).toEqual([...keys.slice(1), adminKey].sort((a, b) => a.localeCompare(b, 'en')));
   expect(await boxAccessKeys(HUMAN, AGENT)).toEqual([]);
   expect(await boxAccessKeys(ORG, 'did:imajin:unknown')).toEqual([]);
 });
 
-it.each([ORG, HUMAN, ADMIN, OPERATOR])('allows controller %s to query a non-controller', async id => {
+it.each([EMPLOYEE, HUMAN, ADMIN, OPERATOR])('allows controller %s to query a non-controller', async id => {
   await controllerFixture();
   h.auth = { identity: { id, subtype: 'human' } };
   const response = await lookup(MEMBER);
@@ -380,7 +383,41 @@ it('publishes the controller route and exact response contract in the auth spec'
   const route = spec.paths['/api/agents/{agentDid}/controllers/{did}'].get;
   expect(route.operationId).toBe('agentControllerLookup');
   expect(route.responses['200'].content['application/json'].schema.properties.via.enum).toEqual([
-    'owner', 'org_owner', 'org_admin', 'runtime_operate', null,
+    'owner', 'employee', 'org_owner', 'org_admin', 'runtime_operate', null,
   ]);
   expect(Object.keys(route.responses)).toEqual(['200', '401', '403', '404', '503']);
+});
+
+it.each(['removed', 'suspended', 'nonhuman', 'missing membership', 'wrong org', 'unbound'])(
+  'refuses employee control immediately when %s, while retaining the binding', async failure => {
+    await controllerFixture();
+    expect(await (await lookup(EMPLOYEE)).json()).toEqual({ controller: true, via: 'employee' });
+    if (failure === 'removed') await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, EMPLOYEE));
+    if (failure === 'suspended') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, EMPLOYEE));
+    if (failure === 'nonhuman') await database.update(identities).set({ subtype: 'agent' }).where(eq(identities.id, EMPLOYEE));
+    if (failure === 'missing membership') await database.update(agentProvisions).set({ employeeDid: BOT });
+    if (failure === 'wrong org') await database.update(identityMembers).set({ identityDid: HUMAN }).where(eq(identityMembers.memberDid, EMPLOYEE));
+    if (failure === 'unbound') await database.update(agentProvisions).set({ employeeDid: null });
+    expect(await (await lookup(EMPLOYEE)).json()).toEqual({ controller: false, via: null });
+    h.auth = { identity: { id: EMPLOYEE, subtype: 'human' } };
+    expect((await lookup(MEMBER)).status).toBe(403);
+    const [provision] = await database.select().from(agentProvisions);
+    if (failure === 'removed' || failure === 'suspended') expect(provision.employeeDid).toBe(EMPLOYEE);
+  },
+);
+
+it('never permits the serving org itself, including through a self-issued runtime grant', async () => {
+  await controllerFixture();
+  await database.update(agentProvisions).set({ employeeDid: ORG });
+  await database.update(delegationGrants).set({ agentDid: ORG });
+  expect(await (await lookup(ORG)).json()).toEqual({ controller: false, via: null });
+  h.auth = { identity: { id: ORG } };
+  expect((await lookup(EMPLOYEE)).status).toBe(403);
+});
+
+it('retains owner authority for a personally provisioned agent without employee membership', async () => {
+  await accessFixture();
+  await database.update(agentProvisions).set({ servingDid: HUMAN, employeeDid: null });
+  h.auth = { identity: { id: AGENT, subtype: 'agent' } };
+  expect(await (await lookup(HUMAN)).json()).toEqual({ controller: true, via: 'owner' });
 });

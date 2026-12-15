@@ -64,6 +64,7 @@ export async function POST(request: NextRequest) {
     const result = await createProvision({
       servingDid,
       actorDid: identity.id,
+      employeeDid: body.employeeDid,
       name: name ?? '',
       handle,
       harness: harness as ProvisionHarness,

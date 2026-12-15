@@ -33,6 +33,13 @@ beforeEach(() => {
 });
 
 describe('agent lifecycle HTTP contract', () => {
+  it('exposes employeeDid in the authenticated agent detail read', async () => {
+    fixture.auth.mockResolvedValue({ identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'admin' } });
+    fixture.status.mockResolvedValue({ did: AGENT, employeeDid: HUMAN, hardDeleteAllowed: false });
+    const response = await GET(request(), params());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ did: AGENT, employeeDid: HUMAN });
+  });
   it.each([GET, DELETE])('requires authentication', async handler => {
     fixture.auth.mockResolvedValue({ error: 'Not authenticated', status: 401 });
     expect((await handler(request(), params())).status).toBe(401);

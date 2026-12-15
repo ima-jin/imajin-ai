@@ -86,8 +86,11 @@ export function agentDeletionStatus(did: string, ownerDid: string) {
   return db.transaction(async tx => {
     const agent = await ownedAgent(tx, did, ownerDid);
     const used = await hasAgentHistory(tx, did);
+    const provisions = await tx.select({ employeeDid: agentProvisions.employeeDid }).from(agentProvisions)
+      .where(eq(agentProvisions.agentDid, did));
     return {
       did, handle: agent.handle, revoked: Boolean(agent.suspendedAt && agent.handle === revokedAgentHandle(did)),
+      employeeDid: provisions.length === 1 ? provisions[0].employeeDid : null,
       hardDeleteAllowed: !used, deleteUnavailableReason: used ? AGENT_HISTORY_REASON : null,
     };
   });
