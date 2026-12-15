@@ -23,6 +23,7 @@ vi.mock('@imajin/auth', async original => ({
 }));
 import { GET, OPTIONS, dynamic } from '@/app/cloudflare/api/grants/route';
 import { listCloudflareZoneGrants } from '../zone-grants';
+import { delegationGrants } from '@/src/db/schemas/auth';
 
 const AGENT = 'did:imajin:agent';
 const OWNER = 'did:imajin:owner';
@@ -68,8 +69,53 @@ beforeEach(async () => {
 afterEach(async () => { await pg.exec('ROLLBACK'); });
 
 describe('grantee Cloudflare zone grant discovery', () => {
-  it('returns only the actual grantee’s active capabilities and exact metadata contract', async () => {
-    const result = await GET(request(`?agentDid=did:imajin:other&ownerDid=${OWNER}`, { 'X-Acting-For': OWNER }));
+  it('requires an expiry in both the schema and stored grants', async () => {
+    expect(delegationGrants.expiresAt.notNull).toBe(true);
+    await expect(pg.query(`INSERT INTO auth.delegation_grants(id,agent_did,delegator_did,audience,expires_at)
+      VALUES ('no-expiry',$1,$2,$3,NULL)`, [AGENT, OWNER, AUDIENCE]))
+      .rejects.toMatchObject({ code: '23502' });
+  });
+
+  it('shares in-flight lookups once per distinct domain, but not across requests', async () => {
+    const otherZone = 'b'.repeat(32);
+    await pg.query(`INSERT INTO auth.delegation_grants(id,agent_did,delegator_did,audience,expires_at)
+      VALUES ('same-domain',$1,$2,$3,now() + interval '1 day'),
+        ('other-domain',$1,$2,$4,now() + interval '1 day'),
+        ('other-owner',$1,'did:imajin:other-owner',$3,now() + interval '1 day')`,
+    [AGENT, OWNER, AUDIENCE, { type: 'dids', values: [`did:imajin:cloudflare-${otherZone}`] }]);
+    await pg.exec(`INSERT INTO auth.delegation_grant_capabilities(id,grant_id,capability,status) VALUES
+      ('same-domain','same-domain','cloudflare:read','active'),
+      ('other-domain','other-domain','cloudflare:read','active'),
+      ('other-owner','other-owner','cloudflare:read','active')`);
+    state.cards.mockResolvedValue([
+      card(),
+      { ...card(), purpose: `dns.cloudflare:${otherZone}`, cloudflare: { zoneId: otherZone, domain: 'example.net' } },
+      { ...card(), ownerDid: 'did:imajin:other-owner' },
+    ]);
+    state.binding.mockImplementation(async (domain: string) => ({ domain, zoneOwner: OWNER }));
+
+    const result = await listCloudflareZoneGrants(AGENT);
+    expect(result.map(grant => grant.grantId).sort()).toEqual(['other-domain', 'own', 'same-domain']);
+    expect(state.binding).toHaveBeenCalledTimes(2);
+    expect(state.binding).toHaveBeenCalledWith('example.com');
+    expect(state.binding).toHaveBeenCalledWith('example.net');
+
+    state.binding.mockResolvedValue(null);
+    expect(await listCloudflareZoneGrants(AGENT)).toEqual([]);
+    expect(state.binding).toHaveBeenCalledTimes(4);
+  });
+
+  it('returns no partial metadata when a domain lookup fails', async () => {
+    state.binding.mockRejectedValueOnce(new Error('private domain diagnostic'));
+    const result = await GET(request());
+    expect(result.status).toBe(503);
+    expect(await result.json()).toEqual({ error: 'zone_grants_unavailable' });
+  });
+
+  it.each([undefined, 'did:imajin:org'])('returns only the actual grantee’s active capabilities with acting-as %s', async actingAs => {
+    state.session.mockResolvedValue({ identity: { id: AGENT, actingFor: actingAs, actingAs } });
+    const result = await GET(request(`?agentDid=did:imajin:other&ownerDid=${OWNER}`,
+      actingAs ? { 'X-Acting-As': actingAs } : undefined));
     expect(result.status).toBe(200);
     expect(result.headers.get('Cache-Control')).toBe('no-store');
     expect(dynamic).toBe('force-dynamic');

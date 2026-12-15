@@ -20,6 +20,7 @@ export async function listCloudflareZoneGrants(agentDid: string) {
     .where(and(
       eq(delegationGrants.agentDid, agentDid),
       eq(delegationGrants.status, 'active'),
+      // schemas/auth.ts declares expires_at .notNull(), so this cannot drop a live null-expiry grant.
       gt(delegationGrants.expiresAt, new Date()),
       eq(delegationGrantCapabilities.status, 'active'),
       inArray(delegationGrantCapabilities.capability, [...CLOUDFLARE_CAPABILITIES]),
@@ -56,8 +57,14 @@ export async function listCloudflareZoneGrants(agentDid: string) {
       issuedAt: row.issuedAt.toISOString(), expiresAt: row.expiresAt.toISOString(),
     });
   }
+  const bindings = new Map<string, ReturnType<typeof resolveVerifiedDomain>>();
   const verified = await Promise.all([...grants.values()].map(async grant => {
-    const binding = await resolveVerifiedDomain(grant.domain);
+    let pending = bindings.get(grant.domain);
+    if (!pending) {
+      pending = resolveVerifiedDomain(grant.domain);
+      bindings.set(grant.domain, pending);
+    }
+    const binding = await pending;
     if (binding?.domain !== grant.domain || binding.zoneOwner !== grant.delegatorDid) return null;
     grant.capabilities.sort((a, b) => a.localeCompare(b));
     return grant;
