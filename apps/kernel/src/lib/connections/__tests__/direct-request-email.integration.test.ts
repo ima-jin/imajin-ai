@@ -8,6 +8,7 @@ import * as auth from '@/src/db/schemas/auth';
 import * as graph from '@/src/db/schemas/connections';
 import * as notify from '@/src/db/schemas/notify';
 import * as profile from '@/src/db/schemas/profile';
+import * as chat from '@/src/db/schemas/chat-v2';
 
 const mocks = vi.hoisted(() => ({
   db: null as unknown, begin: vi.fn(), publish: vi.fn(), send: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/notify'),
   ...await import('@/src/db/schemas/connections'),
   ...await import('@/src/db/schemas/profile'),
+  ...await import('@/src/db/schemas/chat-v2'),
   invites: (await import('@/src/db/schemas/connections')).invitesInConnections,
   pods: (await import('@/src/db/schemas/connections')).podsInConnections,
   podMembers: (await import('@/src/db/schemas/connections')).podMembersInConnections,
@@ -68,18 +70,19 @@ const tables = [
   auth.identities, auth.credentials, auth.attestations, graph.invitesInConnections,
   graph.connections, graph.podsInConnections, graph.podMembersInConnections,
   notify.notifications, notify.preferences, profile.profiles,
+  chat.conversationsV2, chat.conversationMembers,
 ];
 
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 beforeAll(async () => {
   mocks.db = database;
-  await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA connections; CREATE SCHEMA notify; CREATE SCHEMA profile;');
+  await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA connections; CREATE SCHEMA notify; CREATE SCHEMA profile; CREATE SCHEMA chat;');
   for (const table of tables) {
     const config = getTableConfig(table);
     const columns = config.columns.map((column) => {
       const type = column.getSQLType();
       let fallback = '';
-      if (column.hasDefault) {
+      if (column.hasDefault && type !== 'serial') {
         if (type.includes('timestamp')) fallback = ' DEFAULT now()';
         else if (type === 'integer') fallback = ' DEFAULT 0';
         else if (type === 'boolean') fallback = ' DEFAULT false';
@@ -87,12 +90,13 @@ beforeAll(async () => {
         else if (type.endsWith('[]')) fallback = " DEFAULT '{}'";
         else fallback = " DEFAULT ''";
       }
-      return `"${column.name}" ${type}${fallback}`;
+      return `"${column.name}" ${type}${fallback}${column.primary ? ' PRIMARY KEY' : ''}`;
     });
     const pk = config.primaryKeys[0]?.columns.map((column) => `"${column.name}"`);
     if (pk) columns.push(`PRIMARY KEY (${pk.join(',')})`);
     await pg.exec(`CREATE TABLE "${config.schema}"."${config.name}" (${columns.join(',')});`);
   }
+  await pg.exec('CREATE UNIQUE INDEX ON chat.conversation_members (conversation_did, member_did)');
 });
 afterAll(async () => { await pg.close(); });
 beforeEach(async () => {
