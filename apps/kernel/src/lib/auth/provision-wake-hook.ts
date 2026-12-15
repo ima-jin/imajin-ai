@@ -11,10 +11,10 @@ export function needsProvisionWakeHook(row: AgentProvisionRow): boolean {
 }
 
 /** Caller must already be the verified effective owner; check again under the row lock. */
-export async function prepareProvisionWakeHook(id: string, ownerDid: string): Promise<{ grantId: string }> {
+export function prepareProvisionWakeHook(id: string, ownerDid: string): Promise<{ grantId: string }> {
   return db.transaction(async tx => {
     const [row] = await tx.select().from(agentProvisions).where(eq(agentProvisions.id, id)).for('update');
-    if (!row || row.servingDid !== ownerDid || row.status === 'revoked'
+    if (row?.servingDid !== ownerDid || row.status === 'revoked'
       || !row.agentDid || !needsProvisionWakeHook(row)) {
       throw new Error('Provision cannot prepare a wake hook');
     }
