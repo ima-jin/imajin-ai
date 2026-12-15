@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
   return {
     rows,
     resolveDmConversationTarget: vi.fn(),
+    resolveDmSendRecipient: vi.fn(),
     checkAccess: vi.fn(),
     ensureConversation: vi.fn(),
     ensureDmMembers: vi.fn(),
@@ -134,6 +135,9 @@ vi.mock('@/src/lib/chat/notify-message', () => ({ notifyMessageRecipients: h.not
 vi.mock('@/src/lib/chat/dm-guard', () => ({
   resolveDmConversationTarget: h.resolveDmConversationTarget,
 }));
+vi.mock('@/src/lib/chat/dm-pod-membership', () => ({
+  resolveDmSendRecipient: h.resolveDmSendRecipient,
+}));
 vi.mock('@/src/lib/chat/message-helpers', () => ({
   ensureConversation: h.ensureConversation,
   ensureDmMembers: h.ensureDmMembers,
@@ -170,6 +174,9 @@ beforeEach(() => {
   h.rows.message_reactions_v2 = [];
   h.rows.identities = [{ id: ALICE, subtype: 'human' }];
   h.resolveDmConversationTarget.mockReset();
+  h.resolveDmSendRecipient.mockReset().mockImplementation(
+    async (_did, _sender, recipientDid) => ({ ok: true, recipientDid: recipientDid ?? null }),
+  );
   h.checkAccess.mockReset();
   h.ensureConversation.mockReset();
   h.ensureDmMembers.mockReset();
@@ -213,6 +220,32 @@ describe('POST /chat/api/d/:did/messages — auth and tier', () => {
 });
 
 describe('POST /chat/api/d/:did/messages — DM guard (#1649, #855)', () => {
+  it.each([undefined, 'did:imajin:org'])('uses the effective sender for bare-hash recovery (%s)', async (actingAs) => {
+    h.requireAuth.mockResolvedValue({ identity: { id: ALICE, actingAs, tier: 'established', handle: 'alice' } });
+    h.resolveDmSendRecipient.mockResolvedValue({ ok: true, recipientDid: BOB });
+    h.rows.identities = [{ id: actingAs ?? ALICE, subtype: 'human', handle: actingAs ? 'organization' : 'alice' }];
+    const { request } = messageRequest({ content: { type: 'text', text: 'hi' } });
+    const res = await POST(request, { params: Promise.resolve({ did: CANONICAL }) });
+    expect(res.status).toBe(201);
+    expect(h.resolveDmSendRecipient).toHaveBeenCalledWith(CANONICAL, actingAs ?? ALICE, undefined);
+    expect(h.ensureDmMembers).toHaveBeenCalledWith(CANONICAL, actingAs ?? ALICE, BOB);
+    expect(h.notifyMessageRecipients).toHaveBeenCalledWith(expect.objectContaining({
+      senderDid: actingAs ?? ALICE, senderName: actingAs ? 'organization' : 'alice',
+    }));
+  });
+
+  it('refuses an unrecoverable hash before any membership or message persistence', async () => {
+    h.resolveDmSendRecipient.mockResolvedValue({ ok: false, status: 400, error: 'recipientDid required' });
+    const { request } = messageRequest({ content: { type: 'text', text: 'hi' } });
+    const res = await POST(request, { params: Promise.resolve({ did: CANONICAL }) });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'recipientDid required' });
+    expect(h.resolveDmConversationTarget).not.toHaveBeenCalled();
+    expect(h.ensureConversation).not.toHaveBeenCalled();
+    expect(h.ensureDmMembers).not.toHaveBeenCalled();
+    expect(h.inserted).toEqual([]);
+  });
+
   it('passes the raw URL param to the guard as a request, not a destination', async () => {
     await post({ content: { type: 'text', text: 'hi' }, recipientDid: BOB });
 
