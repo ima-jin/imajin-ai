@@ -11,7 +11,7 @@ owner-selection and refusal contract under GitHub access below.
 
 ## Purpose and protocol
 
-This local proxy forwards OpenAI-compatible completions/model discovery,
+This local proxy forwards OpenAI-compatible completions/embeddings/model discovery,
 Anthropic Messages/count-tokens, MCP JSON-RPC and PAT-bound GitHub smart HTTP, REST and GraphQL to the kernel. The
 [inference spec](https://jin.imajin.ai/infer/api/spec),
 [MCP runbook](../../docs/ops/openclaw-mcp.md) and
@@ -47,6 +47,39 @@ Keep each credential server-side and short-lived. A shared `unused-placeholder`
 or static OpenClaw bearer is not a valid agent credential. A harness that can
 only configure static headers needs a compatible per-agent credential adapter;
 pointing its base URL at this proxy alone is insufficient.
+
+### Memory embeddings
+
+Agent mode accepts OpenAI-compatible `POST /v1/embeddings` (also under a
+provider prefix such as `/openai/v1/embeddings`) and forwards it to the kernel's
+`/infer/v1/embeddings`. It preserves the caller JWT, verified-kernel selectors,
+correlation headers, vectors and usage. No host-static embeddings lane or direct
+provider fallback is available. The model is explicit and must resolve through
+the caller's existing connector; a chat-default substitution returns 404.
+The kernel applies that connector's existing spend cap and records input tokens
+through the same `inference-passthrough` model ledger as chat.
+
+For semantic memory, supply the explicit existing connector and embedding model
+in `memoryEmbeddings` when creating an OpenClaw provision; see the
+[auth API specification](https://jin.imajin.ai/auth/api/spec). The bundle and
+provision runner retain that choice and render top-level `memory.search` with
+provider `imajin-memory`, plus the same per-agent choice in the enabled Imajin
+plugin. No vendor or model is inferred for records without a memory choice.
+
+Install the plugin with its embedding-provider and OpenClaw tool-result middleware
+capabilities approved. The rendered `apiKey: "imajin-local-proxy"` is only the
+public host-compatibility marker. It never authenticates a proxy request: the
+plugin's embedding adapter constructs fresh per-agent JWT headers at runtime.
+No provider key, bearer, Authorization header or JWT SecretRef belongs in the
+bundle or environment.
+
+The plugin's `memory_search` middleware handles unavailable embeddings, including
+404 and unreachable routes, with `mode: "keyword-only"` and a clear warning.
+Fallback reads only the calling agent's workspace memory files; it does not use
+another identity or vendor, transcripts, wiki, extra paths or symlinks.
+Successful semantic results are unchanged. Tool/policy errors and disabled search
+are not bypassed. `fallback: "none"` forbids vendor substitution; the middleware,
+not OpenClaw's remote-provider fallback, provides this degraded keyword recall.
 
 ### GitHub access
 

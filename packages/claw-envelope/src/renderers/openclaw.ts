@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto';
 import type { ContextEnvelope, RenderedFile, RenderedTree } from '../types';
 import { controlGateway, controlFiles, type OpenClawControlOptions } from './openclaw-control';
 import { assertNoTemplateTokens, principalAndGrants } from '../staff-workspace';
+import { memorySearchConfig, validateMemoryEmbeddings } from '../memory-embeddings';
 
 const HARNESS = 'openclaw';
 
@@ -115,13 +116,17 @@ function keypairStoreName(envelope: ContextEnvelope): string {
 
 /** Plugin map mode plus the non-secret legacy passthrough bootstrap fields. */
 function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, publicOrigin?: string): string {
+  const embeddings = envelope.config.memoryEmbeddings
+    ? validateMemoryEmbeddings(envelope.config.memoryEmbeddings) : undefined;
   const config = {
+    ...(embeddings ? { memory: { search: memorySearchConfig(embeddings) } } : {}),
     gateway: publicOrigin ? controlGateway(publicOrigin) : { bind: 'loopback' },
     plugins: {
       entries: {
         imajin: {
           enabled: true,
           config: {
+            ...(embeddings ? { memoryEmbeddings: { main: embeddings } } : {}),
             nodeUrl: kernelBaseUrl,
             gatewayAgent: 'main',
             agents: {
@@ -228,7 +233,25 @@ separate from the Imajin plugin's \`nodeUrl\`/\`agents.main\` identity map. See
 if you want to route OpenClaw's own model calls through the kernel's
 inference passthrough — that is an independent, optional step.
 
-## 5. Start and validate
+${envelope.config.memoryEmbeddings ? `### Semantic memory through the agent's inference channel
+
+Also merge the generated top-level \`memory.search\` block and the plugin's
+\`memoryEmbeddings.main\` choice. The explicit embedding model is
+\`${envelope.config.memoryEmbeddings.model}\` on the existing
+\`${envelope.config.memoryEmbeddings.connector}\` connector; no chat model or
+alternate vendor is selected. The local endpoint is
+\`http://127.0.0.1:8787/openai/v1/embeddings\`.
+
+Install the Imajin plugin with its declared \`imajin-memory\` embedding-provider
+and OpenClaw tool-result middleware capabilities approved, and keep it enabled.
+The \`apiKey: "imajin-local-proxy"\` value is a public host-compatibility marker,
+not a credential. The adapter replaces the transport headers with this agent's
+fresh \`infer:completions\` app JWT; never add a provider key or bearer to config
+or the box environment. A missing/unreachable embeddings route produces
+\`mode: "keyword-only"\` with a clear workspace-only warning, not a tool error.
+The degraded corpus excludes transcripts, wiki and extra paths.
+
+` : ''}## 5. Start and validate
 
 \`\`\`bash
 openclaw config validate

@@ -88,6 +88,30 @@ function flushMicrotasks(): Promise<void> {
 }
 
 describe('recordInferenceUsage', () => {
+  it('charges embedding input tokens to the same model ledger, connector budget and signed usage chain as chat', async () => {
+    await recordInferenceUsage({
+      principalDid: OWNER, agentDid: 'did:imajin:box', provider: 'openrouter',
+      model: 'provider/embedding-model', tokensIn: 100, tokensOut: 0, explicitCostUsd: 0.001,
+      metadata: { format: 'embeddings' },
+    });
+    await flushMicrotasks();
+    expect(insertCalls.map(call => call.table)).toEqual(['transactions', 'balanceRollups', 'usageIncurred']);
+    expect(insertCalls.find(call => call.table === 'usageIncurred')?.values).toMatchObject({
+      principalDid: OWNER, agentDid: 'did:imajin:box', source: 'inference-passthrough',
+      resource: 'model:openrouter/provider/embedding-model', connectorId: `conn_${OWNER}_openrouter`,
+      tokensIn: 100, tokensOut: 0, quantity: '100.000000', costUsd: '0.00100000', transactionId: 'tx_test',
+    });
+    expect(insertCalls.find(call => call.table === 'transactions')?.values).toMatchObject({
+      fromDid: OWNER, service: 'inference', amount: '0.00100000',
+    });
+    expect(mockPublish).toHaveBeenCalledWith('usage.incurred', expect.objectContaining({
+      subject: OWNER, payload: expect.objectContaining({
+        actingFor: OWNER, agentDid: 'did:imajin:box', metadata: { format: 'embeddings' },
+        resource: 'model:openrouter/provider/embedding-model', costEstimateUsd: 0.001,
+      }),
+    }));
+  });
+
   it('meters Moonshot tokens with our rate card as incurred, never a billed statement', async () => {
     await recordInferenceUsage({
       principalDid: OWNER,

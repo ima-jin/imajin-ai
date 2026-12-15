@@ -32,20 +32,24 @@ function installFetch() {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe('JinPage', () => {
-  it('keeps healthy app Sync in the operator-actions area and hands its pending proposal to the real Inbox', async () => {
+  it.each(['2026-12-14T23:59:59Z', '2026-12-15T00:00:00Z'])('keeps healthy app Sync in the operator-actions area and hands its pending proposal to the real Inbox (%s)', async now => {
+    // Exercise the old fixture's expiry boundary without faking React/fetch timers.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(now));
     const base = installFetch();
     const fallback = base.getMockImplementation()!;
-    let pending = false;
+    let pendingCreatedAt: string | null = null;
     base.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url === '/jin/api/app-secrets') {
         if (init?.method === 'POST') {
           expect(JSON.parse(String(init.body))).toEqual({ appDid: 'did:imajin:fixture-app', action: 'sync' });
-          pending = true;
+          pendingCreatedAt = new Date().toISOString();
           return Response.json({ proposalId: 'fixture-sync', status: 'pending' });
         }
         return Response.json({ apps: [{
@@ -60,11 +64,12 @@ describe('JinPage', () => {
       }
       if (url === '/jin/api/grants') return Response.json({ isOperator: true, grants: [] });
       if (url === '/jin/api/operator-approvals?view=acting') return Response.json({
-        isOperator: true, approvals: pending ? [{
+        isOperator: true, approvals: pendingCreatedAt ? [{
           proposalId: 'fixture-sync', source: 'apps', kind: 'apps:secrets-sync',
           summary: 'Sync Fixture app manifest secrets', status: 'pending', keysTouched: [],
           detail: { appDid: 'did:imajin:fixture-app', secrets: [{ name: 'SYNCED_SECRET', kind: 'random-32B' }] },
-          decision: null, createdAt: '2026-12-08T00:00:00Z',
+          // Sync just staged this proposal; a fixed calendar date eventually expires.
+          decision: null, createdAt: pendingCreatedAt,
         }] : [],
       });
       return fallback(url);

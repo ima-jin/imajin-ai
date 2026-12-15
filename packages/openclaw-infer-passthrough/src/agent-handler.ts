@@ -2,7 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { jsonError, toProxyResponse, type ProxyResponse } from './dispatch.js';
 import { translateOpenAiParams } from './param-translation.js';
 import {
-  forwardAnthropicToKernel, forwardMcpToKernel, forwardModelsToKernel, forwardToKernel,
+  forwardAnthropicToKernel, forwardEmbeddingsToKernel, forwardMcpToKernel, forwardModelsToKernel, forwardToKernel,
   type ForwardHeaders, type AnthropicPath,
 } from './upstream.js';
 
@@ -49,7 +49,7 @@ export function readAgentCredential(headers: IncomingHttpHeaders, allowApiKey: b
   return { token, actingAs };
 }
 
-export type AgentEndpoint = 'completions' | 'models' | AnthropicPath | 'mcp';
+export type AgentEndpoint = 'completions' | 'embeddings' | 'models' | AnthropicPath | 'mcp';
 
 export interface AgentRequest extends ForwardHeaders {
   endpoint: AgentEndpoint;
@@ -69,6 +69,9 @@ export async function handleAgentRequest(
   const headers = { ...req, actingAs };
   let response: Response;
   switch (req.endpoint) {
+    case 'embeddings':
+      response = await forwardEmbeddingsToKernel(kernelBaseUrl, token, req.bodyText, timeoutMs, headers);
+      break;
     case 'models':
       response = await forwardModelsToKernel(kernelBaseUrl, token, timeoutMs, actingAs);
       break;

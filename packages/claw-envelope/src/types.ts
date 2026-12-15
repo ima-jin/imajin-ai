@@ -31,6 +31,12 @@ export type BrainPlacement = 'local' | 'hosted';
  */
 export type BrainVia = 'kernel-passthrough' | 'direct';
 
+/** Explicit existing connector/model, never a provider credential or chat-model default. */
+export interface MemoryEmbeddingChoice {
+  connector: string;
+  model: string;
+}
+
 export interface BrainChoice {
   placement: BrainPlacement;
   /**
@@ -84,6 +90,7 @@ export interface BusRoute {
 
 /** The intent a caller declares when asking for an envelope (imajin-ai#1933's provisioner input shape). */
 export interface EnvelopeIntent {
+  memoryEmbeddings?: MemoryEmbeddingChoice;
   /** Grant capability strings requested for this instance (subset of `GRANT_SCOPE_REGISTRY`). */
   scopes: readonly string[];
   busRoutes: readonly BusRoute[];
@@ -114,6 +121,7 @@ export interface WorkspaceFiles {
 
 /** Harness-agnostic runtime config hints (imajin-ai#1758's `config.json` line of the envelope). */
 export interface EnvelopeConfig {
+  memoryEmbeddings?: MemoryEmbeddingChoice;
   model: {
     placement: BrainPlacement;
     provider: string;

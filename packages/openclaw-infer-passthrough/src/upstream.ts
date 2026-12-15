@@ -109,6 +109,17 @@ export async function forwardToKernel(
   return fetchWithTtfbTimeout(url, { method: 'POST', headers: reqHeaders, body: bodyText }, timeoutMs, 'Kernel');
 }
 
+/** Embeddings share the calling agent's JWT and correlation headers, never a host key. */
+export async function forwardEmbeddingsToKernel(
+  kernelBaseUrl: string, token: string, bodyText: string, timeoutMs: number, headers: ForwardHeaders = {},
+): Promise<Response> {
+  return fetchWithTtfbTimeout(`${stripTrailingSlashes(kernelBaseUrl)}/infer/v1/embeddings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...correlationHeaders(headers) },
+    body: bodyText,
+  }, timeoutMs, 'Kernel');
+}
+
 /**
  * Forward `GET /openai/v1/models` to the kernel's `GET /infer/v1/models/usable`
  * (imajin-ai#2201) — same bearer-token auth as the completions passthrough,

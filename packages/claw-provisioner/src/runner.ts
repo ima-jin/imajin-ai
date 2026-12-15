@@ -28,6 +28,7 @@ import {
   renderOpenClaw,
   type ContextEnvelopeInput,
   type BrainVia,
+  type MemoryEmbeddingChoice,
   type RenderedTree,
   type DelegationGrantRef,
   type StaffWorkspaceConfig,
@@ -45,7 +46,7 @@ export interface ProvisionRecord {
   displayName?: string;
   harness: string;
   placement: 'hosted' | 'local';
-  model: { provider: string; via: BrainVia; workspace?: StaffWorkspaceConfig };
+  model: { provider: string; via: BrainVia; workspace?: StaffWorkspaceConfig; memoryEmbeddings?: MemoryEmbeddingChoice };
   scopes: string[];
   status: string;
 }
@@ -147,6 +148,7 @@ function envelopeInputFor(provision: ProvisionRecord): ContextEnvelopeInput {
     ownerDid: provision.servingDid,
     handle: provision.handle,
     intent: {
+      memoryEmbeddings: provision.model.memoryEmbeddings,
       scopes: provision.scopes,
       busRoutes: [{ eventType: 'chat.message.received', description: 'Inbound DM dispatch to the runtime.' }],
       brain: { placement: 'hosted', provider: provision.model.provider, via: provision.model.via },

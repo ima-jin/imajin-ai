@@ -23,6 +23,13 @@ const input: ContextEnvelopeInput = {
 };
 
 describe('renderOpenClaw', () => {
+  it('validates the generated memory choice against the merged plugin schema', () => {
+    const envelope = generateEnvelope({ ...input, intent: { ...input.intent,
+      memoryEmbeddings: { connector: 'openai', model: 'text-embedding-3-small' } } });
+    const tree = renderOpenClaw(envelope);
+    const config = JSON.parse(tree.files.find(file => file.relativePath === 'openclaw/openclaw.json')!.content).plugins.entries.imajin.config;
+    expect(validatesMapMode(config), JSON.stringify(validatesMapMode.errors)).toBe(true);
+  });
   const envelope = generateEnvelope(input);
   const tree = renderOpenClaw(envelope);
 

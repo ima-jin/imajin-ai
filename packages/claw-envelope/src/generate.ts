@@ -6,6 +6,7 @@
  */
 import { isKnownGrantScope, type GrantScope } from '@imajin/auth';
 import { assertNoTemplateTokens, renderStaffWorkspace } from './staff-workspace';
+import { validateMemoryEmbeddings } from './memory-embeddings';
 import type {
   ContextEnvelope,
   ContextEnvelopeInput,
@@ -129,6 +130,7 @@ export function generateEnvelope(input: ContextEnvelopeInput): ContextEnvelope {
     handle: input.handle,
     workspace: workspace as ContextEnvelope['workspace'],
     config: {
+      ...(input.intent.memoryEmbeddings === undefined ? {} : { memoryEmbeddings: validateMemoryEmbeddings(input.intent.memoryEmbeddings) }),
       model: {
         placement: input.intent.brain.placement,
         provider: input.intent.brain.provider,

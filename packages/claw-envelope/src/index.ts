@@ -2,6 +2,7 @@ export type {
   BrainChoice,
   BrainPlacement,
   BrainVia,
+  MemoryEmbeddingChoice,
   BusRoute,
   ContextEnvelope,
   ContextEnvelopeInput,
@@ -14,6 +15,7 @@ export type {
   WorkspaceFiles,
 } from './types';
 export { generateEnvelope, validateIntentScopes } from './generate';
+export { validateMemoryEmbeddings } from './memory-embeddings';
 export { STAFF_WORKSPACE_FILES, PRINCIPAL_SECTION, assertNoTemplateTokens, principalAndGrants, renderStaffWorkspace } from './staff-workspace';
 export type { StaffTemplateFiles, StaffWorkspaceInput } from './staff-workspace';
 export {
