@@ -23,14 +23,13 @@ import { generateId } from '@/src/lib/kernel/id';
 import { mintAgentIdentity, validateHandle, MintAgentIdentityError, type MintAgentIdentityResult } from './agent-identity';
 import { defaultAgentHandle } from './agent-handle';
 import { issueGrant, revokeGrant, listGrantsForAgent } from './grants';
-import { generateEnvelope, renderNanoClaw, renderOpenClaw, validateIntentScopes, validateStaffWorkspaceConfig, validateMemoryEmbeddings, type MemoryEmbeddingChoice, type ContextEnvelopeInput, type BrainVia, type RenderedTree, type StaffWorkspaceConfig } from '@imajin/claw-envelope';
+import { generateEnvelope, renderNanoClaw, renderOpenClaw, verifyOpenClawNotifications, validateIntentScopes, validateStaffWorkspaceConfig, validateMemoryEmbeddings, type MemoryEmbeddingChoice, type ContextEnvelopeInput, type BrainVia, type RenderedTree, type StaffWorkspaceConfig } from '@imajin/claw-envelope';
 import { resolveStaffWorkspace } from './staff-template-source';
 import { publish } from '@imajin/bus';
 import { createLogger } from '@imajin/logger';
 import { nodeUrl } from '@/src/lib/http/node-url';
 import { revokeAgent } from './agent-lifecycle';
 import { needsProvisionWakeHook, prepareProvisionWakeHook } from './provision-wake-hook';
-import { verifyOpenClawNotifications } from '@imajin/claw-envelope';
 
 const log = createLogger('kernel');
 
