@@ -113,6 +113,14 @@ and removes its dependency on the app's spend module.
    Missing: registered-app subscription authority, scoped event delivery,
    replay/cursor and revocation behavior. Do not label existing reads as absent,
    or label an in-process bus observer as an external subscription.
+   The generic catch-up mechanism does exist at
+   `apps/kernel/app/auth/api/events/subscriptions/catchup/route.ts` and
+   `apps/kernel/src/lib/auth/event-subscriptions.ts`, but is session-identity/
+   delegation-entitlement based. `packages/auth/src/grant-scopes.ts`
+   maps subscribed event types: `loops:publish` has an empty event list and
+   no scope maps the loop lifecycle into that catch-up feed. This is a
+   missing loop/app entitlement and delivery contract, not a proposal to
+   rebuild the entire event system.
 2. **Exists — registered-app incurred usage write API.**
    `apps/kernel/app/usage/api/incurred/route.ts` implements
    `POST /usage/api/incurred` with `requireAppAuth` under `usage:emit`,
@@ -142,6 +150,9 @@ and removes its dependency on the app's spend module.
    A separate-process publisher exercise remains an extraction acceptance
    check; this docs-only review establishes the implemented contract, not a
    claim to have run that exercise.
+   Use this signed ingest door, not generic `POST /api/events`:
+   `apps/kernel/src/lib/kernel/emittable-events.ts` reserves the loop and
+   usage namespaces against generic app event emission.
 4. **Gap — registered-app console panels.**
    `apps/kernel/app/jin/page.tsx` statically imports and renders the panels;
    `apps/kernel/app/jin/layout.tsx` provides the authenticated shell.
@@ -211,13 +222,13 @@ It must not let the harness infer command authority from a run label or session.
 Recommendation: A. The current code performs live key/agent/lineage checks and
 couples signed commands to operator approval decisions; moving it wholesale
 would move trust policy, not just orchestration. The inventory's five rows and
-`app/jin/api/internal/session-events/route.ts` therefore **stay (recommended;
+`apps/kernel/app/jin/api/internal/session-events/route.ts` therefore **stay (recommended;
 awaiting Ryan)**. Runs controls and their browser transport client move;
 the retained approval UI calls a public signing/authority contract instead of
 importing an ops client. No existing public registered-app command-delivery
 API is claimed here.
 
-The two proposed decision lines are submitted for Ryan on #3374; neither option
+The two proposed decision lines are [submitted for Ryan on #3374](https://github.com/ima-jin/imajin-ai/issues/3374#issuecomment-7744106067); neither option
 is treated as `DECISION ruled` in this map. Private-repository analysis tooling
 and licensing costs remain an epic concern, not a decision made here.
 
@@ -248,7 +259,8 @@ verified personal or acting-organization attribution. In particular,
 `src/lib/warp` and `src/lib/loops/cycle.ts` must stop using the node signer,
 `src/db`, vault internals and direct ledger/history reads when moved.
 Type-only edges are not excused: publish neutral contracts rather than
-importing a private app type.
+importing a private app type. The file-level register is followed by the
+additional symbol-level edges in files whose ownership is mixed.
 
 ## Stay→move import register
 
@@ -256,7 +268,7 @@ importing a private app type.
 
 14 literal import edges under the stated working assumptions.
 
-- `apps/kernel/app/jin/operator-approvals-panel.tsx`:88 → `apps/kernel/app/jin/session-command-client.ts` (static) — **is inverted**: Keep neutral principal signing/approval contract public; move runs transport out of approval UI.
+- `apps/kernel/app/jin/operator-approvals-panel.tsx`:88 → `apps/kernel/app/jin/session-command-client.ts` (static) — **becomes an API call**: Keep neutral principal signing public; invoke the public command prepare/authority API rather than the ops client's private runs route. Registered-app command delivery remains a gap pending Ryan's ruling.
 - `apps/kernel/app/jin/page.tsx`:15 → `apps/kernel/app/jin/spend-panel.tsx` (static) — **is inverted**: Replace this static app panel with a registered-app console declaration; extension seam is a gap.
 - `apps/kernel/app/jin/page.tsx`:16 → `apps/kernel/app/jin/runs-panel.tsx` (static) — **is inverted**: Replace this static app panel with a registered-app console declaration; extension seam is a gap.
 - `apps/kernel/app/jin/page.tsx`:19 → `apps/kernel/app/jin/record-panel.tsx` (static) — **is inverted**: Replace this static app panel with a registered-app console declaration; extension seam is a gap.
@@ -306,6 +318,31 @@ importing a private app type.
 - `apps/kernel/src/lib/usage/billed/__tests__/billing-seal-ingest.test.ts`:72 → `apps/kernel/app/warp/api/billing-key/route.ts` (static) — **moves with it**: Move this ops-specific test case/import with its target; keep unrelated trust cases in the kernel suite.
 - `apps/kernel/src/lib/usage/billed/__tests__/statement-routes.test.ts`:23 → `apps/kernel/app/warp/api/billing-key/route.ts` (static) — **moves with it**: Move this ops-specific test case/import with its target; keep unrelated trust cases in the kernel suite.
 - `apps/kernel/src/lib/usage/billed/__tests__/statements.test.ts`:2 → `apps/kernel/src/lib/usage/billed/warp.ts` (static) — **moves with it**: Move this ops-specific test case/import with its target; keep unrelated trust cases in the kernel suite.
+
+### Mixed-file symbol/response edges
+
+These are additional to the 46 whole-file edges above. They prevent a
+file-level “stays” classification from concealing moved behavior.
+
+- `apps/kernel/src/lib/notify/operator-approvals-service.ts`:52 → `apps/kernel/src/lib/jin/session-commands.ts` (`commandService` dynamic import, including `deliverSessionCommand`) — **is inverted**: retain verify/binding checks and atomic approval/command persistence locally; hand delivery to an authorized external transport, never import the app implementation. Its line 50 type query must narrow to the retained public authority contract rather than include app delivery exports.
+- `apps/kernel/src/lib/usage/billed/ingest-job.ts`:27 → `apps/kernel/src/lib/usage/billed/statement-connectors.ts` (`warpBilling` beside retained `kimiBilling`) — **moves with it**: move only the vendor-agent binding/registration; the other billing reader keeps the generic factory.
+- `apps/kernel/app/api/loops/[loopId]/route.ts`:13 → `apps/kernel/src/lib/loops/query.ts` (`getLoopWithHistory`, currently returns `horizon`) — **is inverted**: retain raw scoped facts and explicitly evolve the response contract; the app composes horizon.
+- `apps/kernel/src/lib/mcp/tools/loops.ts`:35 → `apps/kernel/src/lib/loops/query.ts` (`getLoopWithHistory`, currently returns `horizon`) — **is inverted**: retain scoped MCP fact reads and public schema; move ops projection out with a deliberate compatibility transition.
+- `apps/kernel/app/jin/__tests__/summary-attention.test.ts`:3 → `apps/kernel/app/jin/summary-attention.ts` (`runNeedsAction` beside trust-card helpers) — **moves with it**: move run-attention assertions only; keep trust-card assertions here.
+- `apps/kernel/src/lib/jin/__tests__/session-commands.test.ts`:15 → `apps/kernel/src/lib/jin/session-commands.ts` (`dispatchSessionCommand` among authority helpers) — **moves with it**: move orchestration/transport cases; retain signature, origin, expiry, approval and replay authority tests.
+- `apps/kernel/src/lib/notify/__tests__/operator-approvals-service.test.ts`:51 → `apps/kernel/src/lib/jin/session-commands.ts` (`SessionCommandError` re-export from a mixed service) — **is inverted**: retain this public authority error independently of delivery; split the test's whole-service mock so moved delivery is a neutral contract while kernel approval/command authority remains exercised.
+- `apps/kernel/src/lib/loops/__tests__/output-sql.test.ts`:16 → `apps/kernel/src/lib/loops/query.ts` (`getLoopWithHistory`) — **is inverted**: retain raw output/history assertions; split out any horizon response expectations.
+- `apps/kernel/src/lib/loops/__tests__/projection-integration.test.ts`:8 → `apps/kernel/src/lib/loops/query.ts` (`getLoopWithHistory`) — **is inverted**: retain ingest/projection custody assertions; run app horizon composition against public facts.
+- `apps/kernel/src/lib/loops/__tests__/query.test.ts`:24 → `apps/kernel/src/lib/loops/query.ts` (mixed readers) — **moves with it**: move horizon/status-composition cases, leaving scoped SQL/history isolation tests in the kernel.
+- `apps/kernel/src/lib/loops/__tests__/signed-receipts.test.ts`:32 → `apps/kernel/src/lib/loops/query.ts` (`getLoopWithHistory`) — **is inverted**: preserve raw signed-receipt assertions independently of app projection.
+- `apps/kernel/src/lib/loops/__tests__/surface-lease.test.ts`:12 → `apps/kernel/src/lib/loops/query.ts` (`getLoopWithHistory`) — **is inverted**: preserve scoped lease/history facts independently of app horizon state.
+
+Retained imports of `listLoops` alone, `kimiBilling` alone and trust-card
+attention helpers do not cross ownership and therefore need no ops resolution.
+Recommended retained session-command authority imports likewise do not cross;
+if Ryan chooses the wholesale move, enumerate those callers anew, including
+`apps/kernel/src/lib/notify/operator-approval-session-outcome.ts`,
+`apps/kernel/src/lib/ws/session-commands.js` and their tests/transport wiring.
 
 ## Complete requested-root inventory
 
@@ -1040,3 +1077,52 @@ importing a private app type.
 ## Cutover review (not implemented here)
 
 Verify the inventory against the anchored main tree, then apply the three import resolutions before removing the old harness in the single cutover PR. Remove stale ops route/spec/tool/cron/connector registrations, including data-only references in `apps/kernel/src/lib/kernel/api-specs.ts`, `apps/kernel/src/lib/kernel/connector-registry.ts` and `apps/kernel/src/cron/schedule.ts`; import analysis alone does not find these registrations. Preserve public scope/SDK/plugin contracts and historical evidence. Exercise both personal and acting-organization contexts without authority fallback. Prove external publishing and scoped read/write/command behavior after the corresponding seams land; no browser or live runtime verification is required for this documentation change.
+
+## Reproduce the documentation coverage check
+
+Run this from the repository root. It checks the anchored main tree, not an
+assumed directory summary, and decodes the neutral vocabulary links for matching.
+It checks enumeration and valid import locations, not the architectural judgment
+in each reason/resolution; that still requires source review.
+
+```python
+import re
+import subprocess
+from collections import Counter
+from pathlib import Path
+from urllib.parse import unquote
+
+base = "520d4d8d1928d627ab6d2764a01248c472636d41"
+raw = Path("docs/architecture/KERNEL-BOUNDARY.md").read_text()
+doc = unquote(raw)
+roots = [
+    *(f"apps/kernel/src/lib/{name}/" for name in
+      ("warp", "loops", "jin", "inference", "mcp", "usage")),
+    *(f"apps/kernel/app/{name}/" for name in
+      ("jin", "warp", "infer", "api/loops", "api/inference")),
+]
+tree = set(subprocess.check_output(
+    ["git", "ls-tree", "-r", "--name-only", base], text=True
+).splitlines())
+expected = {p for p in tree if p.startswith(tuple(roots))}
+rows = re.findall(
+    r"^- (?:`([^`]+)`|\[[^\]]+\]\(../../([^)]+)\))"
+    r" — \*\*(stays|moves)\*\*[^:\n]*: (.+)$", doc, re.M
+)
+counts = Counter(a or b for a, b, status, reason in rows)
+assert all(counts[p] == 1 for p in expected)
+assert all(p in tree for p in counts)
+edges = re.findall(r"^- `([^`]+)`:(\d+) → `([^`]+)`.*? — "
+                   r"\*\*(moves with it|becomes an API call|is inverted)\*\*:",
+                   doc, re.M)
+for source, line, target, resolution in edges:
+    assert source in tree and target in tree
+    code = subprocess.check_output(
+        ["git", "show", f"{base}:{source}"], text=True
+    ).splitlines()
+    assert 1 <= int(line) <= len(code)
+assert not re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", raw)
+assert not re.search(r"did:[a-z]+:", raw)
+assert not re.search(r"https?://[^\s/]+:\d+", raw)
+print(f"PASS: {len(expected)} classified files; {len(edges)} import entries")
+```
