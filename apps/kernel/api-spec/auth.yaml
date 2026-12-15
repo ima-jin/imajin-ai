@@ -929,6 +929,44 @@ paths:
         "404": { description: Foreign or personal-context instance }
         "409": { description: No fresh matching local readiness observation }
         "503": { description: Signing/storage unavailable }
+  /api/agents/{agentDid}/controllers/{did}:
+    get:
+      tags: [auth]
+      operationId: agentControllerLookup
+      summary: Check current command authority over an agent
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: agentDid, in: path, required: true, schema: { type: string } }
+        - { name: did, in: path, required: true, schema: { type: string } }
+      description: |
+        Authenticated agent self (agent session with no acting-as/acting-for)
+        or a current controller only. A verified X-Acting-For caller must name
+        a controller, not merely an org member. X-Acting-As and config owner DIDs
+        never confer command authority. Ownership comes only from the unique
+        non-revoked provision, or absent any provision, the unique live signed
+        instance binding. Controllers are that owner, active org owners/admins
+        with auth-service access, and active runtime:operate grantees of that
+        owner whose audience includes the agent (or all). Suspended identities
+        are excluded. Precedence is owner, org_owner, org_admin, runtime_operate.
+        Plain org members and their bots have no command authority by membership.
+        No cache: every call rechecks membership, roles, grants and expiry;
+        every response is private, no-store. No SSH keys are returned.
+      responses:
+        "200":
+          description: Current authority of the queried DID
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [controller, via]
+                properties:
+                  controller: { type: boolean }
+                  via: { type: string, nullable: true, enum: [owner, org_owner, org_admin, runtime_operate, null] }
+        "401": { description: Authentication required }
+        "403": { description: Caller is neither agent self nor a controller }
+        "404": { description: Unknown or inactive agent }
+        "503": { description: Authorization unavailable; fail closed }
   /api/agents/control-access:
     get:
       tags: [auth]
