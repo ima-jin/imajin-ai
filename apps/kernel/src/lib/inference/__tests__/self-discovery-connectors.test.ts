@@ -102,6 +102,82 @@ describe('grant-reachable connector metadata', () => {
     expect(h.registration).toHaveBeenCalledWith(grantor, 'github', 'primary');
   });
 
+  it.each([false, true])('uses org Warp custody for an unpinned grant regardless of inference selector (%s)', async actingAsOrg => {
+    h.grant.mockResolvedValue(false);
+    h.credential.mockResolvedValue(false);
+    h.grants.mockResolvedValue([{ ...delegatedGrant, grantorDid: org, scope: 'warp:dispatch', connectionPins: null }]);
+    h.principal.mockResolvedValue({ ownerDid: org, orgContext: { assignedAgentDid: actor } });
+    h.access.mockResolvedValue({ row: { ownerDid: org }, custodyId: randomUUID() });
+    const rows = await listDiscoveryDelegatedConnectors({
+      ...appContext, ...(actingAsOrg ? { caller: { actorDid: actor, actingAs: org } } : {}),
+      toolAuth: { scopes: ['warp:dispatch'], serviceToken: false },
+    });
+    expect(rows[0]).toMatchObject({
+      grantId: 'grant-one', grantorDid: org, ownerDid: org, provider: 'warp', slot: 'primary',
+      authority: 'org-held', configured: true, grantStatus: 'granted', usable: true,
+      authorizedScopes: ['warp:dispatch'], credentialStatus: 'not-probed',
+    });
+    expect(h.access).toHaveBeenCalledWith(expect.anything(), {
+      memberDid: actor, caller: { actorDid: actor, actingFor: org },
+    }, { provider: 'warp', scope: 'warp:dispatch', service: 'warp' });
+    expect(h.http).not.toHaveBeenCalled();
+    expect(h.credential).not.toHaveBeenCalled();
+  });
+
+  it('retains the personal Warp grant and custody predicates', async () => {
+    h.grants.mockResolvedValue([{ ...delegatedGrant, scope: 'warp:dispatch', connectionPins: null }]);
+    h.principal.mockResolvedValue({ ownerDid: grantor });
+    const rows = await listDiscoveryDelegatedConnectors({
+      ...appContext, toolAuth: { scopes: ['warp:dispatch'], serviceToken: false },
+    });
+    expect(rows[0]).toMatchObject({ ownerDid: grantor, authority: 'delegated', usable: true });
+    expect(h.grant).toHaveBeenCalledWith(grantor, 'warp:dispatch');
+    expect(h.access).not.toHaveBeenCalled();
+  });
+
+  it('does not turn an org Warp delegation into a missing token scope', async () => {
+    h.grants.mockResolvedValue([{ ...delegatedGrant, grantorDid: org, scope: 'warp:dispatch', connectionPins: null }]);
+    expect((await listDiscoveryDelegatedConnectors(appContext))[0]).toMatchObject({
+      ownerDid: org, usable: false, reason: { code: 'tool_scope_required' },
+    });
+    expect(h.principal).not.toHaveBeenCalled();
+    expect(h.access).not.toHaveBeenCalled();
+  });
+
+  it('reports loaded org Warp custody as unavailable when the node grant is revoked', async () => {
+    h.grants.mockResolvedValue([{ ...delegatedGrant, grantorDid: org, scope: 'warp:dispatch', connectionPins: null }]);
+    h.principal.mockResolvedValue({ ownerDid: org, orgContext: { assignedAgentDid: actor } });
+    h.access.mockResolvedValue({ row: { ownerDid: org }, custodyId: null });
+    expect((await listDiscoveryDelegatedConnectors({
+      ...appContext, toolAuth: { scopes: ['warp:dispatch'], serviceToken: false },
+    }))[0]).toMatchObject({
+      ownerDid: org, configured: true, usable: false, reason: { code: 'credential_unavailable' },
+    });
+    expect(h.credential).not.toHaveBeenCalled();
+  });
+
+  it.each(['agent_not_assigned', 'service_not_allowed', 'identity_inactive'])('refuses org Warp %s without personal fallback', async code => {
+    h.grants.mockResolvedValue([{ ...delegatedGrant, grantorDid: org, scope: 'warp:dispatch', connectionPins: null }]);
+    h.principal.mockRejectedValue(new ExternalMcpError(403, randomUUID(), code));
+    const rows = await listDiscoveryDelegatedConnectors({
+      ...appContext, toolAuth: { scopes: ['warp:dispatch'], serviceToken: false },
+    });
+    expect(rows[0]).toMatchObject({ ownerDid: org, usable: false, reason: { code } });
+    expect(h.http).not.toHaveBeenCalled();
+    expect(h.access).not.toHaveBeenCalled();
+  });
+
+  it('does not claim org Warp primary custody satisfies a non-primary pin', async () => {
+    h.grants.mockResolvedValue([{ ...delegatedGrant, grantorDid: org, scope: 'warp:dispatch', connectionPins: { warp: 'other' } }]);
+    h.principal.mockResolvedValue({ ownerDid: org, orgContext: { assignedAgentDid: actor } });
+    const rows = await listDiscoveryDelegatedConnectors({
+      ...appContext, toolAuth: { scopes: ['warp:dispatch'], serviceToken: false },
+    });
+    expect(rows[0]).toMatchObject({ slot: 'other', usable: false, reason: { code: 'connection_pin_unavailable' } });
+    expect(h.access).not.toHaveBeenCalled();
+    expect(h.credential).not.toHaveBeenCalled();
+  });
+
   it.each([
     [undefined, 'connection_pin_unavailable'],
     [{ status: 'removed' }, 'connection_pin_unavailable'],
