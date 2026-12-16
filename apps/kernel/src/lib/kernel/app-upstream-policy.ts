@@ -130,7 +130,7 @@ export function upstreamQueryPermissions(target: Pick<AppUpstream, 'queryParamet
 export function upstreamConsentPermissions(target: Pick<AppUpstream, 'paths' | 'queryParameters'>): string[] {
   const bounds = target.paths.flatMap(entry => {
     const parameters = entry.pathParameters ?? {};
-    const tuple = Object.keys(parameters).sort().map(name => {
+    const tuple = sortedPermissions(Object.keys(parameters)).map(name => {
       const bound = parameters[name];
       return `{${name}} ${bound.type} maxDigits=${bound.maxDigits}`;
     }).join('; ');
