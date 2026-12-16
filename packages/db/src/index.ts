@@ -1,4 +1,6 @@
 export { createDb, getClient } from './client';
+export { DEFAULT_POOL_MAX, MAX_POOL_MAX, poolMax } from './pool';
+export { createReaperClient } from './reaper-client';
 export { checkDatabaseLiveness } from './liveness';
 export { deferAfterCommit } from './transaction-effects';
 export type { AnyDatabase, PostgresJsDatabase } from './client';

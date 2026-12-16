@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 const { create } = vi.hoisted(() => ({
   create: vi.fn(() => Object.assign(() => undefined, {
-    options: { connection: { statement_timeout: 0, idle_in_transaction_session_timeout: 0 } },
+    options: { parsers: {}, serializers: {}, connection: { statement_timeout: 0, idle_in_transaction_session_timeout: 0 } },
   })),
 }));
 vi.mock('postgres', () => ({ default: create }));
@@ -9,8 +9,17 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for('imajin.db.client'));
   vi.unstubAllEnvs(); vi.resetModules(); create.mockClear();
 });
-it('configures conservative server startup timeouts without changing max 10', async () => {
+it('shares the raw pool with every Drizzle schema handle', async () => {
   vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
+  const { createDb, getClient } = await import('../src/client');
+  createDb({});
+  createDb({});
+  getClient();
+  expect(create).toHaveBeenCalledOnce();
+});
+it('configures bounded singleton pools with a conservative default of one', async () => {
+  vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
+  vi.stubEnv('DB_POOL_MAX', undefined);
   const { getClient } = await import('../src/client');
   expect(getClient()).toBe(getClient());
   expect(create).toHaveBeenCalledOnce();
@@ -22,7 +31,7 @@ it('configures conservative server startup timeouts without changing max 10', as
   expect(duplicate.getClient()).toBe(getClient());
   expect(create).toHaveBeenCalledOnce();
   expect(create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-    max: 10, idle_timeout: 20, connect_timeout: 10,
+    max: 1, idle_timeout: 20, connect_timeout: 10,
     connection: { statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000 },
   }));
 });
