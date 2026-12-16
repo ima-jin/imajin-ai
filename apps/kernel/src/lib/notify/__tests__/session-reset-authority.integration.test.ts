@@ -22,6 +22,10 @@ beforeAll(async () => {
   await database.waitReady;
   await database.exec(`
     CREATE SCHEMA auth;
+    CREATE TABLE auth.agent_provisions (
+      agent_did text, employee_did text, serving_did text, binding_status text, revoked_at timestamptz
+    );
+    CREATE TABLE auth.identities (id text, suspended_at timestamptz);
     CREATE TABLE auth.identity_members (
       identity_did text, member_did text, role text, removed_at timestamptz, allowed_services text[]
     );
