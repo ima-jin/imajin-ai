@@ -9,6 +9,8 @@ import { validateConfig } from '../../../../deploy/agent-passthrough/update.mjs'
 
 const pluginSchema = JSON.parse(readFileSync(new URL('../fixtures/openclaw-map-mode.schema.json', import.meta.url), 'utf8'));
 const validatesMapMode = new Ajv().compile(pluginSchema);
+const coreSchema = JSON.parse(readFileSync(new URL('../fixtures/openclaw-2026.12.1.schema.json', import.meta.url), 'utf8'));
+const validatesCore = new Ajv({ strict: false, validateFormats: false }).compile(coreSchema);
 
 const input: ContextEnvelopeInput = {
   agentDid: 'did:imajin:agent-openclaw-poc',
@@ -23,6 +25,23 @@ const input: ContextEnvelopeInput = {
 };
 
 describe('renderOpenClaw', () => {
+  it.each([false, true])('loads the whole rendered config through pinned OpenClaw core schema (embeddings=%s)', embeddings => {
+    const rendered = renderOpenClaw(generateEnvelope({ ...input, intent: { ...input.intent,
+      ...(embeddings ? { memoryEmbeddings: { connector: 'openai', model: 'text-embedding-3-small' } } : {}),
+    } }));
+    const config = JSON.parse(rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!.content);
+    expect(validatesCore(config), JSON.stringify(validatesCore.errors)).toBe(true);
+    expect(validatesMapMode(config.plugins.entries.imajin.config)).toBe(true);
+    // Regression: the previous bundle passed plugin schema, but core rejects it.
+    config.hooks.token = config.plugins.entries.imajin.config.agents.main.wsNotifications.hookToken;
+    expect(validatesCore(config)).toBe(false);
+    expect(validatesCore.errors).toEqual(expect.arrayContaining([expect.objectContaining({ instancePath: '/hooks/token' })]));
+  });
+
+  it.each([null, 1, {}, []])('core schema refuses invalid hook token %j', token => {
+    expect(validatesCore({ hooks: { enabled: true, token } })).toBe(false);
+  });
+
   it('validates the generated memory choice against the merged plugin schema', () => {
     const envelope = generateEnvelope({ ...input, intent: { ...input.intent,
       memoryEmbeddings: { connector: 'openai', model: 'text-embedding-3-small' } } });
@@ -46,7 +65,7 @@ describe('renderOpenClaw', () => {
       'openclaw/memory/README.md',
       'openclaw/memory/context/README.md',
       'openclaw/openclaw.json',
-      'openclaw/seal-wake-hook.mjs',
+      'openclaw/gateway-with-wake.mjs',
       'openclaw/SETUP.md',
     ]);
   });

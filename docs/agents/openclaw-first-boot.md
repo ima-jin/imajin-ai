@@ -54,8 +54,12 @@ Keep both rendered `plugins.entries.imajin.config.wsNotifications` and
 They select `connection:request-received` and `chat:message`, target
 `agent:main:main`, and set `sessionPerWake: false`. Merge the rendered top-level
 Gateway `hooks` block too; it permits only main-agent hooks with the main-session
-prefix. Both plugin hook tokens and `hooks.token` must name the same DID-derived
-store SecretRef. Do not generate a bearer in a shell or put one in config.
+prefix. Plugin hook tokens remain `store` / `default` SecretRefs.
+Core `hooks.token` is instead the whole `${NAME}` string, with NAME equal to
+that exact DID-derived store ID: OpenClaw 2026.12.1 rejects SecretRef objects
+at this field. The generated `gateway-with-wake.mjs` resolves the same entry
+through OpenClaw's SDK into only its child process environment. Do not generate
+a bearer in a shell, export one manually or put one in config.
 
 For an existing provision, use the owner-only bundle-preparation operation in
 the [auth spec](https://jin.imajin.ai/auth/api/spec), in its verified personal
@@ -64,15 +68,31 @@ owner's agent-only vault grant, not a new identity or private-key download.
 Revoked/unavailable grants, orphan fields and unsupported Tier 1 custody refuse;
 they require explicit custody repair, not automatic replacement.
 
-As the gateway OS user and OpenClaw profile, run the bundle's generated
-`openclaw/seal-wake-hook.mjs` with an existing agent-authenticated bearer supplied
-through `IMAJIN_AGENT_TOKEN` by the protected credential mechanism. Do not print
-it, pass it in argv or enable tracing. The helper fetches through authenticated
-HTTPS vault custody, writes the local store through stdin and acknowledges use;
-it cannot borrow an owner token or an acting selector.
+As the gateway OS user and OpenClaw profile, first run
+`openclaw imajin seal-wake --agent main`. This plugin command uses the selected
+agent's sealed keypair and challenge-response session, fetches its purpose-bound
+grant over HTTPS, seals through stdin and acknowledges used. No external bearer,
+owner token, acting selector or shell-generated credential is needed.
+The obsolete external-bearer helper is no longer emitted. See the plugin's
+[`docs/wake-setup.md`](https://github.com/ima-jin/openclaw-imajin-plugin/blob/main/docs/wake-setup.md).
+The plugin must include PR #216 **and** matching-env-template support tracked in
+[plugin #215](https://github.com/ima-jin/openclaw-imajin-plugin/issues/215);
+the original PR #216 rejects this schema-valid bundle, so first boot is blocked
+until that correction lands. Never replace the template with a literal or object.
 
-Validate the merged config with `openclaw config validate`, then restart with
-`openclaw gateway restart`. Verify a real eligible connection-request notification
+After sealing, from the bundle's `openclaw/` directory run
+`node gateway-with-wake.mjs /absolute/path/to/openclaw.mjs validate`.
+Then configure the gateway supervisor's foreground command as
+`node /absolute/path/to/gateway-with-wake.mjs /absolute/path/to/openclaw.mjs run`
+and restart through that supervisor. Use the installed package's actual absolute
+CLI entrypoint, not a shell shim, and an absolute Node executable in a service.
+Retain the gateway profile/state-directory environment; set `OPENCLAW_CONFIG_PATH`
+to the merged config's absolute path if needed. A plain `openclaw gateway restart`
+cannot transfer the wrapper's environment to an already installed service.
+Never run a second gateway on the same profile. Missing/empty sealed values
+fail before launch; ambient token values are not a fallback. Core withholds this
+whole-template variable from its host exec children, not all plugin subprocesses.
+Verify a real eligible connection-request notification
 reaches the agent socket, durable injection and admitted Gateway turn.
 Provision verification establishes configuration, not live delivery.
 The chat-message scope is forward-compatible configuration; its consumer

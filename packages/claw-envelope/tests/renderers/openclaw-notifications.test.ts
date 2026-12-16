@@ -19,14 +19,19 @@ describe('notification bundle contract', () => {
       injectScopes: ['connection:request-received', 'chat:message'], targetSession: 'agent:main:main',
       sessionPerWake: false, hookToken: openClawWakeReference(agentDid),
     });
-    expect(document.hooks.token).toEqual(openClawWakeReference(agentDid));
+    expect(document.hooks.token).toBe('${' + openClawWakeReference(agentDid).id + '}');
     expect(document.plugins.entries.imajin.config.agents.main.wsNotifications)
       .toEqual(document.plugins.entries.imajin.config.wsNotifications);
     expect(document.plugins.entries.imajin.config.agents.main.actAs).toBe(ownerDid);
     expect(document.plugins.entries.imajin.config.agents.main.did).toBe(agentDid);
     const setup = rendered.files.find(file => file.relativePath === 'openclaw/SETUP.md')!.content;
     expect(setup).toContain(ownerDid);
-    expect(setup).toContain('node seal-wake-hook.mjs');
+    expect(setup).toContain('openclaw imajin seal-wake --agent main');
+    expect(setup.indexOf('openclaw imajin seal-wake --agent main'))
+      .toBeLessThan(setup.indexOf('node gateway-with-wake.mjs'));
+    expect(setup).not.toContain('IMAJIN_AGENT_TOKEN');
+    expect(setup).not.toContain('node seal-wake-hook.mjs');
+    expect(rendered.files.some(file => file.relativePath.includes('seal-wake-hook'))).toBe(false);
     expect(setup).toContain('/auth/api/agents/provision/{id}/bundle');
     expect(openClawWakeReference('did:imajin:other').id).not.toBe(openClawWakeReference(agentDid).id);
   });
@@ -39,7 +44,7 @@ describe('notification bundle contract', () => {
   it.each([
     'block', 'scopes', 'connection', 'chat', 'session', 'freshSession', 'hookToken', 'literal',
     'provider', 'source', 'id', 'extra', 'hooks', 'gatewayToken', 'enabled', 'agentIds', 'requestKey', 'prefixes',
-    'agentBlock', 'conversationAccess',
+    'agentBlock', 'conversationAccess', 'coreSecretRef', 'coreLiteral', 'coreWrongEnv', 'corePrefix',
   ])('refuses invalid notification rule %s', rule => {
     const rendered = tree();
     const file = rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!;
@@ -66,6 +71,10 @@ describe('notification bundle contract', () => {
       prefixes: () => { doc.hooks.allowedSessionKeyPrefixes = ['agent:other:']; },
       agentBlock: () => { delete doc.plugins.entries.imajin.config.agents.main.wsNotifications; },
       conversationAccess: () => { delete doc.plugins.entries.imajin.hooks; },
+      coreSecretRef: () => { doc.hooks.token = openClawWakeReference(agentDid); },
+      coreLiteral: () => { doc.hooks.token = openClawWakeReference(agentDid).id; },
+      coreWrongEnv: () => { doc.hooks.token = '${OTHER_STORE_ENTRY}'; },
+      corePrefix: () => { doc.hooks.token = 'prefix' + doc.hooks.token; },
     };
     mutations[rule]();
     file.content = JSON.stringify(doc);

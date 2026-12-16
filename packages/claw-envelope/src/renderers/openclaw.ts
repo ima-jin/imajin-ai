@@ -28,8 +28,8 @@ import type { ContextEnvelope, RenderedFile, RenderedTree } from '../types';
 import { controlGateway, controlFiles, type OpenClawControlOptions } from './openclaw-control';
 import { assertNoTemplateTokens, principalAndGrants } from '../staff-workspace';
 import { memorySearchConfig, validateMemoryEmbeddings } from '../memory-embeddings';
-import { OPENCLAW_MAIN_SESSION, OPENCLAW_NOTIFICATION_SCOPES, openClawWakeReference, openClawWakePurpose } from '../openclaw-notifications';
-import { wakeHookSealer } from './openclaw-wake-sealer';
+import { OPENCLAW_MAIN_SESSION, OPENCLAW_NOTIFICATION_SCOPES, openClawWakeReference, openClawWakePurpose, openClawWakeTokenTemplate } from '../openclaw-notifications';
+import { wakeGatewayLauncher } from './openclaw-wake-launcher';
 
 const HARNESS = 'openclaw';
 
@@ -131,7 +131,7 @@ function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, publicOr
     gateway: publicOrigin ? controlGateway(publicOrigin) : { bind: 'loopback' },
     hooks: {
       enabled: true,
-      token: openClawWakeReference(envelope.agentDid),
+      token: openClawWakeTokenTemplate(envelope.agentDid),
       allowedAgentIds: ['main'],
       allowRequestSessionKey: true,
       allowedSessionKeyPrefixes: [OPENCLAW_MAIN_SESSION],
@@ -228,8 +228,14 @@ and the SecretRef id.
 ### Notification wake token
 
 Merge the generated top-level \`hooks\` block as well as the plugin block.
-Both \`hooks.token\` and \`wsNotifications.hookToken\` reference the same
-sealed-store entry, \`${openClawWakeReference(envelope.agentDid).id}\`.
+Core \`hooks.token\` is the env template string
+\`${openClawWakeTokenTemplate(envelope.agentDid)}\`, not a SecretRef object:
+OpenClaw 2026.12.1 rejects SecretRefs at that runtime-managed field.
+The plugin's \`wsNotifications.hookToken\` remains a \`store\` / \`default\`
+SecretRef naming \`${openClawWakeReference(envelope.agentDid).id}\`.
+The generated launcher resolves that exact entry through OpenClaw's SDK and
+supplies it only to the child gateway environment, so both consumers use the
+same sealed value. No token is written to config, argv, logs or bundle files.
 The target is the canonical main session \`agent:main:main\`; fixed-session
 routing is deliberate. Connection requests and chat messages are allowlisted;
 chat handling requires the corresponding plugin consumer.
@@ -242,13 +248,23 @@ a shell or paste a value into config. For an existing provision, first POST
 \`x-acting-as\` for an organization); this prepares the grant without replacing
 the agent identity. GET the bundle again afterwards.
 
-Before gateway restart, run \`node seal-wake-hook.mjs\` from the staged
-\`openclaw/\` directory as the gateway OS user/profile. Supply an existing
-agent-authenticated bearer through \`IMAJIN_AGENT_TOKEN\`, never argv; the
-helper lists only that agent's purpose-bound grant, fetches over HTTPS, and
-pipes the value directly to \`openclaw secrets store set\` on stdin. It prints
-no response body or token and acknowledges only after the store accepts it.
-Do not run it with shell tracing or HTTP debug logging enabled.
+Before config validation or gateway launch, as the gateway OS user/profile run:
+
+\`\`\`bash
+openclaw imajin seal-wake --agent main
+\`\`\`
+
+Use the plugin version containing PR ima-jin/openclaw-imajin-plugin#216.
+Its matching-env-template support must also be present; tracked by
+[plugin #215](https://github.com/ima-jin/openclaw-imajin-plugin/issues/215).
+The initial PR #216 version requires an invalid core SecretRef and cannot
+seal this supported bundle. Do not work around that by changing token forms.
+It authenticates using the selected agent's sealed keypair and existing
+challenge-response session, seals only its purpose-bound grant through stdin,
+then acknowledges used. No external bearer or shell-generated credential is
+needed. The old external-bearer sealing helper is no longer emitted.
+See the plugin's \`docs/wake-setup.md\` for grant refresh/retry instructions.
+Do not enable shell tracing or HTTP debug logging.
 
 ### Passthrough compatibility fields (not plugin authentication)
 
@@ -297,11 +313,25 @@ The degraded corpus excludes transcripts, wiki and extra paths.
 ` : ''}## 5. Start and validate
 
 \`\`\`bash
-openclaw config validate
-openclaw gateway restart
+node gateway-with-wake.mjs /absolute/path/to/openclaw.mjs validate
+node gateway-with-wake.mjs /absolute/path/to/openclaw.mjs run
 \`\`\`
 
-(or your OpenClaw install's equivalent start command). See
+Use the installed OpenClaw package's absolute CLI entrypoint, not a shell shim.
+Run from the staged \`openclaw/\` directory under the gateway OS user and same
+profile/state-directory environment used when sealing. Set \`OPENCLAW_CONFIG_PATH\`
+to the merged config's absolute path if it is not this profile's default.
+For a managed service, set its foreground ExecStart to the second command,
+with absolute paths to Node and this launcher; restart that service through
+its supervisor. A plain \`openclaw gateway restart\` does not transfer the
+launcher's environment to an already installed service. Stop the old service
+before a foreground run; never run two gateways against the same profile.
+The launcher refuses missing/empty store values and never falls back to an
+ambient token. Keep its environment away from unrelated plugin subprocesses;
+core withholds the whole-template name from its own host exec children.
+See [OpenClaw hooks](https://docs.openclaw.ai/gateway/config-hooks) and
+[secret resolution SDK](https://docs.openclaw.ai/gateway/secrets).
+See
 \`docs/agents/openclaw-first-boot.md\` for the full checklist and what could
 and could not be verified in this sandbox.
 `;
@@ -330,7 +360,7 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
     ...Array.from(workspaceNames).filter(name => workspace[name] !== undefined)
       .map(name => ({ relativePath: `openclaw/${name}`, content: workspace[name] })),
     { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.controlUi?.publicOrigin) },
-    { relativePath: 'openclaw/seal-wake-hook.mjs', content: wakeHookSealer(kernelBaseUrl, openClawWakePurpose(envelope.agentDid), openClawWakeReference(envelope.agentDid).id) },
+    { relativePath: 'openclaw/gateway-with-wake.mjs', content: wakeGatewayLauncher(openClawWakeReference(envelope.agentDid)) },
     { relativePath: 'openclaw/SETUP.md', content: setupMd(envelope) + (opts.controlUi ? `
 ## Owner-box HTTPS Control UI
 
@@ -359,6 +389,7 @@ revocation, TLS, firewall and first-pairing checks before enabling ingress.
     ...(opts.controlUi ? ['Install the owner-box Imajin auth proxy and Caddy ingress; merge the rendered gateway block and complete app registration, firewall and device-pairing checks (openclaw/SETUP.md Owner-box HTTPS Control UI; deploy/openclaw/README.md).'] : []),
     'Install OpenClaw and place the openclaw-imajin-plugin package where its plugin loader discovers it (openclaw/SETUP.md step 1) — a sibling, unpublished (private) package, not something this renderer can install blind.',
     `Seal the keypair JSON for ${envelope.agentDid} via stdin with openclaw secrets store set ${keypairStoreName(envelope)} (openclaw/SETUP.md step 3); never put key material in argv or rendered files.`,
+    'Run openclaw imajin seal-wake --agent main as the gateway OS user/profile, then validate and supervise the gateway through gateway-with-wake.mjs so hooks.token and the plugin resolve the same sealed entry (openclaw/SETUP.md steps 3 and 5).',
     "For the passthrough installer/updater only, replace the top-level keypairPath placeholder with the existing 0600 keypair file's real absolute path and retain that file for updater signing (openclaw/SETUP.md step 3).",
     "Model provider is left to the operator — this renderer does not configure OpenClaw's own model/provider settings (openclaw/SETUP.md step 4).",
     envelope.config.model.via === 'direct'
