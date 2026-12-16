@@ -328,9 +328,8 @@ const BRAIN_CONNECTORS: readonly BrainConnector[] = [
  * A connector that threw while being probed, rather than answering "nothing
  * sealed" (#1637).
  *
- * `cause` is a stringified error kept for server-side diagnosis only. It is
- * deliberately NOT folded into {@link NoBrainSealedError}'s message, which
- * reaches HTTP surfaces: an upstream message can embed the value being read.
+ * `cause` is a safe failure code only: vault/provider exceptions can embed
+ * the value being read and must never enter logs or error metadata.
  */
 export interface BrainConnectorFailure {
   connector: BrainConnectorId;
@@ -824,14 +823,14 @@ async function probeConnector(connector: BrainConnector, did: string): Promise<C
   let creds: SealedCredentials | undefined;
   try {
     creds = await connector.load(did);
-  } catch (err) {
-    // Never log `err` alongside anything unsealed, and never surface it to a
-    // caller: a vault/provider message can carry the value being read.
+  } catch {
+    // Vault/provider diagnostics can carry the value being read. Retain only
+    // the attempted relationship and connector, never the exception.
     log.warn(
-      { credentialDid: did, connector: connector.id, err: String(err) },
+      { credentialDid: did, connector: connector.id },
       'brain connector probe failed — skipping this connector',
     );
-    return { kind: 'failed', failure: { connector: connector.id, credentialDid: did, cause: String(err) } };
+    return { kind: 'failed', failure: { connector: connector.id, credentialDid: did, cause: 'credential_probe_failed' } };
   }
   if (!creds) {
     // Not an error — this DID simply has no usable connection for this
