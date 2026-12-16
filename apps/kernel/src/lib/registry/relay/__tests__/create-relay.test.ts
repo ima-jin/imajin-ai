@@ -3,7 +3,7 @@
  * stays an honest async boundary (typescript:S7503): a rejection from relay
  * construction still rejects the caller's promise.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { createRelayMock, createHttpPeerClientMock } = vi.hoisted(() => ({
   createRelayMock: vi.fn(),
@@ -23,8 +23,20 @@ beforeEach(() => {
   createRelayMock.mockReset();
   createHttpPeerClientMock.mockClear();
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe('createCustomRelay', () => {
+  it.each(['dev-registry.imajin.ai', 'registry.imajin.ai'])('configures authority %s and one external write gate', async authority => {
+    vi.stubEnv('RELAY_AUTHORITY', authority);
+    createRelayMock.mockResolvedValue({ app: 'relay' });
+    await createCustomRelay({ store: STORE });
+    const options = createRelayMock.mock.calls[0][0];
+    expect(options.authority).toBe(authority);
+    expect(options.ingestion).toBe('open');
+    expect(options.admissionPolicy(null)).toBe(true);
+    expect(options.openapi.document.paths['/proof/v1/operations']).toBeDefined();
+  });
+
   it('resolves with the relay and wires no peer client when there are no peers', async () => {
     const relay = { app: 'relay' };
     createRelayMock.mockResolvedValue(relay);
