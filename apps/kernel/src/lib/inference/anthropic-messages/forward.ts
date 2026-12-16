@@ -108,6 +108,7 @@ async function fetchAnthropic(brain: ResolvedBrain, path: string, init: RequestI
     return await fetchUpstream(brain.connector, `${ANTHROPIC_MESSAGES_BASE_URL}/${path}`, init, UPSTREAM_TIMEOUT_MS);
   } catch (err) {
     if (brain.orgUsage) throw new ExternalMcpError(502, 'Organization inference upstream unavailable');
+    if (brain.keySource) throw new ExternalMcpError(502, 'Inference upstream unavailable');
     throw err;
   }
 }

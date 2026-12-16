@@ -20,6 +20,12 @@ beforeEach(() => {
   mocks.egress.mockImplementation(async () => Response.json(vector));
 });
 describe('embeddings upstream and metering', () => {
+  it('redacts a speaker key echoed by an embeddings provider before metering', async () => {
+    mocks.fetch.mockResolvedValue(Response.json({ ...vector, id: brain.apiKey, diagnostic: brain.apiKey }));
+    const response = await forwardEmbeddings({ ...brain, keySource: 'speaker_personal' }, body, {});
+    expect(await response.text()).not.toContain(brain.apiKey);
+    expect(JSON.stringify(mocks.usage.mock.calls)).not.toContain(brain.apiKey);
+  });
   it('returns vectors and records the existing model resource owner, box actor and input tokens', async () => {
     const response = await forwardEmbeddings(brain, body, { sessionId: 'session', turnId: 'turn' });
     const returned = await response.json();

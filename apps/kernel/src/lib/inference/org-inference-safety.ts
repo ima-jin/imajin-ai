@@ -1,18 +1,23 @@
 import type { ResolvedBrain } from './brain';
 
-/** Personal wire behavior is unchanged; org credentials cannot be echoed upstream. */
+/** Legacy personal wire behavior is unchanged; org and verified-turn keys are never echoed. */
+export function protectedInference(brain: ResolvedBrain): boolean {
+  return Boolean(brain.orgUsage || brain.keySource);
+}
+
 export function inferenceText(brain: ResolvedBrain, text: string): string {
-  return brain.orgUsage && brain.apiKey ? text.replaceAll(brain.apiKey, '[redacted]') : text;
+  return protectedInference(brain) && brain.apiKey ? text.replaceAll(brain.apiKey, '[redacted]') : text;
 }
 
 export function inferenceError(brain: ResolvedBrain, error: unknown): string {
   if (brain.orgUsage) return 'Organization inference upstream failed';
+  if (brain.keySource) return 'Inference upstream failed';
   return error instanceof Error ? error.message : String(error);
 }
 
 /** Hold only a key-length suffix, so even an echo split across SSE chunks is redacted. */
 export function inferenceStream(brain: ResolvedBrain, stream: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
-  if (!brain.orgUsage || !brain.apiKey) return stream;
+  if (!protectedInference(brain) || !brain.apiKey) return stream;
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let pending = '';

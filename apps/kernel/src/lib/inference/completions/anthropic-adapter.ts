@@ -27,7 +27,7 @@ import {
 import { UpstreamTimeoutError } from './errors';
 import type { ChatCompletionsRequestBody, CompletionsRequestMetadata } from './types';
 import { recordInferenceUsage } from '../usage-ledger';
-import { inferenceError, inferenceStream, inferenceText } from '../org-inference-safety';
+import { inferenceError, inferenceStream, inferenceText, protectedInference } from '../org-inference-safety';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
 import { turnUsageAttribution } from '../turn-usage';
 
@@ -45,6 +45,7 @@ export async function forwardAnthropic(
     return await forwardAnthropicInternal(brain, body, meta);
   } catch (err) {
     if (brain.orgUsage) throw new ExternalMcpError(502, 'Organization inference upstream unavailable');
+    if (brain.keySource) throw new ExternalMcpError(502, 'Inference upstream unavailable');
     throw err;
   }
 }
@@ -150,6 +151,7 @@ async function generateAnthropic(
     });
   } catch (err) {
     if (brain.orgUsage) throw new ExternalMcpError(502, 'Organization inference upstream unavailable');
+    if (brain.keySource) throw new ExternalMcpError(502, 'Inference upstream unavailable');
     rethrowAsTimeout(brain.connector, err);
   }
 }
@@ -164,7 +166,7 @@ function streamAnthropic(
   meta: CompletionsRequestMetadata,
 ): Response {
   const result = streamText({
-    ...(brain.orgUsage ? { onError: () => { /* Provider diagnostics may contain the org key; the stream emits a safe error. */ } } : {}),
+    ...(protectedInference(brain) ? { onError: () => { /* Provider diagnostics may contain a key; the stream emits a safe error. */ } } : {}),
     model,
     messages,
     tools,

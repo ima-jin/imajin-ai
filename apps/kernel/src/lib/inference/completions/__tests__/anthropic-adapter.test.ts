@@ -42,6 +42,20 @@ describe('forwardAnthropic', () => {
     vi.clearAllMocks();
     mockGetModel.mockReturnValue(FAKE_MODEL);
   });
+  it('protects personal turn keys in generated responses, usage and SDK failures', async () => {
+    const brain = { ...ANTHROPIC_BRAIN, keySource: 'speaker_personal' as const };
+    mockGenerateText.mockResolvedValueOnce({
+      text: brain.apiKey, toolCalls: [], finishReason: 'stop',
+      usage: { inputTokens: 1, outputTokens: 2 }, response: { id: brain.apiKey },
+    });
+    const response = await forwardAnthropic(brain, { messages: [] }, {});
+    expect(await response.text()).not.toContain(brain.apiKey);
+    expect(JSON.stringify(mockRecordInferenceUsage.mock.calls)).not.toContain(brain.apiKey);
+    mockGetModel.mockImplementationOnce(() => { throw new Error(brain.apiKey); });
+    const error = await forwardAnthropic(brain, { messages: [] }, {}).catch(error => error);
+    expect(error.status).toBe(502);
+    expect(String(error)).not.toContain(brain.apiKey);
+  });
   it('uses credential-owner billing and org provenance for a generated org completion, without credential echoes', async () => {
     const apiKey = randomUUID();
     const orgUsage = { memberDid: 'did:imajin:member', orgDid: 'did:imajin:org', grantId: 'grant', connectionId: 'connection' };

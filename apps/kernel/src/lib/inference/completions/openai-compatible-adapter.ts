@@ -17,12 +17,13 @@
  */
 import { createLogger } from '@imajin/logger';
 import type { ResolvedBrain } from '../brain';
-import { fetchUpstream } from './errors';
+import { fetchUpstream, UpstreamTimeoutError, UpstreamUnavailableError } from './errors';
 import { egressSafeFetch } from '@/src/lib/kernel/egress-fetch';
 import { stripTrailingSlashes } from '@/src/lib/kernel/utils';
 import type { ChatCompletionsRequestBody, CompletionsRequestMetadata } from './types';
 import { recordInferenceUsage } from '../usage-ledger';
 import { turnUsageAttribution } from '../turn-usage';
+import { inferenceStream, inferenceText, protectedInference } from '../org-inference-safety';
 
 const log = createLogger('kernel:inference:completions:openai-compatible');
 
@@ -34,6 +35,21 @@ const log = createLogger('kernel:inference:completions:openai-compatible');
 const UPSTREAM_TIMEOUT_MS = 120_000;
 
 export async function forwardOpenAiCompatible(
+  brain: ResolvedBrain,
+  body: ChatCompletionsRequestBody,
+  meta: CompletionsRequestMetadata,
+): Promise<Response> {
+  try {
+    return await forwardOpenAiCompatibleInternal(brain, body, meta);
+  } catch (error) {
+    if (protectedInference(brain) && !(error instanceof UpstreamTimeoutError)) {
+      throw new UpstreamUnavailableError(brain.connector, 'Provider request failed');
+    }
+    throw error;
+  }
+}
+
+async function forwardOpenAiCompatibleInternal(
   brain: ResolvedBrain,
   body: ChatCompletionsRequestBody,
   meta: CompletionsRequestMetadata,
@@ -119,7 +135,7 @@ export async function forwardOpenAiCompatible(
 
   const headers = new Headers();
   const contentType = upstream.headers.get('content-type');
-  if (contentType) headers.set('Content-Type', contentType);
+  if (contentType) headers.set('Content-Type', inferenceText(brain, contentType));
   if (stream) {
     headers.set('Cache-Control', 'no-cache');
     headers.set('Connection', 'keep-alive');
@@ -137,12 +153,12 @@ export async function forwardOpenAiCompatible(
   //     usage-bearing SSE chunk `stream_options.include_usage` asked for.
   //     Metering never delays or alters what the client receives.
   if (stream && upstream.body) {
-    const [clientBody, meterBody] = upstream.body.tee();
+    const [clientBody, meterBody] = inferenceStream(brain, upstream.body).tee();
     meterStreamForUsage(meterBody, brain, meta, upstream.ok);
     return new Response(clientBody, { status: upstream.status, headers });
   }
 
-  const text = await upstream.text();
+  const text = inferenceText(brain, await upstream.text());
   await recordOpenAiCompatibleUsage(text, brain, meta, upstream.ok);
   return new Response(text, { status: upstream.status, headers });
 }

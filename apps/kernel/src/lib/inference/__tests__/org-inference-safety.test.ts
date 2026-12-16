@@ -19,6 +19,16 @@ function stream(parts: string[]) {
   });
 }
 describe('org inference non-disclosure', () => {
+  it.each(['speaker_personal', 'agent_own', 'speaker_org_grant', 'org'] as const)(
+    'redacts %s keys even without orgUsage metadata', async keySource => {
+      const brain = { ...personal, keySource };
+      expect(inferenceText(brain, brain.apiKey)).toBe('[redacted]');
+      expect(inferenceError(brain, new Error(brain.apiKey))).toBe('Inference upstream failed');
+      expect(await new Response(inferenceStream(brain, stream([
+        'data: ', brain.apiKey.slice(0, 10), brain.apiKey.slice(10), '\n\n',
+      ]))).text()).toBe('data: [redacted]\n\n');
+    },
+  );
   it('does not alter personal responses, streams or error diagnostics', () => {
     expect(inferenceText(personal, personal.apiKey)).toBe(personal.apiKey);
     const source = stream(['hello']);

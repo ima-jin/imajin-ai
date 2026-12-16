@@ -114,6 +114,19 @@ describe('forwardAnthropicMessages', () => {
       ...evidence, principalDid: ANTHROPIC_BRAIN.credentialDid, tokensIn: 1, tokensOut: 2,
     }));
   });
+  it('redacts personal turn-key echoes and safely maps transport failures', async () => {
+    const brain = { ...ANTHROPIC_BRAIN, keySource: 'speaker_personal' as const };
+    const prepared = applySealedModel('{"messages":[]}', brain.modelId);
+    if (!prepared.ok) throw new Error('Expected valid body');
+    fetchMock.mockResolvedValueOnce(Response.json({ id: brain.apiKey, content: brain.apiKey }));
+    const response = await forwardAnthropicMessages(brain, prepared.value, {}, {});
+    expect(await response.text()).not.toContain(brain.apiKey);
+    expect(JSON.stringify(mockRecordInferenceUsage.mock.calls)).not.toContain(brain.apiKey);
+    fetchMock.mockRejectedValueOnce(new Error(brain.apiKey));
+    const error = await forwardAnthropicMessages(brain, prepared.value, {}, {}).catch(error => error);
+    expect(error.status).toBe(502);
+    expect(String(error)).not.toContain(brain.apiKey);
+  });
 
   it('forwards the caller-supplied anthropic-version and anthropic-beta headers unchanged', async () => {
     fetchMock.mockResolvedValueOnce(new Response('{}', { status: 200 }));
