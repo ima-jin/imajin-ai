@@ -636,6 +636,14 @@ export async function resolveBrain(
     const { resolveTurnBrain } = await import('./turn-brain');
     return resolveTurnBrain(context, options);
   }
+  return resolveCredentialBrain(context, options);
+}
+
+/** Shared sealed-card walk; turn relationship priority is handled before entering it. */
+async function resolveCredentialBrain(
+  context: string | BrainCredentialContext,
+  options?: ResolveBrainOptions,
+): Promise<ResolvedBrain> {
   if (typeof context !== 'string' && context.caller) {
     const principal = await callerPrincipal(context.caller);
     const brain = await resolveBrain({ ...principal, exclusive: true }, options);
