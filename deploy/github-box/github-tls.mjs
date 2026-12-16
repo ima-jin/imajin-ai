@@ -1,35 +1,58 @@
 import { createServer } from 'node:https';
 import { request } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, URL } from 'node:url';
 import process from 'node:process';
 import console from 'node:console';
 import { setTimeout } from 'node:timers';
 
 /** api_host preserves github.com context, but sends REST /... and GraphQL /graphql. */
 export function passthroughPath(path) {
-  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return null;
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') ||
+      /[\s\\#]/u.test(path)) return null;
+  try {
+    const decoded = decodeURIComponent(path.split('?')[0]);
+    if (decoded.startsWith('//') || decoded.includes('\\') || /\p{Cc}/u.test(decoded) ||
+        decoded.split('/').some(segment => segment === '.' || segment === '..')) return null;
+  } catch {
+    return null;
+  }
   if (path === '/graphql' || path.startsWith('/graphql?')) return `/api${path}`;
   if (path.startsWith('/api/v3/') || path === '/api/graphql' ||
       path.startsWith('/api/graphql?') || path.startsWith('/github/git/')) return path;
   return `/api/v3${path}`;
 }
 
-function fail(res, status) {
+function fail(res, status, message = 'GitHub box passthrough unavailable; direct fallback is disabled') {
   if (res.headersSent) res.destroy();
   else {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    res.end(JSON.stringify({ message: 'GitHub box passthrough unavailable; direct fallback is disabled' }));
+    res.end(JSON.stringify({ message }));
   }
 }
 
 /** Transport only: no credential storage, minting, identity selection or external destination. */
 export function createGithubTlsServer(tls, port = 8787) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid loopback passthrough port');
+  const origin = `http://127.0.0.1:${port}`;
   return createServer({ ...tls, minVersion: 'TLSv1.2' }, (req, res) => {
     const path = passthroughPath(req.url ?? '/');
-    if (!path || req.method === 'CONNECT') {
+    const authority = req.socket.localPort === 443
+      ? req.socket.localAddress : `${req.socket.localAddress}:${req.socket.localPort}`;
+    if (!path || req.method === 'CONNECT' ||
+        (req.headers.host !== authority && req.headers.host !== `${req.socket.localAddress}:${req.socket.localPort}`)) {
       req.resume();
-      fail(res, 400);
+      fail(res, 400, 'Rejected GitHub box target: request host and path must match the loopback allowlist');
+      return;
+    }
+    const target = new URL(path, origin);
+    // Validate the parsed URL at the network boundary, not just the raw path.
+    // Incoming Host and absolute/network-path references can never select an origin.
+    if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || target.origin !== origin ||
+        target.username || target.password ||
+        !['/api/v3/', '/api/graphql', '/github/git/'].some(prefix => target.pathname.startsWith(prefix))) {
+      req.resume();
+      fail(res, 400, 'Rejected GitHub box target: upstream URL is outside the loopback allowlist');
       return;
     }
     // Deliberately enumerate headers. Never relay Host, cookies, proxy auth or hop-by-hop headers.
@@ -38,7 +61,7 @@ export function createGithubTlsServer(tls, port = 8787) {
       'x-acting-as', 'x-acting-for', 'x-imajin-grant-id']) {
       if (typeof req.headers[name] === 'string') headers[name] = req.headers[name];
     }
-    const upstream = request({ hostname: '127.0.0.1', port, path, method: req.method, headers }, response => {
+    const upstream = request(target, { method: req.method, headers }, response => {
       if (response.statusCode >= 300 && response.statusCode < 400) {
         response.resume();
         fail(res, 502);

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { request } from 'node:https';
+import { checkServerIdentity } from 'node:tls';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,7 +41,8 @@ afterAll(async () => {
 function send(path, headers = {}, ca = cert) {
   return new Promise((resolve, reject) => {
     const req = request({ hostname: '127.0.0.1', port: tls.address().port, path,
-      method: 'POST', headers, ca }, res => {
+      method: 'POST', headers: { host: `127.0.0.1:${tls.address().port}`, ...headers }, setHost: false,
+      ca, checkServerIdentity: (_hostname, peer) => checkServerIdentity('127.0.0.1', peer) }, res => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString() }));
@@ -53,6 +55,7 @@ it.each([
   ['/repos/ima-jin/imajin-ai/pulls?state=open', '/api/v3/repos/ima-jin/imajin-ai/pulls?state=open'],
   ['/graphql', '/api/graphql'], ['/graphql?fixture=1', '/api/graphql?fixture=1'],
   ['/api/graphql', '/api/graphql'], ['/api/v3/search/issues', '/api/v3/search/issues'],
+  ['/repos/ima-jin/imajin-ai/branches/topic%2Fbranch?per_page=10', '/api/v3/repos/ima-jin/imajin-ai/branches/topic%2Fbranch?per_page=10'],
   ['/github/git/ima-jin/imajin-ai.git/info/refs?service=git-upload-pack', '/github/git/ima-jin/imajin-ai.git/info/refs?service=git-upload-pack'],
 ])('maps stock gh and legacy route %s without changing the request', async (path, mapped) => {
   const response = await send(path);
@@ -84,9 +87,41 @@ it('refuses redirects rather than following github.com', async () => {
   expect(calls).toHaveLength(before + 1);
   status = 200;
 });
-it.each(['https://github.com/escape', '//github.com/escape', '/\\escape'])('refuses non-origin target %s', async path => {
+it.each([
+  'https://github.com/escape', '//github.com/escape', '/\\escape',
+  'http://169.254.169.254/latest/meta-data/', 'http://127.0.0.1:8787/health',
+  '/%2f%2f169.254.169.254/latest/meta-data/', '/%5cescape',
+  '/api/v3/../../health', '/api/v3/%2e%2e/%2e%2e/health',
+  '/repos/%00owner/repo', '/repos/%0d%0aHost:evil/repo', '/repos/%GG/repo', '/graphql#fragment',
+])('refuses non-origin or invalid target %s before transfer', async path => {
+  const before = calls.length;
   expect(passthroughPath(path)).toBeNull();
-  expect((await send(path)).status).toBe(400);
+  const response = await send(path);
+  expect(response.status).toBe(400);
+  expect(response.body).toContain('host and path must match the loopback allowlist');
+  expect(calls).toHaveLength(before);
+});
+it.each(['api.github.com', 'example.invalid', '169.254.169.254', '127.0.0.1:1', '127.0.0.1@evil.test', ''])(
+  'rejects Host outside the listening authority: %s', async host => {
+    const before = calls.length;
+    const response = await send('/graphql', { host });
+    expect(response.status).toBe(400);
+    expect(response.body).toContain('host and path must match the loopback allowlist');
+    expect(calls).toHaveLength(before);
+  },
+);
+it.each([undefined, null, '', '/repos/a b', '/graphql\n', '/graphql\t'])('rejects malformed path %#', path => {
+  expect(passthroughPath(path)).toBeNull();
+});
+it.each([0, -1, 65536, 8787.5, '8787', NaN])('rejects an invalid configured loopback port %#', port => {
+  expect(() => createGithubTlsServer({}, port)).toThrow('Invalid loopback passthrough port');
+});
+it('keeps URL-shaped query values on the fixed passthrough origin', async () => {
+  const path = '/repos/ima-jin/imajin-ai?url=http://169.254.169.254/latest/meta-data/';
+  const before = calls.length;
+  expect((await send(path)).status).toBe(200);
+  expect(calls).toHaveLength(before + 1);
+  expect(calls.at(-1).path).toBe(`/api/v3${path}`);
 });
 it('requires a trusted per-box certificate, not insecure TLS', async () => {
   await expect(send('/graphql', {}, [])).rejects.toThrow();
