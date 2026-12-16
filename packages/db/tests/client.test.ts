@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 const { create } = vi.hoisted(() => ({
   create: vi.fn(() => Object.assign(() => undefined, {
-    options: { connection: { statement_timeout: 0, idle_in_transaction_session_timeout: 0 } },
+    options: { parsers: {}, serializers: {}, connection: { statement_timeout: 0, idle_in_transaction_session_timeout: 0 } },
   })),
 }));
 vi.mock('postgres', () => ({ default: create }));
