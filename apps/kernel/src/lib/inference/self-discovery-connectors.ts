@@ -272,6 +272,21 @@ async function delegatedSlot(row: DelegatedConnector, pinned: boolean) {
   row.accountEmail = registration.accountEmail;
 }
 
+async function delegatedWarpAuthority(context: InferenceAuthContext, row: DelegatedConnector) {
+  if (row.provider !== 'warp') return;
+  // The grantor, not the human loading the key or the current inference selector,
+  // owns this card. Use the same verified caller lane as Warp dispatch.
+  const caller = { actorDid: actor(context), actingFor: row.grantorDid };
+  const principal = await resolveConnectionPrincipal(caller, 'warp');
+  if (!principal.orgContext) return;
+  // Org-held dispatch supports primary only; never report a different pin as usable.
+  if (row.slot !== 'primary') return deny(row, 'connection_pin_unavailable');
+  const status = await discoveryExternalConnection({ ...context, ownerDid: row.grantorDid, caller }, {
+    provider: 'warp', scope: 'warp:dispatch', service: 'warp',
+  }, 'http');
+  return { ...row, ...status };
+}
+
 async function delegatedConnector(context: InferenceAuthContext, grant: DiscoveryGrant, provider: string, scopes: string[]) {
   const slot = grant.connectionPins?.[provider] ?? 'primary';
   const pinned = grant.connectionPins?.[provider] !== undefined;
@@ -288,6 +303,8 @@ async function delegatedConnector(context: InferenceAuthContext, grant: Discover
     await resolveGrantConnectionPin(grant.grantorDid, actor(context), provider, slot);
     const unavailable = await delegatedSlot(row, pinned);
     if (unavailable) return deny(row, unavailable);
+    const orgWarp = await delegatedWarpAuthority(context, row);
+    if (orgWarp) return orgWarp;
     return await withConnectorConnection(provider, grant.grantorDid, slot,
       () => delegatedScopeAuthority(context, row, allowed), pinned);
   } catch (error) {

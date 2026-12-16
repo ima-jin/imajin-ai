@@ -58,6 +58,13 @@ vi.mock('@imajin/auth', async original => ({
 }));
 vi.mock('@imajin/logger', () => ({ createLogger: () => ({ debug: h.log, info: h.log, warn: h.log, error: h.log }) }));
 vi.mock('@imajin/bus', () => ({ publish: h.publish }));
+// The brief/loop ledgers have separate suites; keep real Warp authorization,
+// custody crypto, attribution and outbound dispatch in this integration test.
+vi.mock('@/src/lib/warp/brief-ledger', () => ({
+  recordWarpBrief: vi.fn(async () => ({ hash: 'a'.repeat(64), assetId: 'asset_brief', storage: 'full-text', browserTesting: null })),
+  recordWarpBriefDispatchFailed: vi.fn(),
+}));
+vi.mock('@/src/lib/warp/loop-emit', () => ({ emitWarpRunLoopEvent: vi.fn(async () => true) }));
 vi.mock('../egress-fetch', () => ({ egressSafeFetch: h.upstream }));
 vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: async () => h.nodeDid }));
 vi.mock('@/src/lib/kernel/connector-registry-store', async original => ({
@@ -74,7 +81,7 @@ vi.mock('@/src/lib/vault/vault-repository', () => ({
     },
   }),
 }));
-import { identities, identityMembers, attestations, channelLinks, delegationGrants, agentProvisions } from '@/src/db/schemas/auth';
+import { identities, identityMembers, attestations, channelLinks, delegationGrants, delegationGrantCapabilities, agentProvisions } from '@/src/db/schemas/auth';
 import { registryApps } from '@/src/db/schemas/registry';
 import { connectors, orgConnectionSuspensions, orgConnectionEvents, orgConnectionMemberGrants } from '@/src/db/schemas/connectors';
 import { vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests } from '@/src/db/schemas/vault';
@@ -82,8 +89,10 @@ import { canonicalize, crypto, generateKeypair, requireAuth, requireAppAuth } fr
 import { _resetSealingCache, getNodeSigningIdentity } from '@/src/lib/vault/sealing';
 import { fetchGrantSecret, loadAndUnseal, loadAndUnsealByGrantee, listRenewableGrants, sealAndStoreV2, vaultService } from '@/src/lib/vault';
 import { authorizeExternalMcp, connectExternalMcp, disconnectExternalMcp, invokeExternalMcp } from '../external-mcp';
-import { discoveryExternalConnection, listDiscoveryConnectorMetadata } from '@/src/lib/inference/self-discovery-connectors';
-import { requireAgentKey } from '@/src/lib/warp/connector';
+import { discoveryExternalConnection, listDiscoveryConnectorMetadata, listDiscoveryDelegatedConnectors } from '@/src/lib/inference/self-discovery-connectors';
+import { requireAgentKey, warpKeyField, WARP_CONNECTOR_DID } from '@/src/lib/warp/connector';
+import { sealAndGrantStaticSecret } from '@/src/lib/vault';
+import { dispatchAgentRun } from '@/src/lib/warp/dispatch';
 import type { InferenceAuthContext } from '@/src/lib/inference/auth';
 import { parseExternalMcpCall, POSTMAN_MCP_URL, EXTERNAL_MCP_SCOPE } from '../external-mcp-policy';
 import { GET, POST, DELETE, OPTIONS } from '@/app/connections/api/external-mcp/postman/route';
@@ -112,7 +121,7 @@ import { GET as PERSONAL_MODELS } from '@/app/anthropic/api/models/route';
 import { POST as PERSONAL_BILLING } from '@/app/anthropic/api/billing-key/route';
 import { loadOrgPickerCredentials } from '../org-provider-management';
 
-const tables = [identities, identityMembers, delegationGrants, attestations, channelLinks, agentProvisions, registryApps, connectors, orgConnectionSuspensions, orgConnectionEvents,
+const tables = [identities, identityMembers, delegationGrants, delegationGrantCapabilities, attestations, channelLinks, agentProvisions, registryApps, connectors, orgConnectionSuspensions, orgConnectionEvents,
   vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests, orgConnectionMemberGrants];
 const keys = generateKeypair();
 const credentialHash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -1086,6 +1095,104 @@ describe('read-only connector discovery matches actual call authorization (#3256
       allowedServices: ['connections', 'warp'],
     });
   }
+
+  async function orgWarpGrant() {
+    await asOrg();
+    const input = orgKey();
+    expect((await orgRequest('POST', 'warp', input)).status).toBe(201);
+    await assignAgent(org);
+    // Reproduce a capability-granted agent, not bootstrap membership authority.
+    await database.update(identityMembers).set({ removedAt: new Date() })
+      .where(eq(identityMembers.memberDid, agentDid()));
+    const grantId = `warp-grant-${sequence}`;
+    await database.insert(delegationGrants).values({
+      id: grantId, agentDid: agentDid(), delegatorDid: org, audience: { type: 'all' },
+      connectionPins: null, expiresAt: new Date(Date.now() + 60_000),
+    });
+    await database.insert(delegationGrantCapabilities).values({
+      id: `warp-cap-${sequence}`, grantId, capability: 'warp:dispatch',
+    });
+    // The loading admin also owns a different, fully usable Warp primary.
+    const personal = orgKey().secret;
+    await sealAndGrantStaticSecret(warpKeyField(member), personal, {
+      principalDid: member, granteeDid: WARP_CONNECTOR_DID,
+    });
+    await database.insert(connectors).values({
+      id: `personal-warp-${sequence}`, ownerDid: member, provider: 'warp', channel: 'warp',
+      connectorDid: WARP_CONNECTOR_DID, slot: 'primary', sealedKeyField: warpKeyField(member),
+    });
+    await database.insert(channelLinks).values({
+      id: `personal-warp-scope-${sequence}`, channel: 'warp', channelUid: member, did: member,
+      appDid: WARP_CONNECTOR_DID, scopes: ['warp:dispatch'], status: 'active',
+    });
+    const context: InferenceAuthContext = {
+      ownerDid: agentDid(), appDid: agentDid(), caller: { actorDid: agentDid() },
+      toolAuth: { scopes: ['warp:dispatch'], serviceToken: false },
+    };
+    return { grantId, context, orgHash: credentialHash(input.secret), personalHash: credentialHash(personal) };
+  }
+
+  it.each([false, true])('delegated Warp status and real dispatch select only org primary (acting-as: %s)', async actingAs => {
+    const { context, orgHash, personalHash } = await orgWarpGrant();
+    if (actingAs) context.caller!.actingAs = org;
+    const before = await permanentState();
+    const get = vi.spyOn(vaultService, 'get');
+    const peek = vi.spyOn(vaultService, 'peek');
+    try {
+      const rows = await listDiscoveryDelegatedConnectors(context);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        provider: 'warp', grantorDid: org, ownerDid: org, slot: 'primary', authority: 'org-held',
+        grantStatus: 'granted', usable: true, configured: true, credentialStatus: 'not-probed',
+      });
+      h.outputs.push(rows);
+      expect(get).not.toHaveBeenCalled();
+      expect(peek).not.toHaveBeenCalled();
+      expect(await permanentState()).toBe(before);
+    } finally { get.mockRestore(); peek.mockRestore(); }
+    vi.stubEnv('WARP_API_BASE_URL', 'https://warp.test/api/v1');
+    h.fetch.mockImplementationOnce(async (url, options) => {
+      expect(url).toBe('https://warp.test/api/v1/agent/run');
+      expect(h.openTransactions).toBe(0);
+      const bearer = new Headers(options.headers).get('authorization')!.slice(7);
+      expect(credentialHash(bearer)).toBe(orgHash);
+      expect(credentialHash(bearer)).not.toBe(personalHash);
+      return Response.json({ run_id: `org-run-${sequence}`, state: 'QUEUED' });
+    });
+    const result = await dispatchAgentRun(org, { prompt: 'Org Warp regression', environmentId: 'test-env' }, {
+      actorDid: agentDid(), actingFor: org,
+    });
+    h.outputs.push(result);
+    expect(result.runId).toBe(`org-run-${sequence}`);
+    expect(h.publish).toHaveBeenCalledWith('warp.agent.dispatched', expect.objectContaining({
+      issuer: org, subject: org, payload: expect.objectContaining({ principalDid: org, actorDid: agentDid() }),
+    }));
+    expect(credentialHash(await requireAgentKey(member))).toBe(personalHash);
+  });
+
+  it.each(['revoked-grant', 'expired-grant', 'revoked-custody', 'missing-org-key', 'service-not-allowed'])(
+    'delegated org Warp refuses %s and never falls back to the admin primary', async boundary => {
+      const { context, grantId, personalHash } = await orgWarpGrant();
+      if (boundary === 'revoked-grant') await database.update(delegationGrants).set({ status: 'revoked', revokedAt: new Date() })
+        .where(eq(delegationGrants.id, grantId));
+      if (boundary === 'expired-grant') await database.update(delegationGrants).set({ expiresAt: new Date(0) })
+        .where(eq(delegationGrants.id, grantId));
+      if (boundary === 'revoked-custody') await database.update(vaultDelegationGrants).set({ status: 'revoked', revokedAt: new Date() })
+        .where(eq(vaultDelegationGrants.subject, org));
+      if (boundary === 'missing-org-key') await database.update(connectors).set({ status: 'revoked', revokedAt: new Date() })
+        .where(eq(connectors.ownerDid, org));
+      if (boundary === 'service-not-allowed') await database.update(identityMembers).set({ removedAt: null, allowedServices: ['infer'] })
+        .where(eq(identityMembers.memberDid, agentDid()));
+      const rows = await listDiscoveryDelegatedConnectors(context);
+      expect(rows.every(row => !row.usable)).toBe(true);
+      if (['revoked-grant', 'expired-grant'].includes(boundary)) expect(rows).toEqual([]);
+      await expect(dispatchAgentRun(org, { prompt: 'Must not dispatch' }, {
+        actorDid: agentDid(), actingFor: org,
+      })).rejects.toMatchObject({ status: 403 });
+      expect(h.fetch).not.toHaveBeenCalled();
+      expect(credentialHash(await requireAgentKey(member))).toBe(personalHash);
+    },
+  );
 
   it.each(['scope-revoked', 'scope-excluded', 'custody-revoked', 'custody-expired'])(
     'own HTTP projection and the real TypeSafe gate agree on %s without discovery unsealing', async boundary => {
