@@ -2,6 +2,7 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { boundSql, timeoutSetting } from './bounds';
+import { poolMax } from './pool';
 
 const CLIENT = Symbol.for('imajin.db.client');
 const shared = globalThis as typeof globalThis & { [CLIENT]?: ReturnType<typeof postgres> };
@@ -13,6 +14,7 @@ function getClient() {
       throw new Error('DATABASE_URL environment variable is not set');
     }
     const env = process.env;
+    const max = poolMax(env);
     const acquireMs = timeoutSetting(env, 'DB_ACQUIRE_TIMEOUT_MS', 10_000);
     const queryMs = timeoutSetting(env, 'DB_QUERY_TIMEOUT_MS', 40_000);
     const connection = {
@@ -20,7 +22,7 @@ function getClient() {
       idle_in_transaction_session_timeout: timeoutSetting(env, 'DB_IDLE_TRANSACTION_TIMEOUT_MS', 60_000),
     };
     const client = postgres(url, {
-      max: 10,
+      max,
       idle_timeout: 20,
       connect_timeout: 10,
       connection,

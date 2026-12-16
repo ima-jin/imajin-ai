@@ -27,6 +27,7 @@ module.exports = {
       "env": {
         "PORT": 3000,
         "NODE_ENV": "production",
+        "DB_POOL_MAX": process.env.KERNEL_DB_POOL_MAX ?? "5",
         "VAULT_PATH": "~/.imajin/vault.dev.json"
       },
       "max_restarts": 10,
@@ -63,6 +64,7 @@ module.exports = {
       "exec_mode": "fork",
       "env": {
         "NODE_ENV": "production",
+        "DB_POOL_MAX": process.env.KERNEL_CRON_DB_POOL_MAX ?? "1",
         "CRON_BASE_URL": "http://127.0.0.1:3000"
       },
       "max_restarts": 10,

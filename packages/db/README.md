@@ -1,5 +1,8 @@
 # Database connection recovery
 
+Pool sizing, env defaults and the combined dev/prod capacity allocation live in
+[the Postgres connection budget](../../docs/ops/postgres-connection-budget.md).
+
 ## Stuck-backend reaper
 `apps/kernel/src/cron/db-reaper.ts` runs directly in each environment's
 `dev-kernel-cron` / `prod-kernel-cron` process once per minute. It does not

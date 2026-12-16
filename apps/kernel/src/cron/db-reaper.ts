@@ -1,4 +1,4 @@
-import postgres from 'postgres';
+import { createReaperClient } from '@imajin/db';
 
 /** Keep selection and termination in one statement; never broaden this predicate. */
 export const STUCK_BACKEND_PREDICATE = `
@@ -64,13 +64,7 @@ export async function reapStuckBackends(client: ReaperClient, threshold: number,
 export function startDatabaseReaper(
   env: NodeJS.ProcessEnv,
   log: ReaperLog,
-  createClient: (url: string) => ReaperClient = url => postgres(url, {
-    max: 1,
-    prepare: false,
-    connect_timeout: 5,
-    idle_timeout: 5,
-    connection: { application_name: 'imajin-db-reaper', statement_timeout: 5000 },
-  }),
+  createClient: (url: string) => ReaperClient = createReaperClient,
 ): { stop: () => void } {
   const threshold = reaperThreshold(env);
   const url = env.DATABASE_URL;
