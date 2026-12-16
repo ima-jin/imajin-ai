@@ -5,13 +5,13 @@ import { GithubInstallationConnection } from '../GithubInstallationConnection';
 const navigation = vi.hoisted(() => ({ query: '' }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(navigation.query) }));
 const org = 'did:imajin:fixture-org';
-function setup(options: { denied?: boolean; failure?: boolean; pending?: boolean; wrongOwner?: boolean; failScopes?: boolean; failDisconnect?: boolean; statusPatch?: Record<string, unknown> } = {}) {
+function setup(options: { denied?: boolean; failure?: boolean; pending?: boolean; wrongOwner?: boolean; wrongListOwner?: boolean; failScopes?: boolean; failDisconnect?: boolean; statusPatch?: Record<string, unknown> } = {}) {
   let connected = false;
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://kernel.test');
     const slot = url.searchParams.get('slot') ?? 'primary';
     if (url.pathname === '/connections/api/connectors/github/connections') return Response.json({
-      ownerDid: org, connections: [
+      ownerDid: options.wrongListOwner ? 'personal' : org, connections: [
         { slot: 'primary', label: 'Primary', connected: false },
         { slot: 'work', label: 'Artifact org', connected, accountEmail: null },
       ],
@@ -67,6 +67,11 @@ it.each([{ slot: 'other' }, { canManage: false }, { activeScopes: null }, { cred
     expect(screen.queryByLabelText('App private key (PEM)')).toBeNull();
   },
 );
+it('never mounts custody controls from another owner slot listing', async () => {
+  setup({ wrongListOwner: true });
+  await screen.findByText('Connection owner mismatch.');
+  expect(screen.queryByLabelText('App private key (PEM)')).toBeNull();
+});
 it('keeps unverifiable custody disconnected with scopes disabled and withdrawal available', async () => {
   setup({ statusPatch: { credentialStatus: 'unverifiable' } });
   await screen.findByText('Installation: Credential verification unavailable');

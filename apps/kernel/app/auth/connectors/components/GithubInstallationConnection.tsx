@@ -107,18 +107,18 @@ function InstallationForm({ orgDid }: Readonly<{ orgDid: string }>) {
     <h2 className="text-lg font-semibold text-white">GitHub App installation</h2>
     <p className="break-all text-sm text-gray-300">Organization: {orgDid} · Slot: {slot}</p>
     <p className="text-sm text-gray-400">The organization chooses repositories and permissions in GitHub. App credentials stay sealed in the kernel; installation tokens never reach an agent box.</p>
-    <p className="text-sm text-gray-300" role="status">
+    <output className="block text-sm text-gray-300">
       {installationLabel(status)}
-    </p>
+    </output>
     <form ref={form} onSubmit={submit} className="space-y-3" aria-label="Connect organization installation">
       <fieldset disabled={busy || !status} className="space-y-3">
-        <label className="block text-sm text-gray-300">App ID
+        <label className="block text-sm text-gray-300"><span>App ID</span>
           <input name="appId" required pattern="[1-9][0-9]{0,19}" autoComplete="off" className={inputClass} />
         </label>
-        <label className="block text-sm text-gray-300">Installation ID
+        <label className="block text-sm text-gray-300"><span>Installation ID</span>
           <input name="installationId" required pattern="[1-9][0-9]{0,19}" autoComplete="off" className={inputClass} />
         </label>
-        <label className="block text-sm text-gray-300">App private key (PEM)
+        <label className="block text-sm text-gray-300"><span>App private key (PEM)</span>
           <textarea name="privateKeyPem" required maxLength={16384} rows={4} autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`} />
         </label>
         <p className="text-xs text-gray-400">Enter the App key from your operator workstation only. It is write-only and cleared after every submission.</p>

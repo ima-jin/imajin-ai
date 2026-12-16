@@ -31,6 +31,19 @@ const PRIMARY: Connection = { slot: 'primary', label: 'Primary', accountEmail: n
 const inputClass = 'w-full min-w-0 rounded-lg border border-white/20 bg-black/30 px-3 py-2 text-sm text-white';
 const buttonClass = 'rounded-lg border border-white/20 px-3 py-2 text-sm text-gray-200 hover:bg-white/10 disabled:opacity-50';
 
+/** One owner-checked metadata projection for initial and background reads. */
+async function connectionListing(fetcher: (url: string) => Promise<Response>, endpoint: string, actingDid?: string) {
+  const response = await fetcher(endpoint);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error ?? 'Could not load connections.');
+  if (actingDid && data.ownerDid !== actingDid) throw new Error('Connection owner mismatch.');
+  const listed: Connection[] = Array.isArray(data.connections) ? data.connections : [];
+  return {
+    ownerDid: typeof data.ownerDid === 'string' ? data.ownerDid : null,
+    connections: listed.some(connection => connection.slot === 'primary') ? listed : [PRIMARY, ...listed],
+  };
+}
+
 /** Status may include granted corpora too: never count another owner's same-named slot. */
 async function removalDependencies(connectorId: string, slot: string, ownerDid: string | null, actingDid?: string): Promise<string> {
   if (connectorId !== 'github') return '';
@@ -86,15 +99,9 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
   const refresh = useCallback(() => {
     // Background metadata refresh keeps account identity/current connection
     // badges up to date without unmounting the in-progress configure form.
-    void connectionFetch(endpoint).then(async (response) => {
-      if (!response.ok) return;
-      const data = await response.json();
-      if (actingDid && data.ownerDid !== actingDid) return;
-      if (Array.isArray(data.connections)) {
-        setOwnerDid(typeof data.ownerDid === 'string' ? data.ownerDid : null);
-        const listed: Connection[] = data.connections;
-        setConnections(listed.some((c) => c.slot === 'primary') ? listed : [PRIMARY, ...listed]);
-      }
+    void connectionListing(connectionFetch, endpoint, actingDid).then(data => {
+      setOwnerDid(data.ownerDid);
+      setConnections(data.connections);
     }).catch(() => { /* The per-slot status control reports action errors. */ });
   }, [endpoint, connectionFetch, actingDid]);
 
@@ -107,14 +114,10 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
     setLoading(true);
     void (async () => {
       try {
-        const response = await connectionFetch(endpoint);
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error ?? 'Could not load connections.');
-        if (actingDid && data.ownerDid !== actingDid) throw new Error('Connection owner mismatch.');
+        const data = await connectionListing(connectionFetch, endpoint, actingDid);
         if (!cancelled) {
-          setOwnerDid(typeof data.ownerDid === 'string' ? data.ownerDid : null);
-          const listed: Connection[] = Array.isArray(data.connections) ? data.connections : [];
-          setConnections(listed.some((c) => c.slot === 'primary') ? listed : [PRIMARY, ...listed]);
+          setOwnerDid(data.ownerDid);
+          setConnections(data.connections);
           setError(null);
         }
       } catch (err) {
@@ -124,7 +127,7 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
       }
     })();
     return () => { cancelled = true; };
-  }, [endpoint, connectionFetch]);
+  }, [endpoint, connectionFetch, actingDid]);
 
   const selected = connections.find((connection) => connection.slot === slot);
   useEffect(() => { setRename(selected?.label ?? ''); }, [selected?.label, slot]);
