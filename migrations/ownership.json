@@ -21,7 +21,7 @@
     "notify.email_attempts": {
       "owner": "kernel",
       "schema": "notify",
-      "firstMigration": "0246_notification_email_attempts.sql",
+      "firstMigration": "0248_notification_email_attempts.sql",
       "notes": "Retained signed connection-email claims and outcomes; ambiguous delivery never auto-retries."
     },
     "kernel.mail_audit_outbox": {

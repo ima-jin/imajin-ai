@@ -8,7 +8,7 @@ vi.mock('@imajin/db', () => ({ getClient: () => ({ begin: mocks.begin }) }));
 vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: mocks.sign }));
 
 const pg = new PGlite();
-const migration = readFileSync('migrations/0246_notification_email_attempts.sql', 'utf8');
+const migration = readFileSync('migrations/0248_notification_email_attempts.sql', 'utf8');
 const recipientDid = 'did:imajin:recipient';
 const fromDid = 'did:imajin:sender';
 const pool = { inFlight: 0 };
