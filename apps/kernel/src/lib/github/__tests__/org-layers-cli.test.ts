@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -52,6 +52,7 @@ let proxy: Server;
 let origin: string;
 let directory: string;
 const realFetch = globalThis.fetch;
+const hasGh = spawnSync('gh', ['--version']).status === 0;
 async function listen(server: Server) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -105,7 +106,7 @@ afterAll(async () => {
   }
 });
 
-it('prints credential-free CLI evidence for org-only, employee-first, fallback, pin and revoke', async () => {
+it.skipIf(!hasGh)('prints credential-free CLI evidence for org-only, employee-first, fallback, pin and revoke', async () => {
   const orgOnly = await gh('org-only');
   expect(orgOnly).toEqual({ status: 0, output: 'org-installation' });
   console.info('$ gh api \"$PASSTHROUGH/api/v3/repos/fixture/org-only\" --jq .servedBy\norg-installation (employee connection absent; exit 0)');
