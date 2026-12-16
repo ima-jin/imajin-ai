@@ -1632,7 +1632,7 @@ describe('registered app service → declared external API', () => {
     expect(review.binding).toBe(upstreamBinding(appDid, await resolveAppUpstream(appDid, 'catalog')));
     expect(connected.body.permissions).toEqual(expect.arrayContaining([
       ...review.permissions, ...review.queryPermissions,
-      'PARAM /v1/campaigns/{id} {id} positive-integer maxDigits=20',
+      'PARAM GET /v1/campaigns/{id} {id} positive-integer maxDigits=20',
     ]));
     expect(connected.body.consentedPermissions).toEqual(connected.body.permissions);
     const history = await database.select().from(attestations).where(eq(attestations.subjectDid, member));

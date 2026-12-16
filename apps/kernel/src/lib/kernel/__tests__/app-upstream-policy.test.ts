@@ -31,7 +31,7 @@ it.each(['1', '42', '99999999999999999999'])('matches bounded positive integer %
   expect(upstreamCallUrl(target, request)).toBe(`https://api.example/campaigns/${id}`);
   expect(upstreamPermissions(target)).toEqual(['GET /campaigns/{campaign_id}']);
   expect(upstreamConsentPermissions(target)).toContain(
-    'PARAM /campaigns/{campaign_id} {campaign_id} positive-integer maxDigits=20',
+    'PARAM GET /campaigns/{campaign_id} {campaign_id} positive-integer maxDigits=20',
   );
 });
 it.each([
@@ -129,6 +129,33 @@ it('canonicalizes grouped template methods and reordered parameter maps without 
   expect(upstreamBinding('did:imajin:app', second)).toBe(upstreamBinding('did:imajin:app', first));
   expect(upstreamConsentPermissions(second)).toHaveLength(4);
   expect(second).toEqual(before);
+});
+it('invalidates swapping bounds between methods on the same template', () => {
+  const target = (swapped: boolean) => parseUpstream(upstreamDeclarations, { upstreams: [{ ...input(), paths: [
+    { path: '/campaigns/{id}', methods: ['GET'],
+      pathParameters: { id: { type: 'positive-integer', maxDigits: swapped ? 20 : 5 } } },
+    { path: '/campaigns/{id}', methods: ['POST'],
+      pathParameters: { id: { type: 'positive-integer', maxDigits: swapped ? 5 : 20 } } },
+  ] }] }).upstreams[0];
+  expect(upstreamPermissions(target(false))).toEqual(upstreamPermissions(target(true)));
+  expect(upstreamBinding('did:imajin:app', target(false))).not.toBe(upstreamBinding('did:imajin:app', target(true)));
+});
+it('invalidates changed bound correlations across duplicate method/template entries', () => {
+  const target = (crossed: boolean) => parseUpstream(upstreamDeclarations, { upstreams: [{ ...input(), paths: [
+    { path: '/a/{a}/b/{b}', methods: ['GET'], pathParameters: {
+      a: { type: 'positive-integer', maxDigits: 5 }, b: { type: 'positive-integer', maxDigits: crossed ? 20 : 5 },
+    } },
+    { path: '/a/{a}/b/{b}', methods: ['GET'], pathParameters: {
+      a: { type: 'positive-integer', maxDigits: 20 }, b: { type: 'positive-integer', maxDigits: crossed ? 5 : 20 },
+    } },
+  ] }] }).upstreams[0];
+  const together = target(false);
+  const crossed = target(true);
+  const request = parseUpstream(upstreamCallInput, { ...call(), path: '/a/123456/b/123456' });
+  expect(() => assertDeclaredCall(together, request)).not.toThrow();
+  expect(() => assertDeclaredCall(crossed, request)).toThrow('Undeclared upstream path or method');
+  expect(upstreamPermissions(together)).toEqual(upstreamPermissions(crossed));
+  expect(upstreamBinding('did:imajin:app', together)).not.toBe(upstreamBinding('did:imajin:app', crossed));
 });
 it.each(['/', '/items/'])('preserves existing exact path %s and refuses a different trailing slash', path => {
   const target = parameterizedTarget({ path, methods: ['GET'] });

@@ -117,7 +117,7 @@ It also returns `consentPermissions`, the complete METHOD/QUERY/PARAM review lis
 from the same declaration snapshot as `binding`; the member page renders this
 list rather than mixing the review hash with a later connection-status snapshot.
 Connect/status responses retain a complete sorted plain-text `permissions` list,
-including `QUERY name` and `PARAM /template {name} positive-integer maxDigits=N`;
+including `QUERY name` and `PARAM METHOD /template {name} positive-integer maxDigits=N`;
 with `connected: false` it is the current review list, not previously granted consent.
 `consentedPermissions` separately returns the last recorded approval list, and
 `reconnectNeeded` identifies a live old binding rather than a disconnected row.
@@ -139,6 +139,10 @@ For example, `/campaigns/{campaign_id}` with a positive-integer bound accepts
 `/campaigns/42`, but refuses `/campaigns/0`, `/campaigns/abc`, or an extra segment.
 Exact-path declarations (including those with queries) keep their existing binding
 hashes; adding or changing a template bound requires fresh member review and sealing.
+Each PARAM line binds the method, template and entire name-sorted bound tuple,
+separating multiple parameter bounds with `; `. Swapping bounds between methods
+or changing their correlations across repeated entries also requires reconnecting;
+equivalent grouping and ordering do not.
 Query grants appear as `QUERY name`. Query values are bounded scalar selectors,
 not URLs. The kernel serializes them, accepts only `If-Match` from the caller,
 and returns only `ETag` and `Retry-After` in the JSON envelope's `headers` object.

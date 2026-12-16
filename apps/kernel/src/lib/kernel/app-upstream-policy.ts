@@ -128,8 +128,15 @@ export function upstreamQueryPermissions(target: Pick<AppUpstream, 'queryParamet
 }
 /** Keep the existing member approval surface complete, including every bound. */
 export function upstreamConsentPermissions(target: Pick<AppUpstream, 'paths' | 'queryParameters'>): string[] {
-  const bounds = target.paths.flatMap(entry => Object.entries(entry.pathParameters ?? {}).map(([name, bound]) =>
-    `PARAM ${entry.path} {${name}} ${bound.type} maxDigits=${bound.maxDigits}`));
+  const bounds = target.paths.flatMap(entry => {
+    const parameters = entry.pathParameters ?? {};
+    const tuple = Object.keys(parameters).sort().map(name => {
+      const bound = parameters[name];
+      return `{${name}} ${bound.type} maxDigits=${bound.maxDigits}`;
+    }).join('; ');
+    // Independent sets lose correlations when a template is regrouped.
+    return tuple ? entry.methods.map(verb => `PARAM ${verb} ${entry.path} ${tuple}`) : [];
+  });
   return sortedPermissions([...upstreamPermissions(target), ...upstreamQueryPermissions(target), ...bounds]);
 }
 /** Serialize only validated scalar selectors, never concatenate caller query text. */

@@ -52,7 +52,7 @@ function submitKey() {
 describe('member upstream connection page', () => {
   it('shows full query/bound consent from the reviewed binding snapshot, not a later status snapshot', async () => {
     const consentPermissions = [
-      'GET /campaigns/{id}', 'PARAM /campaigns/{id} {id} positive-integer maxDigits=20', 'QUERY page',
+      'GET /campaigns/{id}', 'PARAM GET /campaigns/{id} {id} positive-integer maxDigits=20', 'QUERY page',
     ];
     fetchMock.mockImplementation(async (url: string) => Response.json(url.includes('/connection?') ? {
       ...status, permissions: ['GET /later-status-snapshot'],
