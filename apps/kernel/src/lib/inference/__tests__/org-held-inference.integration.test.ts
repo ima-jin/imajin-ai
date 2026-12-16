@@ -50,7 +50,7 @@ vi.mock('@imajin/config', async original => ({
   ...await original<typeof import('@imajin/config')>(), rateLimit: () => ({ limited: false }), getClientIP: () => '127.0.0.1',
 }));
 
-import { channelLinks, delegationGrants, delegationGrantCapabilities, identities, identityMembers } from '@/src/db/schemas/auth';
+import { agentProvisions, channelLinks, delegationGrants, delegationGrantCapabilities, identities, identityMembers } from '@/src/db/schemas/auth';
 import { connectors, orgConnectionMemberGrants, orgConnectionSuspensions } from '@/src/db/schemas/connectors';
 import { vaultDelegationGrants } from '@/src/db/schemas/vault';
 import { messagesV2, conversationMembers } from '@/src/db/schemas/chat-v2';
@@ -85,7 +85,7 @@ const APP = 'did:imajin:app';
 const AGENT = 'did:imajin:agent';
 const FIELD = `anthropic-api-key:${ORG}`;
 const credentialHash = (value: string) => createHash('sha256').update(value).digest('hex');
-const tables = [identities, identityMembers, delegationGrants, delegationGrantCapabilities, channelLinks, connectors, orgConnectionMemberGrants, orgConnectionSuspensions, vaultDelegationGrants, messagesV2, conversationMembers];
+const tables = [identities, identityMembers, delegationGrants, delegationGrantCapabilities, agentProvisions, channelLinks, connectors, orgConnectionMemberGrants, orgConnectionSuspensions, vaultDelegationGrants, messagesV2, conversationMembers];
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let upstreamCalls = 0;
