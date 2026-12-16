@@ -103,13 +103,21 @@ Admission limits run before any database read. Successful calls are recorded wit
 signed member/app/org metadata, as are authorized upstream failures; refusals
 make no upstream call and write nothing permanent. Never audit an app-selected
 member until the call has passed authorization and reached the upstream transport.
-Member bindings include the canonical set of declared path/method pairs and query
-parameter names: additions, changes and removals require reconnecting, while
+Member bindings include the canonical set of declared path/method pairs, typed
+path parameter bounds and query parameter names: additions, changes and removals require reconnecting, while
 reordering does not. Earlier
 destination-only bindings require one reconnect. Members review and seal on
 `/connections/upstreams?appDid=...&upstreamId=...`. The page submits the reviewed
 declaration's `binding` hash so a changed permission list is refused before sealing.
-Connect/status responses include a sorted plain-text `permissions` list (for example `GET /me`);
+Declaration GET returns sorted unique operation-only `permissions` (for example
+`GET /me`), an explicit `operationPermissionCount` equal to its length, and separate
+`queryPermissions` (`QUERY name`). A declaration with 41 operations and 18 query
+names therefore returns 41 operation permissions, not 59.
+It also returns `consentPermissions`, the complete METHOD/QUERY/PARAM review list
+from the same declaration snapshot as `binding`; the member page renders this
+list rather than mixing the review hash with a later connection-status snapshot.
+Connect/status responses retain a complete sorted plain-text `permissions` list,
+including `QUERY name` and `PARAM METHOD /template {name} positive-integer maxDigits=N`;
 with `connected: false` it is the current review list, not previously granted consent.
 `consentedPermissions` separately returns the last recorded approval list, and
 `reconnectNeeded` identifies a live old binding rather than a disconnected row.
@@ -118,6 +126,23 @@ list when changed; a current matching binding proves the current list.
 Postman MCP shares the registry table and custody machinery, but uses the separate
 `external-mcp-postman` / `primary` connection, not an app-bound slot. The app
 upstream page does not change or disconnect that separate connection.
+Declared paths may use whole `{name}` segments, with a corresponding
+`pathParameters: { name: { type: "positive-integer", maxDigits: 20 } }` on that
+path entry. `maxDigits` defaults to 20 and may be narrowed to 1–20. These bounds
+accept decimal digits starting 1–9 only: no zero, leading zeroes, signs or coercion.
+Each name is unique per path, matches `^[a-z][a-z0-9_]{0,63}$`, and has exactly one
+bound; unused bounds and more than 16 parameters are refused. The matcher checks
+method, literal segments, every parameter and exact segment count; trailing slashes
+remain significant. Calls and signed intents always carry the concrete path, never
+the template. No wildcards, URL decoding, traversal or separator escapes are allowed.
+For example, `/campaigns/{campaign_id}` with a positive-integer bound accepts
+`/campaigns/42`, but refuses `/campaigns/0`, `/campaigns/abc`, or an extra segment.
+Exact-path declarations (including those with queries) keep their existing binding
+hashes; adding or changing a template bound requires fresh member review and sealing.
+Each PARAM line binds the method, template and entire name-sorted bound tuple,
+separating multiple parameter bounds with `; `. Swapping bounds between methods
+or changing their correlations across repeated entries also requires reconnecting;
+equivalent grouping and ordering do not.
 Query grants appear as `QUERY name`. Query values are bounded scalar selectors,
 not URLs. The kernel serializes them, accepts only `If-Match` from the caller,
 and returns only `ETag` and `Retry-After` in the JSON envelope's `headers` object.

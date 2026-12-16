@@ -10,14 +10,15 @@ const query = new URLSearchParams(selector).toString();
 const declaration = {
   id: 'catalog', origin: 'https://api.example.test', binding: 'a'.repeat(64),
   permissions: ['GET /items', 'HEAD /items', 'POST /items'],
+  consentPermissions: ['GET /items', 'HEAD /items', 'POST /items'],
 };
-let status: { connected: boolean; reconnectNeeded: boolean; consentedPermissions: string[]; orgContextDid: string | null };
+let status: { connected: boolean; reconnectNeeded: boolean; permissions: string[]; consentedPermissions: string[]; orgContextDid: string | null };
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   identity.loading = false;
   identity.isLoggedIn = true;
-  status = { connected: false, reconnectNeeded: false, consentedPermissions: [], orgContextDid: null };
+  status = { connected: false, reconnectNeeded: false, permissions: declaration.permissions, consentedPermissions: [], orgContextDid: null };
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'POST') {
       status = { ...status, connected: true, consentedPermissions: declaration.permissions };
@@ -49,6 +50,20 @@ function submitKey() {
 }
 
 describe('member upstream connection page', () => {
+  it('shows full query/bound consent from the reviewed binding snapshot, not a later status snapshot', async () => {
+    const consentPermissions = [
+      'GET /campaigns/{id}', 'PARAM GET /campaigns/{id} {id} positive-integer maxDigits=20', 'QUERY page',
+    ];
+    fetchMock.mockImplementation(async (url: string) => Response.json(url.includes('/connection?') ? {
+      ...status, permissions: ['GET /later-status-snapshot'],
+    } : { ...declaration, permissions: ['GET /campaigns/{id}'], consentPermissions }));
+    await review();
+    const list = screen.getByRole('region', { name: /Declared permissions/ });
+    expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual(consentPermissions);
+    expect(screen.queryByText('GET /later-status-snapshot')).toBeNull();
+    expect(screen.queryByText('GET /items')).toBeNull();
+    expect(screen.getByLabelText('Your upstream key')).toBeDefined();
+  });
   it('requires sign-in and shows session loading without requesting or displaying a key field', () => {
     identity.loading = true;
     const view = render(<Page />);

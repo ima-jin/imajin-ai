@@ -7,8 +7,29 @@ export const UPSTREAM_WRITE_SCOPE = 'connectors:upstream:write';
 const identifier = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 // Exact, canonical paths only. No URL, query, fragment, escaped separators or traversal.
 const path = z.string().min(1).max(1024).regex(/^\/[a-zA-Z0-9/_-]*$/)
-  .refine(value => !value.includes('//'));
+  .refine(value => !value.includes('//') && !/\s/.test(value));
 const method = z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+const parameterName = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
+const parameterBound = z.object({
+  type: z.literal('positive-integer'),
+  maxDigits: z.number().int().min(1).max(20).default(20),
+}).strict();
+const templateParameter = /^\{([a-z][a-z0-9_]{0,63})\}$/;
+const declaredPath = z.object({
+  path: z.string().min(1).max(1024)
+    .refine(value => value.startsWith('/') && !value.includes('//') && !/\s/.test(value)
+      && value.split('/').slice(1).every(segment => /^[a-zA-Z0-9_-]*$/.test(segment) || templateParameter.test(segment))),
+  methods: z.array(method).min(1).max(7),
+  pathParameters: z.record(parameterName, parameterBound).optional(),
+}).strict().refine(entry => {
+  const names = entry.path.split('/').flatMap(segment => {
+    const match = templateParameter.exec(segment);
+    return match ? [match[1]] : [];
+  });
+  const declared = Object.keys(entry.pathParameters ?? {});
+  return new Set(names).size === names.length && names.length <= 16
+    && names.length === declared.length && names.every(name => declared.includes(name));
+}, 'Every template parameter requires exactly one bound; unused bounds are forbidden');
 // Never accept credential selectors, including in declarations.
 const queryName = z.string().regex(/^[a-zA-Z]\w{0,63}$/)
   .refine(value => !/(?:authorization|cookie|credential|secret|token|key|password)/i.test(value));
@@ -34,7 +55,7 @@ const declaration = z.object({
   // Keep the declared query surface bounded independently of each call's query count.
   queryParameters: z.array(queryName).max(32)
     .refine(values => new Set(values).size === values.length).optional(),
-  paths: z.array(z.object({ path, methods: z.array(method).min(1).max(7) }).strict()).min(1).max(64),
+  paths: z.array(declaredPath).min(1).max(64),
 }).strict();
 export const upstreamDeclarations = z.object({
   upstreams: z.array(declaration).max(16).refine(values => new Set(values.map(item => item.id)).size === values.length),
@@ -81,14 +102,42 @@ export function parseUpstream<T>(schema: z.ZodType<T>, raw: unknown): T {
   if (!result.success) throw new ExternalMcpError(400, 'Invalid upstream input');
   return result.data;
 }
+function matchesDeclaredPath(entry: AppUpstream['paths'][number], concrete: string): boolean {
+  const segments = concrete.split('/');
+  const template = entry.path.split('/');
+  return segments.length === template.length && template.every((segment, index) => {
+    const parameter = templateParameter.exec(segment);
+    if (!parameter) return segment === segments[index];
+    const bound = entry.pathParameters?.[parameter[1]];
+    return bound?.type === 'positive-integer' && /^[1-9]\d{0,19}$/.test(segments[index])
+      && segments[index].length <= bound.maxDigits;
+  });
+}
 export function upstreamProvider(target: Pick<AppUpstream, 'origin'>) {
   return new URL(target.origin).hostname.toLowerCase();
 }
-/** Canonical set of exact permissions, also the member-facing plain-text list. */
-export function upstreamPermissions(target: Pick<AppUpstream, 'paths' | 'queryParameters'>): string[] {
-  const pairs = target.paths.flatMap(entry => entry.methods.map(verb => `${verb} ${entry.path}`));
-  const queries = (target.queryParameters ?? []).map(name => `QUERY ${name}`);
-  return [...new Set([...pairs, ...queries])].sort((left, right) => left < right ? -1 : Number(left > right));
+function sortedPermissions(values: string[]): string[] {
+  return [...new Set(values)].sort((left, right) => left < right ? -1 : Number(left > right));
+}
+/** Operation permissions only: queries and parameter bounds are separate consent. */
+export function upstreamPermissions(target: Pick<AppUpstream, 'paths'>): string[] {
+  return sortedPermissions(target.paths.flatMap(entry => entry.methods.map(verb => `${verb} ${entry.path}`)));
+}
+export function upstreamQueryPermissions(target: Pick<AppUpstream, 'queryParameters'>): string[] {
+  return sortedPermissions((target.queryParameters ?? []).map(name => `QUERY ${name}`));
+}
+/** Keep the existing member approval surface complete, including every bound. */
+export function upstreamConsentPermissions(target: Pick<AppUpstream, 'paths' | 'queryParameters'>): string[] {
+  const bounds = target.paths.flatMap(entry => {
+    const parameters = entry.pathParameters ?? {};
+    const tuple = sortedPermissions(Object.keys(parameters)).map(name => {
+      const bound = parameters[name];
+      return `{${name}} ${bound.type} maxDigits=${bound.maxDigits}`;
+    }).join('; ');
+    // Independent sets lose correlations when a template is regrouped.
+    return tuple ? entry.methods.map(verb => `PARAM ${verb} ${entry.path} ${tuple}`) : [];
+  });
+  return sortedPermissions([...upstreamPermissions(target), ...upstreamQueryPermissions(target), ...bounds]);
 }
 /** Serialize only validated scalar selectors, never concatenate caller query text. */
 export function upstreamCallUrl(target: AppUpstream, call: AppUpstreamCall): string {
@@ -102,14 +151,16 @@ export function upstreamCallUrl(target: AppUpstream, call: AppUpstreamCall): str
 export function upstreamBinding(appDid: string, target: AppUpstream) {
   return createHash('sha256').update(JSON.stringify([
     appDid, target.id, target.origin, target.credentialHeader, target.credentialPrefix,
-    upstreamPermissions(target),
+    upstreamConsentPermissions(target),
   ])).digest('hex');
 }
 export function assertDeclaredCall(target: AppUpstream, call: AppUpstreamCall) {
+  // Keep this boundary fail-closed even for internal callers bypassing route parsing.
+  if (!path.safeParse(call.path).success) throw new ExternalMcpError(403, 'Undeclared upstream path or method');
   if (Object.keys(call.query ?? {}).some(name => !target.queryParameters?.includes(name))) {
     throw new ExternalMcpError(403, 'Undeclared upstream query parameter');
   }
-  if (!target.paths.some(entry => entry.path === call.path && entry.methods.includes(call.method))) {
+  if (!target.paths.some(entry => entry.methods.includes(call.method) && matchesDeclaredPath(entry, call.path))) {
     throw new ExternalMcpError(403, 'Undeclared upstream path or method');
   }
   if (!['GET', 'HEAD'].includes(call.method) && !call.reason) {

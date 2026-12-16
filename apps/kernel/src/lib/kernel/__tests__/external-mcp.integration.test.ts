@@ -1483,6 +1483,24 @@ describe('upstream signed intents: route, real SQL and Ed25519', () => {
     await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, agentDid()));
     expect((await call(UPSTREAM, 'POST', signed({}, {}, true), serviceHeaders)).status).toBe(200);
   });
+  it('binds a template call intent to the concrete numeric path, never to the template', async () => {
+    await setup();
+    const target = {
+      ...declaration(), requireIntent: true,
+      paths: [{ path: '/campaigns/{id}', methods: ['GET'],
+        pathParameters: { id: { type: 'positive-integer', maxDigits: 20 } } }],
+    };
+    expect((await call(DECLARE, 'PUT', { upstreams: [target] }, serviceHeaders)).status).toBe(200);
+    expect((await call(CONNECT_UPSTREAM, 'POST', {
+      ...selector(), origin: upstreamOrigin, secret: fakeSecret(),
+    })).status).toBe(201);
+    const input = signed({ path: '/campaigns/42' });
+    await refused({ ...input, path: '/campaigns/43' });
+    expect((await call(UPSTREAM, 'POST', input, serviceHeaders)).status).toBe(200);
+    expect(h.upstream.mock.lastCall?.[0]).toBe(`${upstreamOrigin}/campaigns/42`);
+    await refused(input);
+    await refused(signed({ path: '/campaigns/0' }));
+  });
   it.each([true, false])('combines signed intent, canonical query and If-Match with member signer=%s', async asMember => {
     await setup(true, ['account', 'cursor']);
     const input = signed({
@@ -1686,6 +1704,103 @@ describe('upstream signed intents: route, real SQL and Ed25519', () => {
 });
 
 describe('registered app service → declared external API', () => {
+  // Bedrock-shaped contract: 41 non-spend operations, 18 separately consented queries.
+  const resources = ['advertisers', 'campaigns', 'adgroups', 'ads', 'creatives', 'audiences', 'pixels', 'reports'];
+  const boundedPaths = resources.flatMap(resource => [
+    { path: `/v1/${resource}`, methods: ['GET', 'POST'] },
+    { path: `/v1/${resource}/{id}`, methods: ['GET', 'PUT', 'DELETE'],
+      pathParameters: { id: { type: 'positive-integer', maxDigits: 20 } } },
+  ]);
+  const bedrock = () => ({
+    ...declaration(),
+    paths: [...boundedPaths, { path: '/v1/status', methods: ['GET'] }],
+    queryParameters: [
+      'page', 'limit', 'offset', 'cursor', 'sort', 'order', 'status', 'name', 'search',
+      'advertiser_id', 'campaign_id', 'adgroup_id', 'start_date', 'end_date', 'fields',
+      'metrics', 'dimensions', 'timezone',
+    ],
+  });
+  it('PUT/GET returns exactly 41 operations and separate query consent without dropping bound consent', async () => {
+    const target = bedrock();
+    const connected = await installUpstream(true, true, true, target);
+    const response = await DECLARATION(new NextRequest(
+      `https://kernel.test/connections/api/upstreams?${new URLSearchParams(selector())}`,
+    ));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const review = await response.json();
+    expect(review.paths).toEqual(target.paths);
+    expect(review.permissions).toHaveLength(41);
+    expect(review.operationPermissionCount).toBe(41);
+    expect(review.permissions.every((permission: string) => !permission.startsWith('QUERY '))).toBe(true);
+    expect(review.queryPermissions).toEqual(target.queryParameters.map(name => `QUERY ${name}`).sort());
+    expect(review.queryPermissions).toHaveLength(18);
+    expect(review.consentPermissions).toEqual(connected.body.permissions);
+    expect(review.binding).toBe(upstreamBinding(appDid, await resolveAppUpstream(appDid, 'catalog')));
+    expect(connected.body.permissions).toEqual(expect.arrayContaining([
+      ...review.permissions, ...review.queryPermissions,
+      'PARAM GET /v1/campaigns/{id} {id} positive-integer maxDigits=20',
+    ]));
+    expect(connected.body.consentedPermissions).toEqual(connected.body.permissions);
+    const history = await database.select().from(attestations).where(eq(attestations.subjectDid, member));
+    expect(history.find(row => (row.payload as { action: string }).action === 'connected')?.payload)
+      .toMatchObject({ permissions: connected.body.permissions });
+  });
+  it.each([false, true])('enforces numeric template boundaries before vault access with acting-as-org header=%s', async actingAsOrg => {
+    await installUpstream(true, true, true, bedrock());
+    const headers = actingAsOrg ? { ...serviceHeaders, 'x-acting-as': org } : serviceHeaders;
+    expect((await call(UPSTREAM, 'POST', upstreamCall({ path: '/v1/campaigns/42', query: { page: '1' } }), headers)).status).toBe(200);
+    const readKey = vi.spyOn(vaultService, 'get');
+    try {
+      for (const path of ['/v1/undeclared/42', '/v1/campaigns/abc', '/v1/campaigns/0', '/v1/campaigns/42/extra']) {
+        await expectUpstreamRefused(403, upstreamCall({ path }));
+      }
+      for (const resource of resources.slice(0, 4)) {
+        await expectUpstreamRefused(403, upstreamCall({
+          path: `/v1/${resource}/42`, method: 'PATCH', reason: 'member-request', body: '{}',
+        }));
+      }
+      await expectUpstreamRefused(403, upstreamCall({ path: '/v1/campaigns/42', query: { undeclared: '1' } }));
+      expect(readKey).not.toHaveBeenCalled();
+    } finally { readKey.mockRestore(); }
+  });
+  it('invalidates bound-only changes before unseal and retains old signed consent until reconnect', async () => {
+    const target = bedrock();
+    const connected = await installUpstream(true, true, true, target);
+    const previousBinding = upstreamBinding(appDid, await resolveAppUpstream(appDid, 'catalog'));
+    const paths = target.paths.map(entry => entry.path === '/v1/campaigns/{id}'
+      ? { ...entry, pathParameters: { id: { type: 'positive-integer', maxDigits: 5 } } } : entry);
+    expect((await call(DECLARE, 'PUT', { upstreams: [{ ...target, paths }] }, serviceHeaders)).status).toBe(200);
+    expect(await readUpstreamStatus()).toMatchObject({
+      connected: false, reconnectNeeded: true, consentedPermissions: connected.body.permissions,
+    });
+    const readKey = vi.spyOn(vaultService, 'get');
+    try {
+      await expectUpstreamRefused(403, upstreamCall({ path: '/v1/campaigns/42' }));
+      expect(readKey).not.toHaveBeenCalled();
+    } finally { readKey.mockRestore(); }
+    const before = await permanentState();
+    expect((await call(CONNECT_UPSTREAM, 'POST', {
+      ...selector(), origin: upstreamOrigin, binding: previousBinding, secret: fakeSecret(),
+    })).status).toBe(409);
+    expect(await permanentState()).toBe(before);
+    expect((await call(CONNECT_UPSTREAM, 'POST', {
+      ...selector(), origin: upstreamOrigin, secret: fakeSecret(),
+    })).status).toBe(201);
+    expect((await readUpstreamStatus()).connected).toBe(true);
+    expect((await call(UPSTREAM, 'POST', upstreamCall({ path: '/v1/campaigns/42' }), serviceHeaders)).status).toBe(200);
+    await expectUpstreamRefused(403, upstreamCall({ path: '/v1/campaigns/123456' }));
+    const histories = await database.select().from(attestations).where(eq(attestations.subjectDid, appDid));
+    const updated = histories.find(row => {
+      const payload = row.payload as { upstreams?: { paths?: typeof paths }[] };
+      return payload.upstreams?.[0]?.paths?.some(entry => entry.pathParameters?.id.maxDigits === 5);
+    });
+    expect(updated?.payload).toMatchObject({ previous: [target], upstreams: [{ ...target, paths }] });
+    expect(crypto.verifySync(updated!.signature, canonicalize({
+      subject_did: updated!.subjectDid, type: updated!.type, context_id: updated!.contextId,
+      context_type: updated!.contextType, payload: updated!.payload, issued_at: updated!.issuedAt.getTime(),
+    }), keys.publicKey)).toBe(true);
+  });
   it.each([false, true])('calls each of 18 declared query names with an acting-as-org header=%s', async actingAsOrg => {
     const queryParameters = Array.from({ length: 18 }, (_, i) => `param${i}`);
     await installUpstream(false, true, true, { ...declaration(), queryParameters });
@@ -2044,6 +2159,8 @@ describe('registered app service → declared external API', () => {
     const read = async (handler: typeof GET) => handler(new NextRequest(`https://kernel.test/connections/api/upstreams?${query}`));
     expect(await (await read(DECLARATION)).json()).toEqual({
       ...declaration(), permissions: upstreamPermissions(declaration()), binding: upstreamBinding(appDid, declaration()),
+      operationPermissionCount: 7, queryPermissions: [],
+      consentPermissions: upstreamPermissions(declaration()),
     });
     expect(await (await read(CONNECTION_STATUS)).json()).toMatchObject({ connected: true, orgContextDid: org });
     h.identity = { ...h.identity, actingAs: org };
