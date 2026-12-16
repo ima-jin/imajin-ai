@@ -88,11 +88,18 @@ other hosts fail closed. The legacy `jin.imajin.ai/registry/relay` path (and dev
 equivalent) keeps public proof-plane reads. API-AUTH-authenticated routes on
 either mount accept only proofs naming the configured canonical authority;
 legacy operation credentials retain their original relay-DID/Imajin semantics.
+The existing Next proxy removes `/registry/relay` before handing a request to
+the embedded relay. Its API-AUTH verifier therefore sees the relay-local
+origin-form target (for example `/content/<id>/blob`, including the query),
+not the kernel mount prefix. Clients must sign that target; host binding still
+uses only `RELAY_AUTHORITY`.
 
 The relay serves the upstream 0.55 document at `/openapi.json`, advertised by
 `/.well-known/dfos-relay`'s `openapi` field. On the kernel path mount, fetch
-`/registry/relay/openapi.json`; the root-relative advertisement is resolved
-against the canonical registry origin, which serves the relay at its root.
+`/registry/relay/openapi.json`. Canonical-host reverse-proxy routing is tracked
+by #3309 (still open): it must forward the advertised root-relative
+`/openapi.json` as well as the well-known path and `/relay/*`; this code does
+not deploy a Caddy change or claim those hosts already serve without redirects.
 
 ## Operator runbook
 

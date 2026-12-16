@@ -86,9 +86,14 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('single write gate against the actual 0.55 relay', () => {
   it('admits an attested peer with a real JWT without a second API-AUTH rejection', async () => {
-    const res = await submit(await legacyProof());
+    const operation = await contentOperation();
+    const res = await route.POST(new Request(`${mount}/proof/v1/operations`, {
+      method: 'POST', headers: { authorization: `DFOS ${await legacyProof()}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ operations: [operation.jwsToken] }),
+    }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ results: [{ status: 'duplicate' }] });
+    expect(await res.json()).toMatchObject({ results: [{ status: 'new' }] });
+    expect(await state.store.getOperation(operation.operationCID)).toBeDefined();
     expect(state.attested).toHaveBeenCalledOnce();
     expect(state.attested).toHaveBeenCalledWith(peer.chain.did);
     expect(state.requireAuth).not.toHaveBeenCalled();
@@ -109,6 +114,17 @@ describe('single write gate against the actual 0.55 relay', () => {
       body: JSON.stringify({ operations: peer.chain.log }),
     }));
     expect(res.status).toBe(401);
+    expect(state.attested).not.toHaveBeenCalled();
+  });
+
+  it('does not silently reinterpret an API-AUTH identity proof as the retained legacy JWT', async () => {
+    const body = new TextEncoder().encode(JSON.stringify({ operations: peer.chain.log }));
+    const { proof } = await signApiIdentityRequest({
+      method: 'POST', host: authority, path: '/proof/v1/operations', body,
+      kid: `${peer.chain.did}#${peer.keyId}`, jti: 'compatibility-boundary-fixture',
+      sign: async message => signPayloadEd25519(message, peer.pair.privateKey),
+    });
+    expect((await submit(proof)).status).toBe(401);
     expect(state.attested).not.toHaveBeenCalled();
   });
 
@@ -133,6 +149,17 @@ describe('single write gate against the actual 0.55 relay', () => {
   });
 });
 
+async function contentOperation() {
+  const doc = await dagCborCanonicalEncode({ title: 'authority fixture' });
+  return signContentOperation({
+    operation: {
+      version: 1, type: 'create', did: peer.chain.did, documentCID: doc.cid.toString(),
+      baseDocumentCID: null, createdAt: new Date().toISOString(),
+    },
+    signer: createSigner(bytesToHex(peer.pair.privateKey)), kid: `${peer.chain.did}#${peer.keyId}`,
+  });
+}
+
 describe('authority, public reads and discovery', () => {
   it('serves and advertises the relay document on the legacy path mount', async () => {
     const wellKnown = await route.GET(new Request(`${mount}/.well-known/dfos-relay`));
@@ -151,13 +178,7 @@ describe('authority, public reads and discovery', () => {
 
   async function privateBlob() {
     const doc = await dagCborCanonicalEncode({ title: 'authority fixture' });
-    const operation = await signContentOperation({
-      operation: {
-        version: 1, type: 'create', did: peer.chain.did, documentCID: doc.cid.toString(),
-        baseDocumentCID: null, createdAt: new Date().toISOString(),
-      },
-      signer: createSigner(bytesToHex(peer.pair.privateKey)), kid: `${peer.chain.did}#${peer.keyId}`,
-    });
+    const operation = await contentOperation();
     expect((await ingestOperations([operation.jwsToken], state.store))[0].status).toBe('new');
     const contentId = (await state.store.getOperation(operation.operationCID))!.chainId;
     await state.store.commit({

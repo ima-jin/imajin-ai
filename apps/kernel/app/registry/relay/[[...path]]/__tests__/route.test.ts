@@ -223,10 +223,10 @@ describe('relay proxy authZ (#454)', () => {
     it('does not remove API-AUTH credentials from content routes', async () => {
       mockRequireAuth.mockResolvedValue({ identity: { id: WRITER_DID } });
       await PUT(makeRequest('https://test.imajin.ai/registry/relay/content/abc/blob/cid1', {
-        method: 'PUT', headers: { authorization: 'Bearer identity-proof', 'x-credential': 'resource-grant' },
+        method: 'PUT', headers: { authorization: 'DFOS identity-proof', 'x-credential': 'resource-grant' },
         body: 'bytes',
       }));
-      expect(forwardedRequest().headers.get('authorization')).toBe('Bearer identity-proof');
+      expect(forwardedRequest().headers.get('authorization')).toBe('DFOS identity-proof');
       expect(forwardedRequest().headers.get('x-credential')).toBe('resource-grant');
     });
 
