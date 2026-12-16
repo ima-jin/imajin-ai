@@ -11,6 +11,8 @@ const pluginSchema = JSON.parse(readFileSync(new URL('../fixtures/openclaw-map-m
 const validatesMapMode = new Ajv().compile(pluginSchema);
 const coreSchema = JSON.parse(readFileSync(new URL('../fixtures/openclaw-2026.12.1.schema.json', import.meta.url), 'utf8'));
 const validatesCore = new Ajv({ strict: false, validateFormats: false }).compile(coreSchema);
+const mcpSchema = JSON.parse(readFileSync(new URL('../fixtures/openclaw-mcp-server.schema.json', import.meta.url), 'utf8'));
+const validatesMcpServer = new Ajv().compile(mcpSchema);
 
 const input: ContextEnvelopeInput = {
   agentDid: 'did:imajin:agent-openclaw-poc',
@@ -76,6 +78,32 @@ describe('renderOpenClaw', () => {
     const config = document.plugins.entries.imajin.config;
     expect(config.agents.main.actAs).toBe(ownerDid);
     expect(config.actAs).toBe(config.agents.main.actAs);
+  });
+
+  it.each(['did:imajin:person', 'did:imajin:business'])('declares credential-free MCP for %s without claiming caller-auth readiness', ownerDid => {
+    const rendered = renderOpenClaw(generateEnvelope({ ...input, ownerDid }));
+    const document = JSON.parse(rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!.content);
+    expect(document.mcp).toEqual({ servers: { imajin: {
+      enabled: false, transport: 'streamable-http', url: 'https://mcp.imajin.ai/mcp',
+    } } });
+    expect(validatesMcpServer(document.mcp.servers.imajin), JSON.stringify(validatesMcpServer.errors)).toBe(true);
+    const setup = rendered.files.find(file => file.relativePath === 'openclaw/SETUP.md')!.content;
+    expect(setup).toContain(`subject \`${input.agentDid}\``);
+    expect(setup).toContain(`principal \`${ownerDid}\``);
+    expect(setup).toContain('inference-only self-app grant cannot authenticate MCP');
+    expect(setup).toContain('ima-jin/openclaw-imajin-plugin#221');
+    expect(setup).toContain('probe alone is not proof');
+    expect(JSON.stringify(rendered)).not.toContain('waiting on');
+  });
+
+  it('guards the emitted MCP subset against unsupported fields and static credentials', () => {
+    const server = { enabled: false, transport: 'streamable-http', url: 'https://mcp.imajin.ai/mcp' };
+    for (const patch of [
+      { enabled: 'false' }, { transport: 'http' }, { url: 'file:///mcp' },
+      { disabled: true }, { oauth: true }, { headers: { Authorization: 'not-a-credential' } },
+    ]) {
+      expect(validatesMcpServer({ ...server, ...patch })).toBe(false);
+    }
   });
 
   it('maps the envelope workspace files onto openclaw/*.md unmodified — no persona-squash step needed', () => {
@@ -182,10 +210,13 @@ describe('renderOpenClaw', () => {
   });
 
   it('honors a custom kernelBaseUrl option', () => {
-    const customTree = renderOpenClaw(envelope, { kernelBaseUrl: 'https://custom.example' });
+    const customTree = renderOpenClaw(envelope, {
+      kernelBaseUrl: 'https://custom.example', mcpResourceUrl: 'https://dev-mcp.imajin.ai/mcp',
+    });
     const openclawJson = customTree.files.find((f) => f.relativePath === 'openclaw/openclaw.json');
     const parsed = JSON.parse(openclawJson!.content) as { plugins: { entries: { imajin: { config: { nodeUrl: string } } } } };
     expect(parsed.plugins.entries.imajin.config.nodeUrl).toBe('https://custom.example');
+    expect(JSON.parse(openclawJson!.content).mcp.servers.imajin.url).toBe('https://dev-mcp.imajin.ai/mcp');
   });
 
   it('renders the memory/context/ position stub when no operator context bundle is supplied', () => {

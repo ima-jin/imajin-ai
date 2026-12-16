@@ -9,7 +9,7 @@ beforeEach(() => {
   approved.mockResolvedValue({ release: { sha: 'a'.repeat(40), sha256: 'b'.repeat(64) } });
   read.mockImplementation(async path => `asset ${path}`);
 });
-it('includes installer, updater, exact approved pin and honest pending MCP instructions', async () => {
+it('includes installer, updater, exact approved pin and accurate MCP activation requirements', async () => {
   const result = await addPassthroughBundle({
     harness: 'openclaw', files: [{ relativePath: 'openclaw/SETUP.md', content: 'Original setup' }], manualSteps: [],
   });
@@ -24,7 +24,12 @@ it('includes installer, updater, exact approved pin and honest pending MCP instr
   expect(setup).toContain('all parent directories must');
   expect(setup).toContain('authMode=agent');
   expect(setup).toContain('model discovery returns models');
-  expect(setup).toContain('waiting on ima-jin/openclaw-imajin-plugin#152');
+  expect(setup).toContain('mcp.servers.imajin declaration is disabled deliberately');
+  expect(setup).toContain('ima-jin/openclaw-imajin-plugin#221');
+  expect(setup).toContain('inference-only self-app grant cannot authenticate MCP');
+  expect(setup).toContain('consent-bound agent assignment');
+  expect(JSON.stringify(result)).not.toContain('waiting on');
+  expect(result.manualSteps).toContainEqual(expect.stringContaining('Keep the rendered MCP server disabled'));
   expect(setup).not.toContain('kernel MCP server is registered');
 });
 it('fails closed when production authority is unavailable', async () => {

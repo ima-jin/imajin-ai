@@ -28,6 +28,7 @@ import { resolveStaffWorkspace } from './staff-template-source';
 import { publish } from '@imajin/bus';
 import { createLogger } from '@imajin/logger';
 import { nodeUrl } from '@/src/lib/http/node-url';
+import { getMcpResource } from '@/src/lib/mcp/oauth-config';
 import { revokeAgent } from './agent-lifecycle';
 import { needsProvisionWakeHook, prepareProvisionWakeHook } from './provision-wake-hook';
 import { isActiveOrgEmployee, isEmployeeProvisionAdmin } from './agent-employee';
@@ -173,7 +174,7 @@ export async function renderEnvelopeForRow(row: AgentProvisionRow): Promise<Rend
     ...(workspace ? { staffWorkspace: workspace } : {}) });
   if (row.harness === 'nanoclaw') return renderNanoClaw(envelope);
   if (row.harness === 'openclaw') {
-    const rendered = renderOpenClaw(envelope, { kernelBaseUrl: nodeUrl() });
+    const rendered = renderOpenClaw(envelope, { kernelBaseUrl: nodeUrl(), mcpResourceUrl: getMcpResource() });
     verifyOpenClawNotifications(rendered, row.agentDid!);
     return rendered;
   }

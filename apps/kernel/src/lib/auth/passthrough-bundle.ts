@@ -32,7 +32,12 @@ git, a GitHub runner/token, or kernel environment credentials.
 The initial pull must still match this pin; download a new bundle if production changed.
 Verify curl --fail http://127.0.0.1:8787/healthz and /health (authMode=agent),
 then restart the gateway and check imajin model discovery returns models.
-MCP registration is pending, waiting on ima-jin/openclaw-imajin-plugin#152.
+The rendered mcp.servers.imajin declaration is disabled deliberately.
+Plugin status probes are not the host's MCP tool transport; caller-bound
+host authentication remains tracked in ima-jin/openclaw-imajin-plugin#221.
+An inference-only self-app grant cannot authenticate MCP, and x-acting-as
+cannot replace Imajin's consent-bound agent assignment. See the MCP section
+above and docs/ops/openclaw-mcp.md before enabling an isolated agent profile.
 Do not configure static MCP headers or host-static mode as a workaround.
 `,
       } : file),
@@ -41,6 +46,6 @@ Do not configure static MCP headers or host-static mode as a workaround.
     ],
     manualSteps: [...rendered.manualSteps,
       'Install the agent-mode passthrough and kernel-attested updater from passthrough/install.mjs (see SETUP.md).',
-      'Kernel MCP registration pending: waiting on ima-jin/openclaw-imajin-plugin#152.'],
+      'Keep the rendered MCP server disabled until caller-bound authentication and Imajin agent consent are verified; see ima-jin/openclaw-imajin-plugin#221.'],
   };
 }

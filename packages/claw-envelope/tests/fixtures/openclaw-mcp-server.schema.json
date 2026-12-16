@@ -1,0 +1,11 @@
+{
+  "$comment": "Credential-free subset of OpenClaw src/config/zod-schema.mcp-server.ts at 2fef00aad23be91bd6d8b900b894a0115c656a44, lines 24-34. This fixture validates only the emitted MCP server, not unrelated top-level config (tracked by imajin-ai#3592).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["enabled", "transport", "url"],
+  "properties": {
+    "enabled": { "type": "boolean" },
+    "transport": { "type": "string", "enum": ["stdio", "sse", "streamable-http"] },
+    "url": { "type": "string", "pattern": "^https?://" }
+  }
+}

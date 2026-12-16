@@ -9,6 +9,7 @@ vi.mock('@/src/lib/auth/agent-service', () => ({ listServiceOf: vi.fn() }));
 vi.mock('@/src/lib/kernel/connection-principal', () => ({ resolveConnectionPrincipal: vi.fn() }));
 
 import { mcpOAuthContext } from '../agent-binding';
+import { listServiceOf } from '@/src/lib/auth/agent-service';
 
 const payload = {
   sub: 'did:imajin:caller', azp: 'did:imajin:app', scope: 'warp:read', attestationId: 'legacy',
@@ -29,5 +30,58 @@ describe('unbound MCP OAuth human authority', () => {
     expect(await mcpOAuthContext(payload)).toEqual({
       did: payload.sub, appDid: payload.azp, scopes: new Set(['warp:read']),
     });
+  });
+});
+
+describe('consent-bound MCP agent authority (#3599)', () => {
+  const binding = {
+    agentDid: payload.sub, principalDid: 'did:imajin:artifact', consentedByDid: 'did:imajin:employee',
+  };
+  const bound = { ...payload, scope: 'discovery:read', actingFor: binding.principalDid };
+
+  function consent(patch: Record<string, unknown> = {}) {
+    return {
+      id: payload.attestationId, issuerDid: payload.sub, subjectDid: payload.azp,
+      type: 'app.authorized', revokedAt: null,
+      payload: { scopes: ['discovery:read'], agentBinding: binding }, ...patch,
+    };
+  }
+
+  beforeEach(() => {
+    mocks.limit.mockResolvedValueOnce([consent()]).mockResolvedValueOnce([{ id: 'registered-client' }]);
+    vi.mocked(listServiceOf).mockResolvedValue([binding.principalDid]);
+  });
+
+  it('keeps the agent subject and only consented scopes while selecting org custody', async () => {
+    expect(await mcpOAuthContext(bound)).toEqual({
+      did: payload.sub, appDid: payload.azp, actingFor: binding.principalDid,
+      authorizationId: payload.attestationId, scopes: new Set(['discovery:read']),
+    });
+  });
+
+  it.each([
+    { revokedAt: new Date() },
+    { expiresAt: new Date(0) },
+    { subjectDid: 'did:imajin:foreign-client' },
+    { issuerDid: 'did:imajin:foreign-agent' },
+    { payload: { scopes: ['discovery:read'], agentBinding: { ...binding, agentDid: 'did:imajin:foreign-agent' } } },
+  ])('rejects revoked, expired or foreign consent %#', async patch => {
+    mocks.limit.mockReset().mockResolvedValueOnce([consent(patch)]);
+    await expect(mcpOAuthContext(bound)).rejects.toMatchObject({ code: 'agent_authorization_required', status: 403 });
+  });
+
+  it('rejects scopes wider than the recorded consent', async () => {
+    await expect(mcpOAuthContext({ ...bound, scope: 'discovery:read warp:dispatch' }))
+      .rejects.toMatchObject({ code: 'agent_authorization_required', status: 403 });
+  });
+
+  it('rejects a foreign org selector rather than borrowing that org authority', async () => {
+    await expect(mcpOAuthContext({ ...bound, actingFor: 'did:imajin:foreign-org' }))
+      .rejects.toMatchObject({ code: 'agent_authorization_required', status: 403 });
+  });
+
+  it('rejects a removed assignment even if the token and consent remain valid', async () => {
+    vi.mocked(listServiceOf).mockResolvedValue([]);
+    await expect(mcpOAuthContext(bound)).rejects.toMatchObject({ code: 'agent_assignment_required', status: 403 });
   });
 });
