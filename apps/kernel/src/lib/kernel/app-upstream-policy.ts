@@ -7,7 +7,7 @@ export const UPSTREAM_WRITE_SCOPE = 'connectors:upstream:write';
 const identifier = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 // Exact, canonical paths only. No URL, query, fragment, escaped separators or traversal.
 const path = z.string().min(1).max(1024).regex(/^\/[a-zA-Z0-9/_-]*$/)
-  .refine(value => !value.includes('//'));
+  .refine(value => !value.includes('//') && !/\s/.test(value));
 const method = z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 const parameterName = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
 const parameterBound = z.object({
@@ -17,7 +17,7 @@ const parameterBound = z.object({
 const templateParameter = /^\{([a-z][a-z0-9_]{0,63})\}$/;
 const declaredPath = z.object({
   path: z.string().min(1).max(1024)
-    .refine(value => value.startsWith('/') && !value.includes('//')
+    .refine(value => value.startsWith('/') && !value.includes('//') && !/\s/.test(value)
       && value.split('/').slice(1).every(segment => /^[a-zA-Z0-9_-]*$/.test(segment) || templateParameter.test(segment))),
   methods: z.array(method).min(1).max(7),
   pathParameters: z.record(parameterName, parameterBound).optional(),

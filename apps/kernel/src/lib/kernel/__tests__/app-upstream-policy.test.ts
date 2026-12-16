@@ -40,6 +40,7 @@ it.each([
   '/campaigns/42/extra', '/campaigns/42/', '/other/42', '/Campaigns/42',
   '/campaigns/%31', '/campaigns/%2f', '/campaigns/../42', '/campaigns/42?x=1',
   '/campaigns/42#fragment', '/campaigns/4\\2', '/campaigns//42', '/campaigns/{campaign_id}',
+  '/campaigns/42\n', '/campaigns/42\r', '/campaigns/4\t2',
 ])('fails closed on non-matching concrete path %s, including internal callers', path => {
   const request = { ...parseUpstream(upstreamCallInput, call()), path };
   expect(() => assertDeclaredCall(parameterizedTarget(), request))
@@ -221,7 +222,7 @@ it.each([
 ])('refuses invalid declaration %#', extra => {
   expect(() => parseUpstream(upstreamDeclarations, { upstreams: [{ ...input(), ...extra }] })).toThrow('Invalid upstream input');
 });
-it.each(['/../secret', '//evil.test', '/items?url=evil', '/items#fragment', '/%2fsecret', '/a\\b', '/items/./hidden', '', 'https://evil.test'])(
+it.each(['/../secret', '//evil.test', '/items?url=evil', '/items#fragment', '/%2fsecret', '/a\\b', '/items/./hidden', '/items\n', '/items\r', '/items\t', '', 'https://evil.test'])(
   'refuses noncanonical path %s in declaration and invocation', path => {
     expect(upstreamDeclarations.safeParse({ upstreams: [{ ...input(), paths: [{ path, methods: ['GET'] }] }] }).success).toBe(false);
     expect(upstreamCallInput.safeParse({ ...call(), path }).success).toBe(false);
