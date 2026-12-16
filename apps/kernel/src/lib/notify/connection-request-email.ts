@@ -81,7 +81,8 @@ export async function deliverConnectionRequestEmail(params: DeliveryParams): Pro
   const { fromDid } = params;
   if (!params.recipientDid.startsWith('did:') || typeof fromDid !== 'string' || !fromDid.startsWith('did:')) return null;
   const attemptId = randomUUID();
-  const { prepareMechanicalAttestation } = await (signerModule ??= import('@/src/lib/auth/emit-mechanical-attestation'));
+  signerModule ??= import('@/src/lib/auth/emit-mechanical-attestation');
+  const { prepareMechanicalAttestation } = await signerModule;
   const evidence = (state: string) => prepareMechanicalAttestation({
     subjectDid: params.recipientDid, type: 'notification.email.attempt',
     contextId: params.notificationId, contextType: 'notification',
