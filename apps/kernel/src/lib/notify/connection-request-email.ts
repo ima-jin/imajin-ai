@@ -4,6 +4,7 @@ import type { PreparedMechanicalAttestation } from '@/src/lib/auth/emit-mechanic
 import type { MailDeliverySafety } from '@/src/lib/kernel/mail-delivery-error';
 
 export const CONNECTION_REQUEST_SCOPE = 'connection:request-received';
+let signerModule: Promise<typeof import('@/src/lib/auth/emit-mechanical-attestation')> | undefined;
 
 /** This scope never accepts an address supplied by the sender, including in stored/WS data. */
 export function sanitizeConnectionRequestData(scope: string, data: Record<string, unknown>): Record<string, unknown> {
@@ -80,14 +81,12 @@ export async function deliverConnectionRequestEmail(params: DeliveryParams): Pro
   const { fromDid } = params;
   if (!params.recipientDid.startsWith('did:') || typeof fromDid !== 'string' || !fromDid.startsWith('did:')) return null;
   const attemptId = randomUUID();
-  const evidence = async (state: string) => {
-    const { prepareMechanicalAttestation } = await import('@/src/lib/auth/emit-mechanical-attestation');
-    return prepareMechanicalAttestation({
-      subjectDid: params.recipientDid, type: 'notification.email.attempt',
-      contextId: params.notificationId, contextType: 'notification',
-      payload: { attemptId, notificationId: params.notificationId, fromDid, scope: CONNECTION_REQUEST_SCOPE, state },
-    });
-  };
+  const { prepareMechanicalAttestation } = await (signerModule ??= import('@/src/lib/auth/emit-mechanical-attestation'));
+  const evidence = (state: string) => prepareMechanicalAttestation({
+    subjectDid: params.recipientDid, type: 'notification.email.attempt',
+    contextId: params.notificationId, contextType: 'notification',
+    payload: { attemptId, notificationId: params.notificationId, fromDid, scope: CONNECTION_REQUEST_SCOPE, state },
+  });
   // Signing may resolve the node identity; do it before borrowing a connection.
   const claim = await claimEmail(params, fromDid, attemptId, await evidence('pending'));
   if (!claim) return null;
