@@ -31,10 +31,17 @@ function fail(res, status, message = 'GitHub box passthrough unavailable; direct
   }
 }
 
+/** The configurable port cannot change the allowlisted protocol or hostname. */
+export function passthroughOrigin(port) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid loopback passthrough port');
+  const origin = new URL('http://127.0.0.1:8787');
+  origin.port = String(port);
+  return origin.origin;
+}
+
 /** Transport only: no credential storage, minting, identity selection or external destination. */
 export function createGithubTlsServer(tls, port = 8787) {
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid loopback passthrough port');
-  const origin = `http://127.0.0.1:${port}`;
+  const origin = passthroughOrigin(port);
   return createServer({ ...tls, minVersion: 'TLSv1.2' }, (req, res) => {
     const path = passthroughPath(req.url ?? '/');
     const authority = req.socket.localPort === 443

@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { createGithubTlsServer, passthroughPath } from '../../deploy/github-box/github-tls.mjs';
+import { createGithubTlsServer, passthroughPath, passthroughOrigin } from '../../deploy/github-box/github-tls.mjs';
 
 let upstream;
 let tls;
@@ -92,6 +92,7 @@ it.each([
   'http://169.254.169.254/latest/meta-data/', 'http://127.0.0.1:8787/health',
   '/%2f%2f169.254.169.254/latest/meta-data/', '/%5cescape',
   '/api/v3/../../health', '/api/v3/%2e%2e/%2e%2e/health',
+  '/api/v3/a%2f..%2f..%2fhealth',
   '/repos/%00owner/repo', '/repos/%0d%0aHost:evil/repo', '/repos/%GG/repo', '/graphql#fragment',
 ])('refuses non-origin or invalid target %s before transfer', async path => {
   const before = calls.length;
@@ -115,6 +116,11 @@ it.each([undefined, null, '', '/repos/a b', '/graphql\n', '/graphql\t'])('reject
 });
 it.each([0, -1, 65536, 8787.5, '8787', NaN])('rejects an invalid configured loopback port %#', port => {
   expect(() => createGithubTlsServer({}, port)).toThrow('Invalid loopback passthrough port');
+});
+it.each([
+  [80, 'http://127.0.0.1'], [8787, 'http://127.0.0.1:8787'], [65535, 'http://127.0.0.1:65535'],
+])('canonicalizes the fixed loopback origin for configured port %s', (port, expected) => {
+  expect(passthroughOrigin(port)).toBe(expected);
 });
 it('keeps URL-shaped query values on the fixed passthrough origin', async () => {
   const path = '/repos/ima-jin/imajin-ai?url=http://169.254.169.254/latest/meta-data/';
