@@ -402,7 +402,7 @@ describe('receipt projection SQL integration', () => {
       const baseline = readFileSync(new URL('../../../../../../migrations/0001_kernel_baseline.sql', import.meta.url), 'utf8');
       const table = baseline.match(/CREATE TABLE usage\.incurred \([\s\S]*?\n\);/)?.[0];
       await pg.exec(`CREATE SCHEMA usage; ${table} ALTER TABLE usage.incurred ADD PRIMARY KEY (id);`);
-      const migration = readFileSync(new URL('../../../../../../migrations/0245_inference_turn_speaker.sql', import.meta.url), 'utf8');
+      const migration = readFileSync(new URL('../../../../../../migrations/0246_inference_turn_speaker.sql', import.meta.url), 'utf8');
       await pg.exec(migration);
       await pg.exec(migration); // Forward migration is safe to repeat.
       projectionSql.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -453,7 +453,7 @@ describe('receipt projection SQL integration', () => {
       const baseline = readFileSync(new URL('../../../../../../migrations/0001_kernel_baseline.sql', import.meta.url), 'utf8');
       const table = baseline.match(/CREATE TABLE usage\.incurred \([\s\S]*?\n\);/)?.[0];
       await pg.exec(`CREATE SCHEMA usage; ${table} ALTER TABLE usage.incurred ADD PRIMARY KEY (id);`);
-      const migration = readFileSync(new URL('../../../../../../migrations/0245_inference_turn_speaker.sql', import.meta.url), 'utf8');
+      const migration = readFileSync(new URL('../../../../../../migrations/0246_inference_turn_speaker.sql', import.meta.url), 'utf8');
       await pg.exec(migration);
       await pg.exec(migration); // Forward migration is safe to repeat.
       projectionSql.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -497,7 +497,7 @@ describe('receipt projection SQL integration', () => {
       const baseline = readFileSync(new URL('../../../../../../migrations/0001_kernel_baseline.sql', import.meta.url), 'utf8');
       const table = baseline.match(/CREATE TABLE usage\.incurred \([\s\S]*?\n\);/)?.[0];
       await pg.exec(`CREATE SCHEMA usage; ${table} ALTER TABLE usage.incurred ADD PRIMARY KEY (id);`);
-      const migration = readFileSync(new URL('../../../../../../migrations/0245_inference_turn_speaker.sql', import.meta.url), 'utf8');
+      const migration = readFileSync(new URL('../../../../../../migrations/0246_inference_turn_speaker.sql', import.meta.url), 'utf8');
       await pg.exec(migration);
       await pg.exec(migration); // Forward migration is safe to repeat.
       await recordInferenceUsage({
