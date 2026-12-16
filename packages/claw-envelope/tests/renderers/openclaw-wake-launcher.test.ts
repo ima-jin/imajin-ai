@@ -1,8 +1,11 @@
 import { runInNewContext } from 'node:vm';
 import { EventEmitter } from 'node:events';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { wakeGatewayLauncher } from '../../src/renderers/openclaw-wake-launcher';
 import { openClawWakeReference } from '../../src/openclaw-notifications';
@@ -52,6 +55,45 @@ async function execute(options: {
 }
 
 describe('sealed-store gateway launch adapter', () => {
+  it.each(['run', 'validate'])('executes the rendered adapter against an installed SDK contract for %s', action => {
+    const dir = mkdtempSync(join(tmpdir(), 'wake-launch-'));
+    try {
+      // No credential fixture: the stub resolves the public store ID itself.
+      const installation = join(dir, 'openclaw');
+      mkdirSync(installation);
+      writeFileSync(join(installation, 'package.json'), JSON.stringify({
+        name: 'openclaw', type: 'module',
+        exports: { './plugin-sdk/secret-ref-runtime': './sdk.mjs' },
+      }));
+      writeFileSync(join(installation, 'sdk.mjs'), `
+export async function resolveSecretRefValues([ref]) {
+  return new Map([['store:default:' + ref.id, ref.id]]);
+}`);
+      const entrypoint = join(installation, 'openclaw.mjs');
+      writeFileSync(entrypoint, `
+const name = process.env.WAKE_REF_ID;
+const action = process.env.WAKE_TEST_ACTION;
+const expected = action === 'run' ? ['gateway', 'run'] : ['config', 'validate'];
+process.exitCode = process.env[name] === name
+  && !process.env.IMAJIN_AGENT_TOKEN && !process.env.IMAJIN_WAKE_HOOK_TOKEN
+  && JSON.stringify(process.argv.slice(2)) === JSON.stringify(expected) ? 0 : 2;
+`);
+      const launcher = join(dir, 'gateway-with-wake.mjs');
+      writeFileSync(launcher, wakeGatewayLauncher(ref));
+      const result = spawnSync(globalThis.process.execPath, [launcher, entrypoint, action], {
+        env: { ...globalThis.process.env, WAKE_REF_ID: ref.id, WAKE_TEST_ACTION: action,
+          IMAJIN_AGENT_TOKEN: 'legacy-reference', IMAJIN_WAKE_HOOK_TOKEN: 'legacy-reference' },
+        encoding: 'utf8', timeout: 10_000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toBe('');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each(['run', 'validate'])('supplies only the same sealed entry to the child for %s', async action => {
     const result = await execute({ args: [cli, action] });
     expect(result.process.exitCode).toBe(0);
