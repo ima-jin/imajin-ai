@@ -72,6 +72,9 @@ and the scheduler's existing 10s deadline. It cannot borrow an exhausted pool.
 
 ## Rollout and operational limits
 
+The remaining extracted-app acceptance is tracked as native sub-issue
+[#3598](https://github.com/ima-jin/imajin-ai/issues/3598) of #3358.
+
 This is the target allocation after consuming the updated shared package,
 not a claim that old running binaries or npm releases already enforce it.
 Fixready and karaoke already import `@ima-jin/db`; scorecard needs its raw
