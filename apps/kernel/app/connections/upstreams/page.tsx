@@ -5,10 +5,10 @@ import { useIdentity } from '../context/IdentityContext';
 
 interface Selector { appDid: string; upstreamId: string }
 interface Declaration {
-  id: string; origin: string; binding: string; permissions: string[];
+  id: string; origin: string; binding: string; consentPermissions: string[];
 }
 interface ConnectionStatus {
-  connected: boolean; reconnectNeeded: boolean; permissions: string[]; consentedPermissions: string[]; orgContextDid: string | null;
+  connected: boolean; reconnectNeeded: boolean; consentedPermissions: string[]; orgContextDid: string | null;
 }
 const API = '/connections/api/upstreams';
 const fieldClass = 'w-full rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-white';
@@ -141,7 +141,7 @@ function UpstreamConnection({ selector }: Readonly<{ selector: Selector }>) {
     {notice && <output className="block text-gray-300">{notice}</output>}
     {review && <>
       <p className="break-all"><span className="text-gray-400">Destination: </span>{review.declaration.origin}</p>
-      <Permissions title="Declared permissions — review before connecting" values={review.status.permissions} />
+      <Permissions title="Declared permissions — review before connecting" values={review.declaration.consentPermissions} />
       <output className="block font-medium">{label}</output>
       <Permissions title="Consented permissions" values={review.status.consentedPermissions} />
       {review.status.orgContextDid && <p className="break-all text-sm">Organization context: {review.status.orgContextDid}</p>}

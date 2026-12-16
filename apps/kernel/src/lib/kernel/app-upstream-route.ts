@@ -57,6 +57,7 @@ export async function appUpstreamRoute(request: NextRequest, kind: 'declarations
       const permissions = upstreamPermissions(target);
       return NextResponse.json({
         ...target, permissions, operationPermissionCount: permissions.length,
+        consentPermissions: upstreamConsentPermissions(target),
         queryPermissions: upstreamQueryPermissions(target), binding: upstreamBinding(input.appDid, target),
       }, { headers });
     }

@@ -113,6 +113,9 @@ Declaration GET returns sorted unique operation-only `permissions` (for example
 `GET /me`), an explicit `operationPermissionCount` equal to its length, and separate
 `queryPermissions` (`QUERY name`). A declaration with 41 operations and 18 query
 names therefore returns 41 operation permissions, not 59.
+It also returns `consentPermissions`, the complete METHOD/QUERY/PARAM review list
+from the same declaration snapshot as `binding`; the member page renders this
+list rather than mixing the review hash with a later connection-status snapshot.
 Connect/status responses retain a complete sorted plain-text `permissions` list,
 including `QUERY name` and `PARAM /template {name} positive-integer maxDigits=N`;
 with `connected: false` it is the current review list, not previously granted consent.

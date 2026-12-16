@@ -678,7 +678,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [id, origin, paths, permissions, operationPermissionCount, queryPermissions, binding]
+                required: [id, origin, paths, permissions, operationPermissionCount, queryPermissions, consentPermissions, binding]
                 properties:
                   id: { type: string }
                   origin: { type: string }
@@ -690,6 +690,7 @@ paths:
                   permissions: { type: array, uniqueItems: true, items: { type: string }, description: "Sorted unique METHOD /path-or-template operations only; excludes QUERY and PARAM consent." }
                   operationPermissionCount: { type: integer, minimum: 0, description: "Exactly permissions.length; Bedrock's 41 non-spend operations yield 41 regardless of its 18 query names." }
                   queryPermissions: { type: array, uniqueItems: true, items: { type: string }, description: "Sorted QUERY name consent strings, separate from operation permissions. Parameter bounds remain explicit in paths[].pathParameters." }
+                  consentPermissions: { type: array, uniqueItems: true, items: { type: string }, description: "Complete sorted METHOD, QUERY and PARAM consent list for this binding snapshot; member review must render this list, not a later connection-status snapshot." }
                   binding: { type: string, pattern: '^[a-f0-9]{64}$', description: Submit with the reviewed destination when sealing }
         "400": { description: Invalid selector }
         "401": { description: Personal session required }

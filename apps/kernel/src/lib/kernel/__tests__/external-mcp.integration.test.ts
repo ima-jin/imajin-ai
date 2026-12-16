@@ -1628,6 +1628,8 @@ describe('registered app service → declared external API', () => {
     expect(review.permissions.every((permission: string) => !permission.startsWith('QUERY '))).toBe(true);
     expect(review.queryPermissions).toEqual(target.queryParameters.map(name => `QUERY ${name}`).sort());
     expect(review.queryPermissions).toHaveLength(18);
+    expect(review.consentPermissions).toEqual(connected.body.permissions);
+    expect(review.binding).toBe(upstreamBinding(appDid, await resolveAppUpstream(appDid, 'catalog')));
     expect(connected.body.permissions).toEqual(expect.arrayContaining([
       ...review.permissions, ...review.queryPermissions,
       'PARAM /v1/campaigns/{id} {id} positive-integer maxDigits=20',
@@ -2051,6 +2053,7 @@ describe('registered app service → declared external API', () => {
     expect(await (await read(DECLARATION)).json()).toEqual({
       ...declaration(), permissions: upstreamPermissions(declaration()), binding: upstreamBinding(appDid, declaration()),
       operationPermissionCount: 7, queryPermissions: [],
+      consentPermissions: upstreamPermissions(declaration()),
     });
     expect(await (await read(CONNECTION_STATUS)).json()).toMatchObject({ connected: true, orgContextDid: org });
     h.identity = { ...h.identity, actingAs: org };
