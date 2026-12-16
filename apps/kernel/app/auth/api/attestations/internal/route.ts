@@ -123,7 +123,7 @@ async function rejectUnsubmittableType(type: string): Promise<NextResponse | nul
       { status: 400 }
     );
   }
-  if (type === 'onboard.link.sent' || type === 'onboard.link.requested') {
+  if (type === 'onboard.link.sent' || type === 'onboard.link.requested' || type === 'inference.channel-speaker') {
     return NextResponse.json({ error: `Attestation type "${type}" is node-issued only` }, { status: 403 });
   }
   return null;

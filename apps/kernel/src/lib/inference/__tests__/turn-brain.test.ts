@@ -1,0 +1,90 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+const h = vi.hoisted(() => ({
+  resolve: vi.fn(), principal: vi.fn(), speaker: vi.fn(), select: vi.fn(),
+}));
+vi.mock('@/src/db', () => ({
+  identities: { id: 'id' },
+  db: { select: () => ({ from: () => ({ where: () => ({ limit: h.select }) }) }) },
+}));
+vi.mock('@/src/lib/kernel/connection-principal', () => ({ resolveConnectionPrincipal: h.principal }));
+vi.mock('../turn-speaker', () => ({ resolveTurnSpeaker: h.speaker }));
+vi.mock('../brain', () => ({
+  resolveBrain: h.resolve,
+  NoBrainSealedError: class extends Error {},
+  NoModelSelectedError: class extends Error {},
+}));
+import { resolveTurnBrain } from '../turn-brain';
+import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
+
+const BOT = 'did:imajin:bot', ORG = 'did:imajin:org', HUMAN = 'did:imajin:speaker';
+const context = { ownerDid: ORG, caller: { actorDid: BOT, actingAs: ORG }, turn: { reference: 'msg_prompt' } };
+const orgContext = { memberDid: BOT, orgDid: ORG, assignedAgentDid: BOT };
+const speaker = { speakerDid: HUMAN, speakerReferenceId: 'msg_prompt' };
+const brain = (credentialDid: string) => ({ credentialDid, connector: 'anthropic', modelId: 'chosen', apiKey: 'fixture' });
+beforeEach(() => {
+  vi.resetAllMocks();
+  h.principal.mockResolvedValue({ ownerDid: ORG, actorDid: BOT, orgContext });
+  h.select.mockResolvedValue([{ subtype: 'agent', suspendedAt: null }]);
+  h.speaker.mockResolvedValue(speaker);
+  h.resolve.mockImplementation(async ({ ownerDid, orgContext: org }) => {
+    throw new ExternalMcpError(403, 'Not loaded', org ? 'org_grant_required' : 'connection_not_loaded');
+  });
+});
+describe('strict relationship priority', () => {
+  it('speaker personal wins before every other key, regardless of requested model', async () => {
+    h.resolve.mockResolvedValue(brain(HUMAN));
+    expect(await resolveTurnBrain(context, { model: 'different-model' })).toMatchObject({ ...speaker, keySource: 'speaker_personal', credentialDid: HUMAN });
+    expect(h.resolve.mock.calls).toEqual([[{ ownerDid: HUMAN, exclusive: true }, { model: 'different-model' }]]);
+  });
+  it('agent own is second and never considers an owner/controller/registrant personal key', async () => {
+    h.resolve.mockImplementation(async ctx => {
+      if (ctx.ownerDid === BOT) return brain(BOT);
+      throw new ExternalMcpError(403, 'Not loaded', 'connection_not_loaded');
+    });
+    expect(await resolveTurnBrain(context)).toMatchObject({ ...speaker, keySource: 'agent_own', credentialDid: BOT });
+    expect(h.resolve.mock.calls.map(([ctx]) => ctx.ownerDid)).toEqual([HUMAN, BOT]);
+  });
+  it('speaker org grant is third, with the exact speaker and serving org', async () => {
+    h.resolve.mockImplementation(async ctx => {
+      if (ctx.orgContext) return brain(ORG);
+      throw new ExternalMcpError(403, 'Not loaded', 'connection_not_loaded');
+    });
+    expect(await resolveTurnBrain(context)).toMatchObject({ keySource: 'speaker_org_grant', credentialDid: ORG, ...speaker });
+    expect(h.resolve).toHaveBeenLastCalledWith({ orgContext: { memberDid: HUMAN, orgDid: ORG } }, undefined);
+  });
+  it('authorized org is last, and never bills the speaker for its key', async () => {
+    h.resolve.mockImplementation(async ctx => {
+      if (ctx.orgContext?.assignedAgentDid) return brain(ORG);
+      throw new ExternalMcpError(403, 'Not loaded', ctx.orgContext ? 'org_grant_required' : 'connection_not_loaded');
+    });
+    expect(await resolveTurnBrain(context)).toMatchObject({ keySource: 'org', credentialDid: ORG, ...speaker });
+    expect(h.resolve).toHaveBeenLastCalledWith({ orgContext }, undefined);
+  });
+  it('without verified speaker considers only agent then authorized org', async () => {
+    h.speaker.mockResolvedValue(undefined);
+    h.resolve.mockRejectedValueOnce(new ExternalMcpError(403, 'Not loaded', 'connection_not_loaded')).mockResolvedValueOnce(brain(ORG));
+    expect(await resolveTurnBrain(context)).toMatchObject({ keySource: 'org', credentialDid: ORG });
+    expect(h.resolve.mock.calls).toEqual([[{ ownerDid: BOT, exclusive: true }, undefined], [{ orgContext }, undefined]]);
+  });
+  it.each(['connection_suspended', 'credential_unavailable'])('never bypasses %s via org fallback', async code => {
+    h.resolve.mockRejectedValueOnce(new ExternalMcpError(403, 'Not loaded', 'connection_not_loaded'))
+      .mockRejectedValueOnce(new ExternalMcpError(403, 'Not loaded', 'connection_not_loaded'))
+      .mockRejectedValueOnce(new ExternalMcpError(403, 'Denied', code as 'connection_suspended'));
+    await expect(resolveTurnBrain(context)).rejects.toThrow('Denied');
+    expect(h.resolve).toHaveBeenCalledTimes(3);
+  });
+  it('checks live assignment/service authority before any credential access', async () => {
+    h.principal.mockRejectedValue(new Error('service not allowed'));
+    await expect(resolveTurnBrain(context)).rejects.toThrow('service not allowed');
+    expect(h.resolve).not.toHaveBeenCalled();
+  });
+  it.each([undefined, 'did:imajin:org'])('human effective context remains canonical (actingAs=%s)', async actingAs => {
+    h.select.mockResolvedValue([{ subtype: 'human', suspendedAt: null }]);
+    const principal = { ownerDid: actingAs ?? HUMAN, actorDid: HUMAN, ...(actingAs ? { orgContext: { memberDid: HUMAN, orgDid: ORG } } : {}) };
+    h.principal.mockResolvedValue(principal);
+    h.resolve.mockResolvedValue(brain(principal.ownerDid));
+    await resolveTurnBrain({ ownerDid: principal.ownerDid, caller: { actorDid: HUMAN, actingAs }, turn: { reference: null } });
+    expect(h.resolve).toHaveBeenCalledWith({ ...principal, exclusive: true }, undefined);
+    expect(h.speaker).not.toHaveBeenCalled();
+  });
+});

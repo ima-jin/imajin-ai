@@ -1,6 +1,7 @@
 import type { AppAuthContext, Identity } from '@imajin/auth';
 import { connectionCaller, isAgentCapableSubtype, sessionConnectionCaller, type ConnectionCaller } from '@/src/lib/kernel/connection-principal-policy';
 import type { InferenceAuthContext, InferenceAuthResult } from './auth';
+import type { BrainCredentialContext } from './brain';
 
 type RouteInput = { app: AppAuthContext } | { identity: Identity } | { caller: ConnectionCaller; appDid?: string };
 
@@ -24,8 +25,15 @@ export function resolveInferenceRouteContext(input: RouteInput): InferenceAuthRe
 }
 
 /** Keep owner-only compatibility while preserving verified callers for canonical principal resolution. */
-export function inferenceBrainContext(context: InferenceAuthContext): string | InferenceAuthContext {
+export function inferenceBrainContext(context: InferenceAuthContext, turn?: { reference: unknown }): string | BrainCredentialContext {
+  if (context.caller && turn) return { ...context, turn };
   return context.appDid || context.orgContext || context.caller ? context : context.ownerDid;
+}
+
+/** Header wins, including malformed values; never look at a raw speaker DID. */
+export function inferenceTurnReference(request: Request, body: unknown): { reference: unknown } {
+  return { reference: request.headers.get('x-imajin-speaker-reference')
+    ?? (body && typeof body === 'object' ? (body as Record<string, unknown>).turnSpeakerReference : undefined) ?? null };
 }
 
 function callerContext(caller: ConnectionCaller, appDid?: string, includeCaller = true): { ok: true; context: InferenceAuthContext } {

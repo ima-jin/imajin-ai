@@ -29,6 +29,7 @@ import type { ChatCompletionsRequestBody, CompletionsRequestMetadata } from './t
 import { recordInferenceUsage } from '../usage-ledger';
 import { inferenceError, inferenceStream, inferenceText } from '../org-inference-safety';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
+import { turnUsageAttribution } from '../turn-usage';
 
 const log = createLogger('kernel:inference:completions:anthropic');
 
@@ -130,7 +131,8 @@ async function generateAnthropic(
       sessionId: meta.sessionId,
       turnId: meta.turnId,
       warpRunId: meta.warpRunId,
-      principalDid: brain.orgUsage?.memberDid ?? brain.credentialDid,
+      principalDid: brain.credentialDid,
+      ...turnUsageAttribution(brain),
       ...(brain.orgUsage ? { metadata: { orgDid: brain.orgUsage.orgDid, grantId: brain.orgUsage.grantId, connectionId: brain.orgUsage.connectionId } } : {}),
       agentDid: brain.actorDid ?? meta.agentDid,
       provider: brain.connector,
@@ -189,7 +191,8 @@ function streamAnthropic(
         sessionId: meta.sessionId,
         turnId: meta.turnId,
         warpRunId: meta.warpRunId,
-        principalDid: brain.orgUsage?.memberDid ?? brain.credentialDid,
+        principalDid: brain.credentialDid,
+        ...turnUsageAttribution(brain),
         ...(brain.orgUsage ? { metadata: { orgDid: brain.orgUsage.orgDid, grantId: brain.orgUsage.grantId, connectionId: brain.orgUsage.connectionId } } : {}),
         agentDid: brain.actorDid ?? meta.agentDid,
         provider: brain.connector,

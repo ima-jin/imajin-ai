@@ -88,6 +88,26 @@ function flushMicrotasks(): Promise<void> {
 }
 
 describe('recordInferenceUsage', () => {
+  it.each(['speaker_personal', 'agent_own', 'speaker_org_grant', 'org'] as const)(
+    'persists %s speaker evidence while billing only the credential owner', async keySource => {
+      await recordInferenceUsage({
+        principalDid: OWNER, agentDid: 'did:imajin:bot', provider: 'xai', model: 'grok-4',
+        speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
+        tokensIn: 1_000_000, tokensOut: 1_000_000,
+      });
+      await flushMicrotasks();
+      expect(insertCalls.find(call => call.table === 'usageIncurred')?.values).toMatchObject({
+        principalDid: OWNER, speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
+      });
+      expect(insertCalls.find(call => call.table === 'transactions')?.values.fromDid).toBe(OWNER);
+      expect(insertCalls.find(call => call.table === 'balanceRollups')?.values.did).toBe(OWNER);
+      expect(mockPublish).toHaveBeenCalledWith('usage.incurred', expect.objectContaining({
+        subject: OWNER, payload: expect.objectContaining({
+          speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
+        }),
+      }));
+    },
+  );
   it('charges embedding input tokens to the same model ledger, connector budget and signed usage chain as chat', async () => {
     await recordInferenceUsage({
       principalDid: OWNER, agentDid: 'did:imajin:box', provider: 'openrouter',

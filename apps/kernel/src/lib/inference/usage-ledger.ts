@@ -39,10 +39,11 @@ import { connectorRegistryId } from '@/src/lib/kernel/connector-registry-store';
 import { getNodeDid } from '@/src/lib/kernel/node-identity';
 import { computeCostUsd } from './pricing';
 import type { BrainConnectorId } from './brain';
+import type { TurnAttribution } from './turn-speaker';
 
 const log = createLogger('kernel:inference:usage-ledger');
 
-export interface RecordInferenceUsageParams {
+export interface RecordInferenceUsageParams extends TurnAttribution {
   sessionId?: string;
   turnId?: string;
   /** Owner DID whose sealed connector card supplied the credential. */
@@ -134,6 +135,9 @@ export async function recordInferenceUsage(params: RecordInferenceUsageParams): 
       turnId: turnId ?? null,
       principalDid,
       agentDid: agentDid ?? null,
+      speakerDid: params.speakerDid ?? null,
+      keySource: params.keySource ?? null,
+      speakerReferenceId: params.speakerReferenceId ?? null,
       // #1147 emitter/resource discriminators. This module is always the same
       // emitter, writing the same resource shape — no per-call branching.
       source: 'inference-passthrough',
@@ -178,6 +182,9 @@ export async function recordInferenceUsage(params: RecordInferenceUsageParams): 
       agentDid,
       warpRunId,
       metadata,
+      speakerDid: params.speakerDid,
+      keySource: params.keySource,
+      speakerReferenceId: params.speakerReferenceId,
     }).catch((err: unknown) => {
       log.error(
         { err: String(err), usageId, principalDid, resource },
@@ -192,7 +199,7 @@ export async function recordInferenceUsage(params: RecordInferenceUsageParams): 
   }
 }
 
-export interface PublishUsageIncurredParams {
+export interface PublishUsageIncurredParams extends TurnAttribution {
   /** Full-row projection fields; optional while existing emitters migrate. */
   provider?: string;
   model?: string;
@@ -290,6 +297,9 @@ export async function publishUsageIncurred(params: PublishUsageIncurredParams): 
       ...(params.tokensOut === undefined ? {} : { tokensOut: params.tokensOut }),
       ...(params.pricing === undefined ? {} : { pricing: params.pricing }),
       ...(params.status === undefined ? {} : { status: params.status }),
+      ...(params.speakerDid === undefined ? {} : { speakerDid: params.speakerDid }),
+      ...(params.keySource === undefined ? {} : { keySource: params.keySource }),
+      ...(params.speakerReferenceId === undefined ? {} : { speakerReferenceId: params.speakerReferenceId }),
     },
   });
 }

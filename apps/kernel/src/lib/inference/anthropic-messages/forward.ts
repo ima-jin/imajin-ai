@@ -24,6 +24,7 @@ import type { CompletionsRequestMetadata } from '../completions/types';
 import { recordInferenceUsage } from '../usage-ledger';
 import { inferenceError, inferenceStream, inferenceText } from '../org-inference-safety';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
+import { turnUsageAttribution } from '../turn-usage';
 
 const log = createLogger('kernel:inference:anthropic-messages');
 
@@ -79,6 +80,7 @@ export function applySealedModel(
     return { ok: false, error: 'Request body must be a JSON object' };
   }
   const body = parsed as Record<string, unknown>;
+  delete body.turnSpeakerReference;
   const stream = body.stream === true;
   return { ok: true, value: { value: JSON.stringify({ ...body, model: modelId }), stream } };
 }
@@ -252,7 +254,8 @@ async function writeAnthropicMessagesUsage(
     sessionId: meta.sessionId,
     turnId: meta.turnId,
     warpRunId: meta.warpRunId,
-    principalDid: brain.orgUsage?.memberDid ?? brain.credentialDid,
+    principalDid: brain.credentialDid,
+    ...turnUsageAttribution(brain),
     agentDid: brain.actorDid ?? meta.agentDid,
     provider: brain.connector,
     model: brain.modelId,

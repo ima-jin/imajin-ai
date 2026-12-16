@@ -81,6 +81,7 @@ import type { CompletionsRequestMetadata } from '@/src/lib/inference/completions
 import { enforceSpendCap } from '@/src/lib/inference/spend-cap';
 import { resolveSessionHeaders } from '@/src/lib/inference/session-headers';
 import { connectorRegistryId, readConnectorRegistration } from '@/src/lib/kernel/connector-registry-store';
+import { inferenceTurnReference } from '@/src/lib/inference/route-context';
 
 const log = createLogger('kernel:inference:anthropic-messages-route');
 
@@ -99,7 +100,10 @@ export async function POST(request: NextRequest) {
   };
 
   try {
-    const brain = await resolveAnthropicBrain(ownerDid, appDid, extractRequestedModel(bodyText), orgContext, caller);
+    let referenceBody: unknown;
+    try { referenceBody = JSON.parse(bodyText); } catch { /* Existing body validation owns the 400. */ }
+    const brain = await resolveAnthropicBrain(ownerDid, appDid, extractRequestedModel(bodyText), orgContext, caller,
+      inferenceTurnReference(request, referenceBody));
 
     const prepared = applySealedModel(bodyText, brain.modelId);
     if (!prepared.ok) {

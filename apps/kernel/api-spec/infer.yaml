@@ -2,7 +2,34 @@ openapi: "3.1.0"
 info:
   title: imajin inference
   version: "1.0.0"
-  description: Sealed-connector inference discovery.
+  description: |
+    Sealed-connector inference discovery and turn routing.
+    POST /v1/chat/completions and POST /v1/messages accept the optional
+    X-Imajin-Speaker-Reference header or JSON turnSpeakerReference field
+    (header takes precedence). Supply a kernel chat message id (msg_...) or
+    the receiptId (att_...) returned by POST /auth/api/channel-link/speaker.
+    References are bounded to 154 characters. A chat reference requires a
+    non-deleted, human-authored (not agent-composed) message no older than
+    15 minutes and live conversation membership of the authenticated agent.
+    Channel receipts are node-signed, expire after 15 minutes, bind the bot
+    and serving org, and recheck live channel admission on each use.
+    Invalid, forged, foreign, future or stale references are logged once and
+    treated as no speaker, never a reference-related 4xx. Raw speaker DIDs
+    (including X-Imajin-Speaker-DID) are not accepted as proof.
+    With verified speaker S, credential priority is S's personal key, the
+    agent's own key, S's active org_connection_member_grants entitlement on
+    the serving org's org-held key, then the authorized org key. With no
+    speaker, only the agent's own key and authorized org key are considered.
+    A member bot's verified X-Acting-For selector identifies S only with a
+    live audience-matching inference:write delegation grant; its grant id is
+    recorded as the reference when no event reference was supplied.
+    No other person's personal key is considered. Existing assignment,
+    service, org custody and suspension gates still apply.
+    Provider requests omit turnSpeakerReference. Usage rows and signed
+    usage events carry speakerDid, speakerReferenceId and keySource
+    (speaker_personal, agent_own, speaker_org_grant or org); billing and
+    rollups use the credential owner, not the speaker. GET /usage/api/summary
+    includes incurred.bySpeaker within the authenticated billing principal.
 servers:
   - url: https://{node}.imajin.ai/infer
     variables:

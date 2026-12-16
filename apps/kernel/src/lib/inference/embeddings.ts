@@ -4,6 +4,7 @@ import { fetchUpstream } from './completions/errors';
 import { recordInferenceUsage } from './usage-ledger';
 import { egressSafeFetch } from '@/src/lib/kernel/egress-fetch';
 import { stripTrailingSlashes } from '@/src/lib/kernel/utils';
+import { turnUsageAttribution } from './turn-usage';
 
 export interface EmbeddingsBody {
   model: string;
@@ -39,6 +40,7 @@ export async function forwardEmbeddings(
   await recordInferenceUsage({
     ...meta,
     principalDid: brain.credentialDid,
+    ...turnUsageAttribution(brain),
     agentDid: brain.actorDid ?? meta.agentDid,
     provider: brain.connector,
     model: body.model,

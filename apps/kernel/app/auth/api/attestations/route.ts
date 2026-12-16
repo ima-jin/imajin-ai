@@ -183,7 +183,7 @@ async function rejectUnsubmittableType(type: string, cors: HeadersInit): Promise
       { status: 400, headers: cors }
     );
   }
-  if (type === 'onboard.link.sent' || type === 'onboard.link.requested') {
+  if (type === 'onboard.link.sent' || type === 'onboard.link.requested' || type === 'inference.channel-speaker') {
     return NextResponse.json({ error: `Attestation type "${type}" is node-issued only` }, { status: 403, headers: cors });
   }
   return null;

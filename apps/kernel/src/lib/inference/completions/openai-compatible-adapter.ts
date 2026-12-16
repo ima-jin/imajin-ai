@@ -22,6 +22,7 @@ import { egressSafeFetch } from '@/src/lib/kernel/egress-fetch';
 import { stripTrailingSlashes } from '@/src/lib/kernel/utils';
 import type { ChatCompletionsRequestBody, CompletionsRequestMetadata } from './types';
 import { recordInferenceUsage } from '../usage-ledger';
+import { turnUsageAttribution } from '../turn-usage';
 
 const log = createLogger('kernel:inference:completions:openai-compatible');
 
@@ -44,6 +45,8 @@ export async function forwardOpenAiCompatible(
     // DID's key.
     throw new Error(`completions_no_base_url: connector '${brain.connector}' has no baseURL configured`);
   }
+  // Kernel routing metadata is never a provider option.
+  const { turnSpeakerReference: _speakerReference, ...providerBody } = body;
 
   const stream = Boolean(body.stream);
   // #1923: ask OpenAI-compatible upstreams to emit a final usage-bearing SSE
@@ -58,8 +61,8 @@ export async function forwardOpenAiCompatible(
   // `tool_choice`, `response_format`, ...) still flows through `...body`
   // byte-for-byte untouched.
   const upstreamBody = stream
-    ? { ...body, model: brain.modelId, stream_options: { include_usage: true }, ...openrouterUsageOptions(brain) }
-    : { ...body, model: brain.modelId, ...openrouterUsageOptions(brain) };
+    ? { ...providerBody, model: brain.modelId, stream_options: { include_usage: true }, ...openrouterUsageOptions(brain) }
+    : { ...providerBody, model: brain.modelId, ...openrouterUsageOptions(brain) };
   const upstreamUrl = `${stripTrailingSlashes(brain.baseURL)}/chat/completions`;
 
   log.info(
@@ -213,6 +216,7 @@ async function recordOpenAiCompatibleUsage(rawBody: string, brain: ResolvedBrain
       turnId: meta.turnId,
       warpRunId: meta.warpRunId,
       principalDid: brain.credentialDid,
+      ...turnUsageAttribution(brain),
       agentDid: brain.actorDid ?? meta.agentDid,
       provider: brain.connector,
       model: brain.modelId,
@@ -289,6 +293,7 @@ function meterStreamForUsage(
       warpRunId: meta.warpRunId,
       principalDid: brain.credentialDid,
       agentDid: brain.actorDid ?? meta.agentDid,
+      ...turnUsageAttribution(brain),
       provider: brain.connector,
       model: brain.modelId,
       tokensIn: usage?.prompt_tokens,

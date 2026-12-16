@@ -43,6 +43,7 @@ import { forEachSequential } from '@/src/lib/async/sequential';
 import { expandUsableModels, resolvePickerModel, type UsableModel } from './model-catalog';
 import type { VerifiedInferenceOrgContext } from './auth';
 import { missingConnection, type ConnectionCaller } from '@/src/lib/kernel/connection-principal-policy';
+import type { TurnAttribution } from './turn-speaker';
 
 const log = createLogger('kernel:inference:brain');
 
@@ -55,6 +56,8 @@ export type BrainConnectorId = 'gemini' | 'anthropic' | 'xai' | 'openai' | 'moon
  * A bare DID string is accepted anywhere this is, and means "owner only".
  */
 export interface BrainCredentialContext {
+  /** Present only on inference turns, including turns without a reference. */
+  turn?: { reference: unknown };
   /** Acting supplier/user DID. Consent and attribution stay attached here. */
   ownerDid?: string;
   /** Invoking app/org DID that may provide the credential and pay for compute. */
@@ -72,7 +75,7 @@ export interface BrainCredentialContext {
  * `apiKey` is non-optional by construction — a brain without a credential is
  * not a brain. It must never be logged or returned to a caller.
  */
-export interface ResolvedBrain {
+export interface ResolvedBrain extends TurnAttribution {
   offeredModelIds?: string[];
   actorDid?: string;
   /** Allowlisted attribution only; no vault field or credential reference. */
@@ -630,6 +633,10 @@ export async function resolveBrain(
   context: string | BrainCredentialContext,
   options?: ResolveBrainOptions,
 ): Promise<ResolvedBrain> {
+  if (typeof context !== 'string' && context.turn) {
+    const { resolveTurnBrain } = await import('./turn-brain');
+    return resolveTurnBrain(context, options);
+  }
   if (typeof context !== 'string' && context.caller) {
     const principal = await callerPrincipal(context.caller);
     const brain = await resolveBrain({ ...principal, exclusive: true }, options);
