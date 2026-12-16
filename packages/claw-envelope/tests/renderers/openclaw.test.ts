@@ -91,6 +91,9 @@ describe('renderOpenClaw', () => {
     expect(setup).toContain(`subject \`${input.agentDid}\``);
     expect(setup).toContain(`principal \`${ownerDid}\``);
     expect(setup).toContain('inference-only self-app grant cannot authenticate MCP');
+    expect(setup).toContain("org's Imajin MCP connector toggle is not an agent-authentication switch");
+    expect(setup).toContain('native MCP grants under the agent DID');
+    expect(setup).toContain('ima-jin/imajin-ai#3605');
     expect(setup).toContain('ima-jin/openclaw-imajin-plugin#221');
     expect(setup).toContain('probe alone is not proof');
     expect(JSON.stringify(rendered)).not.toContain('waiting on');

@@ -307,6 +307,14 @@ Imajin agent consent binding subject \`${envelope.agentDid}\` to its assigned
 principal \`${envelope.ownerDid}\`, with only explicitly approved MCP scopes.
 An \`x-acting-as\` header is not a replacement for that consent.
 
+The org's Imajin MCP connector toggle is not an agent-authentication switch.
+Agent OAuth consent projects native MCP grants under the agent DID; native
+tool handlers check those grants as well as token scopes. The org's toggle
+does not substitute for either gate. A human owner/admin approves the agent's
+assigned identity and scopes through Imajin, not by loading an MCP secret.
+Org-mode native connector management has a separate context gap tracked in
+ima-jin/imajin-ai#3605; do not use a personal toggle as an org repair.
+
 Plugin status probes and the host's actual tool transport are separate.
 The current plugin cannot bind the host MCP transport to a trusted calling
 agent; the remaining work is tracked in ima-jin/openclaw-imajin-plugin#221.
