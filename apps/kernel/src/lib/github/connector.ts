@@ -81,6 +81,8 @@ import { apiAuditTarget } from './api-audit';
 import type { GitAuthority } from './git-authority';
 import { connectionVaultField } from '../kernel/connection-slots';
 import { currentConnectionSlot } from '../kernel/connector-connection-context';
+import { connectionInstallationToken } from './installation';
+import { GithubConnectionUnavailable } from './proxy-layers';
 import {
   isPullRequest,
   normalizeLimit,
@@ -349,8 +351,20 @@ async function boundProxyToken(authority: GitAuthority, request: Request): Promi
     return requireGrantAndToken(authority.ownerDid, ['GET', 'HEAD'].includes(request.method) ? 'github:read' : 'github:write');
   }
   if (!authority.patLabel) throw new Error('github_pat_binding_required');
+  if (authority.credential === 'installation') {
+    if (!await gh.resolveActiveGrant(authority.ownerDid, 'github:read', authority.patLabel)
+      && !await gh.resolveActiveGrant(authority.ownerDid, 'github:write', authority.patLabel)) {
+      throw new Error('github_installation_unavailable');
+    }
+    return connectionInstallationToken(authority.ownerDid, authority.patLabel);
+  }
+  if (authority.credential === 'oauth') {
+    const token = await gh.loadAccessToken(authority.ownerDid, undefined, authority.patLabel);
+    if (!token) throw new GithubConnectionUnavailable();
+    return token;
+  }
   const token = await loadAndUnseal(vaultField(authority.ownerDid, authority.patLabel));
-  if (!token) throw new Error('github_bound_pat_unavailable');
+  if (!token) throw new GithubConnectionUnavailable('github_bound_pat_unavailable');
   return token;
 }
 
@@ -365,9 +379,9 @@ export async function proxyGithubApi(
   audit: (target: GithubApiTarget) => Promise<void>,
 ): Promise<Response> {
   const token = await boundProxyToken(authority, request);
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
-    await audit(await apiAuditTarget(request, target, token));
-  }
+  const metadata = ['GET', 'HEAD', 'OPTIONS'].includes(request.method)
+    ? target : await apiAuditTarget(request, target, token);
+  await audit(metadata);
   return fetchGithubApi(request, target, token);
 }
 

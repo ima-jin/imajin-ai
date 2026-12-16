@@ -27,7 +27,7 @@ export function gitReadTarget(request: Request): GitReadTarget | Response {
 export function gitError(status: number): Response {
   const messages: Record<number, string> = {
     401: 'GitHub proxy requires a live agent credential with the requested scope',
-    403: 'GitHub proxy denied: a live GitHub grant bound to one stored PAT is required',
+    403: 'GitHub proxy denied: neither the bound employee connection nor the org installation permits this request',
     404: 'Not found',
     409: 'GitHub proxy requires X-Acting-For or X-Imajin-Grant-Id to select one PAT binding',
   };

@@ -7,9 +7,13 @@ import { isLiveAppAuthorization } from '@/src/lib/auth/live-app-authorization';
 import { mcpOAuthContext } from '@/src/lib/mcp/agent-binding';
 import { getMcpResource } from '@/src/lib/mcp/oauth-config';
 import { mapWithConcurrency } from '@/src/lib/async/sequential';
-import { patBinding } from './pat-binding';
+import { githubConnectionBinding, type GithubCredential, type GithubLayer } from './connection-binding';
+import { githubAgentLayers } from './agent-layers';
 
-export interface GitAuthority { actorDid: string; ownerDid: string; grantId?: string; patLabel?: string }
+export interface GitAuthority {
+  actorDid: string; ownerDid: string; grantId?: string; patLabel?: string;
+  credential?: GithubCredential; layer?: GithubLayer; fallback?: GitAuthority;
+}
 type Caller = { actorDid: string; ownerDid?: string; boundOwner?: string; scopes?: GitCapability[] };
 export type GitCapability = 'github:read' | 'github:write';
 const GITHUB_SCOPES: GitCapability[] = ['github:read', 'github:write'];
@@ -20,6 +24,21 @@ async function callingIdentity(request: Request): Promise<Caller | null> {
   const auth = await requireAuth(request, { service: 'github', allowMemberActAs: true });
   if ('error' in auth || auth.identity.subtype !== 'human' || auth.identity.actingFor) return null;
   return { actorDid: auth.identity.id, ownerDid: auth.identity.actingAs ?? resolveActingDid(auth.identity) };
+}
+
+function chooseLayers(authorized: GitAuthority[], layers: { orgDid: string; employeeDid: string }, pinned: boolean) {
+  const employee = authorized.filter(grant => grant.ownerDid === layers.employeeDid && grant.credential !== 'installation');
+  const org = authorized.filter(grant => grant.ownerDid === layers.orgDid && grant.credential === 'installation');
+  if (employee.length > 1 || org.length > 1) return 409;
+  const first = employee[0] && { ...employee[0], layer: 'employee-connection' as const };
+  const second = org[0] && { ...org[0], layer: 'org-installation' as const };
+  if (first && second && !pinned) return { ...first, fallback: second };
+  return first ?? second ?? 403;
+}
+
+function ownerPermitted(caller: Caller, ownerDid: string, layers: { orgDid: string; employeeDid: string } | null) {
+  if (layers) return [layers.employeeDid, layers.orgDid].includes(ownerDid);
+  return !caller.boundOwner || ownerDid === caller.boundOwner;
 }
 
 async function liveAuthorization(payload: AppTokenPayload): Promise<GitCapability[]> {
@@ -53,11 +72,12 @@ async function bearerIdentity(request: Request, bearer: string): Promise<Caller 
   return { actorDid, boundOwner: payload.actingFor, scopes };
 }
 
-type BoundGrant = { grantId: string; ownerDid: string; audience: unknown };
+type BoundGrant = { grantId: string; ownerDid: string; audience: unknown; connectionPins?: Record<string, string> | null };
 
 async function boundAuthority(caller: Caller, row: BoundGrant): Promise<GitAuthority | null> {
-  const binding = patBinding(row.audience);
+  const binding = githubConnectionBinding(row.audience);
   if (!binding) return null;
+  if (row.connectionPins?.github && row.connectionPins.github !== binding.label) return null;
   for (const capability of caller.scopes ?? []) {
     const grant = await introspectGrant({
       agentDid: caller.actorDid, delegatorDid: row.ownerDid, grantId: row.grantId,
@@ -65,6 +85,7 @@ async function boundAuthority(caller: Caller, row: BoundGrant): Promise<GitAutho
     });
     if (grant.authorized) return {
       actorDid: caller.actorDid, ownerDid: row.ownerDid, grantId: row.grantId, patLabel: binding.label,
+      ...(binding.credential === 'pat' ? {} : { credential: binding.credential }),
     };
   }
   return null;
@@ -75,21 +96,31 @@ export async function gitAuthority(request: Request): Promise<GitAuthority | num
   const caller = await callingIdentity(request);
   if (!caller) return 401;
   const selected = request.headers.get('x-acting-for');
+  const grantId = request.headers.get('x-imajin-grant-id');
+  if (request.headers.has('x-imajin-grant-id') && !grantId?.trim()) return 403;
   if (caller.ownerDid) {
     if (selected && selected !== caller.ownerDid) return 403;
     return { actorDid: caller.actorDid, ownerDid: caller.ownerDid };
   }
-  if (caller.boundOwner && selected && selected !== caller.boundOwner) return 403;
+  const layers = await githubAgentLayers(caller.actorDid);
+  if (layers === false) return 403;
+  if (layers && caller.boundOwner && caller.boundOwner !== layers.orgDid) return 403;
+  if (caller.boundOwner && selected && selected !== caller.boundOwner
+    && (!layers || selected !== layers.employeeDid)) return 403;
   const rows = await db.select({
     grantId: delegationGrants.id, ownerDid: delegationGrants.delegatorDid, audience: delegationGrants.audience,
+    connectionPins: delegationGrants.connectionPins,
   }).from(delegationGrants)
     .where(and(eq(delegationGrants.agentDid, caller.actorDid),
       eq(delegationGrants.status, 'active'), gt(delegationGrants.expiresAt, new Date())));
-  const grantId = request.headers.get('x-imajin-grant-id');
   const candidates = rows.filter(row => (!selected || row.ownerDid === selected)
-    && (!caller.boundOwner || row.ownerDid === caller.boundOwner) && (!grantId || row.grantId === grantId));
+    && ownerPermitted(caller, row.ownerDid, layers)
+    && (!grantId || row.grantId === grantId));
   const grants = await mapWithConcurrency(candidates, 4, row => boundAuthority(caller, row));
   const authorized = grants.filter((grant): grant is GitAuthority => grant !== null);
+  if (layers) return chooseLayers(authorized, layers, !!(grantId || selected));
+  // App installations are only available to agents with a verified org binding.
+  if (authorized.some(grant => grant.credential === 'installation')) return 403;
   if (authorized.length > 1) return 409;
   return authorized[0] ?? 403;
 }
