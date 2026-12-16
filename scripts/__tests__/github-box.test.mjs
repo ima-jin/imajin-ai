@@ -5,6 +5,7 @@ import { checkServerIdentity } from 'node:tls';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { URL } from 'node:url';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createGithubTlsServer, passthroughPath, passthroughOrigin } from '../../deploy/github-box/github-tls.mjs';
 
@@ -128,7 +129,16 @@ it('keeps URL-shaped query values on the fixed passthrough origin', async () => 
   const before = calls.length;
   expect((await send(path)).status).toBe(200);
   expect(calls).toHaveLength(before + 1);
-  expect(calls.at(-1).path).toBe(`/api/v3${path}`);
+  const forwarded = new URL(calls.at(-1).path, 'http://127.0.0.1');
+  expect(forwarded.pathname).toBe('/api/v3/repos/ima-jin/imajin-ai');
+  expect(forwarded.searchParams.get('url')).toBe('http://169.254.169.254/latest/meta-data/');
+});
+it('preserves duplicate query keys, plus, spaces and reserved characters as data', async () => {
+  const path = '/search/issues?q=repo%3Aima-jin%2Fimajin-ai+label%3Afoo&q=a%26b%2Bc%23d';
+  expect((await send(path)).status).toBe(200);
+  const forwarded = new URL(calls.at(-1).path, 'http://127.0.0.1');
+  expect(forwarded.pathname).toBe('/api/v3/search/issues');
+  expect(forwarded.searchParams.getAll('q')).toEqual(['repo:ima-jin/imajin-ai label:foo', 'a&b+c#d']);
 });
 it('requires a trusted per-box certificate, not insecure TLS', async () => {
   await expect(send('/graphql', {}, [])).rejects.toThrow();

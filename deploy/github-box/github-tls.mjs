@@ -1,13 +1,13 @@
 import { createServer } from 'node:https';
 import { request } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { pathToFileURL, URL } from 'node:url';
+import { pathToFileURL, URL, URLSearchParams } from 'node:url';
 import process from 'node:process';
 import console from 'node:console';
 import { setTimeout } from 'node:timers';
 
-const UPSTREAM_PROTOCOLS = ['http:'];
-const UPSTREAM_HOSTS = ['127.0.0.1'];
+const UPSTREAM_PROTOCOLS = new Set(['http:']);
+const UPSTREAM_HOSTS = new Set(['127.0.0.1']);
 
 /** api_host preserves github.com context, but sends REST /... and GraphQL /graphql. */
 export function passthroughPath(path) {
@@ -34,8 +34,19 @@ function fail(res, status, message = 'GitHub box passthrough unavailable; direct
   }
 }
 
-function forwardToPassthrough(req, res, target) {
-  if (UPSTREAM_PROTOCOLS.includes(target.protocol) && UPSTREAM_HOSTS.includes(target.hostname)) {
+function forwardToPassthrough(req, res, path, origin) {
+  // Request data is encoded as components, never parsed as a destination.
+  const target = new URL(origin);
+  const separator = path.indexOf('?');
+  const pathname = separator < 0 ? path : path.slice(0, separator);
+  const query = separator < 0 ? '' : path.slice(separator + 1);
+  target.pathname = pathname.split('/').map(segment => encodeURIComponent(decodeURIComponent(segment))).join('/');
+  target.search = [...new URLSearchParams(query)]
+    .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join('&');
+  if (UPSTREAM_PROTOCOLS.has(target.protocol) && UPSTREAM_HOSTS.has(target.hostname) &&
+      target.origin === origin && !target.username && !target.password &&
+      (target.pathname === '/api/graphql' || target.pathname.startsWith('/api/v3/') ||
+       target.pathname.startsWith('/github/git/'))) {
     // Deliberately enumerate headers. Never relay Host, cookies, proxy auth or hop-by-hop headers.
     const headers = {};
     for (const name of ['authorization', 'content-type', 'accept', 'git-protocol',
@@ -87,17 +98,7 @@ export function createGithubTlsServer(tls, port = 8787) {
       fail(res, 400, 'Rejected GitHub box target: request host and path must match the loopback allowlist');
       return;
     }
-    const target = new URL(path, origin);
-    // Validate the parsed URL at the network boundary, not just the raw path.
-    // Incoming Host and absolute/network-path references can never select an origin.
-    if (target.origin !== origin ||
-        target.username || target.password ||
-        !['/api/v3/', '/api/graphql', '/github/git/'].some(prefix => target.pathname.startsWith(prefix))) {
-      req.resume();
-      fail(res, 400, 'Rejected GitHub box target: upstream URL is outside the loopback allowlist');
-      return;
-    }
-    forwardToPassthrough(req, res, target);
+    forwardToPassthrough(req, res, path, origin);
   });
 }
 
