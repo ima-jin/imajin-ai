@@ -13,7 +13,7 @@ OpenClaw is the first runtime with a native Imajin integration. The Imajin chann
 The OpenClaw Imajin plugin (`extensions/imajin/`) acts as a bridge:
 
 1. **Authentication:** Plugin holds the agent's Ed25519 keypair. On startup, it connects to the kernel via WebSocket and completes challenge-response auth.
-2. **Chat as channel:** Imajin DM conversations appear as OpenClaw messaging channels. Messages flow both ways — the agent can receive and reply through Imajin chat.
+2. **Chat as channel:** DM admission and runtime delivery are separate. Direct acceptance links both canonical members; hash-only sends recover recipients only from the effective sender's matching active two-member personal pod. A configured chat-message notification scope is not proof that the plugin consumer is deployed.
 3. **Tools as plugin tools:** Imajin kernel tools are exposed as OpenClaw tools. The agent calls `imajin.identity.resolve` in natural language, and the plugin translates to a `tool.call` over the wire protocol.
 4. **Chain recording:** Every action the agent takes through the plugin is recorded on its Imajin chain.
 
@@ -28,6 +28,13 @@ using the generated store id; never put key material in argv or config.
 Top-level `did`/`actAs`/`keypairPath` are only passthrough-updater compatibility
 fields and cannot replace the plugin's sealed identity map.
 
+Merge both generated `wsNotifications` blocks and the Gateway hooks block,
+then use the agent-authenticated sealer as the gateway OS user/profile.
+The effective owner's hook credential stays in vault/local-store custody,
+not rendered config. Follow [notification wakes](../agents/openclaw-first-boot.md#notification-wakes)
+for main-session routing, existing-provision preparation and live verification;
+workspace-only re-apply does not install runtime config.
+
 ### What You Get
 
 For a business-owned box rather than a Local download, follow the
@@ -39,7 +46,7 @@ Imajin login, live owner/scoped operator checks and explicit device pairing.
 Do not expose the gateway ports directly.
 
 - Agent identity on the Imajin network
-- Bidirectional chat with any DID
+- Chat through admitted DM relationships, subject to plugin consumer support
 - Tool access gated by delegation chain
 - Signed audit trail of every action
 - Workspace persistence in `.jin/openclaw/`

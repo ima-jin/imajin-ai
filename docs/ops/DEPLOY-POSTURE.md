@@ -39,8 +39,10 @@ scanning without coverage. No test suite, lint, typecheck or build is repeated.
 CI completion consumers were audited: dev now uses push; Trusted Fork
 SonarCloud still consumes only PR CI; Smoke Test SDK Install consumes Publish
 Packages, not CI. Release is dispatch-driven; Tag Release consumes main pushes
-and dispatches tag-based production deployment and npm publication; Publish
-Packages retains its tag/dispatch/reusable triggers. None depends on CI-on-main.
+and dispatches tag-based production deployment; that workflow publishes npm
+only after a successful deploy. Publish Packages retains its tag/dispatch/reusable
+triggers, but real npm publication requires the production-deploy caller and
+resolved deployed SHA; manual npm dispatch is refused. None depends on CI-on-main.
 The production environment's reviewer gate is unchanged.
 
 The release path is **dispatch Release → review and merge its PR → automatic tag and deployment dispatch → production approval**. The Release workflow chooses the bump from the latest release tag and changes workspace manifests in lockstep. Feature changes do not edit manifest versions. Do not create tags by hand or deploy with a manual production `git pull`.
@@ -49,7 +51,13 @@ Release branch pushes and PR creation use a GitHub App installation token, scope
 
 `scripts/lib/git-version.mjs` supplies the shared Git tag lookup for the release bump base, falling back to the manifest only when no release tag exists.
 
-The tag workflow also publishes eligible packages independently of the production approval and records release close-out. Publication does not prove production deployment. See [npm publishing](../npm-publishing.md).
+The tag workflow records release close-out independently; it never publishes npm.
+Production deployment must succeed before its dependent publish job uses the exact
+deployed SHA. The executing npm job also declares the `production` environment;
+GitHub may request a second approval for that sequential job. Do not weaken the
+gate to avoid it. Trusted-publisher setup and real OIDC provenance verification
+remain operator steps; a source merge or already-published skip proves neither.
+See [npm publishing](../npm-publishing.md#trusted-publishing-and-provenance).
 
 ## Workflow ordering
 
