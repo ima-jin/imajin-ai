@@ -29,7 +29,7 @@ protection or deploy by pulling source on the production host.
    reviewer approval and must deploy successfully. Tag creation does not bypass
    that gate; a failed, cancelled or skipped deploy publishes nothing.
 5. Its dependent `publish-npm` job calls the reusable publish workflow with
-   `package: all`, `registries: npmjs` and the exact deployed SHA, resolved from
+   `package: all`, `registries: both` and the exact deployed SHA, resolved from
    `github.event.inputs.ref || github.ref_name` at deploy time. No manual publish
    step is needed. `tag-release.yml` only tags, dispatches deployment and handles
    close-out; it never publishes npm packages.
@@ -71,6 +71,40 @@ anonymous install path. GitHub Packages populates the repository Packages sideba
 and is not the canonical consumer registry. Its credential is the ephemeral
 `GITHUB_TOKEN` with `packages: write`, never a PAT. Each registry gets its own
 step and isolated auth configuration; npmjs runs first.
+
+Every successful production release publishes all of `ALL_PACKAGES` to npmjs
+and then mirrors them to GitHub Packages from that same deployed SHA, with the
+same committed versions and no intervening version bump. An npm failure fails
+the job and skips the mirror; a mirror failure emits a **GitHub Packages mirror
+failed** annotation and fails the job without undoing or obscuring npm publication.
+Already-published versions are skipped independently on each registry.
+
+### GitHub Packages visibility (Ryan, one-time operator step)
+
+The mirror must match npm's public visibility. Ryan must open each package's
+**Package settings → Change visibility → Public** for `fair`, `db`, `cid`,
+`tokens` and `vault-core` under the `ima-jin` organization, and confirm the
+irreversible change: **GitHub cannot make a public package private again**.
+Publishing with `GITHUB_TOKEN` or npm's `--access public` does not convert an
+existing private GitHub package. Confirm every package in `ALL_PACKAGES` is
+public; leave the orphaned `@ima-jin/pay` copy private and `ci-runner` unchanged.
+Public GitHub npm packages still require authentication to install; npmjs
+remains the anonymous consumer path. Never create a new publish secret.
+
+### Next-release verification (post-merge, no manual CI dispatch)
+
+After the next authorized release deploy succeeds, inspect its dependent
+**Publish packages to npmjs and GitHub Packages** job. Confirm the resolved list
+equals `ALL_PACKAGES`, `do_npmjs=true`, `do_ghp=true`, `dry_run=false`, and the
+checkout SHA equals `deploy.outputs.deployed_sha`. For each package, read
+`packages/<name>/package.json` at that SHA and query
+`npm view @ima-jin/<name>@<version> version --registry=https://registry.npmjs.org`
+and the same command with `--registry=https://npm.pkg.github.com` using existing
+read access configured through the approved credential path (never inline).
+Both must return the exact committed version for all 12 packages; record the
+release run URL and deployed SHA. Inspect each GitHub package's settings for
+**Public**, not just a successful publish log. This real-release proof and
+Ryan's visibility action cannot be established by unit tests or a dry run.
 
 The `packages-v*` compatibility tag trigger selects `SDK_PACKAGES` and GitHub
 Packages only. It has no version-bump step and is not the normal release path.
