@@ -109,7 +109,7 @@ function matchesDeclaredPath(entry: AppUpstream['paths'][number], concrete: stri
     const parameter = templateParameter.exec(segment);
     if (!parameter) return segment === segments[index];
     const bound = entry.pathParameters?.[parameter[1]];
-    return bound?.type === 'positive-integer' && /^[1-9][0-9]{0,19}$/.test(segments[index])
+    return bound?.type === 'positive-integer' && /^[1-9]\d{0,19}$/.test(segments[index])
       && segments[index].length <= bound.maxDigits;
   });
 }
