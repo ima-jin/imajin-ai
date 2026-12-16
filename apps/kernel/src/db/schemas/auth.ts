@@ -635,6 +635,7 @@ export interface AgentProvisionEnvelopeManifest {
 export const agentProvisions = authSchema.table('agent_provisions', {
   id: text('id').primaryKey(),                                  // prov_{nanoid}
   servingDid: text('serving_did').notNull(),
+  employeeDid: text('employee_did'),                            // required for new org provisions; never inferred for legacy rows
   delegatorDid: text('delegator_did').notNull(),
   agentDid: text('agent_did'),
   handle: text('handle').notNull(),
@@ -653,6 +654,7 @@ export const agentProvisions = authSchema.table('agent_provisions', {
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
 }, (table) => ({
   servingDidIdx: index('idx_agent_provisions_serving_did').on(table.servingDid, table.status),
+  employeeDidIdx: index('idx_agent_provisions_employee_did').on(table.employeeDid),
   agentDidIdx: index('idx_agent_provisions_agent_did').on(table.agentDid).where(sql`${table.agentDid} IS NOT NULL`),
   delegatorIdempotencyUniq: uniqueIndex('uniq_agent_provisions_delegator_idempotency').on(table.delegatorDid, table.idempotencyKey).where(sql`${table.idempotencyKey} IS NOT NULL`),
 }));

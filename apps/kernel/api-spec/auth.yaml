@@ -929,6 +929,49 @@ paths:
         "404": { description: Foreign or personal-context instance }
         "409": { description: No fresh matching local readiness observation }
         "503": { description: Signing/storage unavailable }
+  /api/agents/{agentDid}/controllers/{did}:
+    get:
+      tags: [auth]
+      operationId: agentControllerLookup
+      summary: Check current command authority over an agent
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: agentDid, in: path, required: true, schema: { type: string } }
+        - { name: did, in: path, required: true, schema: { type: string } }
+      description: |
+        Authenticated agent self (agent session with no acting-as/acting-for)
+        or a current controller only. A verified X-Acting-For caller must name
+        a controller, not merely an org member. X-Acting-As and config owner DIDs
+        never confer command authority. Ownership comes only from the unique
+        non-revoked provision, or absent any provision, the unique live signed
+        instance binding. For a personal agent the owner is a controller.
+        For an org-serving agent the org DID is never itself a controller;
+        the provision's employeeDid is a controller only while it is a live
+        human with active membership in that org. Legacy null employee bindings
+        confer no employee authority and are never inferred.
+        Controllers also include active org owners/admins with auth-service
+        access, and active runtime:operate grantees of that
+        owner whose audience includes the agent (or all). Suspended identities
+        are excluded. Precedence is owner, employee, org_owner, org_admin, runtime_operate.
+        Plain org members and their bots have no command authority by membership.
+        No cache: every call rechecks membership, roles, grants and expiry;
+        every response is private, no-store. No SSH keys are returned.
+      responses:
+        "200":
+          description: Current authority of the queried DID
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [controller, via]
+                properties:
+                  controller: { type: boolean }
+                  via: { type: string, nullable: true, enum: [owner, employee, org_owner, org_admin, runtime_operate, null] }
+        "401": { description: Authentication required }
+        "403": { description: Caller is neither agent self nor a controller }
+        "404": { description: Unknown or inactive agent }
+        "503": { description: Authorization unavailable; fail closed }
   /api/agents/control-access:
     get:
       tags: [auth]
@@ -3822,6 +3865,20 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
 
   /api/agents:
+    get:
+      tags: [auth]
+      operationId: listAgentIdentities
+      summary: List agents visible in the verified acting principal's grants view
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Returns agents and delegator context. Each agent includes nullable
+        employeeDid from its unique stored provision; null for personal,
+        legacy-unbound or ambiguous records. This is a binding read, not
+        evidence of live employee authority or an employee's my-agents list.
+      responses:
+        "200": { description: Agents with nullable employeeDid and grants, plus delegator }
+        "401": { description: Authentication required }
+        "403": { description: Acting identity refused }
     post:
       tags: [auth]
       operationId: createAgentIdentity
@@ -3866,6 +3923,13 @@ paths:
         Omitted or empty handle retains the name-derived randomized default.
         Org identity minting binds the provision record in the same transaction.
         No scopes means no authority; pipeline failures remain visible in steps.
+        For business/community/family serving identities, employeeDid is required
+        in storage and automatically set to the live human session caller,
+        never the acting org DID. The caller must be an active org member.
+        Optional explicit employeeDid must equal that caller; a different value
+        is HTTP 400 employee_acceptance_required until employee acceptance exists.
+        Personal provisions retain nullable employeeDid. Provision responses
+        and detail reads include the stored employeeDid; no legacy backfill.
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -3878,6 +3942,7 @@ paths:
               required: [servingDid, name, harness, placement, scopes]
               properties:
                 servingDid: { type: string }
+                employeeDid: { type: string, description: Optional explicit human self-binding; must equal the session caller }
                 name: { type: string }
                 handle: { type: string, description: "Empty or omitted derives from name; otherwise 3–64 lowercase letters, digits, underscores or hyphens" }
                 harness: { type: string, enum: [nanoclaw, openclaw] }
@@ -3903,10 +3968,10 @@ paths:
                     model: { type: string, pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$", description: Explicit embedding model ID; auto and default are refused. }
                 idempotencyKey: { type: string }
       responses:
-        "201": { description: Provision with status and step history }
-        "400": { description: Invalid handle or provision input }
+        "201": { description: Provision with employeeDid, status and step history }
+        "400": { description: Invalid handle/input or employee_acceptance_required for a different employee }
         "401": { description: Authentication required }
-        "403": { description: Caller cannot provision for the selected principal }
+        "403": { description: Caller cannot provision for the principal or is not an active human member of the serving org }
         "409": { description: Handle already taken }
 
   /api/agents/provision/{id}/bundle:

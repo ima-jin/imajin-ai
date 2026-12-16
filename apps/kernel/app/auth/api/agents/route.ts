@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db, identities, identityMembers, attestations, agentKnocks } from '@/src/db';
+import { db, identities, identityMembers, attestations, agentKnocks, agentProvisions } from '@/src/db';
 import { eq, and, isNull, inArray } from 'drizzle-orm';
 import { requireAuth, authErrorResponse, resolveActingDid } from '@imajin/auth';
 import { listGrantDetailsForDelegator, type DelegationGrantDetail } from '@/src/lib/auth/grants';
@@ -19,6 +19,7 @@ interface AgentResponse {
   tier: string;
   status: 'online' | 'offline';
   role: string;
+  employeeDid: string | null;
   /** True once #1887's grants-view has at least one grant on record for this agent. */
   isExternal: boolean;
   /** Bring-your-own DID recorded as an attestation at knock-accept time (#1883), if any. */
@@ -34,6 +35,17 @@ interface AgentResponse {
    * the UI can nudge "issue a scoped grant to replace this".
    */
   hasLegacyMembership: boolean;
+}
+
+async function attachEmployeeBindings(agents: AgentResponse[], agentDids: string[]) {
+  if (agentDids.length === 0) return;
+  const provisions = await db.select({
+    agentDid: agentProvisions.agentDid, employeeDid: agentProvisions.employeeDid,
+  }).from(agentProvisions).where(inArray(agentProvisions.agentDid, agentDids));
+  for (const agent of agents) {
+    const bindings = provisions.filter(provision => provision.agentDid === agent.did);
+    agent.employeeDid = bindings.length === 1 ? bindings[0].employeeDid : null;
+  }
 }
 
 /**
@@ -173,6 +185,7 @@ export async function GET(request: NextRequest) {
         tier: row.tier,
         status: 'offline' as const, // placeholder until real status tracking
         role: row.role,
+        employeeDid: null,
         isExternal: externalDidByAgent.has(row.did),
         externalDid: externalDidByAgent.get(row.did) ?? null,
         externalDidVerification: externalDidVerificationByAgent.get(row.did) ?? null,
@@ -190,6 +203,7 @@ export async function GET(request: NextRequest) {
         // No identity_members ownership row — present via a grant, or (#1894)
         // via a knock-accept with zero grants issued yet.
         role: grantsByAgent.has(row.did) ? 'grant' : 'connected',
+        employeeDid: null,
         isExternal: externalDidByAgent.has(row.did),
         externalDid: externalDidByAgent.get(row.did) ?? null,
         externalDidVerification: externalDidVerificationByAgent.get(row.did) ?? null,
@@ -207,6 +221,7 @@ export async function GET(request: NextRequest) {
       .where(eq(identities.id, delegatorDid))
       .limit(1) : [];
 
+    await attachEmployeeBindings(agents, allAgentDids);
     return NextResponse.json({
       agents,
       delegator: {

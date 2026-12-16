@@ -56,6 +56,29 @@ beforeEach(() => {
 });
 
 describe('POST /auth/api/agents/provision', () => {
+  it('passes the raw human caller and explicit employee to the shared org provisioner and returns employeeDid', async () => {
+    const org = 'did:imajin:org';
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, subtype: 'human', actingAs: org, actingAsRole: 'admin' } });
+    createProvisionMock.mockResolvedValue({ provision: { id: 'prov_employee', servingDid: org, employeeDid: OWNER } });
+    const response = await POST(makeRequest('POST', {
+      servingDid: org, employeeDid: OWNER, name: 'Employee', harness: 'openclaw', placement: 'local', scopes: [],
+    }));
+    expect(response.status).toBe(201);
+    expect(createProvisionMock).toHaveBeenCalledWith(expect.objectContaining({ servingDid: org, actorDid: OWNER, employeeDid: OWNER }));
+    expect(await response.json()).toMatchObject({ provision: { servingDid: org, employeeDid: OWNER } });
+  });
+  it.each([
+    { status: 400, error: 'employee_acceptance_required' },
+    { status: 403, error: 'Active human employee membership required' },
+  ])('preserves the employee refusal $status and its exact reason', async ({ status, error }) => {
+    requireAuthMock.mockResolvedValue({ identity: { id: OWNER, actingAs: 'did:imajin:org', actingAsRole: 'owner' } });
+    createProvisionMock.mockRejectedValue(new ProvisionErrorMock(error, status));
+    const response = await POST(makeRequest('POST', {
+      servingDid: 'did:imajin:org', employeeDid: 'did:imajin:other', name: 'Employee', harness: 'openclaw', placement: 'local', scopes: [],
+    }));
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error });
+  });
   it.each([OWNER, 'did:imajin:org'])('forwards the explicit memory choice only under verified owner %s', async servingDid => {
     requireAuthMock.mockResolvedValue({ identity: { id: OWNER, ...(servingDid === OWNER ? {} : { actingAs: servingDid, actingAsRole: 'owner' }) } });
     createProvisionMock.mockResolvedValue({ provision: { id: 'prov_memory' } });

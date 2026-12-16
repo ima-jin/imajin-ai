@@ -100,6 +100,7 @@ vi.mock('@/src/db', () => ({
     declaredTarget: 'agentKnocks.declaredTarget',
     status: 'agentKnocks.status',
   },
+  agentProvisions: { agentDid: 'agentProvisions.agentDid', employeeDid: 'agentProvisions.employeeDid' },
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -353,6 +354,18 @@ describe('GET /auth/api/agents (#1717 acting-for scoping)', () => {
 });
 
 describe('GET /auth/api/agents (#1887 grants-view: sibling topology)', () => {
+  it.each([undefined, BUSINESS_DID])('exposes employeeDid from stored provisions, not acting selectors (%s)', async actingAs => {
+    mockRequireAuth.mockResolvedValue({ identity: { id: PERSONAL_DID, actingAs, actingAsRole: 'admin' } });
+    pushSelectResult([{ did: LOCAL_AGENT_DID, handle: 'jin', name: 'Jin', createdAt: null, tier: 'preliminary', role: 'owner' }]);
+    pushSelectResult([]); // knocks
+    pushSelectResult([]); // external identity attestations
+    pushSelectResult([]); // legacy membership
+    if (actingAs) pushSelectResult([{ name: 'Business', handle: 'business' }]);
+    pushSelectResult([{ agentDid: LOCAL_AGENT_DID, employeeDid: PERSONAL_DID }]);
+    const response = await GET(makeGetRequest());
+    expect(response.status).toBe(200);
+    expect((await response.json()).agents[0].employeeDid).toBe(PERSONAL_DID);
+  });
   it('embeds grants on an owned (local) agent and marks it internal by default', async () => {
     pushSelectResult([
       { did: LOCAL_AGENT_DID, handle: 'jin', name: 'Jin', createdAt: null, tier: 'preliminary', role: 'owner' },

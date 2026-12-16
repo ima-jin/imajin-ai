@@ -17,7 +17,7 @@
  * outside this closed set still fails loudly at the render step (`steps`
  * log), never a silent no-op.
  */
-import { desc, eq, and } from 'drizzle-orm';
+import { desc, eq, and, isNull } from 'drizzle-orm';
 import { db, identities, agentProvisions, type AgentProvisionRow, type AgentProvisionStep, type AgentProvisionEnvelopeManifest } from '@/src/db';
 import { generateId } from '@/src/lib/kernel/id';
 import { mintAgentIdentity, validateHandle, MintAgentIdentityError, type MintAgentIdentityResult } from './agent-identity';
@@ -30,6 +30,7 @@ import { createLogger } from '@imajin/logger';
 import { nodeUrl } from '@/src/lib/http/node-url';
 import { revokeAgent } from './agent-lifecycle';
 import { needsProvisionWakeHook, prepareProvisionWakeHook } from './provision-wake-hook';
+import { isActiveOrgEmployee } from './agent-employee';
 
 const log = createLogger('kernel');
 
@@ -71,6 +72,8 @@ export interface CreateProvisionInput {
   servingDid: string;
   /** Human who authenticated, not the effective org delegator. */
   actorDid?: string;
+  /** Optional explicit self-binding; a different employee requires future acceptance. */
+  employeeDid?: unknown;
   name: string;
   handle?: string;
   harness: ProvisionHarness;
@@ -217,12 +220,36 @@ async function resolveProvisionHandle(input: Pick<CreateProvisionInput, 'serving
   return handle;
 }
 
-/**
- * Create (or, for a repeated idempotency key, return) a provision. Mutates
- * state through a fixed pipeline (mint identity -> issue grants -> render
- * envelope), persisting `status`/`steps` after every stage so a crash or a
- * thrown error mid-pipeline leaves a legible row rather than nothing at all.
- */
+/** New org bindings are explicit human self-bindings, including idempotent replays. */
+async function provisionEmployee(input: CreateProvisionInput): Promise<string | null> {
+  if (input.employeeDid !== undefined && input.employeeDid !== input.actorDid) {
+    throw new ProvisionError('employee_acceptance_required', 400);
+  }
+  const [serving] = await db.select({ scope: identities.scope }).from(identities)
+    .where(and(eq(identities.id, input.servingDid), isNull(identities.suspendedAt))).limit(1);
+  if (!serving) throw new ProvisionError('Serving identity not found', 404);
+  if (!['business', 'community', 'family'].includes(serving.scope)) return null;
+  if (!input.actorDid || input.actorDid === input.servingDid) {
+    throw new ProvisionError('Active human employee membership required', 403);
+  }
+  if (!await isActiveOrgEmployee(input.servingDid, input.actorDid)) {
+    throw new ProvisionError('Active human employee membership required', 403);
+  }
+  return input.actorDid;
+}
+
+async function provisionReplay(input: CreateProvisionInput, employeeDid: string | null) {
+  if (!input.idempotencyKey) return null;
+  const [existing] = await db.select().from(agentProvisions).where(and(
+    eq(agentProvisions.delegatorDid, input.servingDid), eq(agentProvisions.idempotencyKey, input.idempotencyKey),
+  )).limit(1);
+  if (existing && employeeDid && existing.employeeDid !== employeeDid) {
+    throw new ProvisionError('employee_acceptance_required', 400);
+  }
+  return existing ?? null;
+}
+
+/** Persist each pipeline step so partial provision failures remain legible. */
 export async function createProvision(input: CreateProvisionInput): Promise<CreateProvisionResult> {
   validateHarness(input.harness);
   validatePlacement(input.placement);
@@ -231,15 +258,10 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
   if (!input.name || typeof input.name !== 'string' || input.name.trim().length === 0) {
     throw new ProvisionError('name is required', 400);
   }
+  const employeeDid = await provisionEmployee(input);
 
-  if (input.idempotencyKey) {
-    const [existing] = await db
-      .select()
-      .from(agentProvisions)
-      .where(and(eq(agentProvisions.delegatorDid, input.servingDid), eq(agentProvisions.idempotencyKey, input.idempotencyKey)))
-      .limit(1);
-    if (existing) return { provision: existing };
-  }
+  const existing = await provisionReplay(input, employeeDid);
+  if (existing) return { provision: existing };
 
   const { valid, invalid } = validateIntentScopes(input.scopes);
   if (invalid.length > 0) {
@@ -253,6 +275,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
   await db.insert(agentProvisions).values({
     id,
     servingDid: input.servingDid,
+    employeeDid,
     delegatorDid: input.servingDid,
     handle,
     displayName: input.name.trim().slice(0, 100),
@@ -319,7 +342,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
     issuer: input.servingDid,
     subject: agentDid,
     scope: 'auth',
-    payload: { provisionId: id, agentDid, servingDid: input.servingDid, harness: input.harness, placement: input.placement, status: finalStatus },
+    payload: { provisionId: id, agentDid, servingDid: input.servingDid, employeeDid, harness: input.harness, placement: input.placement, status: finalStatus },
   }).catch((err: unknown) => log.error({ err: String(err) }, '[agent-provisioner] bus publish failed (non-fatal)'));
 
   return result();

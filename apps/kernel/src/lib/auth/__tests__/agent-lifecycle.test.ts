@@ -81,7 +81,7 @@ afterAll(async () => { vi.unstubAllEnvs(); await pg.close(); });
 
 async function orgProvision() {
   await database.insert(auth.agentProvisions).values({
-    id: 'prov', servingDid: ORG, delegatorDid: ORG, agentDid: DID, handle: 'test-jin',
+    id: 'prov', servingDid: ORG, employeeDid: HUMAN, delegatorDid: ORG, agentDid: DID, handle: 'test-jin',
     harness: 'openclaw', placement: 'local',
   });
 }
@@ -96,6 +96,12 @@ async function seedAttestation(fields: Partial<typeof auth.attestations.$inferIn
 }
 
 describe('agent lifecycle', () => {
+  it('includes the stored employee in agent detail without changing the management gate', async () => {
+    expect((await agentDeletionStatus(DID, HUMAN)).employeeDid).toBeNull();
+    await orgProvision();
+    expect((await agentDeletionStatus(DID, ORG)).employeeDid).toBe(HUMAN);
+    await expect(agentDeletionStatus(DID, HUMAN)).rejects.toMatchObject({ status: 403 });
+  });
   it('uses a deterministic reserved tombstone distinct for each DID and invalid as user input', () => {
     const handle = revokedAgentHandle(DID);
     expect(handle).toMatch(/^~revoked-[a-f0-9]{64}$/);

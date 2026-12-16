@@ -44,7 +44,7 @@ vi.mock('@/src/lib/vault/vault-repository', () => ({
 vi.mock('../did-connections', () => ({ getDidConnectionStates: vi.fn().mockResolvedValue(new Map()) }));
 
 import { canonicalize, crypto, generateKeypair } from '@imajin/auth';
-import { identities, identityMembers, attestations, channelLinks, delegationGrants } from '@/src/db/schemas/auth';
+import { identities, identityMembers, attestations, channelLinks, delegationGrants, agentProvisions } from '@/src/db/schemas/auth';
 import { registryApps } from '@/src/db/schemas/registry';
 import { vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests } from '@/src/db/schemas/vault';
 import { POST as create, GET as list } from '@/app/auth/api/agents/instances/route';
@@ -60,6 +60,7 @@ import { isPrivateCustodyField } from '@/src/lib/vault/field-grammar';
 import { createInstance, validateInstanceInput } from '../instance-registry';
 import { getKernelSigningKeyDocument } from '../kernel-signing-key';
 import { instanceBindings } from '../instance-bindings';
+import { controllersOf } from '../agent-controllers';
 import { mintSealedAgentIdentity } from '../agent-identity';
 import { POST as issueClaim } from '@/app/auth/api/agents/box-claims/route';
 import { POST as exchangeClaim } from '@/app/auth/api/agents/box-claims/exchange/route';
@@ -97,7 +98,7 @@ const OTHER = 'did:imajin:instance-other';
 const nodeKeys = generateKeypair();
 const humanKeys = generateKeypair();
 const tables = [identities, identityMembers, attestations, channelLinks, registryApps,
-  delegationGrants, vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests];
+  delegationGrants, agentProvisions, vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests];
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let responses: unknown[];
@@ -200,6 +201,7 @@ describe('business agent instance registry', () => {
     expect(verifyInstanceEvent(event)).toBe(true);
     expect(await listServiceOf(instance.agentDid)).toEqual([ORG]);
     expect(await listServingAgents(ORG)).toMatchObject([{ did: instance.agentDid }]);
+    expect((await controllersOf(instance.agentDid))?.controllers.has(ORG)).toBe(false);
     expect(await database.select().from(identityMembers)).toEqual([]);
     expect(await resolveAgentAuthority(instance.agentDid, ORG)).toEqual({ allowed: false, via: 'none' });
     const [grant] = await database.select().from(vaultDelegationGrants);
@@ -230,6 +232,7 @@ describe('business agent instance registry', () => {
     expect(history.events).toEqual([event, start.event, stop.event, destroy.event]);
     expect(await listServiceOf(instance.agentDid)).toEqual([]);
     expect(await listServingAgents(ORG)).toEqual([]);
+    expect((await controllersOf(instance.agentDid))?.controllers.size).toBe(0);
     expect((await database.select().from(identities)).some(row => row.id === instance.agentDid)).toBe(true);
     expect((await database.select().from(vaultDelegationGrants))).toHaveLength(1);
     for (const [index, signed] of history.events.entries()) {
@@ -1090,7 +1093,7 @@ describe('owner-box claim ceremony', () => {
       return;
     }
     const publicKey = publicSshKey();
-    const added = await changeProfileSshKey(ORG, HUMAN, 'add', publicKey);
+    const added = await changeProfileSshKey(HUMAN, HUMAN, 'add', publicKey);
     expect(await runInstall(cfg, options)).toEqual({ changed: true });
     const initial = await json(await detail(request(undefined, 'GET'), context(instance.instanceId)));
     const keyEvent = initial.installEvents.findLast((row: { payload: { step: string; status: string } }) =>
@@ -1115,7 +1118,7 @@ describe('owner-box claim ceremony', () => {
       expect(identity).not.toHaveProperty('tailnet');
     }
     expect(fetchSource).toHaveBeenCalledTimes(1);
-    await changeProfileSshKey(ORG, HUMAN, 'remove', added.keys[0].fingerprint);
+    await changeProfileSshKey(HUMAN, HUMAN, 'remove', added.keys[0].fingerprint);
     expect((await redeployInstall(request({}), context(instance.instanceId))).status).toBe(201);
     expect(await runInstall(cfg, options)).toEqual({ changed: true });
     expect(await readFile(authorizedPath, 'utf8')).toBe('');

@@ -236,6 +236,7 @@ export interface BusEventMap {
     provisionId: string;
     agentDid: string;
     servingDid: string;
+    employeeDid?: string | null;
     harness: string;
     placement: 'hosted' | 'local';
     status: string;
