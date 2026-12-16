@@ -6,7 +6,8 @@ import { connectExternalMcp, externalMcpStatus } from './external-mcp';
 import { ExternalMcpError } from './external-mcp-policy';
 import { appConnectionTarget, appUpstreamConsent, declareAppUpstreams, disconnectAppUpstream, invokeAppUpstream, resolveAppUpstream } from './app-upstream';
 import {
-  parseUpstream, upstreamBinding, upstreamCallInput, upstreamConnectionInput, upstreamPermissions, upstreamSelector,
+  parseUpstream, upstreamBinding, upstreamCallInput, upstreamConnectionInput, upstreamConsentPermissions,
+  upstreamPermissions, upstreamQueryPermissions, upstreamSelector,
   UPSTREAM_READ_SCOPE,
 } from './app-upstream-policy';
 
@@ -30,8 +31,8 @@ async function personalConnection(request: NextRequest) {
     const connected = await connectExternalMcp(memberDid, {
       secret: input.secret, ...(input.orgContextDid ? { orgContextDid: input.orgContextDid } : {}),
     }, appConnectionTarget(input.appDid, target), input.appDid);
-    return { ...connected, permissions: upstreamPermissions(target),
-      consentedPermissions: upstreamPermissions(target), reconnectNeeded: false };
+    return { ...connected, permissions: upstreamConsentPermissions(target),
+      consentedPermissions: upstreamConsentPermissions(target), reconnectNeeded: false };
   }
   const input = parseUpstream(upstreamSelector, raw);
   // Personal revoke must work even after the app or its declaration was removed.
@@ -40,7 +41,7 @@ async function personalConnection(request: NextRequest) {
   }
   const target = await resolveAppUpstream(input.appDid, input.upstreamId);
   const status = await externalMcpStatus(memberDid, appConnectionTarget(input.appDid, target));
-  return { ...status, permissions: upstreamPermissions(target),
+  return { ...status, permissions: upstreamConsentPermissions(target),
     ...await appUpstreamConsent(memberDid, input.appDid, target, status.connected) };
 }
 export async function appUpstreamRoute(request: NextRequest, kind: 'declarations' | 'connection' | 'call') {
@@ -53,8 +54,10 @@ export async function appUpstreamRoute(request: NextRequest, kind: 'declarations
       await personalMember(request);
       const input = parseUpstream(upstreamSelector, Object.fromEntries(request.nextUrl.searchParams));
       const target = await resolveAppUpstream(input.appDid, input.upstreamId);
+      const permissions = upstreamPermissions(target);
       return NextResponse.json({
-        ...target, permissions: upstreamPermissions(target), binding: upstreamBinding(input.appDid, target),
+        ...target, permissions, operationPermissionCount: permissions.length,
+        queryPermissions: upstreamQueryPermissions(target), binding: upstreamBinding(input.appDid, target),
       }, { headers });
     }
     const app = await service(request);

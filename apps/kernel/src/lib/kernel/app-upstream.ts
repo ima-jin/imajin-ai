@@ -11,7 +11,7 @@ import {
 } from './member-connection-gate';
 import {
   assertDeclaredCall, parseUpstream, storedUpstreamDeclarations, upstreamBinding, upstreamCallInput, upstreamDeclarations,
-  upstreamPermissions, upstreamProvider, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE, type AppUpstream,
+  upstreamConsentPermissions, upstreamProvider, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE, type AppUpstream,
 } from './app-upstream-policy';
 
 export function declareAppUpstreams(appDid: string, raw: unknown) {
@@ -81,7 +81,7 @@ export async function appUpstreamConsent(memberDid: string, appDid: string, targ
   const consentedPermissions = Array.isArray(permissions) && permissions.every(value => typeof value === 'string')
     ? permissions : [];
   if (connected) return {
-    reconnectNeeded: false, consentedPermissions: upstreamPermissions(target),
+    reconnectNeeded: false, consentedPermissions: upstreamConsentPermissions(target),
   };
   if (typeof payload?.connectionId !== 'string') return { reconnectNeeded: false, consentedPermissions: [] };
   const [row] = await db.select().from(connectors).where(and(
@@ -94,7 +94,7 @@ export async function appUpstreamConsent(memberDid: string, appDid: string, targ
 }
 export function appConnectionTarget(appDid: string, target: AppUpstream, scope = UPSTREAM_READ_SCOPE) {
   const binding = upstreamBinding(appDid, target);
-  return { provider: upstreamProvider(target), binding, upstreamId: target.id, scope, permissions: upstreamPermissions(target) };
+  return { provider: upstreamProvider(target), binding, upstreamId: target.id, scope, permissions: upstreamConsentPermissions(target) };
 }
 /** Authenticated app DID is supplied by requireAppAuth, never by the request body. */
 export async function invokeAppUpstream(caller: ExternalMcpCaller & { scopes?: readonly string[] }, raw: unknown) {

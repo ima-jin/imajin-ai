@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { parse } from 'yaml';
 import {
   assertDeclaredCall, parseUpstream, upstreamBinding, upstreamCallInput, upstreamConnectionInput,
   storedUpstreamDeclarations, upstreamDeclarations, upstreamIntent, upstreamPermissions, upstreamProvider,
-  upstreamCallUrl, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE,
+  upstreamCallUrl, upstreamConsentPermissions, upstreamQueryPermissions, UPSTREAM_READ_SCOPE, UPSTREAM_WRITE_SCOPE,
 } from '../app-upstream-policy';
 import { isServiceEligibleScope, scopeEntry } from '@imajin/auth/scope-vocabulary';
 
@@ -15,6 +16,102 @@ const intent = () => ({
   appDid: 'did:imajin:app', upstreamId: 'catalog', method: 'GET', path: '/items',
   bodyHash: 'a'.repeat(64), expiresAt: Date.now() + 60_000,
   nonce: 'nonce_for_contract_test', signature: 'b'.repeat(128),
+});
+
+const parameterizedPath = () => ({
+  path: '/campaigns/{campaign_id}', methods: ['GET'],
+  pathParameters: { campaign_id: { type: 'positive-integer', maxDigits: 20 } },
+});
+function parameterizedTarget(entry: unknown = parameterizedPath()) {
+  return parseUpstream(upstreamDeclarations, { upstreams: [{ ...input(), paths: [entry] }] }).upstreams[0];
+}
+it.each(['1', '42', '99999999999999999999'])('matches bounded positive integer %s without numeric coercion', id => {
+  const target = parameterizedTarget();
+  const request = parseUpstream(upstreamCallInput, { ...call(), path: `/campaigns/${id}` });
+  expect(upstreamCallUrl(target, request)).toBe(`https://api.example/campaigns/${id}`);
+  expect(upstreamPermissions(target)).toEqual(['GET /campaigns/{campaign_id}']);
+  expect(upstreamConsentPermissions(target)).toContain(
+    'PARAM /campaigns/{campaign_id} {campaign_id} positive-integer maxDigits=20',
+  );
+});
+it.each([
+  '/campaigns', '/campaigns/', '/campaigns/0', '/campaigns/01', '/campaigns/-1',
+  '/campaigns/1.5', '/campaigns/1e3', '/campaigns/abc', '/campaigns/123456789012345678901',
+  '/campaigns/42/extra', '/campaigns/42/', '/other/42', '/Campaigns/42',
+  '/campaigns/%31', '/campaigns/%2f', '/campaigns/../42', '/campaigns/42?x=1',
+  '/campaigns/42#fragment', '/campaigns/4\\2', '/campaigns//42', '/campaigns/{campaign_id}',
+])('fails closed on non-matching concrete path %s, including internal callers', path => {
+  const request = { ...parseUpstream(upstreamCallInput, call()), path };
+  expect(() => assertDeclaredCall(parameterizedTarget(), request))
+    .toThrow(expect.objectContaining({ status: 403 }));
+});
+it('checks method, each independent segment bound, and missing bounds', () => {
+  const target = parameterizedTarget({
+    path: '/advertisers/{advertiser_id}/campaigns/{campaign_id}', methods: ['GET'],
+    pathParameters: {
+      advertiser_id: { type: 'positive-integer', maxDigits: 2 },
+      campaign_id: { type: 'positive-integer', maxDigits: 3 },
+    },
+  });
+  const request = parseUpstream(upstreamCallInput, { ...call(), path: '/advertisers/12/campaigns/123' });
+  expect(() => assertDeclaredCall(target, request)).not.toThrow();
+  for (const extra of [
+    { method: 'PATCH' as const, reason: 'member-request' as const },
+    { path: '/advertisers/123/campaigns/123' }, { path: '/advertisers/12/campaigns/1234' },
+    { path: '/advertisers/12/campaigns/abc' },
+  ]) expect(() => assertDeclaredCall(target, { ...request, ...extra })).toThrow('Undeclared upstream path or method');
+  expect(() => assertDeclaredCall({
+    ...target, paths: [{ ...target.paths[0], pathParameters: undefined }],
+  }, request)).toThrow('Undeclared upstream path or method');
+});
+it.each([
+  { pathParameters: undefined }, { pathParameters: {} },
+  { pathParameters: { other: { type: 'positive-integer' } } },
+  { pathParameters: { campaign_id: { type: 'integer' } } },
+  { pathParameters: { campaign_id: { regex: '.*' } } },
+  { pathParameters: { campaign_id: { type: 'positive-integer', extra: true } } },
+  ...[0, 21, 1.5, '2'].map(maxDigits => ({ pathParameters: { campaign_id: { type: 'positive-integer', maxDigits } } })),
+  { path: '/campaigns/*' }, { path: '/campaigns/prefix{campaign_id}' },
+  { path: '/campaigns/{campaign_id}.json' }, { path: '/campaigns/{Campaign_id}' },
+  { path: '/campaigns/{campaign_id}/{campaign_id}' },
+  { path: '/campaigns' }, { path: '/campaigns/{missing}' },
+])('rejects unbounded, malformed or unused template declarations %#', extra => {
+  for (const schema of [upstreamDeclarations, storedUpstreamDeclarations]) {
+    expect(schema.safeParse({ upstreams: [{ ...input(), paths: [{ ...parameterizedPath(), ...extra }] }] }).success).toBe(false);
+  }
+});
+it('bounds template count, names and concrete-only intents', () => {
+  const names = Array.from({ length: 17 }, (_, i) => `id_${i}`);
+  const entry = {
+    path: `/${names.map(name => `{${name}}`).join('/')}`, methods: ['GET'],
+    pathParameters: Object.fromEntries(names.map(name => [name, { type: 'positive-integer' }])),
+  };
+  expect(() => parameterizedTarget(entry)).toThrow('Invalid upstream input');
+  expect(upstreamCallInput.safeParse({ ...call(), path: parameterizedPath().path }).success).toBe(false);
+  expect(upstreamIntent.safeParse({ ...intent(), path: parameterizedPath().path }).success).toBe(false);
+  expect(() => parameterizedTarget({
+    ...parameterizedPath(), pathParameters: { ['x'.repeat(65)]: { type: 'positive-integer' } },
+  })).toThrow('Invalid upstream input');
+});
+it('defaults bounds canonically and invalidates a changed bound even with identical operation names', () => {
+  const original = parameterizedTarget();
+  const implicit = parameterizedTarget({
+    ...parameterizedPath(), pathParameters: { campaign_id: { type: 'positive-integer' } },
+  });
+  expect(upstreamBinding('did:imajin:app', implicit)).toBe(upstreamBinding('did:imajin:app', original));
+  const narrowed = parameterizedTarget({
+    ...parameterizedPath(), pathParameters: { campaign_id: { type: 'positive-integer', maxDigits: 5 } },
+  });
+  expect(upstreamPermissions(narrowed)).toEqual(upstreamPermissions(original));
+  expect(upstreamBinding('did:imajin:app', narrowed)).not.toBe(upstreamBinding('did:imajin:app', original));
+});
+it('preserves exact-path binding bytes including separately displayed legacy queries', () => {
+  const target = { ...boundTarget(), queryParameters: ['page'] };
+  const previousBinding = createHash('sha256').update(JSON.stringify([
+    'did:imajin:app', target.id, target.origin, target.credentialHeader, target.credentialPrefix,
+    ['GET /items', 'GET /me', 'HEAD /items', 'QUERY page'],
+  ])).digest('hex');
+  expect(upstreamBinding('did:imajin:app', target)).toBe(previousBinding);
 });
 it.each([18, 32])('accepts %i declared query names for new and stored upstreams', count => {
   const queryParameters = Array.from({ length: count }, (_, i) => `param${i}`);
@@ -197,7 +294,9 @@ it('canonicalizes query order and encoding, binds names to consent and refuses u
   const target = parseUpstream(upstreamDeclarations, { upstreams: [{ ...input(), queryParameters: ['page', 'cursor'] }] }).upstreams[0];
   const request = parseUpstream(upstreamCallInput, { ...call(), query: { page: '2', cursor: 'a+b/c= value' }, headers: { 'If-Match': '"v1"' } });
   expect(upstreamCallUrl(target, request)).toBe('https://api.example/items?cursor=a%2Bb%2Fc%3D+value&page=2');
-  expect(upstreamPermissions(target)).toEqual(['GET /items', 'QUERY cursor', 'QUERY page']);
+  expect(upstreamPermissions(target)).toEqual(['GET /items']);
+  expect(upstreamQueryPermissions(target)).toEqual(['QUERY cursor', 'QUERY page']);
+  expect(upstreamConsentPermissions(target)).toEqual(['GET /items', 'QUERY cursor', 'QUERY page']);
   expect(upstreamBinding('did:imajin:app', target)).toBe(upstreamBinding('did:imajin:app', { ...target, queryParameters: ['cursor', 'page'] }));
   for (const queryParameters of [undefined, [], ['page'], ['page', 'cursor', 'limit']]) {
     expect(upstreamBinding('did:imajin:app', { ...target, queryParameters })).not.toBe(upstreamBinding('did:imajin:app', target));
@@ -210,6 +309,14 @@ it('publishes the same bounded channels and multipart exclusion in the OpenAPI c
   const spec = parse(readFileSync('apps/kernel/api-spec/connections.yaml', 'utf8'));
   const declaration = spec.components.schemas.AppUpstream.properties.queryParameters;
   expect(declaration).toMatchObject({ maxItems: 32, uniqueItems: true });
+  const bounds = spec.components.schemas.AppUpstream.properties.paths.items.properties.pathParameters;
+  expect(bounds).toMatchObject({
+    maxProperties: 16, additionalProperties: { additionalProperties: false, required: ['type'],
+      properties: { type: { const: 'positive-integer' }, maxDigits: { minimum: 1, maximum: 20, default: 20 } } },
+  });
+  const review = spec.paths['/api/upstreams'].get.responses['200'].content['application/json'].schema;
+  expect(review.required).toEqual(expect.arrayContaining(['permissions', 'operationPermissionCount', 'queryPermissions']));
+  expect(review.properties.operationPermissionCount.type).toBe('integer');
   const upstreams = spec.paths['/api/upstreams'].put.requestBody.content['application/json'].schema.properties.upstreams;
   expect(upstreams.maxItems).toBe(16);
   expect(upstreams.items).toEqual({ $ref: '#/components/schemas/AppUpstream' });

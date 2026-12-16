@@ -97,7 +97,9 @@ components:
             Exact case-sensitive query name allowlist; omitted or empty denies all.
             Names containing authorization, cookie, credential, secret, token, key
             or password (case-insensitive) are refused. Changes require member
-            reconnection; reordering does not. Included as QUERY name in permissions.
+            reconnection; reordering does not. Returned separately as QUERY name in
+            declaration queryPermissions, never counted as an operation permission.
+            Connection permissions and consentedPermissions retain the complete consent list.
         paths:
           type: array
           minItems: 1
@@ -107,7 +109,38 @@ components:
             additionalProperties: false
             required: [path, methods]
             properties:
-              path: { type: string, maxLength: 1024, description: "Exact canonical path; no query, fragment, escapes, traversal or double slashes." }
+              path:
+                type: string
+                minLength: 1
+                maxLength: 1024
+                description: >-
+                  Case-sensitive canonical path, either exact or containing whole
+                  {name} segments. Literal segments contain only ASCII letters,
+                  digits, underscore or hyphen. Root and trailing slash remain
+                  supported; trailing slash is significant. No query, fragment,
+                  escapes, traversal, double slashes, partial parameters or wildcards.
+                  Parameter names match ^[a-z][a-z0-9_]{0,63}$, are unique per path,
+                  and each must have exactly one pathParameters bound (at most 16).
+              pathParameters:
+                type: object
+                maxProperties: 16
+                propertyNames: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+                additionalProperties:
+                  type: object
+                  additionalProperties: false
+                  required: [type]
+                  properties:
+                    type: { type: string, const: positive-integer }
+                    maxDigits: { type: integer, minimum: 1, maximum: 20, default: 20 }
+                description: >-
+                  Required for every template parameter; unused bounds are refused.
+                  positive-integer accepts only 1–20 decimal digits, starting 1–9;
+                  maxDigits can narrow this bound. Zero, leading zeroes, signs,
+                  decimals and exponent notation are refused. No coercion or decoding.
+                  Calls match segment by segment with the exact method and segment
+                  count. Bounds appear as PARAM /template {name} positive-integer
+                  maxDigits=N in full connection consent; bound changes require
+                  reconnecting, while equivalent ordering/grouping does not.
               methods:
                 type: array
                 minItems: 1
@@ -185,7 +218,7 @@ components:
           uniqueItems: true
           items: { type: string, example: "GET /me" }
           description: >-
-            Sorted plain-text METHOD /path and QUERY name list for the current declaration, shown
+            Sorted plain-text METHOD /path, QUERY name and PARAM bound list for the current declaration, shown
             to the member before sealing. When connected=false this
             is a review list, not evidence that the member approved the changed list.
         consentedPermissions:
@@ -645,14 +678,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [id, origin, paths, permissions, binding]
+                required: [id, origin, paths, permissions, operationPermissionCount, queryPermissions, binding]
                 properties:
                   id: { type: string }
                   origin: { type: string }
                   paths: { $ref: "#/components/schemas/AppUpstream/properties/paths" }
                   credentialHeader: { type: string }
                   credentialPrefix: { type: string }
-                  permissions: { type: array, items: { type: string }, description: Sorted exact method/path pairs }
+                  requireIntent: { type: boolean }
+                  queryParameters: { $ref: "#/components/schemas/AppUpstream/properties/queryParameters" }
+                  permissions: { type: array, uniqueItems: true, items: { type: string }, description: "Sorted unique METHOD /path-or-template operations only; excludes QUERY and PARAM consent." }
+                  operationPermissionCount: { type: integer, minimum: 0, description: "Exactly permissions.length; Bedrock's 41 non-spend operations yield 41 regardless of its 18 query names." }
+                  queryPermissions: { type: array, uniqueItems: true, items: { type: string }, description: "Sorted QUERY name consent strings, separate from operation permissions. Parameter bounds remain explicit in paths[].pathParameters." }
                   binding: { type: string, pattern: '^[a-f0-9]{64}$', description: Submit with the reviewed destination when sealing }
         "400": { description: Invalid selector }
         "401": { description: Personal session required }
@@ -667,10 +704,12 @@ paths:
         Verified app DID only, no body override. Extends registry.apps.upstreams;
         grants neither member consent nor key access. [] withdraws declarations.
         Old/new declarations are atomically node-attested. Origin/header/prefix
-        and canonical path/method pairs plus query parameter names are bound to the member connection.
+        and canonical path/method pairs, typed path parameter bounds and query
+        parameter names are bound to the member connection.
         Any addition, change or removal invalidates it until explicit reconnection;
         reordering or repeating equivalent pairs does not.
-        Request body limit 16 KiB. No rows deleted.
+        Existing exact-path declarations and their binding hashes remain compatible,
+        including declarations with query names. Request body limit 16 KiB. No rows deleted.
         New declarations require signed call intents unless requireIntent is
         explicitly false. This rollout flag is not part of the destination binding.
       security:
@@ -726,12 +765,15 @@ paths:
         Explicit origin must match the declaration. Reuses private external-mcp-key
         sealing with member subject and kernel-only custody; generic vault fetch,
         export and renewal cannot disclose it. Stores destination/header/prefix
-        and canonical path/method/query-name binding, optional org_context_did and signed
+        and canonical path/method/parameter-bound/query-name binding, optional org_context_did and signed
         lifecycle history. Any permission addition or removal requires reconnecting;
         ordering alone does not. Earlier destination-only bindings require one reconnect.
         Members review and seal on /connections/upstreams?appDid=...&upstreamId=....
         Connect/status responses return a sorted, deduplicated permissions list
-        such as ["GET /me"] for member review. Tier 0 only.
+        such as ["GET /me"], plus QUERY name and PARAM bound consent strings,
+        for complete member review. Declaration GET returns operation-only
+        permissions with operationPermissionCount and separate queryPermissions.
+        Tier 0 only.
         The optional binding from GET /api/upstreams is checked before sealing:
         stale review of permissions, header, prefix or destination returns 409.
         Connecting grants no app authority: use existing OAuth consent for
