@@ -42,6 +42,9 @@
 - **[Agent provisioning](../agents/envelope-provisioner.md#choose-the-handle)** — owner-prefixed handles, blocking Local key download/acknowledgment, revocation and bootstrap-only deletion limits.
 - **[Staff workspaces and memory](../agents/envelope-provisioner.md#staff-workspaces-and-semantic-memory)** — pinned owner-authorized templates, manifest ownership, semantic embeddings and workspace-only degraded recall.
 - **[Agent grants and connections](../../apps/kernel/README.md#identity-and-app-integration)** — signed provider-wide re-pinning and explicit owner-signed connections between controlled agents.
+- **[Agent controllers and employee binding](../agents/envelope-provisioner.md#organization-employee-and-controller-authority)** — live command/SSH authority, distinct org/human evidence and self-binding refusals.
+- **[Notification wakes](../agents/openclaw-first-boot.md#notification-wakes)** — matching map-mode/main-session configuration, agent-only sealed hook custody and delivery checks.
+- **[Kernel boundary map](../architecture/KERNEL-BOUNDARY.md)** — trust-layer versus agent-operations extraction design, existing public seams and gaps; no code move implied.
 - **[Model and connector discovery](../../apps/kernel/README.md#connectors-and-inference)** — owner-curated offers, known/null limits and metadata-only delegated connector diagnostics.
 - **[Usage evidence](../DEVELOPER.md#incurred-only-cost-reports)** — gateway observations, emitter health and separately authorized Warp/Kimi billed statements.
 - **[Business owner boxes](../../deploy/owner-box/README.md)** — one-time encrypted claim, pinned-template installation, derived readiness cards, profile SSH keys and owner-confirmed tailnet access; distinct from Local key downloads.

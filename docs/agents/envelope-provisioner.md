@@ -16,10 +16,10 @@ assembles the RFC-31 envelope in one call — then either hands back a
 downloadable bundle (`placement: 'local'`) or moves to `awaiting-boot` for an
 operator-run runner to materialize and start (`placement: 'hosted'`).
 
-The provisioned agent is reachable by DM in the existing `jin.imajin.ai` chat
-channel the moment it boots — no per-agent UI is introduced; the Agent View
-pane (§4 below) is the only new surface, and it lives inside the existing DID
-editor (`/auth/agents`).
+The provisioned agent uses the existing `jin.imajin.ai` DM surface, not a
+per-agent chat UI. Boot alone is not proof of delivery: connection admission,
+runtime configuration and the plugin consumer must also be verified. The Agent
+View lives inside the existing DID editor (`/auth/agents`).
 
 ## 2. Flow
 
@@ -52,6 +52,24 @@ eligible. See the kernel guide for retention and refusal behavior.
 See the [auth spec](https://jin.imajin.ai/auth/api/spec) for service schemas and the
 [kernel guide](../../apps/kernel/README.md#identity-and-app-integration)
 for the identity boundary.
+
+### Organization employee and controller authority
+
+An org provision binds `employeeDid` to the authenticated active human member
+while `servingDid` remains the verified acting org. A different explicit employee
+is refused with `400 employee_acceptance_required`; nonmembers, removed,
+suspended and nonhuman callers cannot self-bind. Provisioning for someone else
+requires a separate acceptance flow, not a guessed employee. Idempotent replay
+cannot change the binding; personal and legacy null bindings stay nullable.
+Reads expose stored `employeeDid`, not a cached authority decision.
+
+The live controller resolver separately admits the personal owner, bound active
+human employee, auth-enabled org owners/admins and audience-bound runtime
+operators. The org DID itself and ordinary unbound members are not controllers.
+The same policy supplies box SSH public keys, including admins/employees and
+excluding the org's own keys. See the [kernel identity guide](../../apps/kernel/README.md#identity-and-app-integration)
+and [auth spec](https://jin.imajin.ai/auth/api/spec); acting-as metadata alone
+cannot authorize commands.
 
 ```mermaid
 flowchart LR
@@ -102,6 +120,8 @@ provisioning attempt. Key columns:
   including authorized human organization act-as, not the raw personal session
   DID. Agent `X-Acting-For` delegation cannot provision.
 - `agent_did` — nullable until the identity-mint step succeeds.
+- `employee_did` — nullable indexed human binding for org provisions; legacy
+  rows stay null and current membership is checked independently.
 - `harness` — `'nanoclaw'` or `'openclaw'` (both implemented — see §8).
 - `placement` — `'hosted'` or `'local'`.
 - `status` — `pending -> identity_minted -> grants_issued -> envelope_rendered
@@ -117,25 +137,17 @@ provisioning attempt. Key columns:
   `revokeGrant()`.
 - `idempotency_key` — retry dedupe key, unique per `(delegator_did, idempotency_key)`.
 
-## 4. Kernel routes
+## 4. Provision lifecycle contract
 
-All under `apps/kernel/app/auth/api/agents/provision/`:
+Use the [auth spec](https://jin.imajin.ai/auth/api/spec) for create/list/detail,
+revocation, bundle preparation/download and hosted callback requests. Revocation
+retains the provision and history. Bundle reads return the keyless rendered
+tree; owner-only bundle preparation can seal an existing OpenClaw provision's
+wake grant without minting another identity.
 
-- `POST /` — create a provision. `GET /` — list the caller's own provisions.
-- `GET /:id` — detail (record + envelope manifest + linked grant). `DELETE /:id`
-  — revoke (first-class: revokes the grant, sets `status: 'revoked'`, never a
-  silent delete).
-- `POST /:id/callback` — the runner's boot-status callback (hosted placements
-  only). Authenticated with a shared secret (`PROVISIONER_RUNNER_TOKEN`
-  compared against an `X-Provisioner-Runner-Token` header) rather than
-  `requireAuth`, since the runner is an operator-executed script with no
-  agent/session identity of its own in v0. This is a deliberate v0
-  simplification — a future iteration should replace it with a proper
-  app-token/attestation-based callback, the same shape `mcp-proxy` and
-  `infer-passthrough` already use elsewhere in this repo.
-- `GET /:id/bundle` — `placement: 'local'` only; returns the full rendered
-  file tree (contents included) for the Agent View's "Download bundle"
-  action.
+Hosted boot callbacks still use `PROVISIONER_RUNNER_TOKEN` in the protected
+runner header, not a general agent/session credential. That operator-only
+transport is separate from agent-authenticated notification custody.
 
 Orchestration logic lives in `apps/kernel/src/lib/auth/agent-provisioner.ts`,
 composing (not re-implementing) three existing primitives:
@@ -270,6 +282,18 @@ identity/vendor, transcripts or wiki fallback. See the
 [embeddings transport guide](../../packages/openclaw-infer-passthrough/README.md#memory-embeddings).
 Source support does not prove a plugin is installed or semantic search works
 on a particular box.
+
+OpenClaw runtime bundles also require matching `wsNotifications` blocks at
+plugin top level and `agents.main`, the main-session target, connection-request
+and chat-message inject scopes, and shared sealed hook references. Rendering
+and the runner refuse missing or malformed configuration before materializing
+files. The kernel alone generates/seals the effective owner's wake credential
+and grants it to the agent DID; no credential value enters the bundle.
+Existing-provision preparation reuses live custody and refuses revoked,
+unavailable or unsupported custody instead of silently rotating it.
+Follow [notification wakes](openclaw-first-boot.md#notification-wakes) to install
+the runtime configuration and seal through the agent-authenticated helper.
+Workspace-only apply does neither; retaining continuity is not runtime rollout.
 
 ## 9. Model on your own LAN? That's local placement, not a connector URL.
 
