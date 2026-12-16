@@ -10,6 +10,7 @@ No GitHub token, deploy key, credential helper or `gh auth login` belongs on
 the agent box. Its existing runtime supplies only its short-lived Imajin
 `app+jwt`, proving its agent DID. Refresh it through the normal agent runtime.
 
+<!-- Organization installation and employee-first layering: implementation in progress. -->
 ## Add a second PAT (operator workstation only)
 
 Create a fine-grained PAT in GitHub with the intended repositories and
