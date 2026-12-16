@@ -298,6 +298,21 @@ describe('employee accepts organization agents (#3584)', () => {
     expect((await getBundle(request('bundle', { method: 'GET', actingAs: ORG }), params)).status).toBe(200);
     expect((await decide(row.id)).status).toBe(409);
   });
+  it('does not overwrite suspension when membership is removed during pending minting', async () => {
+    const mint = await import('../agent-identity');
+    const original = mint.mintAgentIdentity;
+    const spy = vi.spyOn(mint, 'mintAgentIdentity').mockImplementationOnce(async input => {
+      const result = await original(input);
+      await database.transaction(tx => suspendEmployeeAgents(tx as never, employee, HUMAN, ORG));
+      return result;
+    });
+    try {
+      const { provision: row } = await pending();
+      expect(row).toMatchObject({ bindingStatus: 'suspended', status: 'suspended' });
+      expect((await agent(row.agentDid)).suspendedAt).not.toBeNull();
+      expect(await database.select().from(schema.delegationGrants)).toEqual([]);
+    } finally { spy.mockRestore(); }
+  });
   it.each([undefined, ORG])('uses the session employee, not the acting organization (%s)', async actingAs => {
     const { provision: row } = await pending();
     expect((await decide(row.id, employee, 'accept', {}, actingAs)).status).toBe(200);

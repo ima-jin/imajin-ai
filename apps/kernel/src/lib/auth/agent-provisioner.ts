@@ -270,6 +270,11 @@ function bindingStatusFor(employeeDid: string | null, actorDid?: string) {
   return employeeDid && employeeDid !== actorDid ? 'pending' : 'accepted';
 }
 
+function mintedIdentityPatch(agentDid: string, pending: boolean) {
+  // A concurrent removal can already have suspended this pending provision.
+  return pending ? { agentDid } : { agentDid, status: 'identity_minted' };
+}
+
 async function persistProvision(initial: typeof agentProvisions.$inferInsert, pending: boolean, actorDid?: string) {
   if (!pending) {
     await db.insert(agentProvisions).values(initial);
@@ -344,15 +349,12 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
       ...(pendingAcceptance ? { pendingAcceptance: true } : {}) });
     agentDid = agent.did;
     if (input.placement === 'local') localKeypair = agent.keypair;
-    steps = await appendStep(id, steps, { step: 'mint_identity', status: 'ok', at: nowIso() }, { agentDid, status: 'identity_minted' });
+    steps = await appendStep(id, steps, { step: 'mint_identity', status: 'ok', at: nowIso() }, mintedIdentityPatch(agentDid, pendingAcceptance));
   } catch (err) {
     return provisionResult(await recordMintFailure(id, steps, err), localKeypair);
   }
 
-  if (pendingAcceptance) {
-    await db.update(agentProvisions).set({ status: 'pending', updatedAt: new Date() }).where(eq(agentProvisions.id, id));
-    return result();
-  }
+  if (pendingAcceptance) return result();
 
   // Step 2: issue minimal grants (skipped, not failed, when zero scopes were requested).
   let grantId: string | undefined;
