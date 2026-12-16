@@ -30,7 +30,7 @@ vi.mock('@imajin/config', async original => ({
 vi.mock('@/app/auth/lib/get-effective-did', () => ({ getEffectiveDid: h.effective }));
 vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Error(`redirect:${url}`); } }));
 
-import { identities, identityMembers, delegationGrants, channelLinks, channelLinkTokens } from '@/src/db/schemas/auth';
+import { identities, identityMembers, delegationGrants, channelLinks, channelLinkTokens, attestations } from '@/src/db/schemas/auth';
 import { registryApps } from '@/src/db/schemas/registry';
 import { createAppToken, createAppServiceToken, createSessionToken } from '../jwt';
 import { POST as speaker } from '@/app/auth/api/channel-link/speaker/route';
@@ -49,7 +49,7 @@ const HUMAN = 'did:imajin:human';
 const OTHER_ORG = 'did:imajin:other-org';
 const APP = 'did:imajin:app';
 const INPUT = { channel: 'telegram', channelUid: 'sender-uid' };
-const tables = [identities, identityMembers, delegationGrants, channelLinks, channelLinkTokens, registryApps];
+const tables = [identities, identityMembers, delegationGrants, channelLinks, channelLinkTokens, registryApps, attestations];
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let credential: string;
@@ -123,7 +123,15 @@ async function result(expected: { did: string | null; admitted: boolean; reason:
   const response = await speaker(request());
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('private, no-store');
-  expect(await response.json()).toEqual(expected);
+  const body = await response.json();
+  expect(body).toEqual({ ...expected, receiptId: expected.admitted ? expect.stringMatching(/^att_/) : null });
+  if (body.receiptId) {
+    const [receipt] = await database.select().from(attestations).where(eq(attestations.id, body.receiptId));
+    expect(receipt).toMatchObject({
+      type: 'inference.channel-speaker', subjectDid: expected.did, contextId: BOT,
+      payload: { botDid: BOT, orgDid: ORG, ...INPUT }, attestationStatus: null,
+    });
+  }
 }
 
 describe('speaker admission and fresh bot-scoped SQL', () => {

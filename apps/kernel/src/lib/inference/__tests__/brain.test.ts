@@ -51,8 +51,9 @@ vi.mock('@/src/lib/openrouter/connector', () => ({
   OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1',
 }));
 
+const { mockBrainWarn } = vi.hoisted(() => ({ mockBrainWarn: vi.fn() }));
 vi.mock('@imajin/logger', () => ({
-  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  createLogger: () => ({ info: vi.fn(), warn: mockBrainWarn, error: vi.fn() }),
 }));
 
 // Mock the DB lookup for app registrant DID
@@ -389,6 +390,8 @@ describe('resolveBrain — fails closed when a connected connector has no model 
     expect(err.message).toContain('Gemini');
     expect(err.message).toContain('/gemini/api/token');
     expect(err.message).not.toContain(GEMINI_KEY);
+    expect(JSON.stringify(err.failures)).not.toContain(GEMINI_KEY);
+    expect(JSON.stringify(mockBrainWarn.mock.calls)).not.toContain(GEMINI_KEY);
   });
 
   /**
@@ -585,7 +588,7 @@ describe('resolveBrain — fail closed with no env fallback', () => {
 
     expect(err).toBeInstanceOf(NoBrainSealedError);
     expect(err.failures).toEqual([
-      { connector: 'gemini', credentialDid: OWNER, cause: 'Error: vault integrity failure' },
+      { connector: 'gemini', credentialDid: OWNER, cause: 'credential_probe_failed' },
     ]);
   });
 });
@@ -661,9 +664,11 @@ describe('resolveBrain — a throwing connector is skipped, not fatal', () => {
     const err = await resolveBrain(OWNER).catch((e: unknown) => e as NoBrainSealedError);
 
     expect(err.message).toContain('1 connector probe(s) failed');
-    // A vault/provider message can carry the value being read, so it stays in
-    // `failures` and the logs — never in the message a surface may echo.
+    // A vault/provider message can carry the value being read; neither error
+    // metadata nor captured logs may retain it.
     expect(err.message).not.toContain(GEMINI_KEY);
+    expect(JSON.stringify(err.failures)).not.toContain(GEMINI_KEY);
+    expect(JSON.stringify(mockBrainWarn.mock.calls)).not.toContain(GEMINI_KEY);
   });
 
   it('records no failures when the DIDs simply have nothing sealed', async () => {

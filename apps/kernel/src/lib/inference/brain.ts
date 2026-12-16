@@ -43,6 +43,7 @@ import { forEachSequential } from '@/src/lib/async/sequential';
 import { expandUsableModels, resolvePickerModel, type UsableModel } from './model-catalog';
 import type { VerifiedInferenceOrgContext } from './auth';
 import { missingConnection, type ConnectionCaller } from '@/src/lib/kernel/connection-principal-policy';
+import type { TurnAttribution } from './turn-speaker';
 
 const log = createLogger('kernel:inference:brain');
 
@@ -55,6 +56,8 @@ export type BrainConnectorId = 'gemini' | 'anthropic' | 'xai' | 'openai' | 'moon
  * A bare DID string is accepted anywhere this is, and means "owner only".
  */
 export interface BrainCredentialContext {
+  /** Present only on inference turns, including turns without a reference. */
+  turn?: { reference: unknown };
   /** Acting supplier/user DID. Consent and attribution stay attached here. */
   ownerDid?: string;
   /** Invoking app/org DID that may provide the credential and pay for compute. */
@@ -72,7 +75,7 @@ export interface BrainCredentialContext {
  * `apiKey` is non-optional by construction — a brain without a credential is
  * not a brain. It must never be logged or returned to a caller.
  */
-export interface ResolvedBrain {
+export interface ResolvedBrain extends TurnAttribution {
   offeredModelIds?: string[];
   actorDid?: string;
   /** Allowlisted attribution only; no vault field or credential reference. */
@@ -325,9 +328,8 @@ const BRAIN_CONNECTORS: readonly BrainConnector[] = [
  * A connector that threw while being probed, rather than answering "nothing
  * sealed" (#1637).
  *
- * `cause` is a stringified error kept for server-side diagnosis only. It is
- * deliberately NOT folded into {@link NoBrainSealedError}'s message, which
- * reaches HTTP surfaces: an upstream message can embed the value being read.
+ * `cause` is a safe failure code only: vault/provider exceptions can embed
+ * the value being read and must never enter logs or error metadata.
  */
 export interface BrainConnectorFailure {
   connector: BrainConnectorId;
@@ -630,6 +632,18 @@ export async function resolveBrain(
   context: string | BrainCredentialContext,
   options?: ResolveBrainOptions,
 ): Promise<ResolvedBrain> {
+  if (typeof context !== 'string' && context.turn) {
+    const { resolveTurnBrain } = await import('./turn-brain');
+    return resolveTurnBrain(context, options);
+  }
+  return resolveCredentialBrain(context, options);
+}
+
+/** Shared sealed-card walk; turn relationship priority is handled before entering it. */
+async function resolveCredentialBrain(
+  context: string | BrainCredentialContext,
+  options?: ResolveBrainOptions,
+): Promise<ResolvedBrain> {
   if (typeof context !== 'string' && context.caller) {
     const principal = await callerPrincipal(context.caller);
     const brain = await resolveBrain({ ...principal, exclusive: true }, options);
@@ -817,14 +831,14 @@ async function probeConnector(connector: BrainConnector, did: string): Promise<C
   let creds: SealedCredentials | undefined;
   try {
     creds = await connector.load(did);
-  } catch (err) {
-    // Never log `err` alongside anything unsealed, and never surface it to a
-    // caller: a vault/provider message can carry the value being read.
+  } catch {
+    // Vault/provider diagnostics can carry the value being read. Retain only
+    // the attempted relationship and connector, never the exception.
     log.warn(
-      { credentialDid: did, connector: connector.id, err: String(err) },
+      { credentialDid: did, connector: connector.id },
       'brain connector probe failed — skipping this connector',
     );
-    return { kind: 'failed', failure: { connector: connector.id, credentialDid: did, cause: String(err) } };
+    return { kind: 'failed', failure: { connector: connector.id, credentialDid: did, cause: 'credential_probe_failed' } };
   }
   if (!creds) {
     // Not an error — this DID simply has no usable connection for this

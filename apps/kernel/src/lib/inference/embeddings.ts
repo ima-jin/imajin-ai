@@ -4,6 +4,8 @@ import { fetchUpstream } from './completions/errors';
 import { recordInferenceUsage } from './usage-ledger';
 import { egressSafeFetch } from '@/src/lib/kernel/egress-fetch';
 import { stripTrailingSlashes } from '@/src/lib/kernel/utils';
+import { turnUsageAttribution } from './turn-usage';
+import { inferenceText } from './org-inference-safety';
 
 export interface EmbeddingsBody {
   model: string;
@@ -32,13 +34,14 @@ export async function forwardEmbeddings(
   const response = brain.connector === 'local'
     ? await egressSafeFetch(url, init, { connector: brain.connector, timeoutMs: 30_000, pinnedIp: brain.pinnedIp })
     : await fetchUpstream(brain.connector, url, init, 30_000);
-  const text = await response.text();
+  const text = inferenceText(brain, await response.text());
   let parsed: { usage?: { prompt_tokens?: unknown; cost?: unknown }; id?: unknown } | undefined;
   try { parsed = JSON.parse(text); } catch { /* Unknown usage is still a metered attempt. */ }
   const cost = parsed?.usage?.cost;
   await recordInferenceUsage({
     ...meta,
     principalDid: brain.credentialDid,
+    ...turnUsageAttribution(brain),
     agentDid: brain.actorDid ?? meta.agentDid,
     provider: brain.connector,
     model: body.model,

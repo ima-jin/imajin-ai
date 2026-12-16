@@ -47,6 +47,9 @@ export const usageIncurred = usageSchema.table(
     turnId: text('turn_id'),                              // X-Turn-Id header; null when absent
     principalDid: text('principal_did').notNull(),        // owner DID whose sealed card supplied the credential
     agentDid: text('agent_did'),                          // invoking app DID (onBehalfOf); null when the owner called directly
+    speakerDid: text('speaker_did'),
+    keySource: text('key_source'),
+    speakerReferenceId: text('speaker_reference_id'),
     // #1147 emitter id. This module always writes the same literal; other
     // emitters (#1151) and the reconciliation pass (#1076) write their own.
     source: text('source').notNull().default('inference-passthrough'),

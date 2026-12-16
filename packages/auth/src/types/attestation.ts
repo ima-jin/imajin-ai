@@ -341,6 +341,7 @@ export const ATTESTATION_TYPES = [
   // from any other caller. See packages/auth/src/key-rotation.ts and
   // docs/security/node-key-roles-and-rotation.md.
   'key.rotated',
+  'inference.channel-speaker',
 ] as const;
 
 export type AttestationType = typeof ATTESTATION_TYPES[number];
@@ -364,6 +365,7 @@ export type AttestationType = typeof ATTESTATION_TYPES[number];
  */
 export const MECHANICAL_ATTESTATION_TYPES = [
   'agent.employee.binding',
+  'inference.channel-speaker',
   'profile.ssh-key.added',
   'profile.ssh-key.removed',
   'instance.install.requested',

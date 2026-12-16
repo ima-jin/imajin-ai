@@ -17,11 +17,13 @@
  */
 import { createLogger } from '@imajin/logger';
 import type { ResolvedBrain } from '../brain';
-import { fetchUpstream } from './errors';
+import { fetchUpstream, UpstreamTimeoutError, UpstreamUnavailableError } from './errors';
 import { egressSafeFetch } from '@/src/lib/kernel/egress-fetch';
 import { stripTrailingSlashes } from '@/src/lib/kernel/utils';
 import type { ChatCompletionsRequestBody, CompletionsRequestMetadata } from './types';
 import { recordInferenceUsage } from '../usage-ledger';
+import { turnUsageAttribution } from '../turn-usage';
+import { inferenceStream, inferenceText, protectedInference } from '../org-inference-safety';
 
 const log = createLogger('kernel:inference:completions:openai-compatible');
 
@@ -37,6 +39,21 @@ export async function forwardOpenAiCompatible(
   body: ChatCompletionsRequestBody,
   meta: CompletionsRequestMetadata,
 ): Promise<Response> {
+  try {
+    return await forwardOpenAiCompatibleInternal(brain, body, meta);
+  } catch (error) {
+    if (protectedInference(brain) && !(error instanceof UpstreamTimeoutError)) {
+      throw new UpstreamUnavailableError(brain.connector, 'Provider request failed');
+    }
+    throw error;
+  }
+}
+
+async function forwardOpenAiCompatibleInternal(
+  brain: ResolvedBrain,
+  body: ChatCompletionsRequestBody,
+  meta: CompletionsRequestMetadata,
+): Promise<Response> {
   if (!brain.baseURL) {
     // Every current openai-compatible BRAIN_CONNECTORS entry declares a
     // defaultBaseUrl; this only trips if a future entry forgets to. Fail
@@ -44,6 +61,8 @@ export async function forwardOpenAiCompatible(
     // DID's key.
     throw new Error(`completions_no_base_url: connector '${brain.connector}' has no baseURL configured`);
   }
+  // Kernel routing metadata is never a provider option.
+  const { turnSpeakerReference: _speakerReference, ...providerBody } = body;
 
   const stream = Boolean(body.stream);
   // #1923: ask OpenAI-compatible upstreams to emit a final usage-bearing SSE
@@ -58,8 +77,8 @@ export async function forwardOpenAiCompatible(
   // `tool_choice`, `response_format`, ...) still flows through `...body`
   // byte-for-byte untouched.
   const upstreamBody = stream
-    ? { ...body, model: brain.modelId, stream_options: { include_usage: true }, ...openrouterUsageOptions(brain) }
-    : { ...body, model: brain.modelId, ...openrouterUsageOptions(brain) };
+    ? { ...providerBody, model: brain.modelId, stream_options: { include_usage: true }, ...openrouterUsageOptions(brain) }
+    : { ...providerBody, model: brain.modelId, ...openrouterUsageOptions(brain) };
   const upstreamUrl = `${stripTrailingSlashes(brain.baseURL)}/chat/completions`;
 
   log.info(
@@ -116,7 +135,7 @@ export async function forwardOpenAiCompatible(
 
   const headers = new Headers();
   const contentType = upstream.headers.get('content-type');
-  if (contentType) headers.set('Content-Type', contentType);
+  if (contentType) headers.set('Content-Type', inferenceText(brain, contentType));
   if (stream) {
     headers.set('Cache-Control', 'no-cache');
     headers.set('Connection', 'keep-alive');
@@ -134,12 +153,12 @@ export async function forwardOpenAiCompatible(
   //     usage-bearing SSE chunk `stream_options.include_usage` asked for.
   //     Metering never delays or alters what the client receives.
   if (stream && upstream.body) {
-    const [clientBody, meterBody] = upstream.body.tee();
+    const [clientBody, meterBody] = inferenceStream(brain, upstream.body).tee();
     meterStreamForUsage(meterBody, brain, meta, upstream.ok);
     return new Response(clientBody, { status: upstream.status, headers });
   }
 
-  const text = await upstream.text();
+  const text = inferenceText(brain, await upstream.text());
   await recordOpenAiCompatibleUsage(text, brain, meta, upstream.ok);
   return new Response(text, { status: upstream.status, headers });
 }
@@ -213,6 +232,7 @@ async function recordOpenAiCompatibleUsage(rawBody: string, brain: ResolvedBrain
       turnId: meta.turnId,
       warpRunId: meta.warpRunId,
       principalDid: brain.credentialDid,
+      ...turnUsageAttribution(brain),
       agentDid: brain.actorDid ?? meta.agentDid,
       provider: brain.connector,
       model: brain.modelId,
@@ -289,6 +309,7 @@ function meterStreamForUsage(
       warpRunId: meta.warpRunId,
       principalDid: brain.credentialDid,
       agentDid: brain.actorDid ?? meta.agentDid,
+      ...turnUsageAttribution(brain),
       provider: brain.connector,
       model: brain.modelId,
       tokensIn: usage?.prompt_tokens,

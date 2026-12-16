@@ -84,6 +84,21 @@ describe('readUsageSummary', () => {
       { eq: ['principal_did', principalDid] }, { gte: ['created_at', from] }, { lt: ['created_at', to] },
     ] });
   });
+
+  it.each(['did:imajin:owner', 'did:imajin:business'])('keeps speaker totals inside billing owner %s', async (principalDid) => {
+    enqueue([
+      { provider: 'anthropic', speakerDid: 'did:imajin:speaker', costUsd: '2' },
+      { provider: 'openai', speakerDid: 'did:imajin:speaker', costUsd: '3' },
+      { provider: 'anthropic', speakerDid: null, costUsd: '4' },
+    ], [], []);
+    const result = await readUsageSummary({ principalDid, from: FROM, to: TO, windowLabel: '2026-08' });
+    expect(result.incurred).toEqual({
+      total: 9, byProvider: { anthropic: 6, openai: 3 }, bySpeaker: { 'did:imajin:speaker': 5 },
+    });
+    expect(whereCalls[0]).toEqual({ and: [
+      { eq: ['principal_did', principalDid] }, { gte: ['created_at', FROM] }, { lt: ['created_at', TO] },
+    ] });
+  });
   it('preserves legacy day-only billed API filtering and omits optional new views', async () => {
     enqueue([], [{ provider: 'warp', source: 'api', granularity: 'run', billedUsd: '1.23456789' }], []);
     const result = await readUsageSummary({ principalDid: PRINCIPAL_DID, from: FROM, to: TO, windowLabel: '2026-08' });
@@ -149,7 +164,7 @@ describe('readUsageSummary', () => {
 
     const result = await readUsageSummary({ principalDid: PRINCIPAL_DID, from: FROM, to: TO, windowLabel: '2026-08' });
 
-    expect(result.incurred).toEqual({ total: 15.5, byProvider: { anthropic: 10, openai: 5.5 } });
+    expect(result.incurred).toEqual({ total: 15.5, byProvider: { anthropic: 10, openai: 5.5 }, bySpeaker: {} });
   });
 
   it('counts an api-sourced day-granularity billed row but excludes its overlapping month bucket', async () => {

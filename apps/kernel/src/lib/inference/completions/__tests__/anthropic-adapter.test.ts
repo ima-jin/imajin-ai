@@ -42,33 +42,50 @@ describe('forwardAnthropic', () => {
     vi.clearAllMocks();
     mockGetModel.mockReturnValue(FAKE_MODEL);
   });
-  it('uses member attribution and org provenance for a generated org completion, without credential echoes', async () => {
+  it('protects personal turn keys in generated responses, usage and SDK failures', async () => {
+    const brain = { ...ANTHROPIC_BRAIN, keySource: 'speaker_personal' as const };
+    mockGenerateText.mockResolvedValueOnce({
+      text: brain.apiKey, toolCalls: [], finishReason: 'stop',
+      usage: { inputTokens: 1, outputTokens: 2 }, response: { id: brain.apiKey },
+    });
+    const response = await forwardAnthropic(brain, { messages: [] }, {});
+    expect(await response.text()).not.toContain(brain.apiKey);
+    expect(JSON.stringify(mockRecordInferenceUsage.mock.calls)).not.toContain(brain.apiKey);
+    mockGetModel.mockImplementationOnce(() => { throw new Error(brain.apiKey); });
+    const error = await forwardAnthropic(brain, { messages: [] }, {}).catch(error => error);
+    expect(error.status).toBe(502);
+    expect(String(error)).not.toContain(brain.apiKey);
+  });
+  it('uses credential-owner billing and org provenance for a generated org completion, without credential echoes', async () => {
     const apiKey = randomUUID();
     const orgUsage = { memberDid: 'did:imajin:member', orgDid: 'did:imajin:org', grantId: 'grant', connectionId: 'connection' };
     mockGenerateText.mockResolvedValueOnce({
       text: apiKey, toolCalls: [], finishReason: 'stop',
       usage: { inputTokens: 1, outputTokens: 2 }, response: { id: apiKey },
     });
-    const response = await forwardAnthropic({ ...ANTHROPIC_BRAIN, apiKey, orgUsage }, { messages: [] }, {});
+    const evidence = { speakerDid: orgUsage.memberDid, speakerReferenceId: 'msg_prompt', keySource: 'speaker_org_grant' as const };
+    const response = await forwardAnthropic({ ...ANTHROPIC_BRAIN, apiKey, orgUsage, ...evidence }, { messages: [] }, {});
     expect(await response.text()).not.toContain(apiKey);
     expect(mockRecordInferenceUsage).toHaveBeenCalledWith(expect.objectContaining({
-      principalDid: orgUsage.memberDid,
+      principalDid: ANTHROPIC_BRAIN.credentialDid,
+      ...evidence,
       metadata: { orgDid: orgUsage.orgDid, grantId: orgUsage.grantId, connectionId: orgUsage.connectionId },
       externalId: '[redacted]',
     }));
   });
-  it('attributes streamed org usage to the member and hides provider errors', async () => {
+  it('bills streamed org usage to the credential owner and hides provider errors', async () => {
     const apiKey = randomUUID();
     const orgUsage = { memberDid: 'did:imajin:member', orgDid: 'did:imajin:org', grantId: 'grant', connectionId: 'connection' };
     async function* parts() {
       yield { type: 'error', error: new Error(apiKey) };
     }
     mockStreamText.mockReturnValueOnce({ fullStream: parts() });
-    const response = await forwardAnthropic({ ...ANTHROPIC_BRAIN, apiKey, orgUsage }, { messages: [], stream: true }, {});
+    const evidence = { speakerDid: orgUsage.memberDid, speakerReferenceId: 'msg_prompt', keySource: 'speaker_org_grant' as const };
+    const response = await forwardAnthropic({ ...ANTHROPIC_BRAIN, apiKey, orgUsage, ...evidence }, { messages: [], stream: true }, {});
     const { onFinish } = mockStreamText.mock.calls[0][0];
     onFinish({ finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 2 }, response: { id: 'msg_test' } });
     expect(await response.text()).not.toContain(apiKey);
-    expect(mockRecordInferenceUsage).toHaveBeenCalledWith(expect.objectContaining({ principalDid: orgUsage.memberDid }));
+    expect(mockRecordInferenceUsage).toHaveBeenCalledWith(expect.objectContaining({ principalDid: ANTHROPIC_BRAIN.credentialDid, ...evidence }));
   });
   it.each(['model', 'generate', 'stream'])('does not expose org credentials from a %s failure', async failure => {
     const apiKey = randomUUID();

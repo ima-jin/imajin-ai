@@ -88,6 +88,26 @@ function flushMicrotasks(): Promise<void> {
 }
 
 describe('recordInferenceUsage', () => {
+  it.each(['speaker_personal', 'agent_own', 'speaker_org_grant', 'org'] as const)(
+    'persists %s speaker evidence while billing only the credential owner', async keySource => {
+      await recordInferenceUsage({
+        principalDid: OWNER, agentDid: 'did:imajin:bot', provider: 'xai', model: 'grok-4',
+        speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
+        tokensIn: 1_000_000, tokensOut: 1_000_000,
+      });
+      await flushMicrotasks();
+      expect(insertCalls.find(call => call.table === 'usageIncurred')?.values).toMatchObject({
+        principalDid: OWNER, speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
+      });
+      expect(insertCalls.find(call => call.table === 'transactions')?.values.fromDid).toBe(OWNER);
+      expect(insertCalls.find(call => call.table === 'balanceRollups')?.values.did).toBe(OWNER);
+      expect(mockPublish).toHaveBeenCalledWith('usage.incurred', expect.objectContaining({
+        subject: OWNER, payload: expect.objectContaining({
+          speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
+        }),
+      }));
+    },
+  );
   it('charges embedding input tokens to the same model ledger, connector budget and signed usage chain as chat', async () => {
     await recordInferenceUsage({
       principalDid: OWNER, agentDid: 'did:imajin:box', provider: 'openrouter',
@@ -382,6 +402,9 @@ describe('receipt projection SQL integration', () => {
       const baseline = readFileSync(new URL('../../../../../../migrations/0001_kernel_baseline.sql', import.meta.url), 'utf8');
       const table = baseline.match(/CREATE TABLE usage\.incurred \([\s\S]*?\n\);/)?.[0];
       await pg.exec(`CREATE SCHEMA usage; ${table} ALTER TABLE usage.incurred ADD PRIMARY KEY (id);`);
+      const migration = readFileSync(new URL('../../../../../../migrations/0247_inference_turn_speaker.sql', import.meta.url), 'utf8');
+      await pg.exec(migration);
+      await pg.exec(migration); // Forward migration is safe to repeat.
       projectionSql.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const text = strings.reduce((result, part, index) => result + (index ? `$${index}` : '') + part, '');
         return (await pg.query(text, values)).rows;
@@ -430,6 +453,9 @@ describe('receipt projection SQL integration', () => {
       const baseline = readFileSync(new URL('../../../../../../migrations/0001_kernel_baseline.sql', import.meta.url), 'utf8');
       const table = baseline.match(/CREATE TABLE usage\.incurred \([\s\S]*?\n\);/)?.[0];
       await pg.exec(`CREATE SCHEMA usage; ${table} ALTER TABLE usage.incurred ADD PRIMARY KEY (id);`);
+      const migration = readFileSync(new URL('../../../../../../migrations/0247_inference_turn_speaker.sql', import.meta.url), 'utf8');
+      await pg.exec(migration);
+      await pg.exec(migration); // Forward migration is safe to repeat.
       projectionSql.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const text = strings.reduce((result, part, index) => result + (index ? `$${index}` : '') + part, '');
         return (await pg.query(text, values)).rows;
@@ -471,6 +497,9 @@ describe('receipt projection SQL integration', () => {
       const baseline = readFileSync(new URL('../../../../../../migrations/0001_kernel_baseline.sql', import.meta.url), 'utf8');
       const table = baseline.match(/CREATE TABLE usage\.incurred \([\s\S]*?\n\);/)?.[0];
       await pg.exec(`CREATE SCHEMA usage; ${table} ALTER TABLE usage.incurred ADD PRIMARY KEY (id);`);
+      const migration = readFileSync(new URL('../../../../../../migrations/0247_inference_turn_speaker.sql', import.meta.url), 'utf8');
+      await pg.exec(migration);
+      await pg.exec(migration); // Forward migration is safe to repeat.
       await recordInferenceUsage({
         principalDid: OWNER, agentDid: 'did:imajin:delegated', provider: 'xai', model: 'grok-4',
         tokensIn: 100, tokensOut: 50,

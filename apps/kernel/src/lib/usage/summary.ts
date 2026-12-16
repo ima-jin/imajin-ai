@@ -26,7 +26,7 @@ export interface UsageSummaryQuery {
 export interface UsageSummaryResult {
   did: string;
   window: string;
-  incurred: { total: number; byProvider: Record<string, number> };
+  incurred: { total: number; byProvider: Record<string, number>; bySpeaker: Record<string, number> };
   billed: { total: number; byVendor: Record<string, number>; bySource: Record<string, number> };
   drift: number;
   rollup: { attestationId: string; signedAt: string } | null;
@@ -42,17 +42,19 @@ function toNumber(value: string | number | null): number {
 interface IncurredRow {
   provider: string;
   costUsd: string | null;
+  speakerDid?: string | null;
 }
 
 async function readIncurredByProvider(principalDid: string, from: Date, to: Date): Promise<IncurredRow[]> {
   return await db
     .select({
       provider: usageIncurred.provider,
+      speakerDid: usageIncurred.speakerDid,
       costUsd: sql<string | null>`SUM(${usageIncurred.costUsd})`,
     })
     .from(usageIncurred)
     .where(and(eq(usageIncurred.principalDid, principalDid), gte(usageIncurred.createdAt, from), lt(usageIncurred.createdAt, to)))
-    .groupBy(usageIncurred.provider);
+    .groupBy(usageIncurred.provider, usageIncurred.speakerDid);
 }
 
 interface BilledRow {
@@ -130,11 +132,13 @@ export async function readUsageSummary(query: UsageSummaryQuery): Promise<UsageS
   ]);
 
   const byProvider: Record<string, number> = {};
+  const bySpeaker: Record<string, number> = {};
   let incurredTotal = 0;
   for (const row of incurredRows) {
     const amount = toNumber(row.costUsd);
     byProvider[row.provider] = (byProvider[row.provider] ?? 0) + amount;
     incurredTotal += amount;
+    if (row.speakerDid) bySpeaker[row.speakerDid] = (bySpeaker[row.speakerDid] ?? 0) + amount;
   }
 
   const byVendor: Record<string, number> = {};
@@ -154,7 +158,7 @@ export async function readUsageSummary(query: UsageSummaryQuery): Promise<UsageS
   return {
     did: principalDid,
     window: windowLabel,
-    incurred: { total: incurredTotal, byProvider },
+    incurred: { total: incurredTotal, byProvider, bySpeaker },
     billed: { total: billedTotal, byVendor, bySource },
     drift,
     rollup,

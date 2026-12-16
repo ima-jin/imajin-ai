@@ -17,6 +17,11 @@
 4. New canonical primitive? Add a row.
 
 ## The primitives
+Inference turns use `inferenceBrainContext(context, inferenceTurnReference(request, body))`
+and `resolveBrain` for speaker-aware credential priority. `resolveTurnSpeaker`
+verifies kernel chat references or bot/org-bound channel receipts; a raw speaker
+DID is never authority. Usage bills `brain.credentialDid` and separately projects
+speaker/source/reference through `turnUsageAttribution`.
 
 | Concern | Canonical primitive | Location | Do NOT |
 |---------|--------------------|----------|--------|

@@ -45,6 +45,14 @@ describe('embeddings route', () => {
     expect(response.headers.get('Retry-After')).toBe('10');
     expect(mocks.auth).not.toHaveBeenCalled();
   });
+  it('threads a speaker reference to the canonical turn resolver', async () => {
+    const caller = { actorDid: 'did:imajin:bot', actingAs: 'did:imajin:org' };
+    mocks.auth.mockResolvedValue({ ok: true, context: { ownerDid: caller.actingAs, caller } });
+    await POST(request({ ...body, turnSpeakerReference: 'msg_prompt' }));
+    expect(mocks.brain).toHaveBeenCalledWith(expect.objectContaining({
+      caller, turn: { reference: 'msg_prompt' },
+    }), expect.anything());
+  });
   it.each([401, 403])('denies auth/scope/acting-as failures (%s) before credential resolution', async status => {
     mocks.auth.mockResolvedValue({ ok: false, error: 'denied', status });
     expect((await POST(request())).status).toBe(status);
@@ -61,7 +69,7 @@ describe('embeddings route', () => {
     expect(response.headers.get('Access-Control-Allow-Origin')).toBe('https://agent.test');
     expect(await response.json()).toEqual({ data: [{ embedding: [0.1] }] });
     expect(mocks.auth).toHaveBeenCalledWith(expect.anything(), 'infer:completions');
-    expect(mocks.brain).toHaveBeenCalledWith(context, expect.objectContaining({ model: body.model }));
+    expect(mocks.brain).toHaveBeenCalledWith({ ...context, turn: { reference: null } }, expect.objectContaining({ model: body.model }));
     expect(mocks.registration).toHaveBeenCalledWith(ownerDid, 'openai');
     expect(mocks.cap).toHaveBeenCalledWith('existing-budget', { amount: 5 });
     expect(mocks.forward).toHaveBeenCalledWith(expect.objectContaining({ credentialDid: ownerDid }), body,

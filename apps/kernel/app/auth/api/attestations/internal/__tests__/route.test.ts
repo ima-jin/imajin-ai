@@ -142,7 +142,7 @@ describe('node-issued-only types (#2081)', () => {
     expect(h.mockInsertValues).not.toHaveBeenCalled();
     expect(h.mockPublish).not.toHaveBeenCalled();
   });
-  it.each(['onboard.link.sent', 'onboard.link.requested'])('rejects caller-forged %s even with an internal credential', async (type) => {
+  it.each(['onboard.link.sent', 'onboard.link.requested', 'inference.channel-speaker'])('rejects caller-forged %s even with an internal credential', async (type) => {
     const res = await POST(makeReq({
       issuer_did: 'did:imajin:node', subject_did: SUBJECT, type,
     }));
