@@ -45,7 +45,7 @@ export function MyAgentsPanel() {
       Pending agents cannot act or bill to the organization. Decisions are recorded in a node-signed acceptance record.</p>
     <button type="button" onClick={refresh} className="min-h-11 px-3 text-amber-300 underline">Refresh my agents</button>
     {error && <p role="alert">My agents unavailable. Refresh to retry.</p>}
-    {message && <p role="status">{message}</p>}
+    {message && <output>{message}</output>}
     {data && <p className="text-xs text-gray-400">Employee: {data.employeeDid}</p>}
     {data?.agents.length === 0 && <p>No agents bound to you.</p>}
     {data?.agents.map(agent => <article key={agent.id} aria-label={`Employee agent ${agent.handle}`}

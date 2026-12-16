@@ -402,7 +402,7 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
 /** Consent is already committed. Rendering/custody failures stay visible and never erase the acceptance. */
 export async function prepareAcceptedProvision(id: string) {
   const row = await getProvision(id);
-  if (!row || row.bindingStatus !== 'accepted' || row.revokedAt) return { prepared: false };
+  if (row?.bindingStatus !== 'accepted' || row.revokedAt) return { prepared: false };
   let steps = row.steps;
   try {
     steps = await prepareWakeForRow(row, steps);

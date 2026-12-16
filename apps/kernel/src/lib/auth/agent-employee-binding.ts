@@ -41,7 +41,7 @@ export function prepareBindingEvent(
 }
 
 /** Bound-person projection, deliberately independent of the selected org context. */
-export async function listEmployeeAgents(employeeDid: string) {
+export function listEmployeeAgents(employeeDid: string) {
   return db.select({
     id: agentProvisions.id, agentDid: agentProvisions.agentDid, handle: agentProvisions.handle,
     orgDid: agentProvisions.servingDid, orgName: identities.name, orgHandle: identities.handle,
