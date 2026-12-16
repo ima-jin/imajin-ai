@@ -155,7 +155,7 @@ function connectionDeliverySafety(scope: string, error: unknown): MailDeliverySa
   const beforeTransport = [
     'invalid_mail_message_ref', 'mail_signing_or_sender_unavailable', 'mail_not_configured',
     'SMTP not fully configured', 'POSTAL_API_URL not configured', 'POSTAL_API_KEY not configured',
-    'SENDGRID_API_KEY not set',
+    'No API key configured',
   ];
   return typeof error === 'string' && beforeTransport.includes(error)
     ? {} : { retryable: false, deliveredMayHaveOccurred: true };

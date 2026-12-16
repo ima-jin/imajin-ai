@@ -77,6 +77,22 @@ describe('connection request verified email policy (#3013)', () => {
     expect(outcome?.[1][1]).toBe('uncertain');
   });
 
+  it.each([
+    'invalid_mail_message_ref', 'mail_signing_or_sender_unavailable', 'mail_not_configured',
+    'SMTP not fully configured', 'POSTAL_API_URL not configured', 'POSTAL_API_KEY not configured',
+    'No API key configured',
+  ])('allows safe retry for the explicit pre-transport error %s', async error => {
+    verifiedRecipient();
+    vi.mocked(sendEmail).mockResolvedValueOnce({ success: false, error });
+    const res = await POST(makeReq(requestBody()));
+    const body = await res.json();
+    expect(body).toMatchObject({ sent: false, emailResolved: true });
+    expect(body.retryable).toBeUndefined();
+    expect(body.deliveredMayHaveOccurred).toBeUndefined();
+    const outcome = mockEmailSql.mock.calls.find(([sql]) => sql.includes('UPDATE notify.email_attempts'));
+    expect(outcome?.[1][1]).toBe('failed');
+  });
+
   it('respects email opt-out without losing in-app notification', async () => {
     mockSelectLimit.mockResolvedValueOnce([{ email: false, inapp: true }]);
     await POST(makeReq(requestBody()));
