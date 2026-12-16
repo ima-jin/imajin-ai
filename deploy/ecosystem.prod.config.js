@@ -48,6 +48,7 @@ module.exports = {
       "node_args": "--env-file=/home/jin/prod/imajin-ai/apps/kernel/.env.local",
       "env": {
         "NODE_ENV": "production",
+        "RELAY_AUTHORITY": "registry.imajin.ai",
         "VAULT_PATH": "~/.imajin/vault.prod.json"
       },
       "max_restarts": 10,

@@ -202,6 +202,14 @@ async function handler(request: Request) {
   const headers = new Headers(request.headers);
   headers.delete(RELAY_WRITER_DID_HEADER);
   if (writerDid) headers.set(RELAY_WRITER_DID_HEADER, writerDid);
+  // Admission already happened above. Even in `open` mode, upstream rejects
+  // non-API-AUTH Authorization headers instead of treating them as anonymous.
+  // Only operation ingestion bypasses that second verifier; content routes
+  // retain their independent API-AUTH/resource-authorization requirements.
+  if (writerDid && request.method === 'POST' && relayPath.replace(/\/$/, '') === '/proof/v1/operations') {
+    headers.delete('authorization');
+    headers.delete('cookie');
+  }
 
   const relayRequest = new Request(relayUrl.toString(), {
     method: request.method,

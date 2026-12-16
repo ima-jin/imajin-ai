@@ -27,6 +27,7 @@ module.exports = {
       "env": {
         "PORT": 3000,
         "NODE_ENV": "production",
+        "RELAY_AUTHORITY": "dev-registry.imajin.ai",
         "VAULT_PATH": "~/.imajin/vault.dev.json"
       },
       "max_restarts": 10,

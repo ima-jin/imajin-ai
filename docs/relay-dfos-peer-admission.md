@@ -34,8 +34,8 @@ deferred.
   dropped the upstream auth-token wrapper, so
   `apps/kernel/src/lib/registry/relay/legacy-auth-token.ts` keeps these
   claim semantics over `@metalabel/dfos-protocol/crypto`'s `verifyJwt`;
-  reconciling admission with the relay's API-AUTH identity proofs is
-  #3307. The JWS `kid` header (`did:dfos:xxx#key_yyy`) names the signer; the
+  #3307 retains this adapter for the compatibility reasons below.
+  The JWS `kid` header (`did:dfos:xxx#key_yyy`) names the signer; the
   signer's current auth key is resolved from this relay's own `RelayStore`
   (`getIdentityChain`) and passed to that local `verifyAuthToken` along with this relay's own DFOS DID as the expected
   audience. Any failure — malformed token, unknown signer, bad signature,
@@ -56,6 +56,50 @@ deferred.
   directly (mint/revoke the `relay.peer` attestation), the same functions
   the relay's own admission check reads.
 - **Read paths are unchanged.** This is a write-path change only.
+
+## DFOS 0.55: one operation-write gate
+
+The upstream `proof-required` ingestion ladder is **not equivalent** to the
+#2132 ruling: API-AUTH accepts request-bound identity proofs, not
+`Authorization: DFOS <auth-token JWT>`, Imajin Bearer tokens or session cookies.
+It would reject the explicitly retained credential schemes before evaluating
+an `admissionPolicy`. `dfos-write-auth.ts` therefore remains active, not dead
+compatibility code. Its JWT proves a current auth key and the relay-DID audience;
+it is not an API-AUTH host-bound/replay-cached request proof.
+
+`createCustomRelay` explicitly sets `ingestion: 'open'` and a pass-through
+`admissionPolicy`. The Next proxy remains the sole operation admission decision.
+After successful authorization it removes `Authorization` and cookies **only
+for POST /proof/v1/operations**, because upstream rejects presented non-API-AUTH
+headers even in open mode. Rejected requests never reach ingestion, and the
+client cannot supply the trusted writer audit header. The internal Hono app
+must never be mounted publicly without the Next gate. Peer sync remains an
+operator-configured pull path, not unauthenticated public ingestion.
+
+Content writes keep their existing outer gate and upstream API-AUTH/resource
+authorization; this change does not translate legacy credentials into API-AUTH
+blob credentials or weaken resource permissions.
+
+### Authority and discovery
+
+`RELAY_AUTHORITY` configures API-AUTH's expected host, not a header-derived
+authority: dev `dev-registry.imajin.ai`, prod `registry.imajin.ai`. Proofs for
+other hosts fail closed. The legacy `jin.imajin.ai/registry/relay` path (and dev
+equivalent) keeps public proof-plane reads. API-AUTH-authenticated routes on
+either mount accept only proofs naming the configured canonical authority;
+legacy operation credentials retain their original relay-DID/Imajin semantics.
+The existing Next proxy removes `/registry/relay` before handing a request to
+the embedded relay. Its API-AUTH verifier therefore sees the relay-local
+origin-form target (for example `/content/<id>/blob`, including the query),
+not the kernel mount prefix. Clients must sign that target; host binding still
+uses only `RELAY_AUTHORITY`.
+
+The relay serves the upstream 0.55 document at `/openapi.json`, advertised by
+`/.well-known/dfos-relay`'s `openapi` field. On the kernel path mount, fetch
+`/registry/relay/openapi.json`. Canonical-host reverse-proxy routing is tracked
+by #3309 (still open): it must forward the advertised root-relative
+`/openapi.json` as well as the well-known path and `/relay/*`; this code does
+not deploy a Caddy change or claim those hosts already serve without redirects.
 
 ## Operator runbook
 

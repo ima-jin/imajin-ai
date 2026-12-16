@@ -122,6 +122,25 @@ live spec, such as [auth](https://jin.imajin.ai/auth/api/spec),
 
 ## Environment validation
 
+### DFOS relay authority
+
+`RELAY_AUTHORITY` is the relay's configured API-AUTH `host[:port]`, without a
+scheme, path or trailing slash. Hosted pm2 environments set
+`dev-registry.imajin.ai` (dev) and `registry.imajin.ai` (prod); local development
+uses `localhost:3000`. It is read at relay construction, never from `Host`,
+`X-Forwarded-Host` or the request URL. Restart the kernel after changing it.
+An unset authority leaves upstream API-AUTH routes unavailable (503).
+
+The canonical relay serves `/openapi.json` and advertises it in
+`/.well-known/dfos-relay`. Reads also remain available through
+`/registry/relay/*` on the kernel origin. API-AUTH proofs on either mount must
+name the canonical configured authority; a proof for `jin.imajin.ai` is not
+accepted in place of `registry.imajin.ai` (likewise dev). Operation ingestion
+retains the single compatibility gate, not a second API-AUTH check:
+DFOS JWTs bind to the relay DID and require a live `relay.peer` attestation;
+Imajin Bearer/session credentials remain accepted. See the
+[admission contract](relay-dfos-peer-admission.md#dfos-055-one-operation-write-gate).
+
 `scripts/check-env.ts` runs before builds and checks `.env.local` against
 `.env.example`. A missing required variable fails. A missing entire file is a
 hard error for an ecosystem deploy target; an undeployed workspace is a warning.

@@ -12,12 +12,16 @@ import { parseDfosAuthorization, verifyDfosWrite, type DfosWriteAuthDeps } from 
  * from an attested peer DID. Reads stay open so the proof log remains
  * publicly verifiable.
  *
- * Relay write surface in @metalabel/dfos-web-relay 0.13.x:
+ * Core write surface in @metalabel/dfos-web-relay 0.55:
  *   POST /proof/v1/operations
  *   PUT  /content/:contentId/blob/:operationCID
  *
  * PATCH/DELETE are gated too even though the library exposes none today — a
  * future relay version must not become writable by accident.
+ * Operation ingestion uses upstream `open` + a pass-through admissionPolicy:
+ * this compatibility gate is the only admission decision (#3307). Content
+ * writes additionally retain upstream's resource authorization, not a second
+ * peer-admission decision.
  */
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 

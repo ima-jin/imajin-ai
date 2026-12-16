@@ -2,7 +2,8 @@ import { verifyJwt } from '@metalabel/dfos-protocol/crypto';
 import { z } from 'zod';
 
 // 0.55 removed the auth-token wrapper. Keep the #2132 gate's old JWT
-// semantics until #3307 reconciles admission with API-AUTH identity proofs.
+// semantics: #3307 retains these credentials because API-AUTH is not a
+// drop-in replacement for the #2132 DFOS JWT + Imajin admission contract.
 const claims = z.looseObject({
   iss: z.string(),
   sub: z.string(),
