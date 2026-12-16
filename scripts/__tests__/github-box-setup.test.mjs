@@ -23,7 +23,7 @@ beforeEach(() => {
   mkdirSync(join(directory, 'etc/systemd/system'));
   writeFileSync(join(directory, 'setup.sh'), script);
   writeFileSync(join(directory, 'github-tls.mjs'), readFileSync(new URL('../../deploy/github-box/github-tls.mjs', import.meta.url)));
-  executable('id', "console.log('0');");
+  executable('id', "console.log(process.env.TEST_UID ?? '0');");
   for (const name of ['getent', 'chown', 'update-ca-certificates']) executable(name, '');
   executable('systemctl', `require('fs').appendFileSync(${JSON.stringify(join(directory, 'systemctl'))}, process.argv.slice(2).join(' ')+'\\n');`);
   executable('install', `
@@ -83,5 +83,22 @@ describe.skipIf(process.platform !== 'linux')('box setup with isolated privilege
     expect(() => setup()).toThrow();
     expect(() => readFileSync(join(directory, 'gitconfig'))).toThrow();
     expect(() => readFileSync(join(directory, 'gh/hosts.yml'))).toThrow();
+  });
+  it('refuses a non-root caller before any configuration write', () => {
+    env.TEST_UID = '1000';
+    expect(() => setup()).toThrow();
+    expect(() => readFileSync(join(directory, 'gitconfig'))).toThrow();
+  });
+  it.each([{ args: [] }, { args: ['fixture', 'unexpected'] }])('refuses an invalid argument count %#', ({ args }) => {
+    expect(() => execFileSync('bash', [join(directory, 'setup.sh'), ...args], { env, stdio: 'pipe' })).toThrow();
+    expect(() => readFileSync(join(directory, 'gitconfig'))).toThrow();
+  });
+  it('refuses a TLS key symlink without overwriting its target', () => {
+    const target = join(directory, 'untouched-key');
+    writeFileSync(target, 'retained fixture');
+    mkdirSync(join(directory, 'etc/imajin/github-box'));
+    symlinkSync(target, join(directory, 'etc/imajin/github-box/tls.key'));
+    expect(() => setup()).toThrow();
+    expect(readFileSync(target, 'utf8')).toBe('retained fixture');
   });
 });
