@@ -19,6 +19,7 @@ import {
   resolveAnthropicBrain,
   withCorsHeaders,
 } from '@/src/lib/inference/anthropic-messages/route-support';
+import { inferenceTurnReference } from '@/src/lib/inference/route-context';
 
 const log = createLogger('kernel:inference:anthropic-count-tokens-route');
 
@@ -30,7 +31,10 @@ export async function POST(request: NextRequest) {
   const { cors, ownerDid, appDid, bodyText, orgContext, caller } = guarded.value;
 
   try {
-    const brain = await resolveAnthropicBrain(ownerDid, appDid, extractRequestedModel(bodyText), orgContext, caller);
+    let referenceBody: unknown;
+    try { referenceBody = JSON.parse(bodyText); } catch { /* Existing body validation owns the 400. */ }
+    const brain = await resolveAnthropicBrain(ownerDid, appDid, extractRequestedModel(bodyText), orgContext, caller,
+      inferenceTurnReference(request, referenceBody));
 
     const prepared = applySealedModel(bodyText, brain.modelId);
     if (!prepared.ok) {

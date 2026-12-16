@@ -4,7 +4,8 @@ info:
   version: "1.0.0"
   description: |
     Sealed-connector inference discovery and turn routing.
-    POST /v1/chat/completions and POST /v1/messages accept the optional
+    POST /v1/chat/completions, POST /v1/messages, POST /v1/messages/count_tokens
+    and POST /v1/embeddings accept the optional
     X-Imajin-Speaker-Reference header or JSON turnSpeakerReference field
     (header takes precedence). Supply a kernel chat message id (msg_...) or
     the receiptId (att_...) returned by POST /auth/api/channel-link/speaker.

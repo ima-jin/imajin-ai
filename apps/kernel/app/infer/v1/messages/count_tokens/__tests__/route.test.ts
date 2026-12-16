@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   resetAnthropicRouteMocks,
   mockResolveBrain,
+  mockResolveInferenceAuth,
   makeAnthropicPostRequest,
   OWNER_DID,
   APP_DID,
@@ -33,6 +34,16 @@ beforeEach(() => {
 });
 
 describe('POST /infer/v1/messages/count_tokens', () => {
+  it('uses the same speaker-reference resolver and strips the field before forwarding', async () => {
+    const caller = { actorDid: APP_DID, actingAs: OWNER_DID };
+    mockResolveInferenceAuth.mockResolvedValue({ ok: true, context: { ownerDid: OWNER_DID, appDid: APP_DID, caller } });
+    const response = await POST(makeReq({ body: JSON.stringify({ messages: [], turnSpeakerReference: 'msg_prompt' }) }));
+    expect(response.status).toBe(200);
+    expect(mockResolveBrain).toHaveBeenCalledWith(expect.objectContaining({
+      caller, turn: { reference: 'msg_prompt' },
+    }), { connectors: ['anthropic'] });
+    expect(JSON.parse(mockForwardAnthropicCountTokens.mock.calls[0][1])).not.toHaveProperty('turnSpeakerReference');
+  });
   it('resolves the brain restricted to the anthropic connector and forwards the count_tokens call unmetered', async () => {
     const res = await POST(makeReq());
 

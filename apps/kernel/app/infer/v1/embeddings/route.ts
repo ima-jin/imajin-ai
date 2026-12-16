@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { rateLimit, getClientIP } from '@imajin/config';
 import { corsHeaders } from '@/src/lib/kernel/cors';
 import { resolveInferenceAuth } from '@/src/lib/inference/auth';
-import { inferenceBrainContext } from '@/src/lib/inference/route-context';
+import { inferenceBrainContext, inferenceTurnReference } from '@/src/lib/inference/route-context';
 import { resolveBrain } from '@/src/lib/inference/brain';
 import { mapBrainErrorToHttp } from '@/src/lib/inference/brain-http-errors';
 import { mapUpstreamErrorToHttp } from '@/src/lib/inference/completions/errors';
@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
   }
   if (!validBody(body)) return NextResponse.json({ error: 'A model and non-empty text input (at most 2048 strings / 1MB) are required' }, { status: 400, headers: cors });
   try {
-    const brain = await resolveBrain(inferenceBrainContext(auth.context), {
+    const brain = await resolveBrain(inferenceBrainContext(auth.context, inferenceTurnReference(request, body)), {
       model: body.model,
       connectors: ['gemini', 'xai', 'openai', 'moonshot', 'zai', 'local', 'openrouter'],
     });
