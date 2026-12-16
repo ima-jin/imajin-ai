@@ -50,6 +50,7 @@ export const ATTESTATION_TYPES = [
   'domain.revoked',
   'cloudflare.mutation',
   'mail.sent',
+  'notification.email.attempt',
   'mail.domain.changed',
   'event.attendance',
   'institution.verified',
@@ -415,6 +416,7 @@ export const MECHANICAL_ATTESTATION_TYPES = [
   'domain.revoked',
   'cloudflare.mutation',
   'mail.sent',
+  'notification.email.attempt',
   'identity.owner.transferred',
   'mail.domain.changed',
   // #2894 — unilateral read provenance, never awaiting a countersignature.

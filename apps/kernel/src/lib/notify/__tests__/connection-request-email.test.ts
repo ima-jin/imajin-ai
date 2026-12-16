@@ -1,50 +1,59 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CONNECTION_REQUEST_SCOPE, deliverConnectionRequestEmail, sanitizeConnectionRequestData } from '../connection-request-email';
 
-const { begin } = vi.hoisted(() => ({ begin: vi.fn() }));
-vi.mock('@imajin/db', () => ({ getClient: () => ({ begin }) }));
+const mocks = vi.hoisted(() => ({ begin: vi.fn(), sign: vi.fn() }));
+vi.mock('@imajin/db', () => ({ getClient: () => ({ begin: mocks.begin }) }));
+vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: mocks.sign }));
 
+const pg = new PGlite();
+const migration = readFileSync('migrations/0246_notification_email_attempts.sql', 'utf8');
 const recipientDid = 'did:imajin:recipient';
 const fromDid = 'did:imajin:sender';
-const now = new Date('2026-01-02T12:00:00Z').getTime();
-type Prior = { recipient: string; from: string; scope: string; channels: string[]; createdAt: number };
-let prior: Prior[];
-let queries: Array<{ sql: string; values: unknown[] }>;
+const pool = { inFlight: 0 };
+let failOutcome = false;
+let failClaim = false;
 
-/** Models DB locks/commits to exercise callback ordering, not a substitute for a live DB test. */
-beforeEach(() => {
+beforeAll(async () => {
+  await pg.exec(`
+    CREATE SCHEMA auth; CREATE SCHEMA notify;
+    CREATE TABLE auth.credentials (id text, did text, type text, value text, verified_at timestamptz);
+    CREATE TABLE notify.notifications (id text PRIMARY KEY, recipient_did text, scope text,
+      data jsonb, channels_sent text[], created_at timestamptz DEFAULT now());
+  `);
+  await pg.exec(migration);
+  await pg.exec(migration); // The forward migration is idempotent.
+});
+afterAll(async () => pg.close());
+beforeEach(async () => {
   vi.clearAllMocks();
-  prior = [];
-  queries = [];
-  let pending = Promise.resolve();
-  begin.mockImplementation(async (isolation, callback) => {
+  failOutcome = false;
+  failClaim = false;
+  await pg.exec('TRUNCATE auth.credentials, notify.notifications, notify.email_attempts');
+  await pg.query("INSERT INTO auth.credentials VALUES ('email', $1, 'email', 'recipient@example.com', now())", [recipientDid]);
+  await pg.query(`INSERT INTO notify.notifications (id, recipient_did, scope, data, channels_sent)
+    VALUES ('ntf_request', $1, $2, $3::jsonb, ARRAY['inapp'])`,
+  [recipientDid, CONNECTION_REQUEST_SCOPE, JSON.stringify({ fromDid })]);
+  mocks.sign.mockImplementation(async (input) => {
+    expect(pool.inFlight).toBe(0);
+    return { ...input, signature: 'fixture-signature' };
+  });
+  // PGlite serializes transactions. The adapter models checked-out pool slots;
+  // actual credential, claim, dedupe and outcome SQL executes in PostgreSQL WASM.
+  mocks.begin.mockImplementation(async (isolation, callback) => {
     expect(isolation).toBe('isolation level read committed');
-    let unlock!: () => void;
-    const previous = pending;
-    pending = new Promise<void>((resolve) => { unlock = resolve; });
-    let pair: string[];
-    const tx = { unsafe: async (sql: string, values: unknown[]) => {
-      queries.push({ sql, values });
-      if (sql.includes('pg_advisory_xact_lock')) {
-        await previous;
-        pair = JSON.parse(values[0] as string);
-        return [];
-      }
-      if (sql.includes('auth.credentials')) {
-        expect(sql).toContain("type = 'email' AND verified_at IS NOT NULL");
-        return [{ value: 'recipient@example.com' }];
-      }
-      if (sql.includes('SELECT 1 FROM notify.notifications')) {
-        expect(sql).toContain("channels_sent @> ARRAY['email']::text[]");
-        expect(sql).toContain("created_at > clock_timestamp() - interval '24 hours'");
-        const [recipient, scope, sender] = values;
-        return prior.filter((row) => row.recipient === recipient && row.from === sender && row.scope === scope && row.channels.includes('email') && row.createdAt > now - 86_400_000);
-      }
-      expect(sql).toContain('UPDATE notify.notifications');
-      prior.push({ recipient: pair[1], from: pair[2], scope: pair[0], channels: ['email'], createdAt: now });
-      return [];
-    } };
-    try { return await callback(tx); } finally { unlock(); }
+    return pg.transaction(async tx => {
+      pool.inFlight++;
+      try {
+        return await callback({ unsafe: async (sql: string, values: unknown[]) => {
+          if (sql.includes('pg_advisory_xact_lock')) return [];
+          if (failClaim && sql.includes('INSERT INTO notify.email_attempts')) throw new Error('claim unavailable');
+          if (failOutcome && sql.includes('UPDATE notify.notifications')) throw new Error('outcome unavailable');
+          return (await tx.query(sql, values)).rows;
+        } });
+      } finally { pool.inFlight--; }
+    });
   });
 });
 
@@ -54,51 +63,105 @@ function send(overrides: Partial<Parameters<typeof deliverConnectionRequestEmail
     deliver: async () => ({ delivered: true, emailResolved: true }), ...overrides,
   });
 }
+async function states() {
+  return (await pg.query<{ state: string }>('SELECT state FROM notify.email_attempts ORDER BY created_at')).rows.map(row => row.state);
+}
 
-describe('connection request email quota', () => {
-  it.each([
-    [86_399_999, false],
-    [86_400_000, true],
-    [86_400_001, true],
-  ])('prior success %i ms ago allows email: %s', async (age, allowed) => {
-    prior.push({ recipient: recipientDid, from: fromDid, scope: CONNECTION_REQUEST_SCOPE, channels: ['email'], createdAt: now - age });
+describe('connection request committed email claims', () => {
+  it.each([86_399_000, 86_401_000])('preserves the rolling 24h allowance at age %i', async age => {
+    await pg.query(`INSERT INTO notify.notifications VALUES ('prior', $1, $2, $3::jsonb,
+      ARRAY['email'], clock_timestamp() - $4::double precision * interval '1 millisecond')`,
+    [recipientDid, CONNECTION_REQUEST_SCOPE, JSON.stringify({ fromDid }), age]);
     const deliver = vi.fn(async () => ({ delivered: true, emailResolved: true }));
     await send({ deliver });
-    expect(deliver).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    expect(deliver).toHaveBeenCalledTimes(age < 86_400_000 ? 0 : 1);
   });
 
-  it.each([
-    { recipient: 'did:imajin:other' }, { from: 'did:imajin:other' },
-    { scope: 'connection:accepted' }, { channels: ['inapp'] },
-  ])('does not suppress for a different pair/scope or unsuccessful email: %j', async (override) => {
-    prior.push({ recipient: recipientDid, from: fromDid, scope: CONNECTION_REQUEST_SCOPE, channels: ['email'], createdAt: now, ...override });
+  it('commits and releases every pool slot while SMTP hangs, including concurrent retries', async () => {
+    let finish!: (value: { delivered: boolean; emailResolved: boolean }) => void;
+    const smtp = new Promise<{ delivered: boolean; emailResolved: boolean }>(resolve => { finish = resolve; });
+    let started!: () => void;
+    const sending = new Promise<void>(resolve => { started = resolve; });
+    const deliver = vi.fn(() => {
+      expect(pool.inFlight).toBe(0);
+      started();
+      return smtp;
+    });
+    const pending = send({ deliver });
+    await sending;
+    expect(pool.inFlight).toBe(0);
+    expect(await states()).toEqual(['pending']);
+    expect(await send({ deliver, notificationId: 'ntf_second' })).toMatchObject({
+      delivered: false, retryable: false, deliveredMayHaveOccurred: true,
+    });
+    expect(pool.inFlight).toBe(0);
+    finish({ delivered: true, emailResolved: true });
+    await pending;
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(await states()).toEqual(['sent']);
+    const { rows } = await pg.query<{ channels_sent: string[] }>('SELECT channels_sent FROM notify.notifications');
+    expect(rows[0].channels_sent).toEqual(['inapp', 'email']);
+  });
+
+  it('serializes simultaneous claims and never resends a successful notification even after 24h', async () => {
     const deliver = vi.fn(async () => ({ delivered: true, emailResolved: true }));
+    await Promise.all([send({ deliver }), send({ deliver })]);
+    await pg.exec("UPDATE notify.notifications SET created_at = now() - interval '25 hours'");
     await send({ deliver });
     expect(deliver).toHaveBeenCalledOnce();
   });
 
-  it('holds the pair lock through send and success record so concurrent requests send once', async () => {
+  it('retains a failed attempt and retries after commit without consuming the successful quota', async () => {
+    await send({ deliver: async () => ({ delivered: false, emailResolved: true }) });
+    expect(await send()).toMatchObject({ delivered: true });
+    expect(await states()).toEqual(['failed', 'sent']);
+    const { rows } = await pg.query<{ claim_attestation: unknown; outcome_attestation: unknown }>('SELECT * FROM notify.email_attempts');
+    for (const row of rows) {
+      expect(row.claim_attestation).toHaveProperty('signature');
+      expect(row.outcome_attestation).toHaveProperty('signature');
+      expect(JSON.stringify(row)).not.toContain('@example.com');
+    }
+  });
+
+  it.each(['throw', 'ambiguous', 'outcome', 'signing'])('never retries an uncertain %s outcome', async kind => {
+    failOutcome = kind === 'outcome';
+    if (kind === 'signing') mocks.sign.mockResolvedValueOnce({ signature: 'claim' }).mockRejectedValueOnce(new Error('signing unavailable'));
     const deliver = vi.fn(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (kind === 'throw') throw new Error('SMTP response lost');
+      if (kind === 'ambiguous') return { delivered: false, emailResolved: true, retryable: false as const, deliveredMayHaveOccurred: true as const };
       return { delivered: true, emailResolved: true };
     });
-    await Promise.all([send({ deliver }), send({ deliver, notificationId: 'ntf_second' })]);
+    expect(await send({ deliver })).toMatchObject({ retryable: false, deliveredMayHaveOccurred: true });
+    failOutcome = false;
+    expect(await send({ deliver })).toMatchObject({ retryable: false });
     expect(deliver).toHaveBeenCalledOnce();
-    expect(prior).toHaveLength(1);
-    expect(queries[0].values).toEqual([JSON.stringify([CONNECTION_REQUEST_SCOPE, recipientDid, fromDid])]);
+    expect(await states()).toEqual([kind === 'outcome' || kind === 'signing' ? 'pending' : 'uncertain']);
   });
 
-  it('does not consume quota on failure; a later request may succeed', async () => {
-    await send({ deliver: async () => ({ delivered: false, emailResolved: true }) });
-    expect(prior).toHaveLength(0);
-    expect(await send()).toEqual({ delivered: true, emailResolved: true });
+  it('does not send when the claim transaction rolls back', async () => {
+    failClaim = true;
+    const deliver = vi.fn();
+    await expect(send({ deliver })).rejects.toThrow('claim unavailable');
+    expect(deliver).not.toHaveBeenCalled();
+    expect(await states()).toEqual([]);
   });
 
-  it.each([undefined, '', 123, 'not-a-did'])('skips email without a valid fromDid: %s', async (invalid) => {
+  it.each(['absent', 'unverified'])('does not claim or send for an %s credential', async kind => {
+    await pg.exec(kind === 'absent' ? 'TRUNCATE auth.credentials' : 'UPDATE auth.credentials SET verified_at = NULL');
+    const deliver = vi.fn();
+    expect(await send({ deliver })).toBeNull();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(await states()).toEqual([]);
+  });
+
+  it.each([undefined, '', 123, 'not-a-did'])('skips invalid sender %s', async invalid => {
     expect(await send({ fromDid: invalid })).toBeNull();
-    expect(begin).not.toHaveBeenCalled();
+    expect(mocks.begin).not.toHaveBeenCalled();
   });
-
+  it('skips invalid recipient', async () => {
+    expect(await send({ recipientDid: 'invalid' })).toBeNull();
+    expect(mocks.begin).not.toHaveBeenCalled();
+  });
   it('preserves other scopes but strips connection payload email', () => {
     const data = { email: 'untrusted@example.com', fromDid };
     expect(sanitizeConnectionRequestData('legacy', data)).toBe(data);

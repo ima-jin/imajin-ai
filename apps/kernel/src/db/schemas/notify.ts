@@ -3,6 +3,21 @@ import { sql } from "drizzle-orm";
 
 export const notifySchema = pgSchema("notify");
 
+/** Retained SMTP claims; unlike WS delivery, an ambiguous send cannot be retried. */
+export const notificationEmailAttempts = notifySchema.table("email_attempts", {
+  id: text("id").primaryKey(),
+  notificationId: text("notification_id").notNull(),
+  recipientDid: text("recipient_did").notNull(),
+  fromDid: text("from_did").notNull(),
+  state: text("state").notNull().default("pending"),
+  claimAttestation: jsonb("claim_attestation").notNull(),
+  outcomeAttestation: jsonb("outcome_attestation"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+}, (table) => ({
+  pairIdx: index("idx_notify_email_attempts_pair").on(table.recipientDid, table.fromDid),
+}));
+
 export const notifications = notifySchema.table("notifications", {
   id: text("id").primaryKey(),
   recipientDid: text("recipient_did").notNull(),

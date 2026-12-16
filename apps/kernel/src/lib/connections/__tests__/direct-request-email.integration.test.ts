@@ -69,7 +69,7 @@ const request = new NextRequest('http://localhost/connections/api/invites');
 const tables = [
   auth.identities, auth.credentials, auth.attestations, graph.invitesInConnections,
   graph.connections, graph.podsInConnections, graph.podMembersInConnections,
-  notify.notifications, notify.preferences, profile.profiles,
+  notify.notifications, notify.notificationEmailAttempts, notify.preferences, profile.profiles,
   chat.conversationsV2, chat.conversationMembers,
 ];
 

@@ -134,13 +134,31 @@ async function resolveAndSendEmail(
     });
     if (!result.success) {
       log.error({ err: result.error, id: notifId }, 'Email send failed for notification');
-      return { delivered: false, emailResolved: true, ...mailDeliveryFailure(result.error, 'Email delivery failed') };
+      return {
+        delivered: false, emailResolved: true, ...mailDeliveryFailure(result.error, 'Email delivery failed'),
+        ...connectionDeliverySafety(scope, result.error),
+      };
     }
     return { delivered: true, emailResolved: true };
   } catch (err) {
     log.error({ err: String(err), id: notifId }, 'Email send failed for notification');
-    return { delivered: false, emailResolved: true, error: 'Email delivery failed' };
+    return {
+      delivered: false, emailResolved: true, error: 'Email delivery failed',
+      ...connectionDeliverySafety(scope, err),
+    };
   }
+}
+
+/** Only explicit pre-transport failures prove that retry cannot duplicate mail. */
+function connectionDeliverySafety(scope: string, error: unknown): MailDeliverySafety {
+  if (scope !== CONNECTION_REQUEST_SCOPE) return {};
+  const beforeTransport = [
+    'invalid_mail_message_ref', 'mail_signing_or_sender_unavailable', 'mail_not_configured',
+    'SMTP not fully configured', 'POSTAL_API_URL not configured', 'POSTAL_API_KEY not configured',
+    'SENDGRID_API_KEY not set',
+  ];
+  return typeof error === 'string' && beforeTransport.includes(error)
+    ? {} : { retryable: false, deliveredMayHaveOccurred: true };
 }
 
 /** Normalized fields {@link rejectInvalidOperatorApprovalRequest} hands back on success (#2152). */
@@ -345,7 +363,7 @@ async function resolveEmailChannel(
   return { channels: emailResult.delivered ? ['email'] : [], emailResult };
 }
 
-/** The specialized helper records email under the same lock as its quota check. */
+/** The specialized helper commits its dedupe claim before sending email. */
 async function resolveConnectionRequestEmail(
   emailEnabled: boolean | null,
   template: NotifyTemplate | undefined,
