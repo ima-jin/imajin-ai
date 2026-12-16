@@ -113,6 +113,29 @@ it('preserves exact-path binding bytes including separately displayed legacy que
   ])).digest('hex');
   expect(upstreamBinding('did:imajin:app', target)).toBe(previousBinding);
 });
+it('canonicalizes grouped template methods and reordered parameter maps without mutating inputs', () => {
+  const path = '/advertisers/{advertiser_id}/campaigns/{campaign_id}';
+  const advertiser = { type: 'positive-integer', maxDigits: 10 };
+  const campaign = { type: 'positive-integer', maxDigits: 20 };
+  const first = parameterizedTarget({
+    path, methods: ['GET', 'HEAD'], pathParameters: { advertiser_id: advertiser, campaign_id: campaign },
+  });
+  const second = parseUpstream(upstreamDeclarations, { upstreams: [{ ...input(), paths: [
+    { path, methods: ['HEAD', 'HEAD'], pathParameters: { campaign_id: campaign, advertiser_id: advertiser } },
+    { path, methods: ['GET'], pathParameters: { advertiser_id: advertiser, campaign_id: campaign } },
+  ] }] }).upstreams[0];
+  const before = structuredClone(second);
+  expect(upstreamBinding('did:imajin:app', second)).toBe(upstreamBinding('did:imajin:app', first));
+  expect(upstreamConsentPermissions(second)).toHaveLength(4);
+  expect(second).toEqual(before);
+});
+it.each(['/', '/items/'])('preserves existing exact path %s and refuses a different trailing slash', path => {
+  const target = parameterizedTarget({ path, methods: ['GET'] });
+  const request = parseUpstream(upstreamCallInput, { ...call(), path });
+  expect(upstreamCallUrl(target, request)).toBe(`https://api.example${path}`);
+  expect(() => assertDeclaredCall(target, { ...request, path: '/items' }))
+    .toThrow('Undeclared upstream path or method');
+});
 it.each([18, 32])('accepts %i declared query names for new and stored upstreams', count => {
   const queryParameters = Array.from({ length: count }, (_, i) => `param${i}`);
   for (const schema of [upstreamDeclarations, storedUpstreamDeclarations]) {
