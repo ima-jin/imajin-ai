@@ -108,6 +108,18 @@ describe('git owner authority', () => {
     layers.mockResolvedValue(null);
     expect(await gitAuthority(req({ 'X-Imajin-Grant-Id': 'org' }))).toBe(403);
   });
+  it('does not silently ignore an empty grant pin', async () => {
+    layerRows();
+    expect(await gitAuthority(req({ 'X-Imajin-Grant-Id': '' }))).toBe(403);
+    expect(introspect).not.toHaveBeenCalled();
+  });
+  it('rejects a credential audience that conflicts with the signed connection pin', async () => {
+    rows();
+    select.mockReturnValue([{ ownerDid: owner, grantId: 'grant', connectionPins: { github: 'reader' },
+      audience: { type: 'dids', values: ['did:imajin:github-pat:writer'] } }]);
+    expect(await gitAuthority(req())).toBe(403);
+    expect(introspect).not.toHaveBeenCalled();
+  });
   it('narrows same-owner PAT choices by grant ID and never accepts a caller-selected label', async () => {
     const candidates = ['writer', 'reader'].map(label => ({
       ownerDid: owner, grantId: `grant-${label}`,

@@ -17,6 +17,10 @@ async function replayRequest(request: Request): Promise<Request | Response> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {
+    if (timeout.aborted) {
+      await reader.cancel();
+      return gitError(408);
+    }
     while (true) {
       const { done, value } = await reader.read();
       if (timeout.aborted) return gitError(408);

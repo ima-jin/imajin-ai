@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { randomBytes } from 'node:crypto';
 
+const installationToken = vi.hoisted(() => vi.fn());
+vi.mock('../installation', () => ({ connectionInstallationToken: installationToken }));
+
 /**
  * Hoisted mocks — evaluated before any module imports.
  *
@@ -285,6 +288,7 @@ function sealedOAuth(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  installationToken.mockReset();
   sealMock.mockReset();
   sealMock.mockResolvedValue(undefined);
   oauthResponse = undefined;
@@ -383,6 +387,39 @@ describe('bound PAT proxy custody', () => {
   const target = { path: '/repos/ima-jin/imajin-ai/pulls', repo: 'ima-jin/imajin-ai', operation: 'POST /repos/ima-jin/imajin-ai/pulls' };
   const request = () => new Request('https://kernel.test/github/proxy/repos/ima-jin/imajin-ai/pulls', { method: 'POST', body: '{}' });
 
+  it('uses only the selected org installation and records reads before forwarding', async () => {
+    const token = randomBytes(32).toString('hex');
+    installationToken.mockResolvedValue(token);
+    grant(['github:read']);
+    vi.mocked(fetch).mockResolvedValue(Response.json({ ok: true }));
+    const audit = vi.fn();
+    const selected = { ...authority('work'), credential: 'installation' as const, layer: 'org-installation' as const };
+    const response = await proxyGithubApi(selected, new Request('https://kernel.test/github/proxy/repos/org/repo'), target, audit);
+    expect(response.status).toBe(200);
+    expect(installationToken).toHaveBeenCalledWith(OWNER, 'work');
+    expect(loadMock).not.toHaveBeenCalled();
+    expect(audit.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(fetch).mock.invocationCallOrder[0]);
+    expect(JSON.stringify(audit.mock.calls)).not.toContain(token);
+  });
+  it('cuts org access after connector scope revoke before consulting the installation cache', async () => {
+    noGrant();
+    await expect(proxyGithubApi({ ...authority('work'), credential: 'installation' }, request(), target, vi.fn()))
+      .rejects.toThrow('github_installation_unavailable');
+    expect(installationToken).not.toHaveBeenCalled();
+    expect(loadMock).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('uses only the bound employee OAuth slot, without a PAT fallback', async () => {
+    const token = randomBytes(32).toString('hex');
+    oauthResponse = JSON.stringify({ accessToken: token });
+    vi.mocked(fetch).mockResolvedValue(Response.json({ ok: true }));
+    const selected = { ...authority('personal'), credential: 'oauth' as const };
+    expect((await proxyGithubApi(selected, request(), target, vi.fn())).status).toBe(200);
+    expect(loadMock.mock.calls).toEqual([[oauthVaultField(OWNER, 'personal')]]);
+    oauthResponse = undefined;
+    await expect(proxyGithubApi(selected, request(), target, vi.fn())).rejects.toThrow('github_bound_connection_unavailable');
+    expect(installationToken).not.toHaveBeenCalled();
+  });
   it('uses each agent-bound PAT exclusively and passes GitHub write success or read-only 403 through', async () => {
     const writer = randomBytes(32).toString('hex');
     const reader = randomBytes(32).toString('hex');

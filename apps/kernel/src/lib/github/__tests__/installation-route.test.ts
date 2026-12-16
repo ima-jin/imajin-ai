@@ -7,7 +7,7 @@ const m = vi.hoisted(() => ({
 vi.mock('@imajin/auth', () => ({
   requireAuth: m.auth, resolveActingDid: (identity: { id: string; actingAs?: string }) => identity.actingAs ?? identity.id,
 }));
-vi.mock('@/src/lib/auth/agent-employee', () => ({ isEmployeeProvisionAdmin: m.admin }));
+vi.mock('@/src/lib/auth/agent-employee', () => ({ isOrgServiceAdmin: m.admin }));
 vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: m.sign }));
 vi.mock('@/src/lib/kernel/connector-registry-store', () => ({ recordConnectorRegistration: m.register }));
 vi.mock('@/src/db', () => ({ db: { insert: () => ({ values: m.insert }) }, attestations: {} }));
@@ -35,7 +35,7 @@ describe('org installation setup route', () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ slot: 'work', audienceDid: 'did:imajin:github-installation:work' });
     expect(m.seal).toHaveBeenCalledWith('org', 'work', expect.objectContaining(value));
-    expect(m.admin).toHaveBeenCalledWith('org', 'human');
+    expect(m.admin).toHaveBeenCalledWith('org', 'human', 'github');
     expect(m.sign).toHaveBeenCalledWith(expect.objectContaining({
       subjectDid: 'org', payload: expect.objectContaining({ actorDid: 'human', ownerDid: 'org' }),
     }));

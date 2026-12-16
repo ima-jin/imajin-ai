@@ -49,4 +49,23 @@ describe('employee-first execution', () => {
     expect((await proxyLayers(employee, request(), serve)).status).toBe(403);
     expect(serve).toHaveBeenCalledTimes(2);
   });
+  it('refuses an oversized layered upload before either upstream attempt', async () => {
+    const serve = vi.fn();
+    const body = new Uint8Array(8 * 1024 * 1024 + 1);
+    const response = await proxyLayers(employee, new Request(request(), { method: 'POST', body }), serve);
+    expect(response.status).toBe(413);
+    expect(serve).not.toHaveBeenCalled();
+  });
+  it('does not impose replay limits on a pinned streaming upload', async () => {
+    const serve = vi.fn().mockResolvedValue(new Response('ok'));
+    const body = new Uint8Array(8 * 1024 * 1024 + 1);
+    expect((await proxyLayers(org, new Request(request(), { method: 'POST', body }), serve)).status).toBe(200);
+  });
+  it('refuses an aborted upload without contacting GitHub', async () => {
+    const serve = vi.fn();
+    const signal = AbortSignal.abort();
+    const response = await proxyLayers(employee, new Request(request(), { method: 'POST', body: '{}', signal }), serve);
+    expect(response.status).toBe(408);
+    expect(serve).not.toHaveBeenCalled();
+  });
 });

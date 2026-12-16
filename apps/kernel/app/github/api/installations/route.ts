@@ -1,5 +1,5 @@
 import { requireAuth, resolveActingDid } from '@imajin/auth';
-import { isEmployeeProvisionAdmin } from '@/src/lib/auth/agent-employee';
+import { isOrgServiceAdmin } from '@/src/lib/auth/agent-employee';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import { db, attestations } from '@/src/db';
 import { connectionSlot } from '@/src/lib/kernel/connection-slots';
@@ -14,7 +14,7 @@ export async function POST(request: Request): Promise<Response> {
     if ('error' in auth) return Response.json({ error: 'Authentication required' }, { status: auth.status });
     const ownerDid = auth.identity.actingAs ?? resolveActingDid(auth.identity);
     if (auth.identity.subtype !== 'human' || auth.identity.actingFor || ownerDid === auth.identity.id
-      || !await isEmployeeProvisionAdmin(ownerDid, auth.identity.id)) {
+      || !await isOrgServiceAdmin(ownerDid, auth.identity.id, 'github')) {
       return Response.json({ error: 'Act as an organization with a current owner or admin session' }, { status: 403 });
     }
     const body = await request.json();
@@ -27,9 +27,9 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ error: 'Invalid connection slot' }, { status: 400 });
     }
     const audit = await prepareMechanicalAttestation({
-      subjectDid: ownerDid, type: 'github.installation.connected', contextType: 'github', contextId: slot,
+      subjectDid: ownerDid, type: 'connector.org-held', contextType: 'github', contextId: slot,
       payload: { actorDid: auth.identity.id, ownerDid, slot, appId: credential.appId,
-        installationId: credential.installationId, phase: 'requested' },
+        installationId: credential.installationId, action: 'installation-connect', phase: 'requested' },
     });
     await db.insert(attestations).values(audit);
     await sealInstallation(ownerDid, slot, credential);

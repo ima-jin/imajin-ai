@@ -2,6 +2,7 @@ import { createHash, createPrivateKey } from 'node:crypto';
 import { loadAndUnseal, sealAndStoreV2 } from '@/src/lib/vault';
 import { assertConnectionNotRemoved } from '@/src/lib/kernel/connector-connection-status';
 import { connectionVaultField } from '@/src/lib/kernel/connection-slots';
+import { readConnectorRegistration } from '@/src/lib/kernel/connector-registry-store';
 import { mintAppJwt, mintInstallationToken, type OrgAppCredential } from './org-provisioning';
 
 export const installationField = (ownerDid: string, slot: string) =>
@@ -44,6 +45,13 @@ const tokens = new Map<string, { token: string; expiresAtMs: number }>();
 const inflight = new Map<string, Promise<string>>();
 export async function connectionInstallationToken(ownerDid: string, slot: string): Promise<string> {
   await assertConnectionNotRemoved(ownerDid, 'github', slot);
+  const row = await readConnectorRegistration(ownerDid, 'github', slot);
+  if (!row || row.status !== 'active' || row.revokedAt || row.orgSuspendedAt
+    || (row.expiresAt && row.expiresAt.getTime() <= Date.now())
+    || !row.loadedByDid || !row.loadedAt
+    || row.sealedKeyField !== installationField(ownerDid, slot)) {
+    throw new Error('github_installation_unavailable');
+  }
   const raw = await loadAndUnseal(installationField(ownerDid, slot));
   if (!raw) throw new Error('github_installation_unavailable');
   const credential = installationCredential(JSON.parse(raw));

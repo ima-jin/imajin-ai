@@ -1,7 +1,8 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), seal: vi.fn(), guard: vi.fn(), mint: vi.fn(), jwt: vi.fn() }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), seal: vi.fn(), guard: vi.fn(), mint: vi.fn(), jwt: vi.fn(), registration: vi.fn() }));
+vi.mock('@/src/lib/kernel/connector-registry-store', () => ({ readConnectorRegistration: mocks.registration }));
 vi.mock('@/src/lib/vault', () => ({ loadAndUnseal: mocks.load, sealAndStoreV2: mocks.seal }));
 vi.mock('@/src/lib/kernel/connector-connection-status', () => ({ assertConnectionNotRemoved: mocks.guard }));
 vi.mock('../org-provisioning', () => ({ mintInstallationToken: mocks.mint, mintAppJwt: mocks.jwt }));
@@ -21,6 +22,9 @@ beforeEach(() => {
   mocks.load.mockImplementation(async () => JSON.stringify(credential));
   mocks.mint.mockImplementation(async () => ({ token, expiresAtMs: Date.now() + 3600_000 }));
   mocks.jwt.mockResolvedValue(randomBytes(32).toString('hex'));
+  mocks.registration.mockImplementation(async (did, _provider, slot) => ({
+    status: 'active', loadedByDid: 'admin', loadedAt: new Date(), sealedKeyField: installationField(did, slot),
+  }));
 });
 
 describe('org App installation custody', () => {
@@ -35,6 +39,16 @@ describe('org App installation custody', () => {
   it('refuses non-RSA keys', () => {
     const key = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     expect(installationCredential({ ...credential, privateKeyPem: key })).toBeNull();
+  });
+  it.each([
+    undefined, { status: 'removed' }, { status: 'revoked' }, { status: 'active', orgSuspendedAt: new Date() },
+    { status: 'active', expiresAt: new Date(0) }, { status: 'active', revokedAt: new Date() },
+  ])('refuses inactive or unprovenanced registrations before cache lookup %#', async row => {
+    await connectionInstallationToken(owner, 'work');
+    mocks.load.mockClear();
+    mocks.registration.mockResolvedValue(row);
+    await expect(connectionInstallationToken(owner, 'work')).rejects.toThrow('github_installation_unavailable');
+    expect(mocks.load).not.toHaveBeenCalled();
   });
   it('coalesces concurrent mints, caches by expiry and rechecks custody before cached use', async () => {
     expect(await Promise.all(Array.from({ length: 12 }, () => connectionInstallationToken(owner, 'work'))))
