@@ -11,6 +11,12 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 for tool in node openssl git gh update-ca-certificates runuser systemctl; do
   command -v "$tool" >/dev/null
 done
+gh_version=$(runuser -u "$agent_user" -- gh --version)
+if [[ ! $gh_version =~ ^gh\ version\ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] ||
+  (( BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 107) )); then
+  printf 'Stock gh 2.107.0 or newer is required for api_host routing; nothing installed\n' >&2
+  exit 1
+fi
 getent group imajin-infer >/dev/null
 # Refuse symlinks at privileged write destinations, including parent directories.
 for path in /etc/imajin /etc/imajin/github-box /usr/local/libexec/imajin-github-box \

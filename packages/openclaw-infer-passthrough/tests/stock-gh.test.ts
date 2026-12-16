@@ -6,7 +6,7 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -71,6 +71,70 @@ function command(executable: string, args: string[], input?: string, extraEnv = 
   });
 }
 
+function serveGit(req: IncomingMessage, res: ServerResponse, parts: Buffer[]) {
+  const url = req.url!;
+  const child = spawn('git', ['http-backend'], { env: {
+    PATH: process.env.PATH, GIT_PROJECT_ROOT: directory, GIT_HTTP_EXPORT_ALL: '1',
+    PATH_INFO: url.slice('/github/git'.length).split('?')[0], QUERY_STRING: url.split('?')[1] ?? '',
+    REQUEST_METHOD: req.method!, CONTENT_TYPE: req.headers['content-type'] ?? '', REMOTE_USER: 'fixture',
+  } });
+  const chunks: Buffer[] = [];
+  child.stdout.on('data', chunk => chunks.push(chunk));
+  child.on('close', () => {
+    const response = Buffer.concat(chunks);
+    const split = response.indexOf('\r\n\r\n');
+    const headers = response.subarray(0, split).toString();
+    const type = /^Content-Type: (.+)$/im.exec(headers)?.[1].trim() ?? 'text/plain';
+    res.writeHead(200, { 'content-type': type });
+    res.end(response.subarray(split + 4));
+  });
+  child.stdin.end(Buffer.concat(parts));
+}
+function restFixture(url: string): unknown {
+  if (url.includes('/search/issues')) return { total_count: 1, items: [{ number: 1, title: 'Fixture issue' }] };
+  if (url.includes('/actions/runs/1/jobs')) return { total_count: 0, jobs: [] };
+  if (url.includes('/actions/runs')) {
+    const run = { id: 1, name: 'Fixture', display_title: 'Fixture', status: 'completed', conclusion: 'success',
+      workflow_id: 1, run_number: 1, event: 'push', head_branch: 'fixture', head_sha: 'a'.repeat(40),
+      html_url: `https://github.com/${repoName}/actions/runs/1`, created_at: '2026-12-16T00:00:00Z',
+      updated_at: '2026-12-16T00:01:00Z', run_started_at: '2026-12-16T00:00:00Z' };
+    return url.includes('/runs/1') ? run : { total_count: 1, workflow_runs: [run] };
+  }
+  if (url.includes('/actions/workflows')) return { id: 1, name: 'Fixture' };
+  if (url.includes('/comments')) return { html_url: `${issue.url}#issuecomment-1` };
+  return { full_name: repoName, login: 'fixture' };
+}
+function graphqlFixture(query: string): unknown {
+  if (query.includes('__type(')) {
+    const data: Record<string, unknown> = {};
+    for (const match of query.matchAll(/(\w+): __type\(name: "([^"]+)"\)/g)) {
+      data[match[1]] = query.includes('enumValues') ? { enumValues: [{ name: 'ISSUE' }] } : { fields: [] };
+    }
+    return { data };
+  }
+  if (query.includes('query PullRequestStatusChecks')) return { data: { node: { statusCheckRollup: pr.commits } } };
+  if (query.includes('mutation PullRequestMerge')) return { data: { mergePullRequest: { clientMutationId: null } } };
+  if (query.includes('mutation CommentCreate')) return { data: { addComment: { commentEdge: { node: { url: `${issue.url}#issuecomment-1` } } } } };
+  if (query === '{viewer{login}}') return { data: { viewer: { login: 'fixture' } } };
+  return { data: { viewer: { login: 'fixture' }, repository, node: pr,
+    createPullRequest: { pullRequest: pr }, createIssue: { issue } } };
+}
+async function serveFixture(req: IncomingMessage, res: ServerResponse) {
+  const parts: Buffer[] = [];
+  for await (const chunk of req) parts.push(chunk);
+  expect(req.headers.authorization).toBe(`Bearer ${jwt}`);
+  const query = req.url === '/github/proxy/graphql' ? JSON.parse(Buffer.concat(parts).toString()).query as string : '';
+  records.push({ method: req.method!, path: req.url!, query });
+  if (denied) {
+    res.writeHead(403, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ message: 'GitHub grant bound to a stored PAT required' }));
+    return;
+  }
+  if (req.url!.startsWith('/github/git/')) return serveGit(req, res, parts);
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(query ? graphqlFixture(query) : restFixture(req.url!)));
+}
+
 describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixtures)', () => {
   beforeAll(async () => {
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-noenc', '-days', '1',
@@ -81,74 +145,7 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
       sub: 'did:imajin:agent', azp: 'did:imajin:agent', exp: Date.now() / 1000 + 600,
     })}`;
     jwt = `${unsigned}.${sign(null, Buffer.from(unsigned), generateKeyPairSync('ed25519').privateKey).toString('base64url')}`;
-    kernel = createServer((req, res) => {
-      void (async () => {
-        const parts: Buffer[] = [];
-        for await (const chunk of req) parts.push(chunk);
-        expect(req.headers.authorization).toBe(`Bearer ${jwt}`);
-        const body = Buffer.concat(parts).toString();
-        const query = req.url === '/github/proxy/graphql' ? JSON.parse(body).query as string : '';
-        records.push({ method: req.method!, path: req.url!, query });
-        if (denied) {
-          res.writeHead(403, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ message: 'GitHub grant bound to a stored PAT required' }));
-          return;
-        }
-        if (req.url?.startsWith('/github/git/')) {
-          const path = req.url.slice('/github/git'.length).split('?')[0];
-          const child = spawn('git', ['http-backend'], { env: {
-            PATH: process.env.PATH, GIT_PROJECT_ROOT: directory, GIT_HTTP_EXPORT_ALL: '1',
-            PATH_INFO: path, QUERY_STRING: req.url.split('?')[1] ?? '',
-            REQUEST_METHOD: req.method!, CONTENT_TYPE: req.headers['content-type'] ?? '', REMOTE_USER: 'fixture',
-          } });
-          const chunks: Buffer[] = [];
-          child.stdout.on('data', chunk => chunks.push(chunk));
-          child.on('close', () => {
-            const response = Buffer.concat(chunks);
-            const split = response.indexOf('\r\n\r\n');
-            const headers = response.subarray(0, split).toString();
-            const type = /^Content-Type: (.+)$/im.exec(headers)?.[1].trim() ?? 'text/plain';
-            res.writeHead(200, { 'content-type': type });
-            res.end(response.subarray(split + 4));
-          });
-          child.stdin.end(Buffer.concat(parts));
-          return;
-        }
-        let result: unknown = {};
-        if (query) result = { data: {
-          viewer: { login: 'fixture' }, repository, node: pr,
-          createPullRequest: { pullRequest: pr }, createIssue: { issue },
-          addComment: { subject: issue, commentEdge: { node: { url: `${issue.url}#issuecomment-1` } } },
-          mergePullRequest: { pullRequest: { ...pr, state: 'MERGED' } },
-        } };
-        else if (req.url?.includes('/search/issues')) result = { total_count: 1, items: [{ number: 1, title: 'Fixture issue' }] };
-        else if (req.url?.endsWith('/actions/runs/1/jobs')) result = { total_count: 0, jobs: [] };
-        else if (req.url?.includes('/actions/runs')) {
-          const run = { id: 1, name: 'Fixture', display_title: 'Fixture', status: 'completed', conclusion: 'success',
-            workflow_id: 1, run_number: 1, event: 'push', head_branch: 'fixture', head_sha: 'a'.repeat(40),
-            html_url: `https://github.com/${repoName}/actions/runs/1`, created_at: '2026-12-16T00:00:00Z',
-            updated_at: '2026-12-16T00:01:00Z', run_started_at: '2026-12-16T00:00:00Z' };
-          result = req.url.includes('/runs/1') ? run : { total_count: 1, workflow_runs: [run] };
-        } else if (req.url?.includes('/actions/workflows')) result = { id: 1, name: 'Fixture' };
-        else if (req.url?.includes('/comments')) result = { html_url: `${issue.url}#issuecomment-1` };
-        else result = { full_name: repoName, login: 'fixture' };
-        if (query.includes('__type(')) {
-          const data: Record<string, unknown> = {};
-          for (const match of query.matchAll(/(\w+): __type\(name: "([^"]+)"\)/g)) {
-            data[match[1]] = query.includes('enumValues') ? { enumValues: [{ name: 'ISSUE' }] } : { fields: [] };
-          }
-          result = { data };
-        } else if (query.includes('query PullRequestStatusChecks')) {
-          result = { data: { node: { statusCheckRollup: pr.commits } } };
-        } else if (query.includes('mutation PullRequestMerge')) {
-          result = { data: { mergePullRequest: { clientMutationId: null } } };
-        } else if (query.includes('mutation CommentCreate')) {
-          result = { data: { addComment: { commentEdge: { node: { url: `${issue.url}#issuecomment-1` } } } } };
-        } else if (query === '{viewer{login}}') result = { data: { viewer: { login: 'fixture' } } };
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(result));
-      })().catch(() => res.destroy());
-    });
+    kernel = createServer((req, res) => { void serveFixture(req, res).catch(() => res.destroy()); });
     proxy = createProxyServer(loadConfig({ KERNEL_BASE_URL: `http://127.0.0.1:${await listen(kernel)}` }));
     await listen(proxy, 8787);
     tls = createGithubTlsServer({ cert: readFileSync(join(directory, 'cert')), key: readFileSync(join(directory, 'key')) });
@@ -157,7 +154,9 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
     execFileSync('git', ['init', '--bare', join(directory, 'ima-jin', 'box-fixture.git')], { stdio: 'ignore' });
     execFileSync('git', ['--git-dir', join(directory, 'ima-jin', 'box-fixture.git'), 'config', 'http.receivepack', 'true']);
     writeFileSync(join(directory, '.gitconfig'), `[url "https://127.0.0.2/github/git/"]\n insteadOf = https://github.com/\n[credential]\n helper =\n`);
-    console.log((await command(binary!, ['--version'])).output.trim());
+    const version = (await command(binary!, ['--version'])).output.trim();
+    expect(version).toContain('gh version 2.107.0');
+    console.log(version);
   });
   afterAll(async () => {
     for (const server of [tls, proxy, kernel]) {
@@ -166,12 +165,12 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
     }
   });
   const commands = [
-    ['pr', 'list', '--json', 'number'], ['pr', 'view', '1', '--json', 'number'],
+    ['pr', 'list'], ['pr', 'view', '1', '--json', 'number'],
     ['pr', 'create', '--head', 'fixture', '--base', 'main', '--title', 'Fixture', '--body', 'Fixture'],
     ['pr', 'checks', '1'], ['pr', 'merge', '1', '--squash'],
     ['issue', 'list', '--json', 'number'], ['issue', 'view', '1', '--json', 'number,title'],
     ['issue', 'create', '--title', 'Fixture', '--body', 'Fixture'], ['issue', 'comment', '1', '--body', 'Fixture'],
-    ['run', 'list', '--json', 'databaseId'], ['run', 'view', '1', '--json', 'databaseId'],
+    ['run', 'list'], ['run', 'view', '1'],
   ];
   it.each(commands)('stock gh %s %s reaches only the loopback fixture', async (...args) => {
     const before = records.length;

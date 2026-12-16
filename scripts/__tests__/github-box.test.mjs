@@ -84,8 +84,9 @@ it('refuses redirects rather than following github.com', async () => {
   expect(calls).toHaveLength(before + 1);
   status = 200;
 });
-it.each(['https://github.com/escape', '//github.com/escape', '/\\escape'])('refuses non-origin target %s', path => {
+it.each(['https://github.com/escape', '//github.com/escape', '/\\escape'])('refuses non-origin target %s', async path => {
   expect(passthroughPath(path)).toBeNull();
+  expect((await send(path)).status).toBe(400);
 });
 it('requires a trusted per-box certificate, not insecure TLS', async () => {
   await expect(send('/graphql', {}, [])).rejects.toThrow();
@@ -101,4 +102,13 @@ it('keeps the separate TLS unit outside both passthrough updater replacement set
   }
   const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
   for (const text of ['setup.sh AGENT_UNIX_USER', 'Jin', 'ryan-artifact-jin', 'workflow', 'fine-grained PAT']) expect(doc).toContain(text);
+});
+it('fails closed when the loopback passthrough is stopped', async () => {
+  upstream.closeAllConnections();
+  await new Promise(resolve => upstream.close(resolve));
+  const before = calls.length;
+  const response = await send('/repos/ima-jin/imajin-ai');
+  expect(response.status).toBe(502);
+  expect(response.body).toContain('direct fallback is disabled');
+  expect(calls).toHaveLength(before);
 });

@@ -91,6 +91,10 @@ Requires stock **gh 2.107.0**, Node, OpenSSL, git, `ca-certificates`, systemd
 and the existing `imajin-infer` service account. The script generates per-box
 TLS material locally (private key `root:imajin-infer`, mode 0640), trusts its
 public certificate, and enables `imajin-github-box.service` at `127.0.0.2:443`.
+REST GET/HEAD/OPTIONS also receive node-signed `github.read` attempted-operation
+records (repo and operation), while existing GraphQL/write and git records
+keep their current rail. Audit failure refuses the call.
+
 That listener has exactly one destination: `127.0.0.1:8787`. It never stores
 credentials or calls GitHub. REST and GraphQL still use the kernel's existing
 `/github/proxy/` route; git still uses `/github/git/`.
@@ -190,9 +194,8 @@ or by the implementation run. Do not copy the native login into the gateway.
 
 ## Records and verification
 
-Every smart-HTTP request is signed before transfer. REST GET/HEAD/OPTIONS
-produce a `github.read` attempted-operation record. Every other API method
-produces a node-signed `github.write` attempted-operation
+Every smart-HTTP request is signed before transfer. Every API method other
+than GET/HEAD/OPTIONS produces a node-signed `github.write` attempted-operation
 record before the write: agent DID, owner DID, grant ID, PAT label, repository
 and operation. Signing/storage failure refuses the write. Records contain no
 request bodies, query-string secrets or credentials.

@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { ATTESTATION_TYPES, MECHANICAL_ATTESTATION_TYPES } from '../src/types/attestation';
 
 describe('MECHANICAL_ATTESTATION_TYPES (#1822)', () => {
+  it('classifies GitHub API read provenance as mechanical history, never a countersignature', () => {
+    expect(ATTESTATION_TYPES).toContain('github.read');
+    expect(MECHANICAL_ATTESTATION_TYPES).toContain('github.read');
+  });
   it('classifies DM membership repair as mechanical history, never new consent', () => {
     expect(ATTESTATION_TYPES).toContain('chat.dm.membership.repaired');
     expect(MECHANICAL_ATTESTATION_TYPES).toContain('chat.dm.membership.repaired');
