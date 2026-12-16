@@ -461,6 +461,9 @@ export async function recordBootStatus(id: string, status: 'booted' | 'failed', 
     throw new ProvisionError('Provision is not active', 409);
   }
   const steps = [...row.steps, { step: 'boot', status: status === 'booted' ? 'ok' as const : 'error' as const, at: nowIso(), error: detail }];
-  await db.update(agentProvisions).set({ status, steps, updatedAt: new Date() }).where(eq(agentProvisions.id, id));
+  await db.update(agentProvisions).set({ status, steps, updatedAt: new Date() }).where(and(
+    eq(agentProvisions.id, id), isNull(agentProvisions.revokedAt),
+    ...(row.bindingStatus ? [eq(agentProvisions.bindingStatus, 'accepted'), eq(agentProvisions.bindingVersion, row.bindingVersion)] : []),
+  ));
   return getProvision(id);
 }

@@ -270,6 +270,10 @@ describe('employee accepts organization agents (#3584)', () => {
     expect((await agent(row.agentDid)).suspendedAt).not.toBeNull();
     expect(await database.select().from(schema.delegationGrants)).toEqual([]);
     expect(row.envelopeManifest).toBeNull();
+    fixture.admin.mockResolvedValue({ id: HUMAN });
+    expect((await suspendAccount(request('admin/suspend'), {
+      params: Promise.resolve({ did: row.agentDid }),
+    })).status).toBe(409);
     const params = { params: Promise.resolve({ id: row.id }) };
     expect((await getBundle(request('bundle', { method: 'GET', actingAs: ORG }), params)).status).toBe(409);
     await expect(recordBootStatus(row.id, 'booted')).rejects.toMatchObject({ status: 409 });
