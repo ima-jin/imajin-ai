@@ -45,6 +45,7 @@ beforeAll(async () => {
     '0146_usage_incurred_status.sql', '0214_usage_incurred_pricing.sql',
     '0122_usage_billed.sql', '0125_usage_billed_manual.sql', '0127_usage_billed_receipts.sql',
   ]) await pg.exec(readFileSync(resolve(migrations, file), 'utf8'));
+  await pg.exec(readFileSync(resolve(__dirname, '../../../../../../migrations/0245_inference_turn_speaker.sql'), 'utf8'));
   await pg.exec(`
     CREATE SCHEMA auth;
     CREATE TABLE auth.attestations (
@@ -70,6 +71,7 @@ beforeAll(async () => {
       ('at-upper-bound', $1, 'external:warp/new', 'warp', 'next-model', 40, $3, NULL),
       ('other-principal', 'did:imajin:other', 'external:warp/other', 'warp', 'model', 2000, $2, NULL)
   `, [OWNER, SINCE.toISOString(), NOW.toISOString()]);
+  await pg.query("UPDATE usage.incurred SET speaker_did = 'did:imajin:prompting-human' WHERE id = 'anthropic'");
   await pg.query(`
     INSERT INTO usage.billed
       (id, principal_did, provider, model, source, granularity, billed_usd, period_start, period_end)
@@ -90,6 +92,7 @@ it('reads incurred-only estimates, unknown pricing and exact date bounds indepen
   };
   const result = await readUsageSummary(query);
   expect(result.incurred.total).toBe(1154);
+  expect(result.incurred.bySpeaker).toEqual({ 'did:imajin:prompting-human': 20 });
   expect(result.billed.total).toBe(5100);
   expect(result.drift).toBe(20);
   expect(result.budget?.basis).toBe('meter-estimate');
