@@ -32,23 +32,16 @@ interface ConnectionRequestEmailResult extends MailDeliverySafety {
   error?: string;
 }
 
-export async function deliverConnectionRequestEmail(params: {
+interface DeliveryParams {
   recipientDid: string;
   fromDid: unknown;
   notificationId: string;
   deliver: (email: string) => Promise<ConnectionRequestEmailResult>;
-}): Promise<ConnectionRequestEmailResult | null> {
-  const { fromDid } = params;
-  if (!params.recipientDid.startsWith('did:') || typeof fromDid !== 'string' || !fromDid.startsWith('did:')) return null;
-  const attemptId = randomUUID();
-  const evidence = (state: string) => prepareMechanicalAttestation({
-    subjectDid: params.recipientDid, type: 'notification.email.attempt',
-    contextId: params.notificationId, contextType: 'notification',
-    payload: { attemptId, notificationId: params.notificationId, fromDid, scope: CONNECTION_REQUEST_SCOPE, state },
-  });
-  // Signing may resolve the node identity; do it before borrowing a connection.
-  const claimAttestation = await evidence('pending');
-  const claim = await getClient().begin('isolation level read committed', async (tx) => {
+}
+type AttemptEvidence = Awaited<ReturnType<typeof prepareMechanicalAttestation>>;
+
+function claimEmail(params: DeliveryParams, fromDid: string, attemptId: string, claimAttestation: AttemptEvidence) {
+  return getClient().begin('isolation level read committed', async (tx) => {
     // JSON encoding keeps distinct pairs distinct even if a DID contains separators.
     const pairKey = JSON.stringify([CONNECTION_REQUEST_SCOPE, params.recipientDid, fromDid]);
     await tx.unsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [pairKey]);
@@ -81,6 +74,19 @@ export async function deliverConnectionRequestEmail(params: {
     `, [attemptId, params.notificationId, params.recipientDid, fromDid, JSON.stringify(claimAttestation)]);
     return { email: credential.value };
   });
+}
+
+export async function deliverConnectionRequestEmail(params: DeliveryParams): Promise<ConnectionRequestEmailResult | null> {
+  const { fromDid } = params;
+  if (!params.recipientDid.startsWith('did:') || typeof fromDid !== 'string' || !fromDid.startsWith('did:')) return null;
+  const attemptId = randomUUID();
+  const evidence = (state: string) => prepareMechanicalAttestation({
+    subjectDid: params.recipientDid, type: 'notification.email.attempt',
+    contextId: params.notificationId, contextType: 'notification',
+    payload: { attemptId, notificationId: params.notificationId, fromDid, scope: CONNECTION_REQUEST_SCOPE, state },
+  });
+  // Signing may resolve the node identity; do it before borrowing a connection.
+  const claim = await claimEmail(params, fromDid, attemptId, await evidence('pending'));
   if (!claim) return null;
   if ('blocked' in claim) return claim.blocked === 'sent' ? null : uncertainDelivery();
 
@@ -95,23 +101,27 @@ export async function deliverConnectionRequestEmail(params: {
     : result.deliveredMayHaveOccurred || result.retryable === false ? 'uncertain' : 'failed';
   try {
     const outcome = await evidence(state);
-    await getClient().begin('isolation level read committed', async (tx) => {
-      await tx.unsafe(`
-        UPDATE notify.email_attempts
-        SET state = $2, outcome_attestation = $3::jsonb, completed_at = clock_timestamp()
-        WHERE id = $1 AND state = 'pending'
-      `, [attemptId, state, JSON.stringify(outcome)]);
-      if (result.delivered) {
-        await tx.unsafe(`
-          UPDATE notify.notifications
-          SET channels_sent = array_append(COALESCE(channels_sent, ARRAY[]::text[]), 'email')
-          WHERE id = $1 AND NOT COALESCE(channels_sent, ARRAY[]::text[]) @> ARRAY['email']::text[]
-        `, [params.notificationId]);
-      }
-    });
+    await recordOutcome(params.notificationId, attemptId, result.delivered, state, outcome);
   } catch {
     // Retain the committed pending claim even if signing/the outcome commit fails.
     return uncertainDelivery();
   }
   return result;
+}
+
+function recordOutcome(notificationId: string, attemptId: string, delivered: boolean, state: string, outcome: AttemptEvidence) {
+  return getClient().begin('isolation level read committed', async (tx) => {
+    await tx.unsafe(`
+      UPDATE notify.email_attempts
+      SET state = $2, outcome_attestation = $3::jsonb, completed_at = clock_timestamp()
+      WHERE id = $1 AND state = 'pending'
+    `, [attemptId, state, JSON.stringify(outcome)]);
+    if (delivered) {
+      await tx.unsafe(`
+        UPDATE notify.notifications
+        SET channels_sent = array_append(COALESCE(channels_sent, ARRAY[]::text[]), 'email')
+        WHERE id = $1 AND NOT COALESCE(channels_sent, ARRAY[]::text[]) @> ARRAY['email']::text[]
+      `, [notificationId]);
+    }
+  });
 }

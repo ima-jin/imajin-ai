@@ -138,6 +138,39 @@ describe('connection request committed email claims', () => {
     expect(await states()).toEqual([kind === 'outcome' || kind === 'signing' ? 'pending' : 'uncertain']);
   });
 
+  it.each([
+    ['did:imajin:other', fromDid, CONNECTION_REQUEST_SCOPE, ['email']],
+    [recipientDid, 'did:imajin:other', CONNECTION_REQUEST_SCOPE, ['email']],
+    [recipientDid, fromDid, 'another-scope', ['email']],
+    [recipientDid, fromDid, CONNECTION_REQUEST_SCOPE, ['inapp']],
+  ])('isolates legacy quota for %s / %s / %s / %j', async (recipient, sender, scope, channels) => {
+    await pg.query(`INSERT INTO notify.notifications VALUES ('prior', $1, $2, $3::jsonb, $4, now())`,
+      [recipient, scope, JSON.stringify({ fromDid: sender }), channels]);
+    expect(await send()).toMatchObject({ delivered: true });
+  });
+
+  it('does not send or claim when claim signing fails', async () => {
+    mocks.sign.mockRejectedValueOnce(new Error('signing unavailable'));
+    const deliver = vi.fn();
+    await expect(send({ deliver })).rejects.toThrow('signing unavailable');
+    expect(deliver).not.toHaveBeenCalled();
+    expect(mocks.begin).not.toHaveBeenCalled();
+  });
+
+  it('never reclaims an old pending attempt, and never blocks a different sender', async () => {
+    await pg.query(`INSERT INTO notify.email_attempts
+      (id, notification_id, recipient_did, from_did, claim_attestation, created_at)
+      VALUES ('abandoned', 'previous', $1, $2, '{}', now() - interval '25 hours')`, [recipientDid, fromDid]);
+    expect(await send()).toMatchObject({ retryable: false });
+    expect(await send({ fromDid: 'did:imajin:other' })).toMatchObject({ delivered: true });
+  });
+
+  it('rejects invalid attempt state in the idempotent migration', async () => {
+    await expect(pg.exec(`INSERT INTO notify.email_attempts
+      (id, notification_id, recipient_did, from_did, claim_attestation, state)
+      VALUES ('invalid', 'ntf', 'did:recipient', 'did:sender', '{}', 'invalid')`)).rejects.toThrow();
+  });
+
   it('does not send when the claim transaction rolls back', async () => {
     failClaim = true;
     const deliver = vi.fn();
