@@ -32,11 +32,13 @@ const inputClass = 'w-full min-w-0 rounded-lg border border-white/20 bg-black/30
 const buttonClass = 'rounded-lg border border-white/20 px-3 py-2 text-sm text-gray-200 hover:bg-white/10 disabled:opacity-50';
 
 /** Status may include granted corpora too: never count another owner's same-named slot. */
-async function removalDependencies(connectorId: string, slot: string, ownerDid: string | null): Promise<string> {
+async function removalDependencies(connectorId: string, slot: string, ownerDid: string | null, actingDid?: string): Promise<string> {
   if (connectorId !== 'github') return '';
   try {
     if (!ownerDid) throw new Error('Connection owner unavailable');
-    const response = await fetch('/auth/corpus/api/status', { credentials: 'include', cache: 'no-store' });
+    const response = await fetch('/auth/corpus/api/status', {
+      credentials: 'include', cache: 'no-store', ...(actingDid ? { headers: { 'X-Acting-As': actingDid } } : {}),
+    });
     if (!response.ok) throw new Error('Corpus status unavailable');
     const status = await response.json() as {
       sources?: { source?: unknown; ownerDid?: string; credentialRef?: string }[];
@@ -53,8 +55,9 @@ async function removalDependencies(connectorId: string, slot: string, ownerDid: 
   }
 }
 
-export function ConnectionSlots({ connectorId, children }: Readonly<{
+export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
   connectorId: string;
+  actingDid?: string;
   children: (slot: string) => ReactNode;
 }>) {
   const params = useSearchParams();
@@ -74,19 +77,26 @@ export function ConnectionSlots({ connectorId, children }: Readonly<{
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const endpoint = `/connections/api/connectors/${encodeURIComponent(connectorId)}/connections`;
+  const connectionFetch = useCallback((url: string, init?: RequestInit) => {
+    if (!actingDid) return init ? fetch(url, init) : fetch(url);
+    const headers = new Headers(init?.headers);
+    headers.set('X-Acting-As', actingDid);
+    return fetch(url, { ...init, headers });
+  }, [actingDid]);
   const refresh = useCallback(() => {
     // Background metadata refresh keeps account identity/current connection
     // badges up to date without unmounting the in-progress configure form.
-    void fetch(endpoint).then(async (response) => {
+    void connectionFetch(endpoint).then(async (response) => {
       if (!response.ok) return;
       const data = await response.json();
+      if (actingDid && data.ownerDid !== actingDid) return;
       if (Array.isArray(data.connections)) {
         setOwnerDid(typeof data.ownerDid === 'string' ? data.ownerDid : null);
         const listed: Connection[] = data.connections;
         setConnections(listed.some((c) => c.slot === 'primary') ? listed : [PRIMARY, ...listed]);
       }
     }).catch(() => { /* The per-slot status control reports action errors. */ });
-  }, [endpoint]);
+  }, [endpoint, connectionFetch, actingDid]);
 
   useEffect(() => {
     if (!invalidSlot) setSlot(initial);
@@ -97,9 +107,10 @@ export function ConnectionSlots({ connectorId, children }: Readonly<{
     setLoading(true);
     void (async () => {
       try {
-        const response = await fetch(endpoint);
+        const response = await connectionFetch(endpoint);
         const data = await response.json();
         if (!response.ok) throw new Error(data.error ?? 'Could not load connections.');
+        if (actingDid && data.ownerDid !== actingDid) throw new Error('Connection owner mismatch.');
         if (!cancelled) {
           setOwnerDid(typeof data.ownerDid === 'string' ? data.ownerDid : null);
           const listed: Connection[] = Array.isArray(data.connections) ? data.connections : [];
@@ -113,7 +124,7 @@ export function ConnectionSlots({ connectorId, children }: Readonly<{
       }
     })();
     return () => { cancelled = true; };
-  }, [endpoint]);
+  }, [endpoint, connectionFetch]);
 
   const selected = connections.find((connection) => connection.slot === slot);
   useEffect(() => { setRename(selected?.label ?? ''); }, [selected?.label, slot]);
@@ -138,7 +149,7 @@ export function ConnectionSlots({ connectorId, children }: Readonly<{
       if (create && connections.some((c) => c.slot === target)) throw new Error('That slot already exists. Choose it above.');
       const nextLabel = (create ? label : rename).trim();
       if (!nextLabel) throw new Error('Enter a connection label.');
-      const response = await fetch(create ? endpoint : `${endpoint}?slot=${encodeURIComponent(target)}`, {
+      const response = await connectionFetch(create ? endpoint : `${endpoint}?slot=${encodeURIComponent(target)}`, {
         method: create ? 'POST' : 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(create ? { slot: target, label: nextLabel } : { label: nextLabel }),
@@ -164,9 +175,9 @@ export function ConnectionSlots({ connectorId, children }: Readonly<{
     setBusy(true);
     setError(null);
     try {
-      const dependencies = await removalDependencies(connectorId, connection.slot, ownerDid);
+      const dependencies = await removalDependencies(connectorId, connection.slot, ownerDid, actingDid);
       if (!window.confirm(`Remove "${connection.label}" (slot: ${connection.slot})? Its sealed credentials and grants will be destroyed. Consumers bound to it will show "Connection removed". Other connections are not affected.${dependencies}`)) return;
-      const response = await fetch(`/${encodeURIComponent(connectorId)}/api/disconnect?slot=${encodeURIComponent(connection.slot)}&remove=true`, { method: 'POST' });
+      const response = await connectionFetch(`/${encodeURIComponent(connectorId)}/api/disconnect?slot=${encodeURIComponent(connection.slot)}&remove=true`, { method: 'POST' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? 'Could not remove connection.');
       setConnections(current => current.filter(c => c.slot !== connection.slot));

@@ -12,13 +12,13 @@ export async function githubApiRoute(request: Request): Promise<Response> {
   try {
     const authority = await gitAuthority(request);
     if (typeof authority === 'number') return gitError(authority);
-    return await proxyLayers(authority, request, (serving, attempt) => proxyGithubApi(serving, attempt, target, async metadata => {
+    return await proxyLayers(authority, request, (serving, attempt, fallback) => proxyGithubApi(serving, attempt, target, async metadata => {
       const audit = await prepareMechanicalAttestation({
         subjectDid: serving.ownerDid,
         type: ['GET', 'HEAD', 'OPTIONS'].includes(attempt.method) ? 'github.read' : 'github.write',
         contextId: metadata.repo, contextType: 'github',
         payload: {
-          ...serving, repo: metadata.repo, operation: metadata.operation, phase: 'requested',
+          ...serving, fallback, repo: metadata.repo, operation: metadata.operation, phase: 'requested',
           ...(metadata.requestHash ? { requestHash: metadata.requestHash } : {}),
         },
       });

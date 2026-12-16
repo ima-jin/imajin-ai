@@ -56,6 +56,9 @@ async function forwardGithubRequest(
       duplex: 'half',
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(config.kernelTimeoutMs, 120_000))]),
     } as RequestInit);
+    if (upstream.headers.get('X-Imajin-Fallback') === 'skipped-size') {
+      res.setHeader('X-Imajin-Fallback', 'skipped-size');
+    }
     await (api ? apiResponse : gitResponse)(res, upstream);
   } catch {
     // Never route credential-bearing network/stream errors to the server's general logger.

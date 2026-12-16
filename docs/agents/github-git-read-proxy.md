@@ -24,8 +24,16 @@ authenticated human owner/admin session **acting as the organization** via
 `X-Acting-As`, with access to the `github` service. The personal session DID
 is the countersigner, not the credential owner. Personal context, agents,
 service tokens and ordinary members cannot load an organization installation.
-The existing connector page does not yet expose an installation form; use
-this operator-only API until that page integration is available.
+On `/auth/connectors/github`, select the organization in the identity
+switcher, select or add the intended connection slot, then fill in **App ID**,
+**Installation ID** and **App private key (PEM)** under **GitHub App
+installation**. Select **Connect GitHub App installation**. The key is
+write-only and cleared after every submission or slot/identity change.
+The page checks live org-admin authority before showing custody controls.
+Personal context continues to show the existing personal OAuth controls.
+After connection, select the desired connector scopes and **Save connector
+scopes**; use **Disconnect installation** to withdraw that slot's custody.
+The API below is the equivalent operator-workstation automation path.
 
 Submit JSON `{ "slot": "work", "appId": "...", "installationId": "...",
 "privateKeyPem": "..." }`. Supply the values securely from the workstation's
@@ -74,7 +82,11 @@ delegation's GitHub capabilities.
 
 Without selectors, the proxy uses the bound employee connection first,
 then the serving org's installation only if the employee has no credential
-or GitHub explicitly refuses it with HTTP 401, 403 or 404. With no employee
+or GitHub explicitly refuses it with HTTP 401, 403 or 404. A read-only
+GraphQL query can also fall through after HTTP 200 when every error is
+`FORBIDDEN`, `NOT_FOUND`, or the "Resource not accessible" family, and
+no top-level field returned data (null fields are not returned data).
+With no employee
 grant it goes directly to the org installation. No other employee, personal
 primary credential, provisioning App or unrelated org is a fallback.
 Multiple choices within either layer still require an explicit selector.
@@ -85,13 +97,20 @@ selector never creates authority. Each attempt records `layer` as
 `employee-connection` or `org-installation`, with owner, actor, grant and slot
 identifiers but no credential material. REST reads now also produce signed
 `github.read` records; attempted writes retain `github.write`.
+The signed `fallback` field is `none` for an initial or pinned attempt,
+`replayed-org` for an org attempt after a safe employee denial, or
+`skipped-size` when body size prevented fallback.
 
 The kernel never retries a successful response, HTTP 429, server/network
-failure, audit failure or HTTP-200 GraphQL response (which may contain partial
-side effects). In particular, GraphQL permission errors encoded in HTTP 200
-are returned unchanged rather than replaying a possible mutation. Automatic
-layering buffers request bodies up to 8 MiB before either attempt; larger
-layered uploads receive HTTP 413. Pin one grant for larger streaming pushes.
+failure, audit failure or partial GraphQL success. Any top-level field with
+non-null data prevents replay, even an empty array. GraphQL mutations,
+subscriptions and ambiguous documents are never replayed, even for a
+permission-shaped error; when in doubt, the employee response is preserved.
+Automatic layering buffers request bodies only up to 8 MiB. Above that
+budget the request streams to the employee unchanged, with no org retry;
+the employee's response status and body are preserved and carry
+`X-Imajin-Fallback: skipped-size` through the loopback passthrough. Pin the
+org grant explicitly when a larger operation must use the org installation.
 These are retry-safety limits, not GitHub permission overrides.
 
 Revoke an org installation through the existing

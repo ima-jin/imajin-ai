@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { GithubInstallationConnection } from '../GithubInstallationConnection';
+const navigation = vi.hoisted(() => ({ query: '' }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(navigation.query) }));
+const org = 'did:imajin:fixture-org';
+function setup(options: { denied?: boolean; failure?: boolean; pending?: boolean; wrongOwner?: boolean } = {}) {
+  let connected = false;
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'https://kernel.test');
+    const slot = url.searchParams.get('slot') ?? 'primary';
+    if (url.pathname === '/connections/api/connectors/github/connections') return Response.json({
+      ownerDid: org, connections: [
+        { slot: 'primary', label: 'Primary', connected: false },
+        { slot: 'work', label: 'Artifact org', connected, accountEmail: null },
+      ],
+    });
+    if (url.pathname === '/github/api/disconnect') { connected = false; return Response.json({ connected: false }); }
+    if (init?.method === 'POST') {
+      if (options.failure) return Response.json({ error: 'untrusted provider details' }, { status: 400 });
+      connected = true;
+      return Response.json({ slot: 'work', audienceDid: 'did:imajin:github-installation:work' }, { status: 201 });
+    }
+    if (options.denied) return Response.json({ error: 'denied' }, { status: 403 });
+    return Response.json({ ownerDid: options.wrongOwner ? 'personal' : org, slot, canManage: true,
+      credentialStatus: options.pending ? 'pending-grant' : connected ? 'ready' : 'absent', activeScopes: [] });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(<GithubInstallationConnection orgDid={org} humanSession />);
+  return fetch;
+}
+afterEach(() => { cleanup(); navigation.query = ''; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+async function fill() {
+  await screen.findByText(/Installation: (Not connected|Awaiting custody approval)/);
+  fireEvent.change(screen.getByLabelText('App ID'), { target: { value: '123' } });
+  fireEvent.change(screen.getByLabelText('Installation ID'), { target: { value: '456' } });
+  fireEvent.change(screen.getByLabelText('App private key (PEM)'), { target: { value: 'synthetic-operator-fixture' } });
+}
+it('connects only the selected org slot, clears write-only fields, then enables scopes', async () => {
+  navigation.query = 'slot=work';
+  const fetch = setup();
+  await fill();
+  fireEvent.submit(screen.getByRole('form', { name: 'Connect organization installation' }));
+  await screen.findByText(/Installation stored in the kernel/);
+  const call = fetch.mock.calls.find(([url, init]) => String(url) === '/github/api/installations' && init?.method === 'POST')!;
+  expect(new Headers(call[1]?.headers).get('X-Acting-As')).toBe(org);
+  expect(JSON.parse(String(call[1]?.body))).toEqual({ slot: 'work', appId: '123', installationId: '456', privateKeyPem: 'synthetic-operator-fixture' });
+  expect((screen.getByLabelText('App private key (PEM)') as HTMLTextAreaElement).value).toBe('');
+  expect(screen.getByText('Installation: Connected')).toBeDefined();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'github:read' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'github:write' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save connector scopes' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/github/api/scope-manifest?slot=work', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ scopes: ['github:read', 'github:write'] }),
+  })));
+  for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get('X-Acting-As')).toBe(org);
+});
+it('clears a rejected key and never displays raw provider errors', async () => {
+  setup({ failure: true }); await fill();
+  fireEvent.submit(screen.getByRole('form', { name: 'Connect organization installation' }));
+  await screen.findByRole('alert');
+  expect((screen.getByLabelText('App private key (PEM)') as HTMLTextAreaElement).value).toBe('');
+  expect(document.body.textContent).not.toContain('untrusted provider details');
+});
+it.each([{ denied: true }, { wrongOwner: true }])('never mounts custody or slot controls after failed org authorization %#', async options => {
+  setup(options);
+  await screen.findByRole('alert');
+  expect(screen.queryByLabelText('App private key (PEM)')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add connection' })).toBeNull();
+});
+it('never asks to load credentials for an agent or unauthenticated session', () => {
+  const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
+  render(<GithubInstallationConnection orgDid={org} humanSession={false} />);
+  expect(screen.queryByLabelText('App ID')).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});
+it('does not carry a typed key across connection slot changes', async () => {
+  setup(); await fill();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Selected connection' }), { target: { value: 'work' } });
+  await screen.findByText(/Organization:.*Slot: work/);
+  expect((screen.getByLabelText('App private key (PEM)') as HTMLTextAreaElement).value).toBe('');
+});
+it('shows pending custody distinctly without reading back a key', async () => {
+  setup({ pending: true });
+  await screen.findByText('Installation: Awaiting custody approval');
+  expect((screen.getByLabelText('App private key (PEM)') as HTMLTextAreaElement).value).toBe('');
+});

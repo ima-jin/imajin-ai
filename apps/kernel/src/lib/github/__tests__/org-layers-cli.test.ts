@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createProxyServer } from '../../../../../../packages/openclaw-infer-passthrough/src/server.js';
 import { loadConfig } from '../../../../../../packages/openclaw-infer-passthrough/src/config.js';
@@ -80,8 +81,9 @@ beforeAll(async () => {
   kernel = createServer((req, res) => {
     void (async () => {
       const response = await githubApiRoute(new Request(`http://kernel.test${req.url}`, {
-        headers: req.headers as Record<string, string>,
-      }));
+        method: req.method, headers: req.headers as Record<string, string>,
+        body: ['GET', 'HEAD'].includes(req.method ?? '') ? undefined : Readable.toWeb(req), duplex: 'half',
+      } as RequestInit));
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(await response.text());
     })().catch(() => res.destroy());
@@ -91,6 +93,9 @@ beforeAll(async () => {
   origin = await listen(proxy);
   state.upstream.mockImplementation(async (url: string, init: RequestInit) => {
     const employee = new Headers(init.headers).get('authorization') === `Bearer ${state.employeeToken}`;
+    if (init.body) await new Response(init.body).arrayBuffer();
+    if (url.endsWith('/graphql')) return Response.json(employee
+      ? { data: null, errors: [{ type: 'FORBIDDEN' }] } : { data: { viewer: { login: 'installation' } } });
     const allowed = employee ? url.endsWith('/employee-only') : url.endsWith('/org-only');
     return Response.json({ servedBy: allowed ? (employee ? 'employee-connection' : 'org-installation') : 'denied' },
       { status: allowed ? 200 : 403 });
@@ -123,6 +128,24 @@ it.skipIf(!hasGh)('prints credential-free CLI evidence for org-only, employee-fi
   console.info('$ gh api "$PASSTHROUGH/api/v3/repos/fixture/employee-only" -H "X-Imajin-Grant-Id: org-grant"\nHTTP 403 (pinned org; no employee fallback; exit 1)');
   expect((await gh('neither')).status).toBe(1);
   console.info('$ gh api "$PASSTHROUGH/api/v3/repos/fixture/neither"\nHTTP 403 (neither layer permits; exit 1)');
+  const graphql = await realFetch(`${origin}/api/graphql`, {
+    method: 'POST', headers: { Authorization: `Bearer ${state.jwt}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query: 'query { viewer { login } }' }),
+  });
+  expect(await graphql.json()).toEqual({ data: { viewer: { login: 'installation' } } });
+  expect(state.records).toHaveBeenCalledWith(expect.objectContaining({
+    payload: expect.objectContaining({ layer: 'org-installation', fallback: 'replayed-org' }),
+  }));
+  console.info('POST $PASSTHROUGH/api/graphql (read-only query; employee HTTP 200 FORBIDDEN)\norg replay returned data; signed fallback=replayed-org');
+  const oversized = await realFetch(`${origin}/api/v3/repos/fixture/employee-only`, {
+    method: 'POST', headers: { Authorization: `Bearer ${state.jwt}` }, body: new Uint8Array(8 * 1024 * 1024 + 1),
+  });
+  expect(oversized.status).toBe(200);
+  expect(oversized.headers.get('X-Imajin-Fallback')).toBe('skipped-size');
+  expect(state.records).toHaveBeenCalledWith(expect.objectContaining({
+    payload: expect.objectContaining({ layer: 'employee-connection', fallback: 'skipped-size' }),
+  }));
+  console.info('POST $PASSTHROUGH/api/v3/repos/fixture/employee-only (8 MiB + 1 byte)\nemployee HTTP 200; X-Imajin-Fallback: skipped-size; signed fallback=skipped-size');
   state.revoked = true;
   const before = state.upstream.mock.calls.length;
   expect((await gh('org-only')).status).toBe(1);

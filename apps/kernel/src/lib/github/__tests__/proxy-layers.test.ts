@@ -17,6 +17,40 @@ describe('employee-first execution', () => {
     expect(serve.mock.calls[0][0]).not.toHaveProperty('fallback');
     expect(serve.mock.calls[1][0]).not.toHaveProperty('fallback');
   });
+  const graphql = (query = 'query { viewer { login } }') => new Request('https://kernel.test/github/proxy/graphql', {
+    method: 'POST', body: JSON.stringify({ query }), headers: { 'Content-Type': 'application/json' },
+  });
+  it.each([
+    { errors: [{ type: 'FORBIDDEN' }], data: null },
+    { errors: [{ type: 'NOT_FOUND' }], data: { repository: null } },
+    { errors: [{ message: 'Resource not accessible by integration' }] },
+    { errors: [{ type: 'FORBIDDEN' }, { type: 'NOT_FOUND' }], data: {} },
+  ])('replays a permission-only query denial with no returned data %#', async denial => {
+    const serve = vi.fn().mockResolvedValueOnce(Response.json(denial)).mockResolvedValueOnce(Response.json({ data: { viewer: { login: 'org' } } }));
+    const response = await proxyLayers(employee, graphql(), serve);
+    expect(await response.json()).toEqual({ data: { viewer: { login: 'org' } } });
+    expect(serve.mock.calls.map(call => call[2])).toEqual(['none', 'replayed-org']);
+  });
+  it.each([
+    { errors: [{ type: 'FORBIDDEN' }], data: { viewer: { login: 'employee' }, repository: null } },
+    { errors: [{ type: 'FORBIDDEN' }], data: { results: [] } },
+    { errors: [{ type: 'INTERNAL' }], data: null },
+    { errors: [{ type: 'FORBIDDEN' }, { type: 'INTERNAL' }], data: null },
+    { errors: [{ message: 'Unknown error' }], data: null },
+    { data: null, errors: [] }, { data: false, errors: [{ type: 'FORBIDDEN' }] },
+  ])('returns partial successes and ambiguous GraphQL errors without replay %#', async denial => {
+    const serve = vi.fn().mockResolvedValue(Response.json(denial));
+    const response = await proxyLayers(employee, graphql(), serve);
+    expect(await response.json()).toEqual(denial);
+    expect(serve).toHaveBeenCalledTimes(1);
+    expect(serve.mock.calls[0][2]).toBe('none');
+  });
+  it.each([200, 403])('never replays a GraphQL mutation, even a permission-shaped status %s', async status => {
+    const denial = { errors: [{ type: 'FORBIDDEN' }], data: null };
+    const serve = vi.fn().mockResolvedValue(Response.json(denial, { status }));
+    expect(await (await proxyLayers(employee, graphql('mutation { addComment(input:{}) { subject { id } } }'), serve)).json()).toEqual(denial);
+    expect(serve).toHaveBeenCalledTimes(1);
+  });
   it.each([200, 201, 429, 500, 502])('does not retry %s, including successful and uncertain writes', async status => {
     const serve = vi.fn().mockResolvedValue(new Response('result', { status }));
     expect((await proxyLayers(employee, request(), serve)).status).toBe(status);
@@ -49,12 +83,19 @@ describe('employee-first execution', () => {
     expect((await proxyLayers(employee, request(), serve)).status).toBe(403);
     expect(serve).toHaveBeenCalledTimes(2);
   });
-  it('refuses an oversized layered upload before either upstream attempt', async () => {
-    const serve = vi.fn();
+  it.each([200, 403])('streams an oversized upload only to the employee and preserves status %s', async status => {
+    const serve = vi.fn(async (_authority, attempt: Request, disposition: string) => {
+      expect(disposition).toBe('skipped-size');
+      expect((await attempt.arrayBuffer()).byteLength).toBe(8 * 1024 * 1024 + 1);
+      return new Response('employee response', { status });
+    });
     const body = new Uint8Array(8 * 1024 * 1024 + 1);
     const response = await proxyLayers(employee, new Request(request(), { method: 'POST', body }), serve);
-    expect(response.status).toBe(413);
-    expect(serve).not.toHaveBeenCalled();
+    expect(response.status).toBe(status);
+    expect(await response.text()).toBe('employee response');
+    expect(response.headers.get('X-Imajin-Fallback')).toBe('skipped-size');
+    expect(serve).toHaveBeenCalledTimes(1);
+    expect(serve.mock.calls[0][2]).toBe('skipped-size');
   });
   it('does not impose replay limits on a pinned streaming upload', async () => {
     const serve = vi.fn().mockResolvedValue(new Response('ok'));
