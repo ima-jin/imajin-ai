@@ -1,5 +1,8 @@
 # Database connection recovery
 
+Pool sizing, env defaults and the combined dev/prod capacity allocation live in
+[the Postgres connection budget](../../docs/ops/postgres-connection-budget.md).
+
 ## Pool checkout-age signal and caller deadlines
 Kernel's `/api/health` (including `?liveness=1`, the watchdog probe) reports
 `pool: { max, inFlight, oldestCheckoutMs }`, with numeric values only.

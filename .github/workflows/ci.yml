@@ -608,6 +608,8 @@ jobs:
         run: node scripts/ci-guard-cross-schema-reads.mjs
       - name: Kernel harness-boundary guard
         run: node scripts/ci-guard-harness-boundary.mjs
+      - name: Shared Postgres pool guard
+        run: node scripts/ci-guard-db-pools.mjs
 
       # Stripe SDK import scope guard (#2172 design amendment): the withdraw
       # rail adapter interface exists so the withdraw/reconciliation path

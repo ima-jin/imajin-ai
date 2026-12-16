@@ -9,10 +9,11 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for('imajin.db.client'));
   vi.unstubAllEnvs(); vi.resetModules(); create.mockClear();
 });
-it('configures conservative server startup timeouts without changing max 10', async () => {
+it('configures bounded singleton pools with a conservative default of one', async () => {
   vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
+  vi.stubEnv('DB_POOL_MAX', undefined);
   const { getClient, getDatabasePoolHealth } = await import('../src/client');
-  expect(getDatabasePoolHealth()).toEqual({ max: 10, inFlight: 0, oldestCheckoutMs: 0 });
+  expect(getDatabasePoolHealth()).toEqual({ max: 1, inFlight: 0, oldestCheckoutMs: 0 });
   expect(create).not.toHaveBeenCalled();
   expect(getClient()).toBe(getClient());
   expect(create).toHaveBeenCalledOnce();
@@ -25,7 +26,7 @@ it('configures conservative server startup timeouts without changing max 10', as
   expect(duplicate.getDatabasePoolHealth()).toEqual(getDatabasePoolHealth());
   expect(create).toHaveBeenCalledOnce();
   expect(create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-    max: 10, idle_timeout: 20, connect_timeout: 10,
+    max: 1, idle_timeout: 20, connect_timeout: 10,
     connection: { statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000 },
   }));
 });
