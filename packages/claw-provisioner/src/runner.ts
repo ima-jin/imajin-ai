@@ -50,6 +50,7 @@ export interface ProvisionRecord {
   model: { provider: string; via: BrainVia; workspace?: StaffWorkspaceConfig; memoryEmbeddings?: MemoryEmbeddingChoice };
   scopes: string[];
   status: string;
+  bindingStatus?: string;
 }
 
 const SUPPORTED_HARNESSES: readonly ProvisionHarness[] = ['nanoclaw', 'openclaw'];
@@ -206,6 +207,9 @@ export async function runProvision(opts: RunProvisionOptions): Promise<RunProvis
   const fetchImpl = opts.fetchImpl ?? fetch;
   const dryRun = opts.dryRun ?? false;
   const { provision, delegationGrants } = await fetchProvision(opts.kernelBaseUrl, opts.provisionId, opts.operatorToken, fetchImpl, opts.actingDid);
+  if (provision.bindingStatus && provision.bindingStatus !== 'accepted') {
+    throw new Error('Employee binding is not accepted; runtime preparation refused');
+  }
   const harness = parseHarness(provision.harness);
   const rendered = await provisionTree(provision, harness, delegationGrants, opts);
   const outDir = opts.outDir ?? join('deploy', harness, 'rendered', assertSafeHandle(provision.handle));

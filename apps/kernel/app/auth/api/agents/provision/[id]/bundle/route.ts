@@ -15,7 +15,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     const provision = await getProvision(id);
     if (!provision) return NextResponse.json({ error: 'Provision not found' }, { status: 404 });
-    if (provision.servingDid !== auth.callerDid || provision.status === 'revoked') {
+    if (provision.servingDid !== auth.callerDid || provision.status === 'revoked'
+      || (provision.bindingStatus && provision.bindingStatus !== 'accepted')) {
       return NextResponse.json({ error: 'Not authorized to prepare this provision' }, { status: 403 });
     }
     if (!provision.agentDid || !needsProvisionWakeHook(provision)) {

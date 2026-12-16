@@ -636,6 +636,9 @@ export const agentProvisions = authSchema.table('agent_provisions', {
   id: text('id').primaryKey(),                                  // prov_{nanoid}
   servingDid: text('serving_did').notNull(),
   employeeDid: text('employee_did'),                            // required for new org provisions; never inferred for legacy rows
+  bindingStatus: text('binding_status').notNull().default('accepted'),
+  bindingVersion: integer('binding_version').notNull().default(1),
+  provisionerDid: text('provisioner_did'),
   delegatorDid: text('delegator_did').notNull(),
   agentDid: text('agent_did'),
   handle: text('handle').notNull(),

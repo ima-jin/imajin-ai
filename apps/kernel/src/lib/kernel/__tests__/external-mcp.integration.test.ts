@@ -74,7 +74,7 @@ vi.mock('@/src/lib/vault/vault-repository', () => ({
     },
   }),
 }));
-import { identities, identityMembers, attestations, channelLinks, delegationGrants } from '@/src/db/schemas/auth';
+import { identities, identityMembers, attestations, channelLinks, delegationGrants, agentProvisions } from '@/src/db/schemas/auth';
 import { registryApps } from '@/src/db/schemas/registry';
 import { connectors, orgConnectionSuspensions, orgConnectionEvents, orgConnectionMemberGrants } from '@/src/db/schemas/connectors';
 import { vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests } from '@/src/db/schemas/vault';
@@ -112,7 +112,7 @@ import { GET as PERSONAL_MODELS } from '@/app/anthropic/api/models/route';
 import { POST as PERSONAL_BILLING } from '@/app/anthropic/api/billing-key/route';
 import { loadOrgPickerCredentials } from '../org-provider-management';
 
-const tables = [identities, identityMembers, delegationGrants, attestations, channelLinks, registryApps, connectors, orgConnectionSuspensions, orgConnectionEvents,
+const tables = [identities, identityMembers, delegationGrants, attestations, channelLinks, agentProvisions, registryApps, connectors, orgConnectionSuspensions, orgConnectionEvents,
   vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests, orgConnectionMemberGrants];
 const keys = generateKeypair();
 const credentialHash = (value: string) => createHash('sha256').update(value).digest('hex');

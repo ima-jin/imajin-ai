@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClient } from '@imajin/db';
+import { db, identities } from '@/src/db';
 import { requireAdmin } from '@imajin/auth';
-
-const sql = getClient();
+import { eq } from 'drizzle-orm';
+import { suspendEmployeeAgents } from '@/src/lib/auth/agent-employee-binding';
 
 export async function POST(
   _req: NextRequest,
@@ -16,28 +16,14 @@ export async function POST(
   const { did } = await params;
   const decodedDid = decodeURIComponent(did);
 
-  const [identity] = await sql`
-    SELECT id, suspended_at FROM auth.identities WHERE id = ${decodedDid} LIMIT 1
-  `;
-  if (!identity) {
-    return NextResponse.json({ error: 'Not found' }, { status: 404 });
-  }
-
-  const isSuspended = !!identity.suspended_at;
-
-  if (isSuspended) {
-    await sql`
-      UPDATE auth.identities
-      SET suspended_at = NULL, updated_at = NOW()
-      WHERE id = ${decodedDid}
-    `;
-  } else {
-    await sql`
-      UPDATE auth.identities
-      SET suspended_at = NOW(), updated_at = NOW()
-      WHERE id = ${decodedDid}
-    `;
-  }
-
-  return NextResponse.json({ ok: true, suspended: !isSuspended });
+  const result = await db.transaction(async tx => {
+    const [identity] = await tx.select().from(identities).where(eq(identities.id, decodedDid)).limit(1).for('update');
+    if (!identity) return null;
+    const suspended = !identity.suspendedAt;
+    if (suspended) await suspendEmployeeAgents(tx, decodedDid, session.id);
+    await tx.update(identities).set({ suspendedAt: suspended ? new Date() : null, updatedAt: new Date() })
+      .where(eq(identities.id, decodedDid));
+    return { ok: true, suspended };
+  });
+  return result ? NextResponse.json(result) : NextResponse.json({ error: 'Not found' }, { status: 404 });
 }

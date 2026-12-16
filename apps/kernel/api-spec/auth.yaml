@@ -3926,8 +3926,10 @@ paths:
         For business/community/family serving identities, employeeDid is required
         in storage and automatically set to the live human session caller,
         never the acting org DID. The caller must be an active org member.
-        Optional explicit employeeDid must equal that caller; a different value
-        is HTTP 400 employee_acceptance_required until employee acceptance exists.
+        An owner/admin may name another active human org member as employeeDid.
+        Such bindings start pending, with a suspended agent and no grants, wake
+        preparation or bundle until that employee accepts on /jin. Self-bindings
+        remain accepted. Responses include bindingStatus and bindingVersion.
         Personal provisions retain nullable employeeDid. Provision responses
         and detail reads include the stored employeeDid; no legacy backfill.
       security:
@@ -3942,7 +3944,7 @@ paths:
               required: [servingDid, name, harness, placement, scopes]
               properties:
                 servingDid: { type: string }
-                employeeDid: { type: string, description: Optional explicit human self-binding; must equal the session caller }
+                employeeDid: { type: string, description: Active human org member; defaults to caller; another member must accept }
                 name: { type: string }
                 handle: { type: string, description: "Empty or omitted derives from name; otherwise 3–64 lowercase letters, digits, underscores or hyphens" }
                 harness: { type: string, enum: [nanoclaw, openclaw] }
@@ -3969,10 +3971,72 @@ paths:
                 idempotencyKey: { type: string }
       responses:
         "201": { description: Provision with employeeDid, status and step history }
-        "400": { description: Invalid handle/input or employee_acceptance_required for a different employee }
+        "400": { description: Invalid handle or employee input; personal principals cannot assign employees }
         "401": { description: Authentication required }
         "403": { description: Caller cannot provision for the principal or is not an active human member of the serving org }
         "409": { description: Handle already taken }
+
+  /api/agents/mine:
+    get:
+      tags: [auth]
+      operationId: listEmployeeAgents
+      summary: My employee-bound agents across organizations
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Direct authenticated active human only; no X-Acting-For or agent authority.
+        X-Acting-As never substitutes the org DID for the session employee.
+        Returns employeeDid and agents with id, agentDid, handle, orgDid,
+        orgName, orgHandle, status, bindingStatus and version; never credentials,
+        grants or model config. Includes inactive bindings without granting authority.
+        Organization removal or employee suspension retains and suspends bound
+        agents; restoring membership/account does not automatically reactivate them.
+        Private no-store response. The existing /jin and /auth/agents pages expose it.
+      responses:
+        "200": { description: Employee-scoped agents across all orgs }
+        "401": { description: Authentication required }
+        "403": { description: Direct active human required }
+        "503": { description: Storage unavailable }
+  /api/agents/provision/{id}/binding:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [auth]
+      operationId: decideEmployeeAgentBinding
+      summary: Accept, decline, revoke or rebind an employee assignment
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Only the stored employeeDid equal to the authenticated human actor may
+        accept, decline or revoke. Org act-as never changes that actor.
+        Accept requires a pending version and live employee membership; grants,
+        activation and the node-signed agent.employee.binding record commit
+        atomically. Decline revokes the provision. Self-revoke suspends the agent
+        without deleting its DID, handle or signed history.
+        Rebind requires acting as a live org owner/admin with auth-service access
+        and an active human member target. It increments bindingVersion and always
+        suspends the agent pending new acceptance, even for the same employee.
+        Retired provisions cannot be revived. Stale versions are refused.
+        Returns ok and attestationId, no-store. Signed records bind the org,
+        employee, agent, provision, real actor, action and assignment version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, version]
+              properties:
+                action: { type: string, enum: [accept, decline, revoke, rebind] }
+                version: { type: integer, minimum: 1 }
+                employeeDid: { type: string, description: Required only for rebind }
+      responses:
+        "200": { description: Signed binding change committed }
+        "400": { description: Invalid JSON, action, version or employee input }
+        "401": { description: Authentication required }
+        "403": { description: Wrong employee, missing admin scope, delegation or inactive membership }
+        "404": { description: Provision not found }
+        "409": { description: Assignment changed, no longer pending, retired or not ready }
+        "503": { description: Storage or signing unavailable; no activation committed }
 
   /api/agents/provision/{id}/bundle:
     parameters:

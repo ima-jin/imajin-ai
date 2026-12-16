@@ -5,6 +5,7 @@
  */
 
 export const ATTESTATION_TYPES = [
+  'agent.employee.binding',
   'profile.ssh-key.added',
   'profile.ssh-key.removed',
   'instance.install.requested',
@@ -362,6 +363,7 @@ export type AttestationType = typeof ATTESTATION_TYPES[number];
  * excluded from any "pending your countersignature" view or query.
  */
 export const MECHANICAL_ATTESTATION_TYPES = [
+  'agent.employee.binding',
   'profile.ssh-key.added',
   'profile.ssh-key.removed',
   'instance.install.requested',

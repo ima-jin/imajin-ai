@@ -20,6 +20,7 @@ import { RecordPanel } from './record-panel';
 import { AgentIdentityPanel } from './agent-identity-panel';
 import { BoxProvisioningPanel } from './box-provisioning-panel';
 import { AlphaSubmissionsPanel } from './alpha-submissions-panel';
+import { MyAgentsPanel } from './my-agents-panel';
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 //
@@ -56,6 +57,7 @@ export default function JinPage() {
         <OperatorApprovalsPanel />
         <RunsPanel />
         <AgentIdentityPanel />
+        <MyAgentsPanel />
         <BoxProvisioningPanel />
         <AlphaSubmissionsPanel />
         <DecisionsPanel />

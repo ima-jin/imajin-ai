@@ -61,7 +61,7 @@ async function evidence() {
 beforeAll(async () => {
   mocks.db = database;
   await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA kernel;');
-  for (const table of [schema.identities, schema.identityMembers, schema.attestations, connectors, orgConnectionMemberGrants]) {
+  for (const table of [schema.identities, schema.identityMembers, schema.attestations, schema.agentProvisions, connectors, orgConnectionMemberGrants]) {
     const config = getTableConfig(table);
     const columns = config.columns.map((column) => `"${column.name}" ${column.getSQLType()}`);
     await pg.exec(`CREATE TABLE "${config.schema}"."${config.name}" (${columns.join(', ')});`);
@@ -69,7 +69,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   mocks.directory.mockResolvedValue([]);
-  await pg.exec('TRUNCATE auth.identities, auth.identity_members, auth.attestations');
+  await pg.exec('TRUNCATE auth.identities, auth.identity_members, auth.attestations, auth.agent_provisions');
   await database.insert(schema.identities).values({ id: groupDid, scope: 'business', publicKey: groupDid });
   await database.insert(schema.identityMembers).values([
     { identityDid: groupDid, memberDid: owner, role: 'owner', addedVia: 'direct' },
@@ -82,6 +82,24 @@ afterEach(() => vi.unstubAllEnvs());
 afterAll(async () => { await pg.close(); });
 
 describe('editable membership and signed history (#2946)', () => {
+  it('removes membership and suspends employee agents atomically, retaining signed history and handles', async () => {
+    const did = 'did:imajin:employee-agent';
+    await database.insert(schema.identities).values({ id: did, scope: 'actor', subtype: 'agent', publicKey: did, handle: 'employee-org-jin' });
+    await database.insert(schema.agentProvisions).values({
+      id: 'employee-provision', employeeDid: member, servingDid: groupDid, delegatorDid: groupDid,
+      agentDid: did, handle: 'employee-org-jin', harness: 'nanoclaw', placement: 'local',
+      bindingStatus: 'accepted', bindingVersion: 1,
+    });
+    expect((await DELETE(request('DELETE'), params(member))).status).toBe(200);
+    expect(await database.select().from(schema.agentProvisions)).toMatchObject([{
+      bindingStatus: 'suspended', status: 'suspended', agentDid: did,
+    }]);
+    expect(await database.select().from(schema.identities).where(eq(schema.identities.id, did)))
+      .toMatchObject([{ handle: 'employee-org-jin', suspendedAt: expect.any(Date) }]);
+    const records = await evidence();
+    expect(records.some(record => record.type === 'agent.employee.binding'
+      && (record.payload as { action?: string }).action === 'suspend')).toBe(true);
+  });
   it('promotes/demotes in place, records the real actor and act-as, and never rewrites history or provenance', async () => {
     const before = (await rows()).find((row) => row.memberDid === member)!;
     expect((await edit({ role: 'admin' })).status).toBe(200);

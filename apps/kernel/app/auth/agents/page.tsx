@@ -15,6 +15,8 @@ import GrantScopePicker, { readGrantConnectionPins, type GrantConnectionChoice }
 import FirstGrantForm from './first-grant-form';
 import AgentConnections, { type AgentConnectionsData } from './agent-connections';
 import GrantCapabilityConnection from './grant-capability-connection';
+import { MyAgentsPanel } from '@/app/jin/my-agents-panel';
+import { EmployeeRebind } from './employee-rebind';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
 const CHAT_BASE_URL = buildPublicUrlAbsolute('chat');
@@ -131,6 +133,9 @@ interface EnvelopeManifest {
 
 interface Provision {
   id: string;
+  employeeDid?: string | null;
+  bindingStatus?: string;
+  bindingVersion?: number;
   servingDid: string;
   agentDid: string | null;
   handle: string;
@@ -451,16 +456,19 @@ function ProvisionPanel({
   onRevoke,
   onDownloadBundle,
   onRetrace,
+  onChanged,
 }: Readonly<{
   provision: Provision;
   actionLoading: string;
   onRevoke: (id: string) => void;
   onDownloadBundle: (id: string) => void;
   onRetrace: (id: string) => void;
+  onChanged: () => void;
 }>) {
   const [expanded, setExpanded] = useState(false);
   const isRevoked = provision.status === 'revoked';
   const isFailed = provision.status === 'failed';
+  const held = !!provision.bindingStatus && provision.bindingStatus !== 'accepted';
 
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-950 p-3 space-y-2">
@@ -473,7 +481,7 @@ function ProvisionPanel({
           <span className="px-1.5 py-0.5 text-xs rounded border border-gray-700 text-gray-400">{provision.placement}</span>
         </div>
         <div className="flex items-center gap-2">
-          {provision.agentDid && !isRevoked && (
+          {provision.agentDid && !isRevoked && !held && (
             <a
               href={`${CHAT_BASE_URL}/start?did=${encodeURIComponent(provision.agentDid)}`}
               className="text-xs px-2 py-1 border border-gray-700 text-gray-300 rounded hover:border-amber-600 hover:text-amber-400 transition"
@@ -481,7 +489,7 @@ function ProvisionPanel({
               Open in chat
             </a>
           )}
-          {provision.placement === 'local' && !isRevoked && (
+          {provision.placement === 'local' && !isRevoked && !held && (
             <button
               type="button"
               onClick={() => onDownloadBundle(provision.id)}
@@ -519,6 +527,12 @@ function ProvisionPanel({
         </div>
       </div>
 
+      {provision.employeeDid && <p className="text-xs text-gray-400">
+        Employee: {provision.employeeDid} · Binding: {provision.bindingStatus ?? 'accepted'}
+      </p>}
+      {held && !isRevoked && <p className="text-xs text-amber-300">Agent suspended. Employee acceptance is required on /jin before acting or org billing.</p>}
+      {provision.employeeDid && !isRevoked && <EmployeeRebind id={provision.id}
+        version={provision.bindingVersion ?? 1} onChanged={onChanged} />}
       {isFailed && provision.steps.some((s) => s.status === 'error') && (
         <p className="text-xs text-red-400">
           {provision.steps.filter((s) => s.status === 'error').map((s) => `${s.step}: ${s.error}`).join('; ')}
@@ -588,7 +602,7 @@ function ProvisionWizard({
   submitting,
   owner,
 }: Readonly<{
-  onSubmit: (input: { name: string; handle: string; harness: ProvisionHarness; placement: ProvisionPlacement; scopes: string[]; provider: string }) => void;
+  onSubmit: (input: { name: string; handle: string; harness: ProvisionHarness; placement: ProvisionPlacement; scopes: string[]; provider: string; employeeDid?: string }) => void;
   onCancel: () => void;
   submitting: boolean;
   owner: Delegator | null;
@@ -600,6 +614,7 @@ function ProvisionWizard({
   const [placement, setPlacement] = useState<ProvisionPlacement>('hosted');
   const [scopes, setScopes] = useState<string[]>([]);
   const [provider, setProvider] = useState('anthropic:claude');
+  const [employeeDid, setEmployeeDid] = useState('');
 
   // S9379: an imperative focus-on-mount ref instead of the declarative
   // `autoFocus` JSX attribute — same one-time focus behavior, no new SonarCloud
@@ -634,6 +649,12 @@ function ProvisionWizard({
       </div>
 
       <AgentHandleField id="provision-handle" value={provisionHandle} onChange={setProvisionHandle} />
+      {owner?.isOrganization && <div>
+        <label htmlFor="provision-employee" className="block text-sm text-gray-400 mb-1">Employee DID (optional)</label>
+        <input id="provision-employee" value={employeeDid} onChange={event => setEmployeeDid(event.target.value)}
+          className="w-full min-h-11 rounded border border-gray-700 bg-black px-3 text-white" />
+        <p className="text-xs text-gray-400">Leave blank to bind yourself. Another active member must accept on /jin before the agent can act or bill.</p>
+      </div>}
 
       <div>
         <p className="block text-sm text-gray-400 mb-1">Harness</p>
@@ -701,7 +722,8 @@ function ProvisionWizard({
         <button
           type="button"
           onClick={() => {
-            if (owner && handleValid) onSubmit({ name, handle: provisionHandle, harness, placement, scopes, provider });
+            if (owner && handleValid) onSubmit({ name, handle: provisionHandle, harness, placement, scopes, provider,
+              ...(owner.isOrganization && employeeDid ? { employeeDid } : {}) });
           }}
           disabled={!owner || !name.trim() || !handleValid || submitting}
           className="px-6 py-2 bg-amber-500 hover:bg-amber-400 text-black font-medium rounded-lg transition disabled:opacity-50"
@@ -1057,7 +1079,7 @@ export default function AgentsPage() {
   }
 
   /** Provision a new agent via the envelope provisioner (#1933): identity + minimal grants + RFC-31 envelope in one call. */
-  async function handleCreateProvision(input: { name: string; handle: string; harness: ProvisionHarness; placement: ProvisionPlacement; scopes: string[]; provider: string }) {
+  async function handleCreateProvision(input: { name: string; handle: string; harness: ProvisionHarness; placement: ProvisionPlacement; scopes: string[]; provider: string; employeeDid?: string }) {
     if (!session || !delegator) return;
     setActionLoading('provision');
     try {
@@ -1067,6 +1089,7 @@ export default function AgentsPage() {
         credentials: 'include',
         body: JSON.stringify({
           servingDid: delegator.did,
+          ...(input.employeeDid ? { employeeDid: input.employeeDid } : {}),
           name: input.name,
           ...(input.handle ? { handle: input.handle } : {}),
           harness: input.harness,
@@ -1272,6 +1295,7 @@ export default function AgentsPage() {
         </section>
 
         {delegator?.isOrganization && <AdoptAgent orgDid={delegator.did} onAdopted={loadData} />}
+        <MyAgentsPanel />
 
         {/* Envelope provisioner (#1933): new agent flow */}
         {showProvisionWizard && (
@@ -1594,6 +1618,7 @@ export default function AgentsPage() {
                           onRevoke={handleRevokeProvision}
                           onDownloadBundle={handleDownloadBundle}
                           onRetrace={handleRetrace}
+                          onChanged={loadData}
                         />
                       ))}
                     </div>
@@ -1611,7 +1636,7 @@ export default function AgentsPage() {
             <p className="text-xs text-gray-400">@{provision.handle}</p>
             <p className="text-xs text-gray-500 break-all">{provision.agentDid}</p>
             <ProvisionPanel provision={provision} actionLoading={actionLoading}
-              onRevoke={handleRevokeProvision} onDownloadBundle={handleDownloadBundle} onRetrace={handleRetrace} />
+              onRevoke={handleRevokeProvision} onDownloadBundle={handleDownloadBundle} onRetrace={handleRetrace} onChanged={loadData} />
             <AgentLifecycleControls did={provision.agentDid!} onChanged={loadData} />
           </div>
         ))}

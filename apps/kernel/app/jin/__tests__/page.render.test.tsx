@@ -19,6 +19,7 @@ const { default: JinPage } = await import('../page');
 
 function installFetch() {
   const spy = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === '/auth/api/agents/mine') return Response.json({ employeeDid: 'did:imajin:personal', agents: [] });
     if (url === '/infer/v1/self?agents=1') return Response.json({ principalDid: 'did:imajin:personal', cards: [] });
     if (url === '/auth/api/agents/instances/cards') return Response.json({ principalDid: 'did:imajin:personal', cards: [] });
     if (url === '/jin/api/app-secrets') return new Response(null, { status: 403 });

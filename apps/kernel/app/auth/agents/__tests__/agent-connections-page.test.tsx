@@ -2,7 +2,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@imajin/config', () => ({ buildPublicUrlAbsolute: () => 'https://kernel.test' }));
+vi.mock('@imajin/config', async original => ({
+  ...await original<typeof import('@imajin/config')>(), buildPublicUrlAbsolute: () => 'https://kernel.test',
+}));
 vi.mock('../agent-lifecycle-controls', () => ({ default: () => null }));
 vi.mock('../sign-broker-intent', () => ({ signBrokerIntent: vi.fn().mockResolvedValue('signed') }));
 import AgentsPage from '../page';
@@ -15,6 +17,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function installFetch(ownerDid: string, options: { stale?: boolean; unavailable?: boolean } = {}) {
   let connected = false;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/auth/api/agents/mine') return Response.json({ employeeDid: 'did:imajin:human', agents: [] });
     if (url === '/connections/api/agent-connections/intent') {
       return Response.json({ challengeId: 'proof', message: 'message', actorDid: 'did:imajin:human' });
     }

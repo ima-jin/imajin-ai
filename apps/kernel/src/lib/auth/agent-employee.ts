@@ -17,3 +17,15 @@ export async function isActiveOrgEmployee(
   )).limit(1);
   return Boolean(membership);
 }
+
+export async function isEmployeeProvisionAdmin(
+  orgDid: string, actorDid: string, reader: Pick<typeof db, 'select'> = db,
+) {
+  if (!await isActiveOrgEmployee(orgDid, actorDid, reader)) return false;
+  const members = await reader.select().from(identityMembers).where(and(
+    eq(identityMembers.identityDid, orgDid), eq(identityMembers.memberDid, actorDid),
+    isNull(identityMembers.removedAt),
+  ));
+  return members.some(member => ['owner', 'admin'].includes(member.role)
+    && (!member.allowedServices || member.allowedServices.includes('auth')));
+}

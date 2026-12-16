@@ -15,6 +15,7 @@ export function prepareProvisionWakeHook(id: string, ownerDid: string): Promise<
   return db.transaction(async tx => {
     const [row] = await tx.select().from(agentProvisions).where(eq(agentProvisions.id, id)).for('update');
     if (row?.servingDid !== ownerDid || row.status === 'revoked'
+      || (row.bindingStatus && row.bindingStatus !== 'accepted')
       || !row.agentDid || !needsProvisionWakeHook(row)) {
       throw new Error('Provision cannot prepare a wake hook');
     }

@@ -45,6 +45,7 @@ async function agentOwner(agentDid: string, reader: Reader) {
   if (provisions.length) {
     const [provision] = provisions;
     return provisions.length === 1 && !provision.revokedAt && provision.status !== 'revoked'
+      && (!provision.bindingStatus || provision.bindingStatus === 'accepted')
       ? { ownerDid: provision.servingDid, employeeDid: provision.employeeDid } : null;
   }
   const bindings = await instanceBindings({ agentDid }, reader);

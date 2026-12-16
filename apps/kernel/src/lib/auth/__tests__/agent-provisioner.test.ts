@@ -748,11 +748,16 @@ describe('organization employee binding', () => {
       payload: expect.objectContaining({ servingDid: orgDid, employeeDid: SERVING_DID }),
     }));
   });
-  it.each([orgDid, 'did:imajin:other-employee', null, 42, {}])('rejects employee override %j before any write', async employeeDid => {
+  it.each([null, 42, {}])('rejects invalid employee override %j before any write', async employeeDid => {
     employeeFixture();
-    await expect(createProvision({ ...input, employeeDid })).rejects.toMatchObject({ status: 400, message: 'employee_acceptance_required' });
+    await expect(createProvision({ ...input, employeeDid })).rejects.toMatchObject({ status: 400, message: 'Invalid employeeDid' });
     expect(store.size).toBe(0);
     expect(mintAgentIdentityMock).not.toHaveBeenCalled();
+  });
+  it.each([orgDid, 'did:imajin:other-employee'])('rejects a nonmember assignment %s before writing', async employeeDid => {
+    employeeFixture();
+    await expect(createProvision({ ...input, employeeDid })).rejects.toMatchObject({ status: 403 });
+    expect(store.size).toBe(0);
   });
   it.each(['nonmember', 'removed', 'suspended', 'bot', 'wrong org', 'org actor', 'missing actor'])('rejects %s employees before writing', async failure => {
     employeeFixture();

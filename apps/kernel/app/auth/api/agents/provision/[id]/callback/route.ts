@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { recordBootStatus } from '@/src/lib/auth/agent-provisioner';
+import { recordBootStatus, ProvisionError } from '@/src/lib/auth/agent-provisioner';
 import { createLogger } from '@imajin/logger';
 
 const log = createLogger('kernel');
@@ -48,6 +48,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
     return NextResponse.json({ provision });
   } catch (error) {
+    if (error instanceof ProvisionError) return NextResponse.json({ error: error.message }, { status: error.status });
     log.error({ err: String(error) }, '[agents/provision/callback] Error');
     return NextResponse.json({ error: 'Failed to record boot status' }, { status: 500 });
   }
