@@ -136,7 +136,7 @@ The canonical relay serves `/openapi.json` and advertises it in
 `/registry/relay/*` on the kernel origin. API-AUTH proofs on either mount must
 name the canonical configured authority; a proof for `jin.imajin.ai` is not
 accepted in place of `registry.imajin.ai` (likewise dev). Operation ingestion
-retains the single #2132 compatibility gate, not a second API-AUTH check:
+retains the single compatibility gate, not a second API-AUTH check:
 DFOS JWTs bind to the relay DID and require a live `relay.peer` attestation;
 Imajin Bearer/session credentials remain accepted. See the
 [admission contract](relay-dfos-peer-admission.md#dfos-055-one-operation-write-gate).
