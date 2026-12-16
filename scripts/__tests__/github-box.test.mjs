@@ -90,6 +90,7 @@ it('refuses redirects rather than following github.com', async () => {
 it.each([
   'https://github.com/escape', '//github.com/escape', '/\\escape',
   'http://169.254.169.254/latest/meta-data/', 'http://127.0.0.1:8787/health',
+  'http://127.0.0.1.evil.test/api/v3/user', '//127.0.0.1@evil.test/api/v3/user',
   '/%2f%2f169.254.169.254/latest/meta-data/', '/%5cescape',
   '/api/v3/../../health', '/api/v3/%2e%2e/%2e%2e/health',
   '/api/v3/a%2f..%2f..%2fhealth',
@@ -102,7 +103,7 @@ it.each([
   expect(response.body).toContain('host and path must match the loopback allowlist');
   expect(calls).toHaveLength(before);
 });
-it.each(['api.github.com', 'example.invalid', '169.254.169.254', '127.0.0.1:1', '127.0.0.1@evil.test', ''])(
+it.each(['api.github.com', 'example.invalid', '169.254.169.254', '127.0.0.1:1', '127.0.0.1@evil.test', '127.0.0.1.evil.test', ''])(
   'rejects Host outside the listening authority: %s', async host => {
     const before = calls.length;
     const response = await send('/graphql', { host });
