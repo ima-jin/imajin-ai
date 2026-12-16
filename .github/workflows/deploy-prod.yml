@@ -248,7 +248,7 @@ jobs:
           fi
 
   publish-npm:
-    name: Publish packages to npmjs
+    name: Publish packages to npmjs and GitHub Packages
     needs: deploy
     # Default success() blocks publication after failed, cancelled or skipped
     # deploys. Never replace it with always().
@@ -261,7 +261,7 @@ jobs:
     uses: ./.github/workflows/publish-packages.yml
     with:
       package: all
-      registries: npmjs
+      registries: both
       # A branch can move during deploy; publish its resolved SHA instead.
       ref: ${{ needs.deploy.outputs.deployed_sha }}
     secrets:

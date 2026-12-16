@@ -28,12 +28,13 @@
  * ## Called from another workflow (#2578)
  *
  * Inside a reusable workflow, `github.event_name` and `github.ref` are the
- * CALLER's, not `workflow_call`'s. tag-release.yml runs on `push` (to main),
- * so the reusable publish job also sees `GITHUB_EVENT_NAME=push` — which by
+ * CALLER's, not `workflow_call`'s. deploy-prod.yml runs on a release tag push
+ * or a dispatch, with package=all and registries=both at the deployed SHA.
+ * The reusable publish job can therefore see `GITHUB_EVENT_NAME=push`, which by
  * event name alone is indistinguishable from a `packages-v*` tag push, and
  * would silently publish the wrong package set to the wrong registry. The ref
  * disambiguates: a real tag push has `GITHUB_REF=refs/tags/packages-v*`, the
- * release call has `refs/heads/main`. The tag path is therefore keyed on
+ * release call has `refs/tags/v*` (or a dispatched branch). The tag path is keyed on
  * BOTH event and ref, so it can never be reached from inputs (and a tag push
  * still can never reach npmjs, whatever stale inputs it carries — #1982).
  * Anything else is input-driven, and an input-driven run with no `package`
@@ -80,7 +81,7 @@ export function resolvePublishParams({
   eventName,
   ref,
   inputPackage,
-  inputRegistries,
+  inputRegistries = 'both',
   inputDryRun,
   allPackages,
   sdkPackages,

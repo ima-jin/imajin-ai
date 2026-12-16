@@ -53,42 +53,34 @@ deliberately no second, competing bump path here.
    for the full pipeline (it also tags the repo's own `vX.Y.Z` build-version
    tag and rolls through `deploy-prod.yml`; that tag is unrelated to the
    `packages-v*` tag below).
-3. Once merged, tag `main` with the SDK-publish tag and push it:
-   ```bash
-   git tag packages-v1.2.3
-   git push origin packages-v1.2.3
-   ```
-   The tag's own version string is just a human-readable label for the
-   release — it doesn't need to match `X.Y.Z` from step 1, since a
-   `packages-v*` tag can be pushed at any commit where the four packages'
-   already-lockstepped versions are the ones you mean to ship. In practice,
-   push it right after the release PR from step 1 merges, so the label matches.
-4. Pushing a `packages-v*` tag runs `.github/workflows/publish-packages.yml`
-   with fixed parameters: it publishes exactly `auth`, `config`, `logger`, and
-   `ui` to **GitHub Packages** (`npm.pkg.github.com`, `@ima-jin` scope) using
-   the repo's built-in `GITHUB_TOKEN` — no other secret is read on this path
-   (see `scripts/resolve-publish-params.mjs` and its tests for the exact
-   branching this triggers).
-5. Watch the **Publish Packages** workflow run in the Actions tab. Each
-   package is built (`tsup`) and published from a freshly prepared
-   `@ima-jin/*`-scoped copy (see `scripts/prepare-npm-publish.mjs`).
-6. Optionally, run the **Smoke Test SDK Install** workflow (`workflow_dispatch`,
-   `.github/workflows/smoke-sdk-install.yml`) against the version just
-   published — see "Smoke-testing a published version" below.
+3. After production approval and a successful deployment, `deploy-prod.yml`
+   calls `publish-packages.yml` with `package: all`, `registries: both` and
+   the exact deployed SHA. All of `ALL_PACKAGES` (including these four SDK
+   packages) publish to **npmjs.org first, then GitHub Packages**, at the same
+   committed versions. No separate SDK tag or manual publish is required.
+4. Watch the dependent **Publish packages to npmjs and GitHub Packages** job
+   in the deploy run. Each package is built and published from a prepared
+   `@ima-jin/*`-scoped copy. npmjs remains canonical: an npm failure skips the
+   mirror, and a mirror failure fails visibly without masking npm's outcome.
+   Already-published versions are skipped independently on each registry.
+5. Follow the [next-release verification checklist](../npm-publishing.md#next-release-verification-post-merge-no-manual-ci-dispatch)
+   for all packages and both registries. Unit tests and dry runs are not proof
+   of real publication or package visibility.
 
-**npmjs.org is automatic (#2578):** when the release PR merges,
-`tag-release.yml` tags `vX.Y.Z` and dispatches `deploy-prod.yml`. Only after
-production approval and a successful deploy does that workflow publish every
-publishable package (the four above plus the rest of `ALL_PACKAGES`) to
-npmjs.org by calling `publish-packages.yml` on the exact deployed SHA.
-A version already on npm is skipped, so retrying is safe; a failed publish
-fails the run. See `docs/npm-publishing.md`'s "Cutting a release".
-The `packages-v*` tag above remains the GitHub
-Packages path for the four SDK packages. npmjs publishes authenticate with OIDC
-Trusted Publishing and carry provenance (#1589); the one-time npmjs.org operator
-setup and the `NPM_TOKEN` fallback/cut-over are in `docs/npm-publishing.md`'s
-"Trusted Publishing and provenance": caller `deploy-prod.yml`, environment
-`production`, direct publish allowed.
+**Visibility (Ryan, one-time):** change the existing GitHub packages `fair`,
+`db`, `cid`, `tokens` and `vault-core` to **Public** in their package settings,
+matching npm. **GitHub cannot make a public package private again.** Publishing
+with the workflow's ephemeral `GITHUB_TOKEN` (`packages: write`) does not
+convert existing private packages; no new secret or PAT is needed for the
+mirror. Leave orphaned `@ima-jin/pay` private and `ci-runner` unchanged.
+
+The `packages-v*` compatibility trigger remains unchanged: GitHub Packages only,
+using `SDK_PACKAGES` (the four SDK packages plus `fair` and `db`), never npmjs.
+It is not the normal release path; never hand-push tags to cut a release.
+npmjs publishes authenticate with OIDC Trusted Publishing and carry provenance
+(#1589); the one-time npmjs operator setup and legacy fallback retirement are in
+`docs/npm-publishing.md`: caller `deploy-prod.yml`, environment `production`,
+direct publish allowed. Only retire the fallback after a real OIDC release.
 
 Ad hoc dispatches of the publish workflow support dry runs and the GitHub
 Packages mirror only. Real npm publication requires the successful production

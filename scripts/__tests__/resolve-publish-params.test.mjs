@@ -5,11 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolvePublishParams, formatAsGithubOutput } from '../resolve-publish-params.mjs';
+import YAML from 'yaml';
 
 const SCRIPT = fileURLToPath(new URL('../resolve-publish-params.mjs', import.meta.url));
 
-const ALL_PACKAGES = 'cid tokens config ui vault-core db fair pay auth-client auth logger';
-const SDK_PACKAGES = 'auth config logger ui';
+const workflow = (name) => YAML.parse(readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), 'utf8'));
+const publishWorkflow = workflow('publish-packages.yml');
+const ALL_PACKAGES = publishWorkflow.env.ALL_PACKAGES;
+const SDK_PACKAGES = publishWorkflow.env.SDK_PACKAGES;
+const releaseInputs = workflow('deploy-prod.yml').jobs['publish-npm'].with;
 const TAG_REF = 'refs/tags/packages-v0.8.14';
 
 describe('resolvePublishParams', () => {
@@ -27,20 +31,34 @@ describe('resolvePublishParams', () => {
     expect(result).toEqual({ list: SDK_PACKAGES, doNpmjs: false, doGhp: true, dryRun: false });
   });
 
-  it('a workflow_call from deploy-prod.yml is input-driven: release tag push, package=all, npmjs only', () => {
+  it.each([
+    ['push', 'refs/tags/v0.9.2'],
+    ['workflow_dispatch', 'refs/heads/main'],
+  ])('a release call from deploy-prod.yml (%s) publishes ALL_PACKAGES to both registries', (eventName, ref) => {
     // Inside a reusable workflow github.event_name/github.ref are the CALLER's,
     // so deploy-prod.yml's call arrives with its release event and real inputs.
     const result = resolvePublishParams({
-      eventName: 'push',
-      ref: 'refs/tags/v0.9.1',
-      inputPackage: 'all',
-      inputRegistries: 'npmjs',
+      eventName,
+      ref,
+      inputPackage: releaseInputs.package,
+      inputRegistries: releaseInputs.registries,
       inputDryRun: 'false',
       allPackages: ALL_PACKAGES,
       sdkPackages: SDK_PACKAGES,
     });
 
-    expect(result).toEqual({ list: ALL_PACKAGES, doNpmjs: true, doGhp: false, dryRun: false });
+    expect(releaseInputs.package).toBe('all');
+    expect(releaseInputs.registries).toBe('both');
+    expect(result).toEqual({ list: ALL_PACKAGES, doNpmjs: true, doGhp: true, dryRun: false });
+    expect(formatAsGithubOutput(result)).toEqual([
+      `list=${ALL_PACKAGES}`, 'do_npmjs=true', 'do_ghp=true', 'dry_run=false',
+    ]);
+  });
+
+  it('defaults input-driven publication to both registries when the registry input is absent', () => {
+    expect(resolvePublishParams({
+      eventName: 'workflow_call', inputPackage: 'all', allPackages: ALL_PACKAGES,
+    })).toEqual({ list: ALL_PACKAGES, doNpmjs: true, doGhp: true, dryRun: false });
   });
 
   it.each([
