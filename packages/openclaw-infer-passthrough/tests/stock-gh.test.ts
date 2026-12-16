@@ -180,6 +180,14 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
     expect(records.length).toBeGreaterThan(before);
     expect(result.output).not.toContain(jwt);
   }, 30_000);
+  it('missing runtime JWT cannot use the routing-only config as authority', async () => {
+    const before = records.length;
+    const result = await command(binary!, ['api', `repos/${repoName}`], undefined, { GH_TOKEN: '' });
+    console.log(`$ gh api repos/${repoName} # no runtime JWT\n${result.output.trim()}\nexit ${result.code}`);
+    expect(result.code).not.toBe(0);
+    expect(result.output).toMatch(/auth|credential|401/i);
+    expect(records).toHaveLength(before);
+  });
   it.each([
     ['search', 'issues', '--repo', repoName, '--json', 'number'],
     ['api', `repos/${repoName}`], ['api', 'graphql', '-f', 'query={viewer{login}}'],
@@ -200,6 +208,7 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
       ['clone', `https://github.com/${repoName}.git`, 'checkout'],
       ['-C', 'checkout', 'fetch', 'origin'],
       ['-C', 'checkout', 'push', 'origin', 'HEAD:refs/heads/fixture'],
+      ['clone', `https://github.com/${repoName}.git`, 'populated-checkout'],
     ]) {
       // Seed a local commit with the configured run identity, never override author/committer.
       if (args.includes('push')) {
@@ -212,6 +221,7 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
       expect(result.code).toBe(0);
     }
     expect(records.some(record => record.path.includes('git-receive-pack'))).toBe(true);
+    expect(records.some(record => record.path.endsWith('/git-upload-pack'))).toBe(true);
   }, 30_000);
   it('missing grant/binding refuses the next gh request with no direct fallback', async () => {
     denied = true;
