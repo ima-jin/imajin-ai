@@ -24,6 +24,7 @@ const { store, identityStore, memberStore, MEMBERS_TABLE, AGENT_PROVISIONS_TABLE
   const AGENT_PROVISIONS_TABLE = {
     __table: 'agent_provisions',
     id: 'id', servingDid: 'servingDid', delegatorDid: 'delegatorDid', agentDid: 'agentDid',
+    employeeDid: 'employeeDid', bindingStatus: 'bindingStatus', bindingVersion: 'bindingVersion',
     handle: 'handle', displayName: 'displayName', harness: 'harness', placement: 'placement',
     model: 'model', scopes: 'scopes', status: 'status', steps: 'steps',
     envelopeManifest: 'envelopeManifest', grantId: 'grantId', idempotencyKey: 'idempotencyKey',
