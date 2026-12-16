@@ -43,3 +43,13 @@ it('recurses through apps and packages but ignores generated output', () => {
 it('keeps the real repository free of unbudgeted application pools', () => {
   expect(scanPoolRepo()).toEqual([]);
 });
+
+it('runs the guard in the required CI Guards job', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { default: YAML } = await import('yaml');
+  const workflow = YAML.parse(readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'));
+  expect(workflow.jobs['ci-guards'].steps).toContainEqual({
+    name: 'Shared Postgres pool guard',
+    run: 'node scripts/ci-guard-db-pools.mjs',
+  });
+});

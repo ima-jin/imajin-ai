@@ -9,6 +9,14 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for('imajin.db.client'));
   vi.unstubAllEnvs(); vi.resetModules(); create.mockClear();
 });
+it('shares the raw pool with every Drizzle schema handle', async () => {
+  vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
+  const { createDb, getClient } = await import('../src/client');
+  createDb({});
+  createDb({});
+  getClient();
+  expect(create).toHaveBeenCalledOnce();
+});
 it('configures bounded singleton pools with a conservative default of one', async () => {
   vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
   vi.stubEnv('DB_POOL_MAX', undefined);
