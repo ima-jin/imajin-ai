@@ -97,8 +97,7 @@ export async function deliverConnectionRequestEmail(params: DeliveryParams): Pro
     // A thrown transport error can occur after the provider accepted the mail.
     result = uncertainDelivery();
   }
-  const state = result.delivered ? 'sent'
-    : result.deliveredMayHaveOccurred || result.retryable === false ? 'uncertain' : 'failed';
+  const state = deliveryState(result);
   try {
     const outcome = await evidence(state);
     await recordOutcome(params.notificationId, attemptId, result.delivered, state, outcome);
@@ -107,6 +106,11 @@ export async function deliverConnectionRequestEmail(params: DeliveryParams): Pro
     return uncertainDelivery();
   }
   return result;
+}
+
+function deliveryState(result: ConnectionRequestEmailResult) {
+  if (result.delivered) return 'sent';
+  return result.deliveredMayHaveOccurred || result.retryable === false ? 'uncertain' : 'failed';
 }
 
 function recordOutcome(notificationId: string, attemptId: string, delivered: boolean, state: string, outcome: AttemptEvidence) {
