@@ -14,6 +14,11 @@ export function openClawWakePurpose(agentDid: string): string {
   return `openclaw-wake:${agentDid}`;
 }
 
+/** Core hooks.token accepts strings, not plugin SecretRef objects. */
+export function openClawWakeTokenTemplate(agentDid: string): string {
+  return '${' + openClawWakeReference(agentDid).id + '}';
+}
+
 function matchesWakeReference(value: unknown, agentDid: string): boolean {
   if (!value || typeof value !== 'object') return false;
   const ref = value as Record<string, unknown>;
@@ -38,7 +43,7 @@ function only(value: unknown, expected: string): boolean {
 function validHooks(value: unknown, agentDid: string): boolean {
   if (!value || typeof value !== 'object') return false;
   const hooks = value as Record<string, unknown>;
-  return hooks.enabled === true && matchesWakeReference(hooks.token, agentDid)
+  return hooks.enabled === true && hooks.token === openClawWakeTokenTemplate(agentDid)
     && only(hooks.allowedAgentIds, 'main') && hooks.allowRequestSessionKey === true
     && only(hooks.allowedSessionKeyPrefixes, OPENCLAW_MAIN_SESSION);
 }
