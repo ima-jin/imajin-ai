@@ -62,19 +62,19 @@ agent-mode passthrough and budget; do not add provider keys or static JWT header
 to box config/environment. Plugin capabilities and keyword fallback are described
 in [first boot](agents/openclaw-first-boot.md).
 
-## Database isolation
-
-New org provisions store a nullable human employee binding; apply the ordinary
-`0244_agent_provision_employee.sql` migration through the reviewed migration
-runner. Legacy null bindings remain unchanged. Controller and SSH authority
-are evaluated live, not from an environment owner override.
-
 OpenClaw notification wakes use an effective-owner vault grant and an
 agent-bound local store reference, not a new shared environment secret.
 Supply the generated sealer's agent credential only through its protected
 process environment; do not persist the hook bearer in box configuration.
 See [first boot](agents/openclaw-first-boot.md#notification-wakes) for runtime
 setup; a workspace-only refresh does not install hooks.
+
+## Database isolation
+
+New org provisions store a nullable human employee binding; apply the ordinary
+`0244_agent_provision_employee.sql` migration through the reviewed migration
+runner. Legacy null bindings remain unchanged. Controller and SSH authority
+are evaluated live, not from an environment owner override.
 
 Use a separate database and credential per environment. The recorded kernel
 names are `imajin_dev` and `imajin_prod`. Standalone applications own their
