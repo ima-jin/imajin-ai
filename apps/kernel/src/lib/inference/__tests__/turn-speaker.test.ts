@@ -132,7 +132,8 @@ describe('turn speaker references', () => {
   it('fails soft on reference lookup or grant storage errors without logging the error', async () => {
     h.grant.mockRejectedValue(new Error('private diagnostics'));
     expect(await resolveTurnSpeaker(null, { ...caller, actingFor: HUMAN }, ORG)).toBeUndefined();
-    expect(h.warn).toHaveBeenCalledExactlyOnceWith({}, expect.any(String));
+    expect(h.warn).toHaveBeenCalledTimes(1);
+    expect(h.warn).toHaveBeenCalledWith({}, expect.any(String));
   });
 });
 

@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/auth'), ...await import('@/src/db/schemas/connectors'),
   ...await import('@/src/db/schemas/vault'), ...await import('@/src/db/schemas/registry'),
+  ...await import('@/src/db/schemas/chat-v2'),
   get db() { return h.db; },
 }));
 vi.mock('@/src/lib/vault', () => ({
@@ -52,6 +53,7 @@ vi.mock('@imajin/config', async original => ({
 import { channelLinks, delegationGrants, delegationGrantCapabilities, identities, identityMembers } from '@/src/db/schemas/auth';
 import { connectors, orgConnectionMemberGrants, orgConnectionSuspensions } from '@/src/db/schemas/connectors';
 import { vaultDelegationGrants } from '@/src/db/schemas/vault';
+import { messagesV2, conversationMembers } from '@/src/db/schemas/chat-v2';
 import { nodeCustodyGrantFixture } from '@/src/lib/vault/__tests__/node-custody-fixture';
 import { provideInternalApiKey, provideSessionResolver } from '@imajin/auth';
 import { SESSION_COOKIE_NAME } from '@imajin/config';
@@ -83,7 +85,7 @@ const APP = 'did:imajin:app';
 const AGENT = 'did:imajin:agent';
 const FIELD = `anthropic-api-key:${ORG}`;
 const credentialHash = (value: string) => createHash('sha256').update(value).digest('hex');
-const tables = [identities, identityMembers, delegationGrants, delegationGrantCapabilities, channelLinks, connectors, orgConnectionMemberGrants, orgConnectionSuspensions, vaultDelegationGrants];
+const tables = [identities, identityMembers, delegationGrants, delegationGrantCapabilities, channelLinks, connectors, orgConnectionMemberGrants, orgConnectionSuspensions, vaultDelegationGrants, messagesV2, conversationMembers];
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let upstreamCalls = 0;
@@ -149,7 +151,7 @@ describe('Artifact org bot through agent-mode passthrough and kernel (#3184)', (
   function assertNoDispatch() {
     expect(h.get).not.toHaveBeenCalled();
     expect(h.unseal).not.toHaveBeenCalled();
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
     expect(h.usage).not.toHaveBeenCalled();
     expect(upstreamCalls).toBe(0);
@@ -171,7 +173,7 @@ describe('Artifact org bot through agent-mode passthrough and kernel (#3184)', (
       sessionId: 'artifact-proof', turnId: 'artifact-turn',
       metadata: { orgDid: ORG, connectionId: 'org-connection', format: 'anthropic-messages' },
     }));
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
     expect(upstreamCalls).toBe(1);
     await assertPrivate(response);
@@ -263,7 +265,7 @@ async function denyNext(grantError = true) {
   if (grantError) expect(body.error).toContain('/auth/connectors');
   expect(h.get).not.toHaveBeenCalled();
   expect(h.unseal).not.toHaveBeenCalled();
-  expect(h.personal).not.toHaveBeenCalled();
+  expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
   expect(h.fallback).not.toHaveBeenCalled();
   expect(upstreamCalls).toBe(before);
 }
@@ -271,7 +273,7 @@ async function denyNext(grantError = true) {
 beforeAll(async () => {
   client = new PGlite();
   await client.waitReady;
-  await client.exec('CREATE SCHEMA auth; CREATE SCHEMA kernel;');
+  await client.exec('CREATE SCHEMA auth; CREATE SCHEMA kernel; CREATE SCHEMA chat;');
   // Exact schema column names/types; no external PostgreSQL server or credentials.
   for (const table of tables) {
     const { schema, name, columns } = getTableConfig(table);
@@ -410,6 +412,16 @@ describe('self-discovery with real app auth, assignment and grant SQL (#3250)', 
 
 });
 
+async function inferenceGrant() {
+  await database.insert(delegationGrants).values({
+    id: 'speaker-inference', agentDid: AGENT, delegatorDid: MEMBER, audience: { type: 'dids', values: [MEMBER] },
+    issuedAt: new Date(), expiresAt: new Date(Date.now() + 60_000), status: 'active',
+  });
+  await database.insert(delegationGrantCapabilities).values({
+    id: 'speaker-inference-capability', grantId: 'speaker-inference', capability: 'inference:write', status: 'active',
+  });
+}
+
 describe.each(['agent', 'presence'])('route discovery ≡ chat/completions for %s (real auth, assignment and grant SQL)', subtype => {
   beforeEach(async () => {
     await database.update(identities).set({ subtype }).where(eq(identities.id, AGENT));
@@ -465,6 +477,7 @@ describe.each(['agent', 'presence'])('route discovery ≡ chat/completions for %
       let principal = AGENT;
       let kind: InferenceRoute['kind'] = 'own';
       let model = 'personal-model';
+      if (scenario === 'agent-self') h.personal.mockImplementation(async did => did === AGENT ? { apiKey: h.key, modelId: 'personal-model' } : undefined);
       if (scenario === 'agent-org' || scenario === 'agent-unassigned') {
         caller = { actorDid: AGENT, actingAs: ORG };
         principal = ORG; kind = 'A'; model = ORG_MODEL;
@@ -472,6 +485,7 @@ describe.each(['agent', 'presence'])('route discovery ≡ chat/completions for %
       }
       if (scenario === 'agent-human') {
         await assignTo(MEMBER, ['infer']);
+        await inferenceGrant();
         caller = { actorDid: AGENT, actingFor: MEMBER };
         principal = MEMBER; kind = 'B';
       }
@@ -495,6 +509,8 @@ describe.each(['agent', 'presence'])('route discovery ≡ chat/completions for %
   it('keeps the assigned-human/org-member chain on the human grant, and rechecks revocation', async () => {
     await assignTo(MEMBER);
     await grantMember();
+    await inferenceGrant();
+    h.personal.mockResolvedValue(undefined);
     const caller = { actorDid: AGENT, actingFor: MEMBER, actingAs: ORG };
     expect((await assertParity(caller, ORG, 'C', ORG_MODEL)).route?.usable).toBe(true);
     await database.update(orgConnectionMemberGrants).set({ revokedAt: new Date() });
@@ -595,7 +611,7 @@ describe.each(['agent', 'presence'])('personal actingAs catalog for %s with real
     });
     const response = await usableModels(catalogRequest());
     expect(response.status).toBe(403);
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.get).not.toHaveBeenCalled();
     expect(h.fallback).not.toHaveBeenCalled();
   });
@@ -621,10 +637,11 @@ describe('presence sessions through completions with real assignment and member-
     });
   }
   it.each([undefined, ORG])('allows an assigned presence acting for a human with actingAs=%s and rechecks removal', async actingAs => {
+    await inferenceGrant();
     await database.insert(identityMembers).values({
       identityDid: MEMBER, memberDid: AGENT, role: 'agent', allowedServices: ['infer'],
     });
-    if (actingAs) await grantOrgMember();
+    if (actingAs) { await grantOrgMember(); h.personal.mockResolvedValue(undefined); }
     const response = await completions(presenceSession(actingAs));
     expect(response.status).toBe(200);
     expect(h.complete).toHaveBeenCalledWith(expect.objectContaining({
@@ -632,7 +649,7 @@ describe('presence sessions through completions with real assignment and member-
     }), expect.anything(), expect.anything());
     expect(h.fallback).not.toHaveBeenCalled();
     if (actingAs) {
-      expect(h.personal).not.toHaveBeenCalled();
+      expect(h.personal.mock.calls.every(([did]) => did === MEMBER || did === AGENT)).toBe(true);
       expect(h.get).toHaveBeenCalledWith(FIELD);
     } else {
       expect(h.personal.mock.calls).toEqual([[MEMBER]]);
@@ -640,12 +657,13 @@ describe('presence sessions through completions with real assignment and member-
     }
     await assertPrivate(response);
     await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, AGENT));
+    await database.update(delegationGrants).set({ status: 'revoked', revokedAt: new Date() });
     vi.clearAllMocks();
     const denied = await completions(presenceSession(actingAs));
     expect(denied.status).toBe(403);
     expect(await denied.json()).toEqual({ error: 'Agent is not assigned to this identity or service' });
     expect(h.complete).not.toHaveBeenCalled();
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.get).not.toHaveBeenCalled();
     expect(h.fallback).not.toHaveBeenCalled();
   });
@@ -655,18 +673,19 @@ describe('presence sessions through completions with real assignment and member-
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: 'Agent is not assigned to this identity or service' });
     expect(h.complete).not.toHaveBeenCalled();
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.get).not.toHaveBeenCalled();
     expect(h.fallback).not.toHaveBeenCalled();
   });
   it('requires the human member grant separately from the presence assignment', async () => {
+    h.personal.mockResolvedValue(undefined);
     await database.insert(identityMembers).values({ identityDid: MEMBER, memberDid: AGENT, role: 'agent' });
     const response = await completions(presenceSession(ORG));
     expect(response.status).toBe(403);
     expect((await response.json()).error).toContain('/auth/connectors');
     expect(h.complete).not.toHaveBeenCalled();
     expect(h.get).not.toHaveBeenCalled();
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
   });
 });
@@ -690,7 +709,7 @@ describe('assigned agents use only the assigned DID keys, without member-grant r
     const response = await POST(request());
     expect(response.status).toBe(200);
     expect(h.usage).toHaveBeenCalledWith(expect.objectContaining({ principalDid: ORG, agentDid: AGENT }));
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
     await assertPrivate(response);
   });
@@ -700,7 +719,7 @@ describe('assigned agents use only the assigned DID keys, without member-grant r
     const response = await POST(agentSession(ORG));
     expect(response.status).toBe(403);
     expect((await response.json()).error).toContain(ORG);
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
   });
   it('refuses an excluded inference provider before org custody access', async () => {
@@ -746,6 +765,7 @@ describe('assigned agents use only the assigned DID keys, without member-grant r
   });
   it('uses only its own key when acting as itself, even when assigned to an org', async () => {
     await assign();
+    h.personal.mockImplementation(async did => did === AGENT ? { apiKey: h.key, modelId: 'personal-model' } : undefined);
     const brain = await resolveBrain({ appDid: APP, caller: { actorDid: AGENT } }, { connectors: ['anthropic'] });
     expect(brain.credentialDid).toBe(AGENT);
     expect(h.personal.mock.calls).toEqual([[AGENT]]);
@@ -763,7 +783,7 @@ describe('assigned agents use only the assigned DID keys, without member-grant r
       }
       expect((await POST(agentSession(ORG))).status).toBe(403);
       expect(h.get).not.toHaveBeenCalled();
-      expect(h.personal).not.toHaveBeenCalled();
+      expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
       expect(h.fallback).not.toHaveBeenCalled();
     },
   );
@@ -850,7 +870,7 @@ beforeEach(async () => {
   h.config.mockResolvedValue(undefined);
   h.usage.mockResolvedValue(undefined);
   h.complete.mockImplementation(async brain => Response.json({ model: brain.modelId }));
-  h.personal.mockResolvedValue({ apiKey: randomUUID(), modelId: 'personal-model' });
+  h.personal.mockImplementation(async did => did === MEMBER ? { apiKey: h.key, modelId: 'personal-model' } : undefined);
   provideInternalApiKey(randomUUID());
   vi.stubEnv('AUTH_SERVICE_URL', 'https://auth.test/auth');
   vi.stubEnv('AUTH_INTERNAL_API_KEY', randomUUID());
@@ -909,6 +929,109 @@ beforeEach(async () => {
   }));
 });
 
+describe.each(['messages', 'chat/completions'])('speaker-aware %s turns', path => {
+  beforeEach(async () => {
+    h.tokenDid = AGENT;
+    await database.insert(identityMembers).values({
+      identityDid: ORG, memberDid: AGENT, role: 'agent', allowedServices: ['infer'],
+    });
+  });
+  async function prompt(boundary = 'valid') {
+    const id = `msg_${randomUUID()}`;
+    const conversationDid = `conversation-${randomUUID()}`;
+    await database.insert(messagesV2).values({
+      id, conversationDid, fromDid: MEMBER, content: {},
+      createdAt: new Date(Date.now() - (boundary === 'stale' ? 16 * 60_000 : 1000)),
+    });
+    if (boundary !== 'foreign') await database.insert(conversationMembers).values({
+      conversationDid, memberDid: AGENT,
+    });
+    return id;
+  }
+  function turn(reference: unknown, inHeader = false) {
+    return new NextRequest(`https://kernel.test/infer/v1/${path}`, {
+      method: 'POST', headers: {
+        'x-api-key': 'fixture-app-token', 'x-acting-as': ORG,
+        ...(inHeader ? { 'x-imajin-speaker-reference': String(reference) } : {}),
+      },
+      body: JSON.stringify({
+        model: 'claude-test', max_tokens: 8, messages: [{ role: 'user', content: 'prompt' }],
+        ...(!inHeader ? { turnSpeakerReference: reference } : {}),
+      }),
+    });
+  }
+  function result() { return path === 'messages' ? h.usage.mock.calls.at(-1)?.[0] : h.complete.mock.calls.at(-1)?.[0]; }
+  it.each(['speaker_personal', 'agent_own', 'speaker_org_grant', 'org'] as const)(
+    'uses %s in strict relationship priority and records the reference', async keySource => {
+      const reference = await prompt();
+      h.personal.mockImplementation(async did => {
+        const owns = keySource === 'speaker_personal' ? did === MEMBER : keySource === 'agent_own' && did === AGENT;
+        // A foreign key is available to this loader but must never be queried.
+        return owns || did === 'did:imajin:unrelated' ? { apiKey: h.key, modelId: 'claude-test' } : undefined;
+      });
+      if (keySource === 'speaker_org_grant') await database.insert(orgConnectionMemberGrants).values({
+        id: 'turn-grant', orgDid: ORG, memberDid: MEMBER, connectionId: 'org-connection',
+        provider: 'anthropic', grantedByDid: MEMBER,
+      });
+      const response = path === 'messages' ? await POST(turn(reference, true)) : await completions(turn(reference));
+      expect(response.status).toBe(200);
+      expect(result()).toMatchObject({
+        keySource, speakerDid: MEMBER, speakerReferenceId: reference,
+        ...(path === 'messages' ? { principalDid: keySource === 'speaker_personal' ? MEMBER : keySource === 'agent_own' ? AGENT : ORG }
+          : { credentialDid: keySource === 'speaker_personal' ? MEMBER : keySource === 'agent_own' ? AGENT : ORG }),
+      });
+      expect(h.personal.mock.calls.every(([did]) => did === MEMBER || did === AGENT)).toBe(true);
+      expect(h.fallback).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['forged', 'foreign', 'stale', 'absent', 'raw-did'])('continues normally with no speaker for %s proof', async boundary => {
+    const reference = boundary === 'forged' ? 'msg_forged' : boundary === 'absent' ? null
+      : boundary === 'raw-did' ? MEMBER : await prompt(boundary);
+    h.personal.mockResolvedValue(undefined);
+    const response = path === 'messages' ? await POST(turn(reference)) : await completions(turn(reference, reference !== null));
+    expect(response.status).toBe(200);
+    expect(result()).toMatchObject({ keySource: 'org' });
+    expect(result()).not.toHaveProperty('speakerDid');
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
+    const referenceWarnings = h.log.mock.calls.filter(args => args[1] === 'Unverifiable turn speaker reference; continuing without speaker');
+    expect(referenceWarnings).toHaveLength(boundary === 'absent' ? 0 : 1);
+  });
+  it('uses only the agent key when the member bot lacks inference capability', async () => {
+    await database.insert(identityMembers).values({ identityDid: MEMBER, memberDid: AGENT, role: 'agent' });
+    h.personal.mockImplementation(async did => did === AGENT ? { apiKey: h.key, modelId: 'claude-test' } : undefined);
+    const request = turn(null);
+    request.headers.set('x-acting-for', MEMBER);
+    const response = path === 'messages' ? await POST(request) : await completions(request);
+    expect(response.status).toBe(200);
+    expect(result()).toMatchObject({ keySource: 'agent_own' });
+    expect(result()).not.toHaveProperty('speakerDid');
+    expect(h.personal.mock.calls).toEqual([[AGENT]]);
+  });
+  it.each(['active', 'expired', 'revoked', 'wrong-audience', 'capability-revoked'])(
+    'rechecks a member bot inference grant when %s', async state => {
+      await database.insert(identityMembers).values({ identityDid: MEMBER, memberDid: AGENT, role: 'agent' });
+      await inferenceGrant();
+      if (state === 'expired') await database.update(delegationGrants).set({ expiresAt: new Date(0) });
+      if (state === 'revoked') await database.update(delegationGrants).set({ status: 'revoked', revokedAt: new Date() });
+      if (state === 'wrong-audience') await database.update(delegationGrants).set({ audience: { type: 'dids', values: ['did:imajin:foreign'] } });
+      if (state === 'capability-revoked') await database.update(delegationGrantCapabilities).set({ status: 'revoked' });
+      h.personal.mockImplementation(async did => [MEMBER, AGENT].includes(did) ? { apiKey: h.key, modelId: 'claude-test' } : undefined);
+      const request = turn(null);
+      request.headers.set('x-acting-for', MEMBER);
+      const response = path === 'messages' ? await POST(request) : await completions(request);
+      expect(response.status).toBe(200);
+      if (state === 'active') expect(result()).toMatchObject({
+        keySource: 'speaker_personal', speakerDid: MEMBER, speakerReferenceId: 'speaker-inference',
+      });
+      else {
+        expect(result()).toMatchObject({ keySource: 'agent_own' });
+        expect(result()).not.toHaveProperty('speakerDid');
+        expect(h.personal.mock.calls).toEqual([[AGENT]]);
+      }
+    },
+  );
+});
+
 describe('prod-shaped sealed Anthropic org resolution (#3313)', () => {
   it.each([true, false])('uses only org-sealed offers and the org default for assignedAgent=%s', async assigned => {
     h.config.mockImplementation(async (field: string) => ({
@@ -920,7 +1043,7 @@ describe('prod-shaped sealed Anthropic org resolution (#3313)', () => {
     expect(catalog.map(model => model.modelId)).toEqual(['org-default']);
     expect(catalog[0]).toMatchObject({ credentialDid: ORG, picked: true, contextWindow: null, maxOutputTokens: null });
     expect(h.config.mock.calls.every(([field]) => field.endsWith(ORG))).toBe(true);
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
     h.config.mockImplementation(async (field: string) => ({
       [`anthropic-model-id:${ORG}`]: 'org-default',
@@ -948,7 +1071,7 @@ describe('prod-shaped sealed Anthropic org resolution (#3313)', () => {
     });
     expect(h.get).not.toHaveBeenCalled();
     expect(h.unseal).not.toHaveBeenCalled();
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
   });
 
@@ -979,7 +1102,7 @@ describe('prod-shaped sealed Anthropic org resolution (#3313)', () => {
     expect(credentialHash(brain.apiKey)).toBe(credentialHash(h.key));
     expect(h.get).toHaveBeenCalledWith(FIELD);
     expect(h.unseal).toHaveBeenCalledTimes(1);
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
   });
 
@@ -995,7 +1118,7 @@ describe('prod-shaped sealed Anthropic org resolution (#3313)', () => {
     });
     expect(h.get).not.toHaveBeenCalled();
     expect(h.unseal).not.toHaveBeenCalled();
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
   });
 
@@ -1003,7 +1126,7 @@ describe('prod-shaped sealed Anthropic org resolution (#3313)', () => {
     const selected = await context(assigned);
     await database.update(connectors).set({ provider: 'org-held-anthropic' });
     await expect(resolveOrgHeldBrain(selected, 'claude-test')).rejects.toMatchObject({ status: 403 });
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
   });
 
   it.each(['secondary-slot', 'billing-purpose', 'personal-field', 'unrelated-field'] as const)(
@@ -1021,7 +1144,7 @@ describe('prod-shaped sealed Anthropic org resolution (#3313)', () => {
       });
       expect(h.get).not.toHaveBeenCalled();
       expect(h.unseal).not.toHaveBeenCalled();
-      expect(h.personal).not.toHaveBeenCalled();
+      expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
       expect(h.fallback).not.toHaveBeenCalled();
     },
   );
@@ -1045,7 +1168,7 @@ describe('org-held Anthropic inference through real auth, grant SQL and route', 
       });
       expect(h.get).not.toHaveBeenCalled();
       expect(h.unseal).not.toHaveBeenCalled();
-      expect(h.personal).not.toHaveBeenCalled();
+      expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
       expect(h.fallback).not.toHaveBeenCalled();
     },
   );
@@ -1062,7 +1185,7 @@ describe('org-held Anthropic inference through real auth, grant SQL and route', 
     expect(body.data.map((row: { id: string }) => row.id)).toEqual(['claude-org-model']);
     expect(body.data[0].imajin.credentialDid).toBe(ORG);
     expect(resolver).toHaveBeenCalledWith('fixture-session');
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
     expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual([
       `https://auth.test/auth/api/groups/${encodeURIComponent(ORG)}/controllers/${encodeURIComponent(MEMBER)}`,
@@ -1087,7 +1210,7 @@ describe('org-held Anthropic inference through real auth, grant SQL and route', 
     expect(response.status).toBe(200);
     expect(resolver).toHaveBeenCalledWith('fixture-session');
     expect(h.usage).toHaveBeenCalledWith(expect.objectContaining({
-      principalDid: MEMBER, metadata: expect.objectContaining({ orgDid: ORG }),
+      principalDid: ORG, metadata: expect.objectContaining({ orgDid: ORG }),
     }));
     const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
     expect(urls).toEqual([
@@ -1123,11 +1246,13 @@ describe('org-held Anthropic inference through real auth, grant SQL and route', 
     await assertPrivate(response);
     if (mode === 'stream') {
       await vi.waitFor(() => expect(h.usage).toHaveBeenCalledWith(expect.objectContaining({
-        principalDid: MEMBER, tokensIn: 3, tokensOut: 2,
+        principalDid: ORG, tokensIn: 3, tokensOut: 2,
       })));
     }
   });
   it('requires the human grant when that human acts in org context through their own agent', async () => {
+    await inferenceGrant();
+    h.personal.mockResolvedValue(undefined);
     await database.insert(identityMembers).values({ identityDid: MEMBER, memberDid: AGENT, role: 'agent' });
     h.tokenDid = AGENT;
     const req = () => {
@@ -1136,7 +1261,7 @@ describe('org-held Anthropic inference through real auth, grant SQL and route', 
       return value;
     };
     expect((await POST(req())).status).toBe(200);
-    expect(h.usage).toHaveBeenCalledWith(expect.objectContaining({ principalDid: MEMBER, agentDid: AGENT }));
+    expect(h.usage).toHaveBeenCalledWith(expect.objectContaining({ principalDid: ORG, agentDid: AGENT }));
     await database.update(orgConnectionMemberGrants).set({ revokedAt: new Date() });
     const response = await POST(req());
     expect(response.status).toBe(403);
@@ -1148,10 +1273,10 @@ describe('org-held Anthropic inference through real auth, grant SQL and route', 
     expect(response.status).toBe(200);
     expect(h.unseal).toHaveBeenCalledTimes(1);
     expect(h.usage).toHaveBeenCalledWith(expect.objectContaining({
-      principalDid: MEMBER, agentDid: MEMBER,
+      principalDid: ORG, agentDid: MEMBER,
       metadata: { orgDid: ORG, grantId: 'member-grant', connectionId: 'org-connection', format: 'anthropic-messages' },
     }));
-    expect(h.personal).not.toHaveBeenCalled();
+    expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
     expect(h.fallback).not.toHaveBeenCalled();
     await assertPrivate(response);
   });
@@ -1196,7 +1321,7 @@ describe('org-held Anthropic inference through real auth, grant SQL and route', 
       const response = await POST(request());
       expect(response.status).toBe(503);
       await assertPrivate(response);
-      expect(h.personal).not.toHaveBeenCalled();
+      expect(h.personal.mock.calls.every(([did]) => did === AGENT)).toBe(true);
       expect(upstreamCalls).toBe(0);
     },
   );

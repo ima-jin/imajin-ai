@@ -43,7 +43,7 @@ describe('usageProjectionReactor', () => {
       'usage_receipt', 'did:imajin:org', 'typesafe-decide', 'model:typesafe/jev', 'typesafe', 'jev',
       'session-1', 'turn-1', 'did:imajin:delegated-agent', 'conn_org_typesafe', 100, 0,
       '0.00000420', '100.000000', 'tokens', null, 'upstream-1', 'error',
-      JSON.stringify({ unit: 'USD', source: 'meter' }), '2026-10-01T12:34:56.789Z',
+      JSON.stringify({ unit: 'USD', source: 'meter' }), '2026-10-01T12:34:56.789Z', null, null, null,
     ]);
   });
 
@@ -65,6 +65,15 @@ describe('usageProjectionReactor', () => {
       expect(calls).toHaveLength(0);
     },
   );
+  it.each(['speaker_personal', 'agent_own', 'speaker_org_grant', 'org'])('replays %s attribution separately from the payer', async keySource => {
+    await usageProjectionReactor(receipt({ speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource }), {});
+    expect(calls[0].values.slice(-3)).toEqual(['did:imajin:speaker', 'msg_prompt', keySource]);
+    expect(calls[0].values[1]).toBe('did:imajin:org');
+  });
+  it.each(['personal', '', 1, {}, []])('rejects invalid key source %j before SQL', async keySource => {
+    await expect(usageProjectionReactor(receipt({ keySource }), {})).rejects.toThrow('keySource');
+    expect(calls).toHaveLength(0);
+  });
   it('rejects an invalid receipt timestamp without falling back to event time', async () => {
     await expect(usageProjectionReactor({ ...receipt({ ts: 'yesterday-ish' }), timestamp: new Date().toISOString() }, {}))
       .rejects.toThrow('ts must be a valid timestamp');
@@ -75,7 +84,7 @@ describe('usageProjectionReactor', () => {
       .rejects.toBeInstanceOf(TypeError);
     expect(calls).toHaveLength(0);
   });
-  it.each(['sessionId', 'turnId', 'agentDid', 'connectorId', 'unit', 'transactionId', 'externalId', 'status'])(
+  it.each(['sessionId', 'turnId', 'agentDid', 'connectorId', 'unit', 'transactionId', 'externalId', 'status', 'speakerDid', 'speakerReferenceId'])(
     'rejects malformed optional string %s', async (field) => {
       for (const value of [false, 12, '', ' ']) {
         await expect(usageProjectionReactor(receipt({ [field]: value }), {})).rejects.toBeInstanceOf(TypeError);

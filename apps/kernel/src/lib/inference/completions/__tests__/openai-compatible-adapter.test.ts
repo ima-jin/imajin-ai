@@ -63,6 +63,21 @@ describe('forwardOpenAiCompatible', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([false, true])('meters verified speaker metadata without forwarding the reference (stream=%s)', async stream => {
+    mockRecordInferenceUsage.mockClear();
+    const evidence = { speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource: 'speaker_personal' as const };
+    fetchMock.mockResolvedValueOnce(new Response(stream ? 'data: {"usage":{"prompt_tokens":1,"completion_tokens":2}}\n\n' : '{"usage":{"prompt_tokens":1,"completion_tokens":2}}'));
+    const response = await forwardOpenAiCompatible({ ...XAI_BRAIN, ...evidence }, {
+      messages: [], stream, turnSpeakerReference: 'msg_prompt',
+    }, {});
+    await response.text();
+    await vi.waitFor(() => expect(mockRecordInferenceUsage).toHaveBeenCalledTimes(1));
+    expect(mockRecordInferenceUsage).toHaveBeenCalledWith(expect.objectContaining({
+      ...evidence, principalDid: XAI_BRAIN.credentialDid, tokensIn: 1, tokensOut: 2,
+    }));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('turnSpeakerReference');
+  });
+
   it('captures Moonshot JSON tokens for our rate-card meter, ignoring an upstream cost field', async () => {
     mockRecordInferenceUsage.mockClear();
     fetchMock.mockResolvedValueOnce(Response.json({

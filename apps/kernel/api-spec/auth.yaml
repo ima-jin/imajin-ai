@@ -1572,7 +1572,7 @@ paths:
       parameters:
         - { name: x-acting-as, in: header, required: true, schema: { type: string } }
       description: |
-        Read-only, private/no-store. The bot acts as a business/community/family
+        Private/no-store. The bot acts as a business/community/family
         org, never as the sender. Reuses requireAgentAssignment (membership
         role=agent or live audience-matching delegation; infer restrictions apply).
         Only active channel_links with appDid equal to the credential's own bot
@@ -1584,6 +1584,11 @@ paths:
         not_member. No role, scope or per-channel grant is required for senders.
         No membership cache outlives the request: removal/unlink flips the next
         call. No member list, roles or other member's data is returned.
+        Admitted active human senders also receive receiptId: a node-signed
+        inference.channel-speaker attestation id, bound to this bot and org.
+        Pass it as X-Imajin-Speaker-Reference or turnSpeakerReference on an
+        inference turn within 15 minutes. Each use rechecks live admission.
+        Non-admitted or non-human senders receive receiptId null.
       requestBody:
         required: true
         content:
@@ -1603,10 +1608,11 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [did, admitted, reason]
+                required: [did, admitted, reason, receiptId]
                 properties:
                   did: { type: [string, "null"] }
                   admitted: { type: boolean }
+                  receiptId: { type: [string, "null"], description: Bot/org-bound signed turn speaker reference, not an authorization bearer. }
                   reason:
                     type: [string, "null"]
                     enum: [null, not_member, removed, unknown_sender, presence_refused, agent_refused]

@@ -20,6 +20,9 @@ interface UsageProjectionPayload extends Record<string, unknown> {
   externalId?: string | null;
   status?: string | null;
   pricing?: Record<string, unknown> | null;
+  speakerDid?: string | null;
+  speakerReferenceId?: string | null;
+  keySource?: string | null;
 }
 
 function nonemptyString(value: unknown): value is string {
@@ -32,10 +35,14 @@ function validatePayload(payload: Record<string, unknown>): asserts payload is U
       throw new TypeError(`Invalid usage receipt: ${field} is required`);
     }
   }
+  if (payload.keySource != null && (typeof payload.keySource !== 'string'
+    || !['speaker_personal', 'agent_own', 'speaker_org_grant', 'org'].includes(payload.keySource))) {
+    throw new TypeError('Invalid usage receipt: keySource is not an inference key source');
+  }
   if (!Number.isFinite(Date.parse(payload.ts as string))) {
     throw new TypeError('Invalid usage receipt: ts must be a valid timestamp');
   }
-  for (const field of ['sessionId', 'turnId', 'agentDid', 'connectorId', 'unit', 'transactionId', 'externalId', 'status']) {
+  for (const field of ['sessionId', 'turnId', 'agentDid', 'connectorId', 'unit', 'transactionId', 'externalId', 'status', 'speakerDid', 'speakerReferenceId']) {
     if (payload[field] != null && !nonemptyString(payload[field])) {
       throw new TypeError(`Invalid usage receipt: ${field} must be a nonempty string`);
     }
@@ -78,7 +85,7 @@ export const usageProjectionReactor: ReactorHandler = async (event) => {
     INSERT INTO usage.incurred
       (id, principal_did, source, resource, provider, model, session_id, turn_id,
        agent_did, connector_id, tokens_in, tokens_out, cost_usd, quantity, unit,
-       transaction_id, external_id, status, pricing, created_at)
+       transaction_id, external_id, status, pricing, created_at, speaker_did, speaker_reference_id, key_source)
     VALUES
       (${payload.usageId}, ${payload.actingFor}, ${payload.source}, ${payload.resource},
        ${payload.provider}, ${payload.model}, ${payload.sessionId ?? null}, ${payload.turnId ?? null},
@@ -88,7 +95,7 @@ export const usageProjectionReactor: ReactorHandler = async (event) => {
        ${payload.quantity?.toFixed(6) ?? null},
        ${payload.unit ?? null}, ${payload.transactionId ?? null}, ${payload.externalId ?? null},
        ${payload.status ?? null}, ${payload.pricing == null ? null : JSON.stringify(payload.pricing)}::jsonb,
-       ${payload.ts}::timestamptz)
+       ${payload.ts}::timestamptz, ${payload.speakerDid ?? null}, ${payload.speakerReferenceId ?? null}, ${payload.keySource ?? null})
     ON CONFLICT (id) DO NOTHING
   `;
 };

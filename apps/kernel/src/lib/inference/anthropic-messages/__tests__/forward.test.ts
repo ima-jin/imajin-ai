@@ -99,6 +99,22 @@ describe('forwardAnthropicMessages', () => {
     expect(await res.json()).toEqual({ id: 'msg_1', usage: { input_tokens: 10, output_tokens: 5 } });
   });
 
+  it.each([false, true])('preserves speaker attribution and strips routing-only fields (stream=%s)', async stream => {
+    const evidence = { speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource: 'speaker_org_grant' as const };
+    fetchMock.mockResolvedValueOnce(new Response(stream
+      ? 'data: {"type":"message_start","message":{"usage":{"input_tokens":1}}}\n\ndata: {"type":"message_delta","usage":{"output_tokens":2}}\n\n'
+      : '{"usage":{"input_tokens":1,"output_tokens":2}}'));
+    const prepared = applySealedModel(JSON.stringify({ messages: [], stream, turnSpeakerReference: 'msg_prompt' }), ANTHROPIC_BRAIN.modelId);
+    if (!prepared.ok) throw new Error('Expected valid body');
+    expect(JSON.parse(prepared.value.value)).not.toHaveProperty('turnSpeakerReference');
+    const response = await forwardAnthropicMessages({ ...ANTHROPIC_BRAIN, ...evidence }, prepared.value, {}, {});
+    await response.text();
+    await vi.waitFor(() => expect(mockRecordInferenceUsage).toHaveBeenCalledTimes(1));
+    expect(mockRecordInferenceUsage).toHaveBeenCalledWith(expect.objectContaining({
+      ...evidence, principalDid: ANTHROPIC_BRAIN.credentialDid, tokensIn: 1, tokensOut: 2,
+    }));
+  });
+
   it('forwards the caller-supplied anthropic-version and anthropic-beta headers unchanged', async () => {
     fetchMock.mockResolvedValueOnce(new Response('{}', { status: 200 }));
     const prepared = applySealedModel(JSON.stringify({ messages: [] }), 'claude-opus-4-6');
@@ -161,7 +177,7 @@ describe('forwardAnthropicMessages', () => {
       sessionId: 'sess_1',
       turnId: 'turn_1',
       warpRunId: undefined,
-      principalDid: 'did:imajin:supplier',
+      principalDid: 'did:imajin:supplier', keySource: 'agent_own',
       agentDid: undefined,
       provider: 'anthropic',
       model: 'claude-opus-4-6',
@@ -233,7 +249,7 @@ describe('forwardAnthropicMessages', () => {
         sessionId: 's1',
         turnId: undefined,
         warpRunId: undefined,
-        principalDid: 'did:imajin:supplier',
+        principalDid: 'did:imajin:supplier', keySource: 'agent_own',
         agentDid: undefined,
         provider: 'anthropic',
         model: 'claude-opus-4-6',

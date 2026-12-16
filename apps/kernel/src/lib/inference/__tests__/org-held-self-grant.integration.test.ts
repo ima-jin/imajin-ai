@@ -135,7 +135,7 @@ async function assertPrivate(response: Response) {
   expect(await response.clone().text()).not.toContain(value);
   expect(JSON.stringify([...response.headers])).not.toContain(value);
   expect(JSON.stringify([h.log.mock.calls, h.usage.mock.calls, h.vault])).not.toContain(value);
-  expect(h.personal).not.toHaveBeenCalled();
+  expect(h.personal.mock.calls.every(([did]) => did === agentDid)).toBe(true);
   expect(h.fallback).not.toHaveBeenCalled();
 }
 

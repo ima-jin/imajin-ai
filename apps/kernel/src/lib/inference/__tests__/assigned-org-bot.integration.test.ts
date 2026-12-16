@@ -230,9 +230,8 @@ function connectionGate(seed: Scenario, actorDid: string, provider = 'anthropic'
   }, { provider, scope: 'infer:completions', service: 'infer' });
 }
 async function allowedOnBoth(seed: Scenario, actorDid: string) {
-  // Direct humans retain member attribution; autonomous assigned bots bill the
-  // org as principal. Both carry org provenance in the signed receipt.
-  const principalDid = actorDid === seed.botDid ? seed.orgDid : actorDid;
+  // Every org-held key is billed to its owner; speaker attribution is separate.
+  const principalDid = seed.orgDid;
   const discovery = await discover(seed, actorDid);
   expect(discovery.status).toBe(200);
   expect(await discovery.json()).toMatchObject({ data: [expect.objectContaining({
