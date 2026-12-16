@@ -106,7 +106,7 @@ export async function gitAuthority(request: Request): Promise<GitAuthority | num
   if (layers === false) return 403;
   if (layers && caller.boundOwner && caller.boundOwner !== layers.orgDid) return 403;
   if (caller.boundOwner && selected && selected !== caller.boundOwner
-    && (!layers || selected !== layers.employeeDid)) return 403;
+    && selected !== layers?.employeeDid) return 403;
   const rows = await db.select({
     grantId: delegationGrants.id, ownerDid: delegationGrants.delegatorDid, audience: delegationGrants.audience,
     connectionPins: delegationGrants.connectionPins,

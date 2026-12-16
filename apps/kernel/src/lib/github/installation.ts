@@ -46,7 +46,7 @@ const inflight = new Map<string, Promise<string>>();
 export async function connectionInstallationToken(ownerDid: string, slot: string): Promise<string> {
   await assertConnectionNotRemoved(ownerDid, 'github', slot);
   const row = await readConnectorRegistration(ownerDid, 'github', slot);
-  if (!row || row.status !== 'active' || row.revokedAt || row.orgSuspendedAt
+  if (row?.status !== 'active' || row.revokedAt || row.orgSuspendedAt
     || (row.expiresAt && row.expiresAt.getTime() <= Date.now())
     || !row.loadedByDid || !row.loadedAt
     || row.sealedKeyField !== installationField(ownerDid, slot)) {

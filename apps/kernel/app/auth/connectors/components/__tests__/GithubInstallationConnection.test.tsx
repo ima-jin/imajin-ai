@@ -5,7 +5,7 @@ import { GithubInstallationConnection } from '../GithubInstallationConnection';
 const navigation = vi.hoisted(() => ({ query: '' }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(navigation.query) }));
 const org = 'did:imajin:fixture-org';
-function setup(options: { denied?: boolean; failure?: boolean; pending?: boolean; wrongOwner?: boolean } = {}) {
+function setup(options: { denied?: boolean; failure?: boolean; pending?: boolean; wrongOwner?: boolean; failScopes?: boolean; failDisconnect?: boolean; statusPatch?: Record<string, unknown> } = {}) {
   let connected = false;
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://kernel.test');
@@ -16,15 +16,19 @@ function setup(options: { denied?: boolean; failure?: boolean; pending?: boolean
         { slot: 'work', label: 'Artifact org', connected, accountEmail: null },
       ],
     });
-    if (url.pathname === '/github/api/disconnect') { connected = false; return Response.json({ connected: false }); }
+    if (url.pathname === '/github/api/disconnect') {
+      if (options.failDisconnect) return Response.json({}, { status: 503 });
+      connected = false; return Response.json({ connected: false });
+    }
     if (init?.method === 'POST') {
+      if (options.failScopes && url.pathname === '/github/api/scope-manifest') return Response.json({}, { status: 503 });
       if (options.failure) return Response.json({ error: 'untrusted provider details' }, { status: 400 });
       connected = true;
       return Response.json({ slot: 'work', audienceDid: 'did:imajin:github-installation:work' }, { status: 201 });
     }
     if (options.denied) return Response.json({ error: 'denied' }, { status: 403 });
     return Response.json({ ownerDid: options.wrongOwner ? 'personal' : org, slot, canManage: true,
-      credentialStatus: options.pending ? 'pending-grant' : connected ? 'ready' : 'absent', activeScopes: [] });
+      credentialStatus: options.pending ? 'pending-grant' : connected ? 'ready' : 'absent', activeScopes: [], ...options.statusPatch });
   });
   vi.stubGlobal('fetch', fetch);
   render(<GithubInstallationConnection orgDid={org} humanSession />);
@@ -56,6 +60,19 @@ it('connects only the selected org slot, clears write-only fields, then enables 
   })));
   for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get('X-Acting-As')).toBe(org);
 });
+it.each([{ slot: 'other' }, { canManage: false }, { activeScopes: null }, { credentialStatus: 'unknown' }])(
+  'does not mount credential controls after malformed status %#', async statusPatch => {
+    setup({ statusPatch });
+    await screen.findByRole('alert');
+    expect(screen.queryByLabelText('App private key (PEM)')).toBeNull();
+  },
+);
+it('keeps unverifiable custody disconnected with scopes disabled and withdrawal available', async () => {
+  setup({ statusPatch: { credentialStatus: 'unverifiable' } });
+  await screen.findByText('Installation: Credential verification unavailable');
+  expect((screen.getByRole('button', { name: 'Save connector scopes' }) as HTMLButtonElement).closest('fieldset')?.disabled).toBe(true);
+  expect(screen.getByRole('button', { name: 'Disconnect installation' })).toBeDefined();
+});
 it('clears a rejected key and never displays raw provider errors', async () => {
   setup({ failure: true }); await fill();
   fireEvent.submit(screen.getByRole('form', { name: 'Connect organization installation' }));
@@ -85,4 +102,26 @@ it('shows pending custody distinctly without reading back a key', async () => {
   setup({ pending: true });
   await screen.findByText('Installation: Awaiting custody approval');
   expect((screen.getByLabelText('App private key (PEM)') as HTMLTextAreaElement).value).toBe('');
+});
+it.each([true, false])('reports scope persistence result without losing installation state, failure=%s', async failScopes => {
+  setup({ pending: true, failScopes });
+  await screen.findByText('Installation: Awaiting custody approval');
+  fireEvent.click(screen.getByRole('button', { name: 'Save connector scopes' }));
+  if (failScopes) await screen.findByText('Connector scopes could not be saved. The installation remains stored.');
+  else await screen.findByText('Connector scopes saved for this organization connection.');
+});
+it.each([true, false])('disconnects only the selected org installation, failure=%s', async failDisconnect => {
+  navigation.query = 'slot=work';
+  const fetch = setup({ pending: true, failDisconnect });
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  fireEvent.click(await screen.findByRole('button', { name: 'Disconnect installation' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/github/api/disconnect?slot=work', expect.objectContaining({ method: 'POST' })));
+  if (failDisconnect) await screen.findByText('Installation could not be disconnected. Try again.');
+  else await screen.findByText('Organization installation disconnected.');
+});
+it('does not disconnect when confirmation is cancelled', async () => {
+  const fetch = setup({ pending: true });
+  vi.stubGlobal('confirm', vi.fn(() => false));
+  fireEvent.click(await screen.findByRole('button', { name: 'Disconnect installation' }));
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('/disconnect'))).toBe(false);
 });

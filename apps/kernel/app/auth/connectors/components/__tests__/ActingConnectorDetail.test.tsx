@@ -9,6 +9,10 @@ vi.mock('@imajin/ui/server', () => ({ getActingAs: () => state.acting }));
 vi.mock('../ConnectorDetail', () => ({
   ConnectorDetail: ({ entry }: { entry: { id: string } }) => <p>Personal {entry.id}</p>,
 }));
+vi.mock('../GithubInstallationConnection', () => ({
+  GithubInstallationConnection: ({ orgDid, humanSession }: { orgDid: string; humanSession: boolean }) =>
+    <p>GitHub installation {orgDid} {humanSession ? 'human' : 'read-only'}</p>,
+}));
 vi.mock('../OrgConnectorSection', () => ({
   default: ({ orgDid, humanSession, connectorId }: { orgDid: string; humanSession: boolean; connectorId: string }) =>
     <p>Org {orgDid} {connectorId} {humanSession ? 'human' : 'read-only'}</p>,
@@ -17,6 +21,20 @@ afterEach(() => { cleanup(); state.acting = null; vi.unstubAllGlobals(); });
 const entry = getConnector('anthropic')!;
 
 describe('connector detail acting identity', () => {
+  it('preserves personal GitHub OAuth context', async () => {
+    render(<ActingConnectorDetail entry={getConnector('github')!} />);
+    expect(await screen.findByText('Personal github')).toBeDefined();
+    expect(screen.queryByText(/GitHub installation/)).toBeNull();
+  });
+  it('routes GitHub to the acting org installation, not the raw session identity', async () => {
+    state.acting = 'did:imajin:fixture-org';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      id: 'did:imajin:personal', handle: 'personal-handle', scope: 'actor', subtype: 'human',
+    })));
+    render(<ActingConnectorDetail entry={getConnector('github')!} />);
+    await screen.findByText('GitHub installation did:imajin:fixture-org human');
+    expect(document.body.textContent).not.toMatch(/personal-handle|did:imajin:personal|Personal github/);
+  });
   it('mounts personal mode without deriving ownership from a raw session DID or handle', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);

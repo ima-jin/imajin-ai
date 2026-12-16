@@ -3,8 +3,9 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectionSlots, slotRoute, useConnectionSlot, useRefreshConnections } from './ConnectionSlots';
 import { sectionHeaders } from './ConnectorMode';
+import type { VaultFieldStatus } from '@/src/lib/vault/field-status';
 
-interface Status { ownerDid: string; slot: string; credentialStatus: string; activeScopes: string[]; canManage: boolean }
+interface Status { ownerDid: string; slot: string; credentialStatus: VaultFieldStatus; activeScopes: string[]; canManage: boolean }
 const inputClass = 'mt-1 w-full rounded-lg border border-white/20 bg-black/30 px-3 py-2 text-sm text-white';
 const buttonClass = 'rounded-lg border border-white/20 px-4 py-2 text-sm text-white hover:bg-white/10 disabled:opacity-50';
 
@@ -12,6 +13,7 @@ function installationLabel(status: Status | null): string {
   if (!status) return 'Loading installation…';
   if (status.credentialStatus === 'ready') return 'Installation: Connected';
   if (status.credentialStatus === 'pending-grant') return 'Installation: Awaiting custody approval';
+  if (status.credentialStatus === 'unverifiable') return 'Installation: Credential verification unavailable';
   return 'Installation: Not connected';
 }
 
@@ -22,7 +24,10 @@ async function readStatus(orgDid: string, slot: string): Promise<Status> {
   if (!response.ok) throw new Error('Organization installation unavailable. A current human GitHub-service owner or admin is required.');
   const status: Status = await response.json();
   if (status.ownerDid !== orgDid || status.slot !== slot || status.canManage !== true
-    || !Array.isArray(status.activeScopes)) throw new Error('Organization installation status unavailable.');
+    || !Array.isArray(status.activeScopes)
+    || !['ready', 'absent', 'pending-grant', 'unverifiable'].includes(status.credentialStatus)) {
+    throw new Error('Organization installation status unavailable.');
+  }
   return status;
 }
 
@@ -120,7 +125,7 @@ function InstallationForm({ orgDid }: Readonly<{ orgDid: string }>) {
         <button type="submit" className={buttonClass}>{busy ? 'Working…' : 'Connect GitHub App installation'}</button>
       </fieldset>
     </form>
-    <fieldset disabled={busy || !status || status.credentialStatus === 'absent'} className="space-y-3 border-t border-white/10 pt-4">
+    <fieldset disabled={busy || !status || !['ready', 'pending-grant'].includes(status.credentialStatus)} className="space-y-3 border-t border-white/10 pt-4">
       <legend className="text-sm font-medium text-white">Connector scopes</legend>
       {['github:read', 'github:write'].map(scope => <label key={scope} className="flex items-center gap-2 text-sm text-gray-300">
         <input type="checkbox" checked={scopes.includes(scope)} onChange={event => toggleScope(scope, event.target.checked)} />{scope}
@@ -138,18 +143,18 @@ function InstallationForm({ orgDid }: Readonly<{ orgDid: string }>) {
 
 /** Resolve live management authority before mounting any slot mutation or credential control. */
 export function GithubInstallationConnection({ orgDid, humanSession }: Readonly<{ orgDid: string; humanSession: boolean }>) {
-  const [authorized, setAuthorized] = useState(false);
+  const [authorizedOrg, setAuthorizedOrg] = useState<string | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!humanSession) return;
     let active = true;
-    void readStatus(orgDid, 'primary').then(() => { if (active) setAuthorized(true); })
+    void readStatus(orgDid, 'primary').then(() => { if (active) setAuthorizedOrg(orgDid); })
       .catch(() => { if (active) setError('Only a current human organization owner or admin with GitHub-service access can connect an installation.'); });
     return () => { active = false; };
   }, [orgDid, humanSession]);
   if (!humanSession) return <p className="text-gray-400">A direct human org-admin session is required to connect a GitHub App installation.</p>;
   if (error) return <p role="alert" className="text-red-400">{error}</p>;
-  if (!authorized) return <p className="text-gray-400">Checking organization installation access…</p>;
+  if (authorizedOrg !== orgDid) return <p className="text-gray-400">Checking organization installation access…</p>;
   return <Suspense fallback={<p className="text-gray-400">Loading connections…</p>}>
     <ConnectionSlots connectorId="github" actingDid={orgDid}>{() => <InstallationForm orgDid={orgDid} />}</ConnectionSlots>
   </Suspense>;
