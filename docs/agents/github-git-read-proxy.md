@@ -78,68 +78,121 @@ If multiple live bindings match, select one with `X-Imajin-Grant-Id`.
 `X-Acting-For` can additionally narrow the granting owner. Neither selector
 creates authority or overrides a consent-bound owner.
 
-## Point git at the loopback passthrough
+## One-time box setup for stock gh and git
 
-Run `packages/openclaw-infer-passthrough` in `authMode: agent` on
-`127.0.0.1:8787`, pointed at the kernel. Host-static mode does not serve
-GitHub proxy routes. The passthrough forwards the calling Imajin JWT; it
-does not mint credentials or fall back to direct GitHub.
-
-The only persistent setting is a non-secret URL rewrite:
+On a Debian box already running agent-mode passthrough at `127.0.0.1:8787`,
+from the trusted release checkout, run one step (substitute the agent's Unix user):
 
 ```sh
-git config --global url."http://127.0.0.1:8787/github/git/".insteadOf "https://github.com/"
+sudo bash deploy/github-box/setup.sh AGENT_UNIX_USER
 ```
 
-With a fresh `IMAJIN_AGENT_TOKEN` supplied securely by the agent runtime:
+Requires stock **gh 2.107.0**, Node, OpenSSL, git, `ca-certificates`, systemd
+and the existing `imajin-infer` service account. The script generates per-box
+TLS material locally (private key `root:imajin-infer`, mode 0640), trusts its
+public certificate, and enables `imajin-github-box.service` at `127.0.0.2:443`.
+That listener has exactly one destination: `127.0.0.1:8787`. It never stores
+credentials or calls GitHub. REST and GraphQL still use the kernel's existing
+`/github/proxy/` route; git still uses `/github/git/`.
+
+Stock gh 2.107.0 supports `gh config set api_host 127.0.0.2 --host github.com`.
+Unlike changing `GH_HOST` to an enterprise host, this preserves normal
+`github.com` remotes, repository arguments, node IDs and returned PR URLs.
+Its high-level client rejects a scheme or port in `api_host`, so HTTPS on
+443 is required. REST arrives at `/repos/...` (not `/api/v3/repos/...`), and
+GraphQL at `/graphql`; the bridge also accepts the existing GHES-shaped
+`/api/v3/...` and `/api/graphql` paths. No gh wrapper or `gh auth login` is used.
+The bridge is intentionally not an HTTP CONNECT proxy.
+
+Setup installs system git URL rewrites for HTTPS and both SSH spellings of
+`github.com` into `https://127.0.0.2/github/git/`, with an empty credential
+helper for that destination. Keep repository URLs `.git`-suffixed. Remove
+conflicting older *user/repository* rewrites (especially the old :8787 HTTP
+rewrite) before rollout; `git config --show-origin --get-regexp
+'url.*insteadOf|credential.*helper'` shows non-secret routing. Do not inspect
+extraHeader values or use verbose HTTP traces. A process with a custom
+`GH_CONFIG_DIR` must apply the same non-secret `api_host` setting there.
+
+The independent TLS unit, certificate, user gh routing and system git rewrites
+live outside both passthrough updaters' replaced unit/drop-in/current paths.
+Normal updates retain them, including same-SHA updates and rollback. Re-run
+the setup step from a trusted release to update the bridge and renew its
+certificate before expiration (one-year certificate, renewed within 30 days).
+It does not alter either updater's release pin or the inference service.
+A stopped passthrough, untrusted/expired certificate, missing JWT, missing
+grant or unavailable PAT binding fails; no request is retried at github.com.
+This is routing, not a host firewall: an operator explicitly removing this
+configuration or making a direct request is outside this transport contract.
+
+## Runtime credentials (Imajin only, never a GitHub token)
+
+The agent runtime supplies a fresh `IMAJIN_AGENT_TOKEN` securely. gh requires
+an auth value even behind a gateway: `GH_TOKEN` below contains **only the
+short-lived Imajin app+jwt**, never a PAT or GitHub OAuth credential. The
+passthrough accepts its `Authorization: token` form and the kernel verifies
+the signed DID, live consent and grant on every call. Nothing is written to
+hosts.yml, keyring or git config except non-secret routing. Start a fresh
+process with no inherited GitHub credentials or debug tracing:
 
 ```sh
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_DEBUG GIT_TRACE_CURL
+export GH_HOST=github.com GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
+export GH_TOKEN="${IMAJIN_AGENT_TOKEN}"
 export GIT_TERMINAL_PROMPT=0
 export GIT_CONFIG_COUNT=1
-export GIT_CONFIG_KEY_0='http.http://127.0.0.1:8787/github/git/.extraHeader'
+export GIT_CONFIG_KEY_0='http.https://127.0.0.2/github/git/.extraHeader'
 export GIT_CONFIG_VALUE_0="Authorization: Bearer ${IMAJIN_AGENT_TOKEN}"
-git -c credential.helper= clone https://github.com/ima-jin/imajin-ai.git
-git -C imajin-ai -c credential.helper= pull --ff-only
-git -C imajin-ai -c credential.helper= push origin HEAD:refs/heads/agent-work
-unset GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_0 GIT_CONFIG_COUNT
+gh pr list -R ima-jin/imajin-ai
+gh pr view PR_NUMBER -R ima-jin/imajin-ai
+gh pr checks PR_NUMBER -R ima-jin/imajin-ai
+gh issue list -R ima-jin/imajin-ai
+gh issue view ISSUE_NUMBER -R ima-jin/imajin-ai --json number,title,body
+gh search issues --repo ima-jin/imajin-ai
+gh run list -R ima-jin/imajin-ai
+gh run view RUN_ID -R ima-jin/imajin-ai
+gh api repos/ima-jin/imajin-ai
+gh api graphql -f query='{ viewer { login } }'
+git clone https://github.com/ima-jin/imajin-ai.git
+git -C imajin-ai fetch origin
+# Only in an authorized throwaway repository:
+git -C imajin-ai push origin HEAD:refs/heads/agent-work
+unset GH_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_0 GIT_CONFIG_COUNT
 ```
 
-Use `.git`-suffixed URLs. Add a second process-only `extraHeader` value for
-`X-Imajin-Grant-Id` if needed. Never persist Authorization, enable shell
-tracing or enable `GIT_TRACE_CURL`.
+`gh pr create`, `gh issue create`, `gh issue comment`, and human-approved
+`gh pr merge` use the same transport; do not merge or enqueue as a verification
+step. Stock high-level commands cannot inject `X-Imajin-Grant-Id` or
+`X-Acting-As`. Use one unambiguous kernel binding; employee-first/org fallback
+is #3607, not a local credential decision. For explicit selection use `gh api
+-H 'X-Imajin-Grant-Id: GRANT_ID'` (and the verified acting-as-org selector when
+needed). The box never derives an owner from a username or gh login.
 
-## Point gh at the passthrough
+Legacy absolute-URL HTTP remains available without TLS: in a separate process,
+unset `GH_TOKEN`, set `GH_HOST=127.0.0.1` and
+`GH_ENTERPRISE_TOKEN="${IMAJIN_AGENT_TOKEN}"`, then run
+`gh api http://127.0.0.1:8787/api/v3/repos/ima-jin/imajin-ai` or POST complete
+GraphQL JSON to `http://127.0.0.1:8787/api/graphql --input -`.
 
-Stock `gh` does not accept an HTTP origin in `GH_HOST`; use its supported
-absolute-URL `gh api` interface for loopback HTTP. `GH_ENTERPRISE_TOKEN` below
-is the **Imajin JWT**, not a GitHub credential. Do not run `gh auth login`.
-Use a fresh process with no inherited `GH_TOKEN` or `GITHUB_TOKEN`:
+The connector device-flow OAuth scope remains `repo`. For writes touching
+`.github/workflows` or org/team reads that need `workflow`/`read:org`, use an
+appropriately permissioned fine-grained PAT sealed in the kernel and bind the
+agent grant to it; never widen OAuth scopes or put the PAT on the box here.
 
-```sh
-unset GH_TOKEN GITHUB_TOKEN GITHUB_ENTERPRISE_TOKEN
-export GH_HOST=127.0.0.1
-export GH_ENTERPRISE_TOKEN="${IMAJIN_AGENT_TOKEN}"
-export GH_PROMPT_DISABLED=1
-export IMAJIN_GITHUB_API=http://127.0.0.1:8787/api/v3
-gh api "${IMAJIN_GITHUB_API}/repos/ima-jin/imajin-ai/pulls" \
-  -X POST -f title='Agent change' -f head=agent-work -f base=main
-gh api "${IMAJIN_GITHUB_API}/repos/ima-jin/imajin-ai/issues/PR_NUMBER/comments" \
-  -X POST -f body='Ready for review'
-unset GH_ENTERPRISE_TOKEN
-```
+### Operator rollout after merge
 
-For GraphQL use `gh api http://127.0.0.1:8787/api/graphql --input -` with the
-complete `{ "query": "...", "variables": { ... } }` JSON on stdin. For example,
-an authorized operator workflow can request `enqueuePullRequest` with
-`variables.input.pullRequestId`; this runbook does not bypass reviews or
-instruct verification to merge a live PR. Pass `-H 'X-Imajin-Grant-Id: GRANT_ID'`
-when selecting among bindings. High-level `gh pr` commands do not support
-this loopback-HTTP configuration; their API equivalents above do.
+Jin's host goes first: verify CLI reads and throwaway-repository writes,
+attestations and refusals using an isolated empty `GH_CONFIG_DIR` carrying
+only `api_host`, with no native credential access. Only after that succeeds,
+remove the native `imajin-jin` GitHub login from its usual gh config/keyring
+on the host, and verify again in a fresh agent process. Then repeat on
+`ryan-artifact-jin`. Staff rollout is operator-owned, not performed by setup
+or by the implementation run. Do not copy the native login into the gateway.
 
 ## Records and verification
 
-Every smart-HTTP request is signed before transfer. Every API method other
-than GET/HEAD/OPTIONS produces a node-signed `github.write` attempted-operation
+Every smart-HTTP request is signed before transfer. REST GET/HEAD/OPTIONS
+produce a `github.read` attempted-operation record. Every other API method
+produces a node-signed `github.write` attempted-operation
 record before the write: agent DID, owner DID, grant ID, PAT label, repository
 and operation. Signing/storage failure refuses the write. Records contain no
 request bodies, query-string secrets or credentials.

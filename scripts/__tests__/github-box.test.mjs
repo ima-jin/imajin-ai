@@ -1,0 +1,104 @@
+import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { request } from 'node:https';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { createGithubTlsServer, passthroughPath } from '../../deploy/github-box/github-tls.mjs';
+
+let upstream;
+let tls;
+let cert;
+const calls = [];
+let status = 200;
+async function listen(server) {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  return server.address().port;
+}
+beforeAll(async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'github-box-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-noenc', '-days', '1',
+    '-subj', '/CN=loopback', '-addext', 'subjectAltName=IP:127.0.0.1',
+    '-keyout', join(directory, 'key'), '-out', join(directory, 'cert')], { stdio: 'ignore' });
+  cert = readFileSync(join(directory, 'cert'));
+  upstream = createServer((req, res) => {
+    calls.push({ path: req.url, headers: req.headers, method: req.method });
+    res.writeHead(status, { 'content-type': 'application/json', location: 'https://github.com/escape',
+      'set-cookie': 'discard', 'www-authenticate': 'discard' });
+    req.pipe(res);
+  });
+  tls = createGithubTlsServer({ cert, key: readFileSync(join(directory, 'key')) }, await listen(upstream));
+  await listen(tls);
+});
+afterAll(async () => {
+  for (const server of [tls, upstream]) {
+    server?.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+function send(path, headers = {}, ca = cert) {
+  return new Promise((resolve, reject) => {
+    const req = request({ hostname: '127.0.0.1', port: tls.address().port, path,
+      method: 'POST', headers, ca }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString() }));
+    });
+    req.on('error', reject);
+    req.end('{"query":"fixture"}');
+  });
+}
+it.each([
+  ['/repos/ima-jin/imajin-ai/pulls?state=open', '/api/v3/repos/ima-jin/imajin-ai/pulls?state=open'],
+  ['/graphql', '/api/graphql'], ['/graphql?fixture=1', '/api/graphql?fixture=1'],
+  ['/api/graphql', '/api/graphql'], ['/api/v3/search/issues', '/api/v3/search/issues'],
+  ['/github/git/ima-jin/imajin-ai.git/info/refs?service=git-upload-pack', '/github/git/ima-jin/imajin-ai.git/info/refs?service=git-upload-pack'],
+])('maps stock gh and legacy route %s without changing the request', async (path, mapped) => {
+  const response = await send(path);
+  expect(response.status).toBe(200);
+  expect(response.body).toBe('{"query":"fixture"}');
+  expect(calls.at(-1)).toMatchObject({ path: mapped, method: 'POST' });
+  for (const name of ['location', 'set-cookie', 'www-authenticate']) expect(response.headers[name]).toBeUndefined();
+});
+it.each(['did:imajin:personal', 'did:imajin:org'])('preserves the verified acting selector %s, never deriving an owner', async actingAs => {
+  await send('/graphql', { 'x-acting-as': actingAs, 'x-acting-for': actingAs,
+    'x-imajin-grant-id': 'selected-grant', cookie: 'discard', 'proxy-authorization': 'discard' });
+  expect(calls.at(-1).headers).toMatchObject({ 'x-acting-as': actingAs, 'x-acting-for': actingAs, 'x-imajin-grant-id': 'selected-grant' });
+  expect(calls.at(-1).headers.cookie).toBeUndefined();
+  expect(calls.at(-1).headers['proxy-authorization']).toBeUndefined();
+});
+it.each([401, 403, 409, 502])('preserves closed authority/transport refusal %s with no retry', async code => {
+  status = code;
+  const before = calls.length;
+  expect((await send('/graphql')).status).toBe(code);
+  expect(calls).toHaveLength(before + 1);
+  status = 200;
+});
+it('refuses redirects rather than following github.com', async () => {
+  status = 302;
+  const before = calls.length;
+  const response = await send('/graphql');
+  expect(response.status).toBe(502);
+  expect(response.body).toContain('direct fallback is disabled');
+  expect(calls).toHaveLength(before + 1);
+  status = 200;
+});
+it.each(['https://github.com/escape', '//github.com/escape', '/\\escape'])('refuses non-origin target %s', path => {
+  expect(passthroughPath(path)).toBeNull();
+});
+it('requires a trusted per-box certificate, not insecure TLS', async () => {
+  await expect(send('/graphql', {}, [])).rejects.toThrow();
+});
+it('keeps the separate TLS unit outside both passthrough updater replacement sets', () => {
+  const setup = readFileSync(new URL('../../deploy/github-box/setup.sh', import.meta.url), 'utf8');
+  expect(setup).toContain('gh config set api_host 127.0.0.2 --host github.com');
+  expect(setup).toContain('CAP_NET_BIND_SERVICE');
+  expect(setup).toContain("credential.'https://127.0.0.2'.helper ''");
+  expect(setup).toContain('-checkend 2592000');
+  for (const path of ['../../deploy/agent-passthrough/update.mjs', '../../deploy/infer-passthrough/update.sh']) {
+    expect(readFileSync(new URL(path, import.meta.url), 'utf8')).not.toContain('imajin-github-box');
+  }
+  const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
+  for (const text of ['setup.sh AGENT_UNIX_USER', 'Jin', 'ryan-artifact-jin', 'workflow', 'fine-grained PAT']) expect(doc).toContain(text);
+});
