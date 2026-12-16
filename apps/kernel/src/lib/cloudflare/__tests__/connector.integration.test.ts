@@ -63,7 +63,11 @@ beforeAll(async () => {
   await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA kernel; CREATE SCHEMA operator;');
   await pg.exec(await readFile(new URL('../../../../../../migrations/archive/pre-kernel-baseline/0099_delegation_grants.sql', import.meta.url), 'utf8'));
   await pg.exec(`ALTER TABLE auth.delegation_grants ADD COLUMN last_used_at timestamptz;
-    CREATE TABLE auth.identities (id text PRIMARY KEY, public_key text, scope text, tier text);
+    CREATE TABLE auth.identities (id text PRIMARY KEY, public_key text, scope text, tier text, suspended_at timestamptz);
+    CREATE TABLE auth.agent_provisions (
+      agent_did text, employee_did text, serving_did text, binding_status text, revoked_at timestamptz
+    );
+    CREATE TABLE auth.identity_members (identity_did text, member_did text, removed_at timestamptz);
     CREATE TABLE kernel.vault_delegation_grants (
       id text PRIMARY KEY, subject text, granted_to text, purpose text, status text,
       expires_at timestamptz, one_time boolean, consumed_at timestamptz
@@ -98,7 +102,7 @@ beforeEach(async () => {
       VALUES ('r','g','cloudflare:read'),('d','g','cloudflare:dns'),('c','g','cloudflare:cache'),('h','g','cloudflare:custom-hostnames'),('s','g','cloudflare:ssl');
     INSERT INTO kernel.vault_delegation_grants VALUES
       ('sealed','did:imajin:G','did:imajin:node','dns.cloudflare:${zoneId}','active',NULL,false,NULL);`);
-  await pg.query("INSERT INTO auth.identities VALUES ($1,$2,'actor','established') ON CONFLICT(id) DO UPDATE SET public_key=EXCLUDED.public_key",
+  await pg.query("INSERT INTO auth.identities(id,public_key,scope,tier) VALUES ($1,$2,'actor','established') ON CONFLICT(id) DO UPDATE SET public_key=EXCLUDED.public_key",
     [actor.did, humanKeys.publicKey]);
   state.binding.mockResolvedValue({ domain: 'example.com', zoneOwner: ownerDid, siteOwner: 'did:imajin:site' });
   state.credential.mockResolvedValue({ status: 'ok', value: token,

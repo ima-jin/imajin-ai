@@ -14,7 +14,10 @@ import * as registrySchema from '@/src/db/schemas/registry';
 import * as oauthSchema from '@/src/db/schemas/oauth';
 import { didFromPublicKey } from '../crypto';
 
-const fixture = vi.hoisted(() => ({ db: null as unknown, nodeDid: vi.fn(), models: vi.fn() }));
+const fixture = vi.hoisted(() => ({ db: null as unknown, nodeDid: vi.fn(), models: vi.fn(), admin: vi.fn() }));
+vi.mock('@imajin/auth', async original => ({
+  ...await original<typeof import('@imajin/auth')>(), requireAdmin: fixture.admin,
+}));
 vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/auth'),
   ...await import('@/src/db/schemas/vault'),
@@ -44,7 +47,12 @@ import { GET as controller } from '@/app/auth/api/groups/[groupDid]/controllers/
 import { POST as introspect } from '@/app/auth/api/internal/grants/introspect/route';
 import { POST as verifyDelegation } from '@/app/auth/api/internal/verify-delegation/route';
 import { resolveAgentAuthority } from '../agent-authority';
-import { revokeGrant } from '../grants';
+import { revokeGrant, issueGrant, introspectGrant } from '../grants';
+import { POST as bindingDecision } from '@/app/auth/api/agents/provision/[id]/binding/route';
+import { GET as myAgents } from '@/app/auth/api/agents/mine/route';
+import { suspendEmployeeAgents, parseBindingDecision } from '../agent-employee-binding';
+import { recordBootStatus } from '../agent-provisioner';
+import { POST as suspendAccount } from '@/app/api/admin/users/[did]/suspend/route';
 import { authorizeEvidencePublisher } from '@/src/lib/turn-evidence/authorize-publisher';
 import { getInternalSecret } from '@/src/lib/vault/internal-secret';
 import { mintAgentIdentity } from '../agent-identity';
@@ -224,6 +232,193 @@ function expectNoPrivateKey(content: string, privateKey: string) {
   expect(redacted).not.toContain('[unexpected private key]');
   expect(redacted).not.toContain('"privateKey"');
 }
+
+describe('employee accepts organization agents (#3584)', () => {
+  const employee = 'did:imajin:employee';
+  const replacement = 'did:imajin:replacement';
+  beforeEach(async () => {
+    await database.insert(schema.identities).values([employee, replacement].map(id => ({
+      id, scope: 'actor', subtype: 'human', publicKey: crypto.generateKeypair().publicKey,
+    })));
+    await database.insert(schema.identityMembers).values([employee, replacement].map(memberDid => ({
+      identityDid: ORG, memberDid, role: 'member',
+    })));
+  });
+  async function pending(extra: Record<string, unknown> = {}) {
+    const servingDid = String(extra.servingDid ?? ORG);
+    const response = await provision(request('agents/provision', { actingAs: servingDid, body: {
+      servingDid, employeeDid: employee, handle: 'employee-org-jin', name: 'Employee Jin',
+      harness: 'nanoclaw', placement: 'local', scopes: ['messages:write'], ...extra,
+    } }));
+    expect(response.status).toBe(201);
+    return response.json();
+  }
+  function decide(id: string, actor = employee, action = 'accept', fields = {}, actingAs?: string) {
+    return bindingDecision(request(`agents/provision/${id}/binding`, {
+      actor, actingAs, body: { action, version: 1, ...fields },
+    }), { params: Promise.resolve({ id }) });
+  }
+  async function stored(id: string) {
+    return (await database.select().from(schema.agentProvisions).where(eq(schema.agentProvisions.id, id)))[0];
+  }
+  async function agent(did: string) {
+    return (await database.select().from(schema.identities).where(eq(schema.identities.id, did)))[0];
+  }
+  it('holds grants, runtime and billing until the bound employee accepts with a verified signed record', async () => {
+    const { provision: row } = await pending();
+    expect(row).toMatchObject({ bindingStatus: 'pending', status: 'pending', employeeDid: employee, bindingVersion: 1 });
+    expect((await agent(row.agentDid)).suspendedAt).not.toBeNull();
+    expect(await database.select().from(schema.delegationGrants)).toEqual([]);
+    expect(row.envelopeManifest).toBeNull();
+    fixture.admin.mockResolvedValue({ id: HUMAN });
+    expect((await suspendAccount(request('admin/suspend'), {
+      params: Promise.resolve({ did: row.agentDid }),
+    })).status).toBe(409);
+    const params = { params: Promise.resolve({ id: row.id }) };
+    expect((await getBundle(request('bundle', { method: 'GET', actingAs: ORG }), params)).status).toBe(409);
+    await expect(recordBootStatus(row.id, 'booted')).rejects.toMatchObject({ status: 409 });
+    await issueGrant({ delegatorDid: ORG, agentDid: row.agentDid, actorDid: HUMAN,
+      capabilities: ['messages:read'], audience: { type: 'all' } });
+    expect((await introspectGrant({ agentDid: row.agentDid, capability: 'messages:read' })).authorized).toBe(false);
+    expect((await decide(row.id, HUMAN)).status).toBe(403);
+    expect((await decide(row.id, replacement)).status).toBe(403);
+    const response = await decide(row.id);
+    expect(response.status).toBe(200);
+    const { attestationId } = await response.json();
+    expect(await stored(row.id)).toMatchObject({ bindingStatus: 'accepted', status: 'envelope_rendered' });
+    expect((await agent(row.agentDid)).suspendedAt).toBeNull();
+    expect((await introspectGrant({ agentDid: row.agentDid, capability: 'messages:write' })).authorized).toBe(true);
+    const [record] = await database.select().from(schema.attestations).where(eq(schema.attestations.id, attestationId));
+    expect(record.payload).toMatchObject({ actorDid: employee, employeeDid: employee, orgDid: ORG,
+      agentDid: row.agentDid, action: 'accept', version: 1 });
+    expect(crypto.verifySync(record.signature, canonicalize({
+      subject_did: record.subjectDid, type: record.type, context_id: record.contextId,
+      context_type: record.contextType, payload: record.payload, issued_at: record.issuedAt.getTime(),
+    }), nodeKeys.publicKey)).toBe(true);
+    expect((await getBundle(request('bundle', { method: 'GET', actingAs: ORG }), params)).status).toBe(200);
+    expect((await decide(row.id)).status).toBe(409);
+  });
+  it('does not overwrite suspension when membership is removed during pending minting', async () => {
+    const mint = await import('../agent-identity');
+    const original = mint.mintAgentIdentity;
+    const spy = vi.spyOn(mint, 'mintAgentIdentity').mockImplementationOnce(async input => {
+      const result = await original(input);
+      await database.transaction(tx => suspendEmployeeAgents(tx as never, employee, HUMAN, ORG));
+      return result;
+    });
+    try {
+      const { provision: row } = await pending();
+      expect(row).toMatchObject({ bindingStatus: 'suspended', status: 'suspended' });
+      expect((await agent(row.agentDid)).suspendedAt).not.toBeNull();
+      expect(await database.select().from(schema.delegationGrants)).toEqual([]);
+    } finally { spy.mockRestore(); }
+  });
+  it.each([undefined, ORG])('uses the session employee, not the acting organization (%s)', async actingAs => {
+    const { provision: row } = await pending();
+    expect((await decide(row.id, employee, 'accept', {}, actingAs)).status).toBe(200);
+    expect((await stored(row.id)).employeeDid).toBe(employee);
+  });
+  it('declines by retaining and revoking the provision; cannot later accept it', async () => {
+    const { provision: row } = await pending();
+    expect((await decide(row.id, employee, 'decline')).status).toBe(200);
+    expect(await stored(row.id)).toMatchObject({ bindingStatus: 'declined', status: 'revoked', agentDid: row.agentDid });
+    expect((await stored(row.id)).revokedAt).not.toBeNull();
+    expect((await agent(row.agentDid)).suspendedAt).not.toBeNull();
+    expect((await decide(row.id)).status).toBe(409);
+  });
+  it('lists only the session employee across orgs and supports self-revocation without deleting or releasing handles', async () => {
+    const { provision: first } = await pending();
+    await database.insert(schema.identityMembers).values([
+      { identityDid: OTHER_ORG, memberDid: HUMAN, role: 'owner' },
+      { identityDid: OTHER_ORG, memberDid: employee, role: 'member' },
+    ]);
+    const { provision: second } = await pending({ servingDid: OTHER_ORG, handle: 'employee-other-jin' });
+    await pending({ employeeDid: replacement, handle: 'replacement-jin' });
+    for (const actingAs of [undefined, ORG]) {
+      const response = await myAgents(request('agents/mine', { method: 'GET', actor: employee, actingAs }));
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      const body = await response.json();
+      expect(body.employeeDid).toBe(employee);
+      expect(body.agents.map((item: { id: string }) => item.id).sort()).toEqual([first.id, second.id].sort());
+      expect(body.agents.every((item: Record<string, unknown>) => !('model' in item) && !('keypair' in item))).toBe(true);
+    }
+    expect((await decide(first.id)).status).toBe(200);
+    expect((await decide(first.id, replacement, 'revoke')).status).toBe(403);
+    expect((await decide(first.id, employee, 'revoke')).status).toBe(200);
+    expect(await stored(first.id)).toMatchObject({ bindingStatus: 'revoked', status: 'suspended' });
+    expect(await agent(first.agentDid)).toMatchObject({ handle: first.handle, suspendedAt: expect.any(Date) });
+    expect((await introspectGrant({ agentDid: first.agentDid, capability: 'messages:write' })).authorized).toBe(false);
+  });
+  it('suspends removed members and requires admin rebind plus fresh employee acceptance', async () => {
+    const { provision: row } = await pending();
+    await decide(row.id);
+    await database.transaction(async tx => {
+      await suspendEmployeeAgents(tx as never, employee, HUMAN, ORG);
+      await tx.update(schema.identityMembers).set({ removedAt: new Date() })
+        .where(eq(schema.identityMembers.memberDid, employee));
+    });
+    expect(await stored(row.id)).toMatchObject({ status: 'suspended', bindingStatus: 'suspended' });
+    expect(await agent(row.agentDid)).toMatchObject({ handle: row.handle, suspendedAt: expect.any(Date) });
+    expect((await decide(row.id, replacement, 'rebind', { employeeDid: replacement }, ORG)).status).toBe(403);
+    expect((await decide(row.id, HUMAN, 'rebind', { employeeDid: replacement })).status).toBe(403);
+    expect((await decide(row.id, HUMAN, 'rebind', { employeeDid: ORG }, ORG)).status).toBe(403);
+    expect((await decide(row.id, HUMAN, 'rebind', { employeeDid: replacement }, ORG)).status).toBe(200);
+    expect(await stored(row.id)).toMatchObject({ employeeDid: replacement, bindingVersion: 2, bindingStatus: 'pending' });
+    expect((await decide(row.id, employee)).status).toBe(403);
+    expect((await decide(row.id, replacement)).status).toBe(409);
+    expect((await decide(row.id, replacement, 'accept', { version: 2 })).status).toBe(200);
+  });
+  it('suspends all employee assignments on account suspension and does not auto-resume them', async () => {
+    const { provision: row } = await pending();
+    await decide(row.id);
+    fixture.admin.mockResolvedValue({ id: HUMAN });
+    const params = { params: Promise.resolve({ did: employee }) };
+    expect((await suspendAccount(request('admin/suspend'), params)).status).toBe(200);
+    expect((await stored(row.id)).bindingStatus).toBe('suspended');
+    expect((await suspendAccount(request('admin/suspend'), params)).status).toBe(200);
+    expect((await agent(row.agentDid)).suspendedAt).not.toBeNull();
+    expect((await decide(row.id)).status).toBe(409);
+  });
+  it('rolls back grant, activation and consent on signing failure', async () => {
+    const { provision: row } = await pending();
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    expect((await decide(row.id)).status).toBe(503);
+    expect((await stored(row.id)).bindingStatus).toBe('pending');
+    expect((await agent(row.agentDid)).suspendedAt).not.toBeNull();
+    expect(await database.select().from(schema.delegationGrants)).toEqual([]);
+  });
+  it.each(['nonmember', 'removed', 'suspended', 'agent', 'org'])('refuses a third-party %s employee before minting', async boundary => {
+    if (boundary === 'nonmember') await database.update(schema.identityMembers).set({ memberDid: replacement })
+      .where(eq(schema.identityMembers.memberDid, employee));
+    if (boundary === 'removed') await database.update(schema.identityMembers).set({ removedAt: new Date() })
+      .where(eq(schema.identityMembers.memberDid, employee));
+    if (boundary === 'suspended') await database.update(schema.identities).set({ suspendedAt: new Date() })
+      .where(eq(schema.identities.id, employee));
+    if (boundary === 'agent') await database.update(schema.identities).set({ subtype: 'agent' })
+      .where(eq(schema.identities.id, employee));
+    const response = await provision(request('agents/provision', { actingAs: ORG, body: {
+      servingDid: ORG, employeeDid: boundary === 'org' ? ORG : employee,
+      name: 'Forbidden', handle: 'forbidden-jin', harness: 'nanoclaw', placement: 'local', scopes: [],
+    } }));
+    expect(response.status).toBe(403);
+    expect(await database.select().from(schema.agentProvisions)).toEqual([]);
+  });
+  it('refuses an agent session, missing provision, removed employee and stale decisions', async () => {
+    const { provision: row } = await pending();
+    expect((await decide('missing')).status).toBe(404);
+    expect((await decide(row.id, row.agentDid)).status).toBe(403);
+    expect((await decide(row.id, employee, 'accept', { version: 2 })).status).toBe(409);
+    await database.update(schema.identityMembers).set({ removedAt: new Date() })
+      .where(eq(schema.identityMembers.memberDid, employee));
+    expect((await decide(row.id)).status).toBe(403);
+  });
+  it.each([null, [], {}, { action: 'accept', version: 0 }, { action: 'accept', version: 1.5 },
+    { action: 'accept', version: 1, employeeDid: employee }, { action: 'rebind', version: 1 },
+    { action: 'rebind', version: 1, employeeDid: 'bad' }, { action: 'accept', version: 1, extra: true },
+    { action: 'unknown', version: 1 }])('rejects invalid binding input %j', raw => {
+    expect(() => parseBindingDecision(raw)).toThrow();
+  });
+});
 
 describe('one-time provision key handoff', () => {
   it.each([false, true])('hands a real local signing key to the verified owner, not storage or replay (org=%s)', async org => {

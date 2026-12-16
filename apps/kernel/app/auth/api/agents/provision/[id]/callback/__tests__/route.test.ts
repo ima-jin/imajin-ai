@@ -5,9 +5,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { recordBootStatusMock } = vi.hoisted(() => ({ recordBootStatusMock: vi.fn() }));
+const { ProvisionError } = vi.hoisted(() => ({
+  ProvisionError: class extends Error { status = 409; },
+}));
 
 vi.mock('@/src/lib/auth/agent-provisioner', () => ({
   recordBootStatus: recordBootStatusMock,
+  ProvisionError,
 }));
 
 import { POST } from '../route';
@@ -42,6 +46,10 @@ afterEach(() => {
 });
 
 describe('POST /auth/api/agents/provision/[id]/callback', () => {
+  it('refuses a callback on a pending or suspended employee binding', async () => {
+    recordBootStatusMock.mockRejectedValue(new ProvisionError('Provision is not active'));
+    expect((await POST(makeRequest({ status: 'booted' }, 'test-runner-secret'), ctx())).status).toBe(409);
+  });
   it('refuses every callback when the token is not configured on this node', async () => {
     delete process.env.PROVISIONER_RUNNER_TOKEN;
 

@@ -27,6 +27,8 @@ export interface MintAgentIdentityInput {
   actingDid: string;
   /** Internal provision record; public create callers cannot supply this. */
   provisionId?: string;
+  /** Internal employee-consent hold. No authenticated runtime before acceptance. */
+  pendingAcceptance?: boolean;
 }
 
 export interface MintAgentIdentityResult {
@@ -71,6 +73,7 @@ async function insertAgentIdentity(
   await tx.insert(identities).values({
     id: agentDid, scope: 'actor', subtype: 'agent', publicKey: keypair.publicKey,
     handle: input.handle, name: displayName, tier: 'preliminary', metadata,
+    suspendedAt: input.pendingAcceptance ? new Date() : null,
   });
   await authorizeAgentApp({
     agentDid, ...keypair, ownerDid: input.actingDid, name: displayName ?? input.handle,

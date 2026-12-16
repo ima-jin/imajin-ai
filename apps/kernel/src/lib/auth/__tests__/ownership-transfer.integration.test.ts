@@ -79,7 +79,7 @@ beforeAll(async () => {
   mocks.db = database;
   await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA registry;');
   // Use the production Drizzle column definitions, not a fake query builder.
-  for (const table of [authSchema.identities, authSchema.identityMembers, authSchema.attestations, nodeConfig, identityAliases, profiles, connectors, orgConnectionMemberGrants]) {
+  for (const table of [authSchema.identities, authSchema.identityMembers, authSchema.attestations, authSchema.agentProvisions, nodeConfig, identityAliases, profiles, connectors, orgConnectionMemberGrants]) {
     const config = getTableConfig(table);
     await pg.exec(`CREATE SCHEMA IF NOT EXISTS "${config.schema}";`);
     const columns = config.columns.map((column) => `"${column.name}" ${column.getSQLType()}`);

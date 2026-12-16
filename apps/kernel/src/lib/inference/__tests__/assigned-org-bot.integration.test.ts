@@ -60,7 +60,7 @@ vi.mock('@imajin/config', async original => ({
 }));
 
 import { canonicalize, crypto, provideInternalApiKey } from '@imajin/auth';
-import { identities, identityMembers, attestations, storedKeys, channelLinks, delegationGrants } from '@/src/db/schemas/auth';
+import { identities, identityMembers, attestations, storedKeys, channelLinks, delegationGrants, agentProvisions } from '@/src/db/schemas/auth';
 import { profiles } from '@/src/db/schemas/profile';
 import { connectors, orgConnectionEvents, orgConnectionMemberGrants, orgConnectionSuspensions } from '@/src/db/schemas/connectors';
 import { vaultDelegationGrants, vaultOwnerEnvelopes } from '@/src/db/schemas/vault';
@@ -95,7 +95,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 const nodeKeys = generateKeyPairSync('ed25519');
-const tables = [identities, identityMembers, attestations, storedKeys, channelLinks, delegationGrants,
+const tables = [identities, identityMembers, attestations, storedKeys, channelLinks, delegationGrants, agentProvisions,
   profiles, connectors, orgConnectionMemberGrants, orgConnectionSuspensions, vaultDelegationGrants,
   vaultOwnerEnvelopes, registryApps, usageIncurred, orgConnectionEvents, transactions, balanceRollups];
 

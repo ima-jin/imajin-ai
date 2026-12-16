@@ -23,3 +23,22 @@ it('adds a nullable indexed employee binding idempotently without inferring or r
     await client.close();
   }
 }, 30_000);
+
+it('adds binding lifecycle defaults without rewriting legacy bindings or a later assignment on replay', async () => {
+  const client = new PGlite();
+  try {
+    await client.exec(`CREATE SCHEMA auth;
+      CREATE TABLE auth.agent_provisions (id text PRIMARY KEY, employee_did text);
+      INSERT INTO auth.agent_provisions VALUES ('legacy', NULL), ('self', 'did:imajin:human');`);
+    const migration = await readFile('migrations/0245_agent_employee_acceptance.sql', 'utf8');
+    await client.exec(migration);
+    expect((await client.query('SELECT binding_status, binding_version, provisioner_did FROM auth.agent_provisions')).rows)
+      .toEqual(Array.from({ length: 2 }, () => ({ binding_status: 'accepted', binding_version: 1, provisioner_did: null })));
+    await client.exec(`UPDATE auth.agent_provisions SET binding_status = 'pending', binding_version = 2 WHERE id = 'self'`);
+    await client.exec(migration);
+    expect((await client.query(`SELECT binding_status, binding_version FROM auth.agent_provisions WHERE id = 'self'`)).rows)
+      .toEqual([{ binding_status: 'pending', binding_version: 2 }]);
+    expect((await client.query(`SELECT employee_did FROM auth.agent_provisions WHERE id = 'legacy'`)).rows)
+      .toEqual([{ employee_did: null }]);
+  } finally { await client.close(); }
+}, 30_000);

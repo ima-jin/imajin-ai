@@ -10,7 +10,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 
-vi.mock('@imajin/config', () => ({
+vi.mock('@imajin/config', async original => ({
+  ...await original<typeof import('@imajin/config')>(),
   buildPublicUrlAbsolute: () => 'https://kernel.test',
 }));
 
@@ -23,6 +24,7 @@ function res(body: unknown, ok = true) {
 function installFetch() {
   const spy = vi.fn(async (rawUrl: string, init?: RequestInit) => {
     const url = String(rawUrl);
+    if (url === '/auth/api/agents/mine') return Response.json({ employeeDid: 'did:imajin:ryan', agents: [] });
     if (url.endsWith('/auth/api/agents') && init?.method === 'POST') {
       return res({
         did: 'did:imajin:new-agent',

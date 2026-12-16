@@ -55,7 +55,7 @@ vi.mock('../vault-repository', () => ({
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
-import { identities, identityMembers, delegationGrants, delegationGrantCapabilities, delegationGrantEvents, attestations } from '@/src/db/schemas/auth';
+import { identities, identityMembers, delegationGrants, delegationGrantCapabilities, delegationGrantEvents, attestations, agentProvisions } from '@/src/db/schemas/auth';
 import { internalSecretProvisions, vaultDelegationGrants, vaultOwnerEnvelopes } from '@/src/db/schemas/vault';
 import { operatorApprovals } from '@/src/db/schemas/operator-approvals';
 import { NextRequest } from 'next/server';
@@ -85,7 +85,7 @@ const personKeys = generateKeypair();
 const agentKeys = generateKeypair();
 const nodeKeys = generateKeypair();
 const tables = [identities, identityMembers, internalSecretProvisions, vaultDelegationGrants, vaultOwnerEnvelopes, operatorApprovals,
-  delegationGrants, delegationGrantCapabilities, delegationGrantEvents, attestations];
+  delegationGrants, delegationGrantCapabilities, delegationGrantEvents, attestations, agentProvisions];
 const ZONE = 'a'.repeat(32);
 const zoneImport = { domain: 'example.com', zoneId: ZONE, granteeDid: AGENT, capabilities: ['cloudflare:read', 'cloudflare:dns'] };
 let client: PGlite;

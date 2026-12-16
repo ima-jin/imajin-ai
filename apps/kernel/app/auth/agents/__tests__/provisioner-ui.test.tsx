@@ -9,7 +9,8 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
-vi.mock('@imajin/config', () => ({
+vi.mock('@imajin/config', async original => ({
+  ...await original<typeof import('@imajin/config')>(),
   buildPublicUrlAbsolute: () => 'https://kernel.test',
 }));
 
@@ -95,6 +96,7 @@ type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>;
 function installFetch(agents: AgentFixture[], provisions: ProvisionFixture[], overrides: Partial<Record<string, FetchImpl>> = {}) {
   const spy = vi.fn(async (rawUrl: string, init?: RequestInit) => {
     const url = String(rawUrl);
+    if (url === '/auth/api/agents/mine') return Response.json({ employeeDid: OWNER, agents: [] });
     const method = init?.method ?? 'GET';
     for (const [suffix, impl] of Object.entries(overrides)) {
       if (url.includes(suffix) && impl) return impl(url, init);

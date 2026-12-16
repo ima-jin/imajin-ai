@@ -67,6 +67,15 @@ describe('package barrel export (src/index.ts)', () => {
 });
 
 describe('runProvision — dry-run safety', () => {
+  it.each(['pending', 'suspended', 'revoked', 'declined'])('refuses %s bindings before any runtime side effect', async bindingStatus => {
+    const { impl, calls } = fakeFetch(makeProvision({ bindingStatus }));
+    const execCompose = vi.fn();
+    await expect(runProvision({ kernelBaseUrl: 'https://kernel.test', provisionId: 'prov_1',
+      operatorToken: 'unused', fetchImpl: impl, execCompose,
+    })).rejects.toThrow('Employee binding is not accepted');
+    expect(execCompose).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+  });
   it.each(['did:imajin:person', 'did:imajin:org'])('materializes the semantic config for effective owner %s without env credentials', async servingDid => {
     const memoryEmbeddings = { connector: 'openai', model: 'text-embedding-3-small' };
     const provision = makeProvision({ harness: 'openclaw', placement: 'local', servingDid,

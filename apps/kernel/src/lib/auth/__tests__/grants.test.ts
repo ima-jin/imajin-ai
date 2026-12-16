@@ -69,7 +69,8 @@ vi.mock('drizzle-orm', async (importOriginal) => {
     };
   };
   const inArray = (column: string, values: readonly unknown[]): Predicate => (row) => values.includes(row[column]);
-  const and = (...preds: Predicate[]): Predicate => (row) => preds.every((p) => p(row));
+  // SQL binding predicates run against real Postgres in org-provision.integration.test.ts.
+  const and = (...preds: Predicate[]): Predicate => (row) => preds.filter(p => typeof p === 'function').every((p) => p(row));
   const desc = (column: string): DescSpec => ({ __desc: column });
   return { ...actual, eq, gt, inArray, and, desc };
 });

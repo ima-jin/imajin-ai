@@ -18,7 +18,7 @@
  * log), never a silent no-op.
  */
 import { desc, eq, and, isNull } from 'drizzle-orm';
-import { db, identities, agentProvisions, type AgentProvisionRow, type AgentProvisionStep, type AgentProvisionEnvelopeManifest } from '@/src/db';
+import { db, identities, attestations, agentProvisions, type AgentProvisionRow, type AgentProvisionStep, type AgentProvisionEnvelopeManifest } from '@/src/db';
 import { generateId } from '@/src/lib/kernel/id';
 import { mintAgentIdentity, validateHandle, MintAgentIdentityError, type MintAgentIdentityResult } from './agent-identity';
 import { defaultAgentHandle } from './agent-handle';
@@ -30,7 +30,7 @@ import { createLogger } from '@imajin/logger';
 import { nodeUrl } from '@/src/lib/http/node-url';
 import { revokeAgent } from './agent-lifecycle';
 import { needsProvisionWakeHook, prepareProvisionWakeHook } from './provision-wake-hook';
-import { isActiveOrgEmployee } from './agent-employee';
+import { isActiveOrgEmployee, isEmployeeProvisionAdmin } from './agent-employee';
 
 const log = createLogger('kernel');
 
@@ -72,7 +72,7 @@ export interface CreateProvisionInput {
   servingDid: string;
   /** Human who authenticated, not the effective org delegator. */
   actorDid?: string;
-  /** Optional explicit self-binding; a different employee requires future acceptance. */
+  /** Optional active human member. Third-party assignments require employee consent. */
   employeeDid?: unknown;
   name: string;
   handle?: string;
@@ -163,6 +163,9 @@ export async function provisionGrantRefs(row: Pick<AgentProvisionRow, 'agentDid'
 
 /** Resolve owner-configured policy at its pin on every bundle render; never vendor or cache credentials. */
 export async function renderEnvelopeForRow(row: AgentProvisionRow): Promise<RenderedTree> {
+  if (row.bindingStatus && row.bindingStatus !== 'accepted') {
+    throw new ProvisionError('Employee acceptance required', 409);
+  }
   const input = envelopeInputFromRow(row);
   const config = (row.model as { workspace?: StaffWorkspaceConfig }).workspace;
   const workspace = config ? await resolveStaffWorkspace(row.servingDid, row.displayName ?? row.handle, config) : undefined;
@@ -220,22 +223,36 @@ async function resolveProvisionHandle(input: Pick<CreateProvisionInput, 'serving
   return handle;
 }
 
-/** New org bindings are explicit human self-bindings, including idempotent replays. */
+/** Third-party assignments require a live org administrator and a live human employee. */
 async function provisionEmployee(input: CreateProvisionInput): Promise<string | null> {
-  if (input.employeeDid !== undefined && input.employeeDid !== input.actorDid) {
-    throw new ProvisionError('employee_acceptance_required', 400);
+  if (input.employeeDid !== undefined && (typeof input.employeeDid !== 'string'
+    || !input.employeeDid.startsWith('did:') || input.employeeDid.length > 256
+    || input.employeeDid !== input.employeeDid.trim())) {
+    throw new ProvisionError('Invalid employeeDid', 400);
   }
   const [serving] = await db.select({ scope: identities.scope }).from(identities)
     .where(and(eq(identities.id, input.servingDid), isNull(identities.suspendedAt))).limit(1);
   if (!serving) throw new ProvisionError('Serving identity not found', 404);
-  if (!['business', 'community', 'family'].includes(serving.scope)) return null;
+  if (!['business', 'community', 'family'].includes(serving.scope)) {
+    if (input.employeeDid !== undefined && input.employeeDid !== input.actorDid) {
+      throw new ProvisionError('Employee assignment requires an organization', 400);
+    }
+    return null;
+  }
   if (!input.actorDid || input.actorDid === input.servingDid) {
     throw new ProvisionError('Active human employee membership required', 403);
   }
   if (!await isActiveOrgEmployee(input.servingDid, input.actorDid)) {
     throw new ProvisionError('Active human employee membership required', 403);
   }
-  return input.actorDid;
+  const employeeDid = (input.employeeDid as string | undefined) ?? input.actorDid;
+  if (!await isActiveOrgEmployee(input.servingDid, employeeDid)) {
+    throw new ProvisionError('Active human employee membership required', 403);
+  }
+  if (employeeDid !== input.actorDid && !await isEmployeeProvisionAdmin(input.servingDid, input.actorDid)) {
+    throw new ProvisionError('Only an organization owner or admin may assign another employee', 403);
+  }
+  return employeeDid;
 }
 
 async function provisionReplay(input: CreateProvisionInput, employeeDid: string | null) {
@@ -249,6 +266,31 @@ async function provisionReplay(input: CreateProvisionInput, employeeDid: string 
   return existing ?? null;
 }
 
+function bindingStatusFor(employeeDid: string | null, actorDid?: string) {
+  return employeeDid && employeeDid !== actorDid ? 'pending' : 'accepted';
+}
+
+function mintedIdentityPatch(agentDid: string, pending: boolean) {
+  // A concurrent removal can already have suspended this pending provision.
+  return pending ? { agentDid } : { agentDid, status: 'identity_minted' };
+}
+
+async function persistProvision(initial: typeof agentProvisions.$inferInsert, pending: boolean, actorDid?: string) {
+  if (!pending) {
+    await db.insert(agentProvisions).values(initial);
+    return;
+  }
+  const { prepareBindingEvent } = await import('./agent-employee-binding');
+  const audit = await prepareBindingEvent({
+    id: initial.id, servingDid: initial.servingDid, employeeDid: initial.employeeDid ?? null,
+    agentDid: null, bindingVersion: 1,
+  }, actorDid!, 'pending');
+  await db.transaction(async tx => {
+    await tx.insert(agentProvisions).values(initial);
+    await tx.insert(attestations).values(audit);
+  });
+}
+
 /** Persist each pipeline step so partial provision failures remain legible. */
 export async function createProvision(input: CreateProvisionInput): Promise<CreateProvisionResult> {
   validateHarness(input.harness);
@@ -259,6 +301,8 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
     throw new ProvisionError('name is required', 400);
   }
   const employeeDid = await provisionEmployee(input);
+  const bindingStatus = bindingStatusFor(employeeDid, input.actorDid);
+  const pendingAcceptance = bindingStatus === 'pending';
 
   const existing = await provisionReplay(input, employeeDid);
   if (existing) return { provision: existing };
@@ -272,10 +316,13 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
   const handle = await resolveProvisionHandle(input);
   const model = provisionModel(input, workspace, memoryEmbeddings);
 
-  await db.insert(agentProvisions).values({
+  const initial: typeof agentProvisions.$inferInsert = {
     id,
     servingDid: input.servingDid,
     employeeDid,
+    bindingStatus,
+    bindingVersion: 1,
+    provisionerDid: input.actorDid ?? null,
     delegatorDid: input.servingDid,
     handle,
     displayName: input.name.trim().slice(0, 100),
@@ -286,7 +333,8 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
     status: 'pending',
     steps: [],
     idempotencyKey: input.idempotencyKey ?? null,
-  });
+  };
+  await persistProvision(initial, pendingAcceptance, input.actorDid);
 
   let steps: AgentProvisionStep[] = [];
   let localKeypair: MintAgentIdentityResult['keypair'] | undefined;
@@ -297,13 +345,16 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
   // Step 1: identity mint.
   let agentDid: string;
   try {
-    const agent = await mintAgentIdentity({ handle, displayName: input.name, actingDid: input.servingDid, provisionId: id });
+    const agent = await mintAgentIdentity({ handle, displayName: input.name, actingDid: input.servingDid, provisionId: id,
+      ...(pendingAcceptance ? { pendingAcceptance: true } : {}) });
     agentDid = agent.did;
     if (input.placement === 'local') localKeypair = agent.keypair;
-    steps = await appendStep(id, steps, { step: 'mint_identity', status: 'ok', at: nowIso() }, { agentDid, status: 'identity_minted' });
+    steps = await appendStep(id, steps, { step: 'mint_identity', status: 'ok', at: nowIso() }, mintedIdentityPatch(agentDid, pendingAcceptance));
   } catch (err) {
     return provisionResult(await recordMintFailure(id, steps, err), localKeypair);
   }
+
+  if (pendingAcceptance) return result();
 
   // Step 2: issue minimal grants (skipped, not failed, when zero scopes were requested).
   let grantId: string | undefined;
@@ -348,6 +399,32 @@ export async function createProvision(input: CreateProvisionInput): Promise<Crea
   return result();
 }
 
+/** Consent is already committed. Rendering/custody failures stay visible and never erase the acceptance. */
+export async function prepareAcceptedProvision(id: string) {
+  const row = await getProvision(id);
+  if (row?.bindingStatus !== 'accepted' || row.revokedAt) return { prepared: false };
+  let steps = row.steps;
+  try {
+    steps = await prepareWakeForRow(row, steps);
+    const rendered = await renderEnvelopeForRow(row);
+    const envelopeManifest = {
+      files: rendered.files.map(file => ({ relativePath: file.relativePath })),
+      manualSteps: [...rendered.manualSteps],
+    };
+    await db.update(agentProvisions).set({ envelopeManifest, updatedAt: new Date(),
+      steps: [...steps, { step: 'render_envelope', status: 'ok', at: nowIso() }],
+    }).where(and(eq(agentProvisions.id, id), eq(agentProvisions.bindingVersion, row.bindingVersion),
+      eq(agentProvisions.bindingStatus, 'accepted'), isNull(agentProvisions.revokedAt)));
+    return { prepared: true };
+  } catch {
+    await db.update(agentProvisions).set({ status: 'failed', updatedAt: new Date(),
+      steps: [...steps, { step: 'render_envelope', status: 'error', at: nowIso(), error: 'Runtime preparation unavailable; retry from the agent page' }],
+    }).where(and(eq(agentProvisions.id, id), eq(agentProvisions.bindingVersion, row.bindingVersion),
+      eq(agentProvisions.bindingStatus, 'accepted'), isNull(agentProvisions.revokedAt)));
+    return { prepared: false };
+  }
+}
+
 /** Revoke a provision: revokes its issued grant (if any) and marks the row 'revoked' — revocation is first-class, never a silent DB delete. */
 export async function revokeProvision(id: string, requestedBy: string, actorDid?: string): Promise<{ revoked: boolean } | { error: string; status: number }> {
   const row = await getProvision(id);
@@ -382,7 +459,13 @@ export async function revokeProvision(id: string, requestedBy: string, actorDid?
 export async function recordBootStatus(id: string, status: 'booted' | 'failed', detail?: string): Promise<AgentProvisionRow | null> {
   const row = await getProvision(id);
   if (!row) return null;
+  if (row.revokedAt || (row.bindingStatus && row.bindingStatus !== 'accepted')) {
+    throw new ProvisionError('Provision is not active', 409);
+  }
   const steps = [...row.steps, { step: 'boot', status: status === 'booted' ? 'ok' as const : 'error' as const, at: nowIso(), error: detail }];
-  await db.update(agentProvisions).set({ status, steps, updatedAt: new Date() }).where(eq(agentProvisions.id, id));
+  await db.update(agentProvisions).set({ status, steps, updatedAt: new Date() }).where(and(
+    eq(agentProvisions.id, id), isNull(agentProvisions.revokedAt),
+    ...(row.bindingStatus ? [eq(agentProvisions.bindingStatus, 'accepted'), eq(agentProvisions.bindingVersion, row.bindingVersion)] : []),
+  ));
   return getProvision(id);
 }

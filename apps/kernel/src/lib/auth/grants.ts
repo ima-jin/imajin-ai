@@ -572,6 +572,18 @@ export async function introspectGrant(params: {
       and(
         eq(delegationGrants.agentDid, agentDid),
         eq(delegationGrants.status, 'active'),
+        // Even a separately issued grant cannot bypass employee consent or suspension.
+        sql`NOT EXISTS (
+          SELECT 1 FROM auth.agent_provisions p
+          LEFT JOIN auth.identities agent ON agent.id = p.agent_did
+          LEFT JOIN auth.identities employee ON employee.id = p.employee_did
+          WHERE p.agent_did = ${agentDid} AND p.employee_did IS NOT NULL
+            AND (p.binding_status <> 'accepted' OR p.revoked_at IS NOT NULL
+              OR agent.id IS NULL OR agent.suspended_at IS NOT NULL
+              OR employee.id IS NULL OR employee.suspended_at IS NOT NULL
+              OR NOT EXISTS (SELECT 1 FROM auth.identity_members m
+                WHERE m.identity_did = p.serving_did AND m.member_did = p.employee_did AND m.removed_at IS NULL))
+        )`,
         gt(delegationGrants.expiresAt, now),
         ...(delegatorDid ? [eq(delegationGrants.delegatorDid, delegatorDid)] : []),
         ...(params.grantId ? [eq(delegationGrants.id, params.grantId)] : []),

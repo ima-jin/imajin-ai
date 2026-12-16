@@ -54,7 +54,7 @@ import { NextRequest } from 'next/server';
 import { canonicalize, crypto, generateKeypair } from '@imajin/auth';
 import {
   identities, identityMembers, attestations, delegationGrants,
-  delegationGrantCapabilities, delegationGrantEvents,
+  delegationGrantCapabilities, delegationGrantEvents, agentProvisions,
 } from '@/src/db/schemas/auth';
 import { internalSecretProvisions, vaultDelegationGrants, vaultOwnerEnvelopes } from '@/src/db/schemas/vault';
 import { operatorApprovals } from '@/src/db/schemas/operator-approvals';
@@ -81,7 +81,7 @@ const RECORD = 'c'.repeat(32);
 const personKeys = generateKeypair();
 const nodeKeys = generateKeypair();
 const tables = [
-  identities, identityMembers, attestations, delegationGrants, delegationGrantCapabilities,
+  identities, identityMembers, attestations, delegationGrants, delegationGrantCapabilities, agentProvisions,
   delegationGrantEvents, internalSecretProvisions, vaultDelegationGrants, vaultOwnerEnvelopes, operatorApprovals, domainBindings,
 ];
 let engine: PGlite;
