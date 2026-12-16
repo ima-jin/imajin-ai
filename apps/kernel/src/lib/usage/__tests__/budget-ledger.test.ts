@@ -45,7 +45,7 @@ beforeAll(async () => {
     '0146_usage_incurred_status.sql', '0214_usage_incurred_pricing.sql',
     '0122_usage_billed.sql', '0125_usage_billed_manual.sql', '0127_usage_billed_receipts.sql',
   ]) await pg.exec(readFileSync(resolve(migrations, file), 'utf8'));
-  await pg.exec(readFileSync(resolve(__dirname, '../../../../../../migrations/0246_inference_turn_speaker.sql'), 'utf8'));
+  await pg.exec(readFileSync(resolve(__dirname, '../../../../../../migrations/0247_inference_turn_speaker.sql'), 'utf8'));
   await pg.exec(`
     CREATE SCHEMA auth;
     CREATE TABLE auth.attestations (
