@@ -157,6 +157,22 @@ close them as the work lands. As of this writing:
   failure is explicit and does not erase identity/own connector/model results.
   Offered models curate discovery, not explicit-model authorization; only
   connector owners edit the list, including authorized org owner/admin context.
+- **Agent controller metadata is live authority, not acting context.** Lookup
+  requires agent self without selectors or a current controller. Stored provision
+  ownership (or a unique signed instance binding only without a provision),
+  live employee membership, auth-enabled org owner/admin roles and audience-bound
+  runtime grants determine the result; org DIDs themselves are excluded.
+  New org provisions bind only the authenticated active human employee, never
+  another requested human or a guessed legacy employee. Revocation, suspension
+  and role changes take effect on the next read. Box SSH key selection reuses
+  this resolver and includes admins/employees, not the org's own keys.
+- **Notification wake hooks have separate custody.** The kernel seals the
+  effective owner's bearer and grants it only to the provisioned agent.
+  Bundles carry store references, not values; the authenticated helper writes
+  through stdin as the gateway user/profile. Matching map-mode/Gateway config
+  is required before materialization, but is not proof of delivery or rollout.
+  Existing unavailable custody refuses rather than silently rotating a secret.
+  See [notification wakes](docs/agents/openclaw-first-boot.md#notification-wakes).
 - **Staff templates and semantic memory retain custody boundaries.** Pinned
   staff source uses the verified owner's existing GitHub OAuth grant and repo
   disclosure allowlist, with no node or personal fallback. Manifest paths,

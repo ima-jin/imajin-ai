@@ -1,5 +1,4 @@
 # Imajin
-<!-- Docs replay in progress; Refs #2028. -->
 
 **identity and authority for AI agents.**
 
@@ -50,10 +49,13 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Put Imajin sign-in in front of an OpenClaw Control UI with live owner or scoped operator admission; keep gateway ports loopback-only and device pairing enabled.
 - Revoke an agent to release its handle through a retained-DID tombstone; permanent deletion is limited to zero-history bootstrap identities.
 - Act as an organization under live role and allowed-service checks, keeping the human controller and acting DID separate.
+- Bind new org provisions to the authenticated human employee and query fresh controller authority, shared with box SSH key selection; acting-as or ordinary membership alone cannot command an agent.
 - Connect providers and curate each connector's offered models plus its default, with known context/output limits or null for unknowns; curation is discovery, not additional authority.
 - Issue first grants from the shared scope picker, set or change a provider's signed slot pin across its capabilities, and renew expired or expiring grants through `/auth/agents`; unavailable pins never borrow primary credentials.
 - Explicitly connect two agents you control, including presence identities, with owner-key proof; agents retain their tier and send as themselves, while disconnect preserves history.
+- Open canonical DMs with both members after direct acceptance; hash-only sends recover a recipient only from the effective sender's matching active personal pod, never guessed history.
 - Render staff workspaces from a full-SHA owner-authorized template and explicit manifest, refreshing template-owned skills while preserving staff continuity; enable semantic memory with an explicit existing connector/model and workspace-only keyword recall when embeddings are unavailable.
+- Configure sealed main-session notification wakes through the [first-boot guide](docs/agents/openclaw-first-boot.md#notification-wakes); rendered scopes do not prove live plugin delivery.
 - Manage org-held keys and member grants on `/auth/connectors`; owners/admins renew expiry from `/jin/vault/renew` through countersigned approval.
 - Discover an agent's own identity, models and read-only connector authority, including app-token grantor/slot diagnostics, through `GET /infer/v1/self`; operators see serving-agent cards on `/jin`.
 - Clone, fetch, push and call GitHub REST/GraphQL through the agent-mode loopback proxy with a live grant bound to one owner-held PAT. GitHub enforces that PAT's permissions; [setup and limits](docs/agents/github-git-read-proxy.md) apply.
@@ -74,6 +76,8 @@ The [kernel guide](apps/kernel/README.md) explains current capabilities, limits 
 ## Kernel vs. apps
 
 A node operator runs the kernel, not a calendar. Apps built on Imajin have separate identities, repositories and deployment contracts. They use scoped public APIs, not kernel-internal imports or another service's tables. Follow the [registered-app contract](docs/REGISTRATION.md).
+
+The [kernel boundary map](docs/architecture/KERNEL-BOUNDARY.md) distinguishes retained trust services from the agent-operations extraction target and missing public seams. It is a design map, not completed extraction; inference and session-command dispositions remain recommendations awaiting a ruling.
 
 | Workspace directory | Responsibility | Owned README |
 |---|---|---|
@@ -168,6 +172,8 @@ Use the manifests above for source inventory and the [usage contract](https://ji
 Read [AGENTS.md](AGENTS.md), [canonical patterns](docs/guide/canonical-patterns.md) and the [PR checklist](docs/PR-CHECKLIST.md). Work in an isolated worktree. Run affected tests while iterating and `pnpm --silent test:agent` once for final validation; use agent build/lint/typecheck commands.
 
 Only the reviewed Release workflow changes manifest versions. Its repository-scoped GitHub App installation token pushes the release branch and opens its PR; CI starts on the native `pull_request` event. Ryan provisions Contents and Pull requests read/write permissions on this repo only, the Actions variable `RELEASE_APP_ID` and secret `RELEASE_APP_PRIVATE_KEY`. Keep the Actions PR-creation setting OFF; no PAT, manual release PR, hand tag or bypass actor. See [release setup](docs/npm-publishing.md#cutting-a-release).
+
+npm publication follows a successful production-gated deploy on the exact deployed SHA. The executing publish job also uses the production environment and may require another approval; tagging alone never publishes. Operator trusted-publisher configuration and real OIDC evidence remain separate checks in the [publishing guide](docs/npm-publishing.md#trusted-publishing-and-provenance).
 
 Full CI validates PRs into main and merge groups, not main pushes or release-target docs PRs. Dev deployment starts on the merged main push after verifying successful merge-group CI for that exact SHA; a separate main Sonar workflow reuses authenticated PR coverage. See [deploy posture](docs/ops/DEPLOY-POSTURE.md).
 

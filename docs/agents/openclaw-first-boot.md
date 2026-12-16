@@ -47,6 +47,38 @@ OpenClaw profile, seal the existing keypair JSON through stdin with
 replacing NAME with that id. Never put key material in argv, rendered files or
 logs. Legacy top-level identity fields alone cannot authenticate the plugin.
 
+## Notification wakes
+
+Keep both rendered `plugins.entries.imajin.config.wsNotifications` and
+`agents.main.wsNotifications`: map mode does not inherit the top-level block.
+They select `connection:request-received` and `chat:message`, target
+`agent:main:main`, and set `sessionPerWake: false`. Merge the rendered top-level
+Gateway `hooks` block too; it permits only main-agent hooks with the main-session
+prefix. Both plugin hook tokens and `hooks.token` must name the same DID-derived
+store SecretRef. Do not generate a bearer in a shell or put one in config.
+
+For an existing provision, use the owner-only bundle-preparation operation in
+the [auth spec](https://jin.imajin.ai/auth/api/spec), in its verified personal
+or acting-org context, before downloading a fresh bundle. It seals/reuses the
+owner's agent-only vault grant, not a new identity or private-key download.
+Revoked/unavailable grants, orphan fields and unsupported Tier 1 custody refuse;
+they require explicit custody repair, not automatic replacement.
+
+As the gateway OS user and OpenClaw profile, run the bundle's generated
+`openclaw/seal-wake-hook.mjs` with an existing agent-authenticated bearer supplied
+through `IMAJIN_AGENT_TOKEN` by the protected credential mechanism. Do not print
+it, pass it in argv or enable tracing. The helper fetches through authenticated
+HTTPS vault custody, writes the local store through stdin and acknowledges use;
+it cannot borrow an owner token or an acting selector.
+
+Validate the merged config with `openclaw config validate`, then restart with
+`openclaw gateway restart`. Verify a real eligible connection-request notification
+reaches the agent socket, durable injection and admitted Gateway turn.
+Provision verification establishes configuration, not live delivery.
+The chat-message scope is forward-compatible configuration; its consumer
+remains separate [plugin work](https://github.com/ima-jin/openclaw-imajin-plugin/issues/212).
+Workspace-only apply does not change runtime config or install these hooks.
+
 ## Local passthrough and updater
 
 A Local-placement OpenClaw provision bundle contains `passthrough/install.mjs`,

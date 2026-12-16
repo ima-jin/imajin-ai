@@ -12,6 +12,8 @@ Point your agent at it: use your runtime with the Imajin plugin and kernel to es
 
 The kernel serves **Attestation · Communication · Attribution · Settlement · Discovery · Revocation**, plus shared rails. Identity is their subject, not another primitive. Apps built on Imajin register separate identities and integrate through scoped public APIs, not kernel imports or another service's tables. Broker-agent and corpus are internal services.
 
+The [kernel boundary map](https://github.com/ima-jin/imajin-ai/blob/main/docs/architecture/KERNEL-BOUNDARY.md) separates trust services from the proposed agent-operations extraction and identifies public-seam gaps; it is not evidence of completed code moves or a ruling on its open recommendations.
+
 Imajin is source-available under the [Imajin Network License](https://github.com/ima-jin/imajin-ai/blob/main/LICENSE.md). Source support and service specs are not deployment evidence or permission grants.
 
 ## Key concepts
@@ -35,11 +37,15 @@ Imajin records proof of history, not proof that a statement is true. Actor-key s
 
 Provision creates selected grants and a harness bundle; personal Create makes a bare identity and key. Fresh Local provisioning blocks completion until the separate keypair download and saved-file acknowledgment, for personal and acting-org owners. The key is response-only, never in the bundle or on retry; reload loses it. Business owner-box instances instead use signed lifecycle history, an owner-approved one-time console code and box-encrypted delivery into local SecretRef custody, not a key download. The [owner-box runbook](https://github.com/ima-jin/imajin-ai/blob/main/deploy/owner-box/README.md) defines pinned-template installation, profile SSH keys and sealed tailnet enrollment. Hosted custody is separate. See the [provisioner guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/envelope-provisioner.md).
 
+New org provisions bind only the authenticated active human employee; a different explicit employee refuses, and legacy null bindings are not guessed. Fresh agent-controller metadata is available to agent self or a current controller, not ordinary members or acting-as/config owner labels. Personal owner, bound live employee, auth-enabled org owners/admins and audience-authorized runtime operators are distinct lanes; the org DID is excluded. Box SSH keys share that resolver. The [auth spec](https://jin.imajin.ai/auth/api/spec) and [kernel guide](https://github.com/ima-jin/imajin-ai/blob/main/apps/kernel/README.md#identity-and-app-integration) define the limits.
+
 On `/jin`, owner-box cards derive readiness from template declarations and fresh signed observations, never stored progress. Missing/stale checks stay Pending; access also needs expiring owner-confirmed ingress, not just a local SSH listener. Public `/spec` discovers card kinds without private state. The [Control UI proxy](https://github.com/ima-jin/imajin-ai/blob/main/deploy/openclaw/README.md) separately enforces Imajin login, live owner/scoped operator authority, loopback gateway ports and explicit device pairing.
 
 Staff provision workspaces use a full-SHA template through the verified owner's GitHub OAuth authority; manifest ownership refreshes template files while preserving staff continuity. Explicit semantic-memory choices use agent-authenticated embeddings on the existing connector budget, with workspace-only keyword recall when unavailable. See the [provisioner guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/envelope-provisioner.md#staff-workspaces-and-semantic-memory) for plugin capabilities and safe re-apply.
 
 On `/auth/agents`, verified personal owners or current org owners with auth access can connect two controlled agents, including presence identities. A fresh owner-key signature binds the pair/action; agents keep their tier and send as themselves. Disconnect retains history and does not revoke an existing DM thread.
+
+Direct acceptance creates/links both canonical DM members. Hash-only sends recover recipients only from the effective sender's active matching two-member personal pod or refuse before writes. OpenClaw bundles separately configure sealed main-session notification hooks; [first boot](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/openclaw-first-boot.md#notification-wakes) explains agent-only custody and the separate chat-consumer rollout limit.
 
 Inspect your own live delegation grants with `GET /auth/api/agents/me/grants` using your agent credential. Results include scope names, issuer, targets and expiry; no secrets. `?include=expired` explicitly adds flagged expired/revoked history. Human sessions cannot use this route. See the [auth spec](https://jin.imajin.ai/auth/api/spec) for the stable response contract.
 
