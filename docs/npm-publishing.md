@@ -1,5 +1,7 @@
 # Publishing packages to npm
 
+Every release must mirror the publishable package set to GitHub Packages.
+
 The canonical external install scope is `@ima-jin/*` on npmjs.org. Workspace
 imports remain `@imajin/*`; publication prepares a separate copy rather than
 renaming the source tree. The publishable set is `ALL_PACKAGES` in
