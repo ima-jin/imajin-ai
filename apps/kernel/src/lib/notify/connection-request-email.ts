@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getClient } from '@imajin/db';
-import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
+import type { PreparedMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import type { MailDeliverySafety } from '@/src/lib/kernel/mail-delivery-error';
 
 export const CONNECTION_REQUEST_SCOPE = 'connection:request-received';
@@ -38,7 +38,7 @@ interface DeliveryParams {
   notificationId: string;
   deliver: (email: string) => Promise<ConnectionRequestEmailResult>;
 }
-type AttemptEvidence = Awaited<ReturnType<typeof prepareMechanicalAttestation>>;
+type AttemptEvidence = PreparedMechanicalAttestation;
 
 function claimEmail(params: DeliveryParams, fromDid: string, attemptId: string, claimAttestation: AttemptEvidence) {
   return getClient().begin('isolation level read committed', async (tx) => {
@@ -80,11 +80,14 @@ export async function deliverConnectionRequestEmail(params: DeliveryParams): Pro
   const { fromDid } = params;
   if (!params.recipientDid.startsWith('did:') || typeof fromDid !== 'string' || !fromDid.startsWith('did:')) return null;
   const attemptId = randomUUID();
-  const evidence = (state: string) => prepareMechanicalAttestation({
-    subjectDid: params.recipientDid, type: 'notification.email.attempt',
-    contextId: params.notificationId, contextType: 'notification',
-    payload: { attemptId, notificationId: params.notificationId, fromDid, scope: CONNECTION_REQUEST_SCOPE, state },
-  });
+  const evidence = async (state: string) => {
+    const { prepareMechanicalAttestation } = await import('@/src/lib/auth/emit-mechanical-attestation');
+    return prepareMechanicalAttestation({
+      subjectDid: params.recipientDid, type: 'notification.email.attempt',
+      contextId: params.notificationId, contextType: 'notification',
+      payload: { attemptId, notificationId: params.notificationId, fromDid, scope: CONNECTION_REQUEST_SCOPE, state },
+    });
+  };
   // Signing may resolve the node identity; do it before borrowing a connection.
   const claim = await claimEmail(params, fromDid, attemptId, await evidence('pending'));
   if (!claim) return null;
