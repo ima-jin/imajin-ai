@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { select, employee } = vi.hoisted(() => ({ select: vi.fn(), employee: vi.fn() }));
 vi.mock('@/src/lib/auth/agent-employee', () => ({ isActiveOrgEmployee: employee }));
-vi.mock('@/src/db', () => ({
-  db: { select: () => ({ from: () => ({ where: () => {
+vi.mock('@/src/db', () => {
+  const where = () => {
     const result = Promise.resolve(select());
     return Object.assign(result, { limit: () => result });
-  } }) }) },
-  agentProvisions: { agentDid: 'agentDid' }, identities: { id: 'id', scope: 'scope', suspendedAt: 'suspendedAt' },
-}));
+  };
+  return {
+    db: { select: () => ({ from: () => ({ where }) }) },
+    agentProvisions: { agentDid: 'agentDid' }, identities: { id: 'id', scope: 'scope', suspendedAt: 'suspendedAt' },
+  };
+});
 import { githubAgentLayers } from '../agent-layers';
 
 const binding = { servingDid: 'org', employeeDid: 'employee', status: 'active', bindingStatus: 'accepted', revokedAt: null };

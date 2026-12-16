@@ -79,7 +79,7 @@ import { fetchGitRead, type GitReadTarget } from './git-http';
 import { fetchGithubApi, type GithubApiTarget } from './api-http';
 import { apiAuditTarget } from './api-audit';
 import type { GitAuthority } from './git-authority';
-import { connectionVaultField } from '../kernel/connection-slots';
+import { ConnectionRemovedError, connectionVaultField } from '../kernel/connection-slots';
 import { currentConnectionSlot } from '../kernel/connector-connection-context';
 import { connectionInstallationToken } from './installation';
 import { GithubConnectionUnavailable } from './proxy-layers';
@@ -358,14 +358,20 @@ async function boundProxyToken(authority: GitAuthority, request: Request): Promi
     }
     return connectionInstallationToken(authority.ownerDid, authority.patLabel);
   }
-  if (authority.credential === 'oauth') {
-    const token = await gh.loadAccessToken(authority.ownerDid, undefined, authority.patLabel);
-    if (!token) throw new GithubConnectionUnavailable();
+  try {
+    if (authority.credential === 'oauth') {
+      const token = await gh.loadAccessToken(authority.ownerDid, undefined, authority.patLabel);
+      if (!token) throw new GithubConnectionUnavailable();
+      return token;
+    }
+    const token = await loadAndUnseal(vaultField(authority.ownerDid, authority.patLabel));
+    if (!token) throw new GithubConnectionUnavailable('github_bound_pat_unavailable');
     return token;
+  } catch (error) {
+    if (error instanceof VaultDelegationError || error instanceof ConnectorCredentialPendingError
+      || error instanceof ConnectionRemovedError) throw new GithubConnectionUnavailable();
+    throw error;
   }
-  const token = await loadAndUnseal(vaultField(authority.ownerDid, authority.patLabel));
-  if (!token) throw new GithubConnectionUnavailable('github_bound_pat_unavailable');
-  return token;
 }
 
 export async function proxyGitRepository(

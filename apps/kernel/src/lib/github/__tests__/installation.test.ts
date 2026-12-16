@@ -40,6 +40,18 @@ describe('org App installation custody', () => {
     const key = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     expect(installationCredential({ ...credential, privateKeyPem: key })).toBeNull();
   });
+  it('refuses undersized RSA keys', () => {
+    const key = generateKeyPairSync('rsa', { modulusLength: 1024 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+    expect(installationCredential({ ...credential, privateKeyPem: key })).toBeNull();
+  });
+  it.each([
+    { token: '', expiresAtMs: Date.now() + 3600_000 },
+    { token: 'invalid-fixture', expiresAtMs: 0 },
+    { token: 'invalid-fixture', expiresAtMs: Number.NaN },
+  ])('never caches an invalid minted credential %#', async value => {
+    mocks.mint.mockResolvedValue(value);
+    await expect(connectionInstallationToken(owner, 'work')).rejects.toThrow('github_installation_unavailable');
+  });
   it.each([
     undefined, { status: 'removed' }, { status: 'revoked' }, { status: 'active', orgSuspendedAt: new Date() },
     { status: 'active', expiresAt: new Date(0) }, { status: 'active', revokedAt: new Date() },

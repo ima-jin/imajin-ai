@@ -109,25 +109,25 @@ afterAll(async () => {
 it.skipIf(!hasGh)('prints credential-free CLI evidence for org-only, employee-first, fallback, pin and revoke', async () => {
   const orgOnly = await gh('org-only');
   expect(orgOnly).toEqual({ status: 0, output: 'org-installation' });
-  console.info('$ gh api \"$PASSTHROUGH/api/v3/repos/fixture/org-only\" --jq .servedBy\norg-installation (employee connection absent; exit 0)');
+  console.info('$ gh api "$PASSTHROUGH/api/v3/repos/fixture/org-only" --jq .servedBy\norg-installation (employee connection absent; exit 0)');
   state.employee = true;
   state.upstream.mockClear();
   const employee = await gh('employee-only');
   expect(employee).toEqual({ status: 0, output: 'employee-connection' });
   expect(state.upstream).toHaveBeenCalledTimes(1);
-  console.info('$ gh api \"$PASSTHROUGH/api/v3/repos/fixture/employee-only\" --jq .servedBy\nemployee-connection (one upstream attempt; exit 0)');
+  console.info('$ gh api "$PASSTHROUGH/api/v3/repos/fixture/employee-only" --jq .servedBy\nemployee-connection (one upstream attempt; exit 0)');
   const fallback = await gh('org-only');
   expect(fallback).toEqual({ status: 0, output: 'org-installation' });
-  console.info('$ gh api \"$PASSTHROUGH/api/v3/repos/fixture/org-only\" --jq .servedBy\norg-installation (employee GitHub 403, then org 200; exit 0)');
+  console.info('$ gh api "$PASSTHROUGH/api/v3/repos/fixture/org-only" --jq .servedBy\norg-installation (employee GitHub 403, then org 200; exit 0)');
   expect((await gh('employee-only', 'org-grant')).status).toBe(1);
-  console.info('$ gh api \"$PASSTHROUGH/api/v3/repos/fixture/employee-only\" -H \"X-Imajin-Grant-Id: org-grant\"\nHTTP 403 (pinned org; no employee fallback; exit 1)');
+  console.info('$ gh api "$PASSTHROUGH/api/v3/repos/fixture/employee-only" -H "X-Imajin-Grant-Id: org-grant"\nHTTP 403 (pinned org; no employee fallback; exit 1)');
   expect((await gh('neither')).status).toBe(1);
-  console.info('$ gh api \"$PASSTHROUGH/api/v3/repos/fixture/neither\"\nHTTP 403 (neither layer permits; exit 1)');
+  console.info('$ gh api "$PASSTHROUGH/api/v3/repos/fixture/neither"\nHTTP 403 (neither layer permits; exit 1)');
   state.revoked = true;
   const before = state.upstream.mock.calls.length;
   expect((await gh('org-only')).status).toBe(1);
   expect(state.upstream).toHaveBeenCalledTimes(before);
-  console.info('$ gh api \"$PASSTHROUGH/api/v3/repos/fixture/org-only\"\nHTTP 403 (employee removal/revoke; zero upstream calls; exit 1)');
+  console.info('$ gh api "$PASSTHROUGH/api/v3/repos/fixture/org-only"\nHTTP 403 (employee removal/revoke; zero upstream calls; exit 1)');
   const records = JSON.stringify(state.records.mock.calls);
   for (const secret of [state.jwt, state.employeeToken, state.orgToken]) {
     expect(records).not.toContain(secret);

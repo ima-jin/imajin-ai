@@ -62,7 +62,8 @@ export async function proxyLayers(
     if (![401, 403, 404].includes(response.status)) return response;
     await response.body?.cancel();
     // A second request may not recursively introduce a third credential.
-    const { fallback: _unused, ...org } = fallback;
+    const org = { ...fallback };
+    delete org.fallback;
     return await serve(org, retry);
   } finally {
     if (!retry.bodyUsed) void retry.body?.cancel().catch(() => undefined);

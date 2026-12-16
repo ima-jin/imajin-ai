@@ -13,15 +13,18 @@ vi.mock('@imajin/auth', () => ({
 vi.mock('@/src/lib/auth/grants', () => ({ introspectGrant: introspect }));
 vi.mock('@/src/lib/mcp/agent-binding', () => ({ mcpOAuthContext: binding }));
 vi.mock('@/src/lib/mcp/oauth-config', () => ({ getMcpResource: () => 'https://kernel.test/mcp' }));
-vi.mock('@/src/db', () => ({
-  db: { select: () => ({ from: () => ({ where: () => {
+vi.mock('@/src/db', () => {
+  const where = () => {
     const promise = Promise.resolve(select());
     return Object.assign(promise, { limit: () => promise });
-  } }) }) },
-  attestations: { id: 'attestationId' },
-  identities: { id: 'id', suspendedAt: 'suspendedAt' },
-  delegationGrants: { delegatorDid: 'delegatorDid', agentDid: 'agentDid', status: 'status', expiresAt: 'expiresAt' },
-}));
+  };
+  return {
+    db: { select: () => ({ from: () => ({ where }) }) },
+    attestations: { id: 'attestationId' },
+    identities: { id: 'id', suspendedAt: 'suspendedAt' },
+    delegationGrants: { delegatorDid: 'delegatorDid', agentDid: 'agentDid', status: 'status', expiresAt: 'expiresAt' },
+  };
+});
 import { gitAuthority } from '../git-authority';
 
 const agent = 'did:imajin:agent';

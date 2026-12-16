@@ -1,13 +1,16 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const read = vi.hoisted(() => vi.fn());
-vi.mock('@/src/db', () => ({
-  db: { select: () => ({ from: () => ({ where: () => {
+vi.mock('@/src/db', () => {
+  const where = () => {
     const result = Promise.resolve(read());
     return Object.assign(result, { limit: () => result });
-  } }) }) },
-  identities: { id: 'id', scope: 'scope', subtype: 'subtype', suspendedAt: 'suspendedAt' },
-  identityMembers: { identityDid: 'org', memberDid: 'member', removedAt: 'removedAt' },
-}));
+  };
+  return {
+    db: { select: () => ({ from: () => ({ where }) }) },
+    identities: { id: 'id', scope: 'scope', subtype: 'subtype', suspendedAt: 'suspendedAt' },
+    identityMembers: { identityDid: 'org', memberDid: 'member', removedAt: 'removedAt' },
+  };
+});
 import { isOrgServiceAdmin } from '@/src/lib/auth/agent-employee';
 beforeEach(() => {
   read.mockReset();

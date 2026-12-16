@@ -420,6 +420,15 @@ describe('bound PAT proxy custody', () => {
     await expect(proxyGithubApi(selected, request(), target, vi.fn())).rejects.toThrow('github_bound_connection_unavailable');
     expect(installationToken).not.toHaveBeenCalled();
   });
+  it('classifies explicit employee custody refusal without swallowing unrelated failures', async () => {
+    const { GithubConnectionUnavailable } = await import('../proxy-layers');
+    loadMock.mockRejectedValueOnce(new VaultDelegationError('withdrawn', { field: 'test', nodeDid: OWNER }));
+    await expect(proxyGithubApi(authority('reader'), request(), target, vi.fn()))
+      .rejects.toBeInstanceOf(GithubConnectionUnavailable);
+    const failure = new Error('opaque failure');
+    loadMock.mockRejectedValueOnce(failure);
+    await expect(proxyGithubApi(authority('reader'), request(), target, vi.fn())).rejects.toBe(failure);
+  });
   it('uses each agent-bound PAT exclusively and passes GitHub write success or read-only 403 through', async () => {
     const writer = randomBytes(32).toString('hex');
     const reader = randomBytes(32).toString('hex');
