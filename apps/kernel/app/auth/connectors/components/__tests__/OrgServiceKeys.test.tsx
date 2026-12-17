@@ -33,10 +33,13 @@ function transport(options: { loaded?: boolean; role?: string; group?: ReturnTyp
   let loaded = options.loaded ?? true;
   let granted = false;
   const group = options.group ?? fixture(options.role);
+  const staticResponses: Record<string, unknown> = {
+    [`/auth/api/identity/${encodeURIComponent(orgDid)}`]: identity(),
+    '/auth/api/org-connections': { connections: [], suspensions: [], events: [] },
+  };
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === `/auth/api/identity/${encodeURIComponent(orgDid)}`) return Response.json(identity());
+    if (url in staticResponses) return Response.json(staticResponses[url]);
     if (url.startsWith('/auth/api/groups/')) return Response.json(group);
-    if (url === '/auth/api/org-connections') return Response.json({ connections: [], suspensions: [], events: [] });
     if (url === '/connections/api/org-held' || url.startsWith('/connections/api/org-held/status?')) {
       const row = url === '/connections/api/org-held' ? metadata() : { provider: 'anthropic', status: 'loaded', loadedAt };
       return Response.json({ connections: loaded ? [row] : [] }, { status: options.readStatus ?? 200 });
