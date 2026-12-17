@@ -52,9 +52,12 @@ export async function GET(request: NextRequest, context: Context) {
       const scopes = await readActiveConnectorScopes(ownerDid, connector.channel, connector.connectorDid, slot);
       // Registry metadata is only a field-name projection, never authorization.
       // Consult custody without unsealing; a new slot has no field to borrow.
-      const field = connector.ingestionPattern === 'oauth'
-        ? connectionVaultField(`${connector.id}-oauth`, ownerDid, slot)
-        : registration?.sealedKeyField;
+      const installation = connector.id === 'github'
+        && registration?.sealedKeyField === connectionVaultField('github-installation', ownerDid, slot);
+      let field = registration?.sealedKeyField;
+      if (connector.ingestionPattern === 'oauth' && !installation) {
+        field = connectionVaultField(`${connector.id}-oauth`, ownerDid, slot);
+      }
       let status = 'absent';
       if (field) {
         status = connector.ingestionPattern === 'static-secret'

@@ -10,6 +10,141 @@ No GitHub token, deploy key, credential helper or `gh auth login` belongs on
 the agent box. Its existing runtime supplies only its short-lived Imajin
 `app+jwt`, proving its agent DID. Refresh it through the normal agent runtime.
 
+## Organization installation (operator workstation only)
+
+An organization baseline uses a GitHub App installation, not an employee's
+PAT. Install the App on the GitHub organization with the repositories and
+permissions the organization chooses. GitHub interprets those permissions;
+the kernel does not maintain another repository or operation permission list.
+One connector slot holds one installation. A different installation needs a
+different slot.
+
+The custody API is `POST /github/api/installations`. Use a directly
+authenticated human owner/admin session **acting as the organization** via
+`X-Acting-As`, with access to the `github` service. The personal session DID
+is the countersigner, not the credential owner. Personal context, agents,
+service tokens and ordinary members cannot load an organization installation.
+On `/auth/connectors/github`, select the organization in the identity
+switcher, select or add the intended connection slot, then fill in **App ID**,
+**Installation ID** and **App private key (PEM)** under **GitHub App
+installation**. Select **Connect GitHub App installation**. The key is
+write-only and cleared after every submission or slot/identity change.
+The page checks live org-admin authority before showing custody controls.
+Personal context continues to show the existing personal OAuth controls.
+After connection, select the desired connector scopes and **Save connector
+scopes**; use **Disconnect installation** to withdraw that slot's custody.
+The API below is the equivalent operator-workstation automation path.
+
+Submit JSON `{ "slot": "work", "appId": "...", "installationId": "...",
+"privateKeyPem": "..." }`. Supply the values securely from the workstation's
+secret manager as process environment variables, never as literals, command
+arguments, files or shell traces. With `KERNEL_URL`, `IMAJIN_OPERATOR_COOKIE`,
+`IMAJIN_ORG_DID`, `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID` and
+`GITHUB_APP_PRIVATE_KEY` already supplied securely:
+
+```sh
+python3 -c 'import json,os; print(json.dumps({"slot":"work","appId":os.environ["GITHUB_APP_ID"],"installationId":os.environ["GITHUB_INSTALLATION_ID"],"privateKeyPem":os.environ["GITHUB_APP_PRIVATE_KEY"]}))' |
+  curl --fail-with-body --silent --show-error \
+    --config <(printf 'cookie = "%s"\n' "$IMAJIN_OPERATOR_COOKIE") \
+    -H "X-Acting-As: ${IMAJIN_ORG_DID}" \
+    -H 'Content-Type: application/json' --data-binary @- \
+    "${KERNEL_URL}/github/api/installations"
+unset GITHUB_APP_PRIVATE_KEY
+```
+
+A successful response is HTTP 201 with only `slot` and
+`audienceDid: "did:imajin:github-installation:work"`. The kernel verifies
+that the App controls the live organization installation, then seals its
+credentials in that owner's slot. Complete any pending vault custody approval
+through the existing approval rail. Short-lived installation tokens are
+minted inside the kernel, coalesced on a cold cache and refreshed five minutes
+before expiry. Every use checks live slot state and vault custody before
+consulting the cache. Neither App credentials nor installation tokens reach
+the box.
+
+Enable the desired connector scope using the existing
+`POST /github/api/scope-manifest?slot=work`, acting as the org, with
+`{ "scopes": ["github:read"] }` (or `github:write`). Then issue a normal
+`POST /auth/api/grants` delegation while acting as the org, with the agent
+DID, the GitHub capability and exactly this credential audience:
+`{ "type": "dids", "values": ["did:imajin:github-installation:work"] }`.
+Any `connectionPins.github` must name that same slot.
+
+## Employee-first layering
+
+An org agent's accepted, stored employee binding determines the employee;
+the JWT's registrant and caller-supplied identities cannot substitute another
+person. The employee separately grants their own connection using audience
+`did:imajin:github-connection:primary` (OAuth), or an explicit
+`did:imajin:github-pat:LABEL` binding. Existing personal PAT bindings retain
+their behavior. The agent JWT and its live app consent must intersect the
+delegation's GitHub capabilities.
+
+Without selectors, the proxy uses the bound employee connection first,
+then the serving org's installation only if the employee has no credential
+or GitHub explicitly refuses it with HTTP 401, 403 or 404. A read-only
+GraphQL query can also fall through after HTTP 200 when every error is
+`FORBIDDEN`, `NOT_FOUND`, or the "Resource not accessible" family, and
+no top-level field returned data (null fields are not returned data).
+With no employee
+grant it goes directly to the org installation. No other employee, personal
+primary credential, provisioning App or unrelated org is a fallback.
+Multiple choices within either layer still require an explicit selector.
+
+`X-Imajin-Grant-Id` pins exactly one existing grant: denial never falls
+through to another layer. `X-Acting-For` similarly narrows the owner. A
+selector never creates authority. Each attempt records `layer` as
+`employee-connection` or `org-installation`, with owner, actor, grant and slot
+identifiers but no credential material. REST reads now also produce signed
+`github.read` records; attempted writes retain `github.write`.
+The signed `fallback` field is `none` for an initial or pinned attempt,
+`replayed-org` for an org attempt after a safe employee denial, or
+`skipped-size` when body size prevented fallback.
+
+The kernel never retries a successful response, HTTP 429, server/network
+failure, audit failure or partial GraphQL success. Any top-level field with
+non-null data prevents replay, even an empty array. GraphQL mutations,
+subscriptions and ambiguous documents are never replayed, even for a
+permission-shaped error; when in doubt, the employee response is preserved.
+Automatic layering buffers request bodies only up to 8 MiB. Above that
+budget the request streams to the employee unchanged, with no org retry;
+the employee's response status and body are preserved and carry
+`X-Imajin-Fallback: skipped-size` through the loopback passthrough. Pin the
+org grant explicitly when a larger operation must use the org installation.
+These are retry-safety limits, not GitHub permission overrides.
+
+Revoke an org installation through the existing
+`POST /github/api/disconnect?slot=work`; permanent slot removal also withdraws
+its custody. Employee removal/suspension invalidates both layers through the
+existing employee-binding/revocation rail on the next request. Cached
+installation tokens never bypass these checks. In-flight transfers retain
+the existing bounded-transfer semantics.
+
+### Layering verification
+
+The CLI fixture test
+`pnpm exec vitest run apps/kernel/src/lib/github/__tests__/org-layers-cli.test.ts --reporter=verbose`
+runs real `gh api` processes through a real loopback passthrough and kernel
+HTTP route, using synthetic authority and GitHub responses. It proves
+transport, attempt order, grant pinning, signed layer metadata and secret-free
+output; it is not proof of a deployed GitHub installation.
+
+After merge and operator setup, on `ryan-artifact-jin` use the existing git
+rewrite and runtime Imajin JWT below. With no employee GitHub grant,
+`git -c credential.helper= ls-remote https://github.com/artifactadsinc/artifactagent.git HEAD`
+must succeed and the corresponding kernel record must name
+`layer: org-installation`. After Ryan grants his own OAuth connection,
+`git -c credential.helper= ls-remote https://github.com/ima-jin/imajin-ai.git HEAD`
+must succeed through `employee-connection` while a pin to the Artifact org
+installation is refused by GitHub if that installation cannot see the repo.
+Repeat an org-only read to observe employee refusal followed by the org
+layer. Pin each grant in turn; verify there is no fallback for either pin.
+Read a repository neither layer can access and expect refusal, then revoke
+the org grant and remove the employee through the normal admin rail and
+expect the next call to fail before upstream access. Inspect the signed
+records and `.git/config` for credential absence. Installation and grant
+creation are operator actions, not automated verification.
+
 ## Add a second PAT (operator workstation only)
 
 Create a fine-grained PAT in GitHub with the intended repositories and

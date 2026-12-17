@@ -23,7 +23,9 @@ vi.mock('../connector', async () => {
   const { apiAuditTarget } = await import('../api-audit');
   return {
     proxyGithubApi: async (_authority: unknown, req: Request, target: Parameters<typeof fetchGithubApi>[1], audit: (metadata: unknown) => Promise<void>) => {
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) await audit(await apiAuditTarget(req, target, state.token));
+      const metadata = ['GET', 'HEAD', 'OPTIONS'].includes(req.method)
+        ? target : await apiAuditTarget(req, target, state.token);
+      await audit(metadata);
       return fetchGithubApi(req, target, state.token);
     },
   };

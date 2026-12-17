@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { verify, session, introspect, binding, select } = vi.hoisted(() => ({
   verify: vi.fn(), session: vi.fn(), introspect: vi.fn(), binding: vi.fn(), select: vi.fn(),
 }));
+const layers = vi.hoisted(() => vi.fn());
+vi.mock('../agent-layers', () => ({ githubAgentLayers: layers }));
 vi.mock('@/src/lib/auth/jwt', () => ({ verifyAppToken: verify, APP_TOKEN_DEFAULT_AUDIENCE: 'imajin:apps' }));
 vi.mock('@imajin/auth', () => ({
   requireAuth: session,
@@ -11,15 +13,18 @@ vi.mock('@imajin/auth', () => ({
 vi.mock('@/src/lib/auth/grants', () => ({ introspectGrant: introspect }));
 vi.mock('@/src/lib/mcp/agent-binding', () => ({ mcpOAuthContext: binding }));
 vi.mock('@/src/lib/mcp/oauth-config', () => ({ getMcpResource: () => 'https://kernel.test/mcp' }));
-vi.mock('@/src/db', () => ({
-  db: { select: () => ({ from: () => ({ where: () => {
+vi.mock('@/src/db', () => {
+  const where = () => {
     const promise = Promise.resolve(select());
     return Object.assign(promise, { limit: () => promise });
-  } }) }) },
-  attestations: { id: 'attestationId' },
-  identities: { id: 'id', suspendedAt: 'suspendedAt' },
-  delegationGrants: { delegatorDid: 'delegatorDid', agentDid: 'agentDid', status: 'status', expiresAt: 'expiresAt' },
-}));
+  };
+  return {
+    db: { select: () => ({ from: () => ({ where }) }) },
+    attestations: { id: 'attestationId' },
+    identities: { id: 'id', suspendedAt: 'suspendedAt' },
+    delegationGrants: { delegatorDid: 'delegatorDid', agentDid: 'agentDid', status: 'status', expiresAt: 'expiresAt' },
+  };
+});
 import { gitAuthority } from '../git-authority';
 
 const agent = 'did:imajin:agent';
@@ -43,6 +48,7 @@ function rows(owners = [owner], identity = { subtype: 'agent' }, auth = authoriz
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  layers.mockResolvedValue(null);
   verify.mockResolvedValue(payload());
   session.mockResolvedValue({ error: 'unauthenticated' });
   introspect.mockResolvedValue({ authorized: true, grantId: 'grant' });
@@ -50,6 +56,73 @@ beforeEach(() => {
 });
 
 describe('git owner authority', () => {
+  const org = 'did:imajin:org';
+  function layerRows(employee = true, organization = true, orgConsent = false) {
+    layers.mockResolvedValue({ employeeDid: owner, orgDid: org });
+    rows([owner], { subtype: 'agent' }, orgConsent ? { ...authorization(), issuerDid: agent } : authorization());
+    select.mockReturnValue([
+      ...(employee ? [{ ownerDid: owner, grantId: 'employee',
+        audience: { type: 'dids', values: ['did:imajin:github-connection:primary'] } }] : []),
+      ...(organization ? [{ ownerDid: org, grantId: 'org',
+        audience: { type: 'dids', values: ['did:imajin:github-installation:work'] } }] : []),
+      { ownerDid: other, grantId: 'unrelated',
+        audience: { type: 'dids', values: ['did:imajin:github-pat:writer'] } },
+    ]);
+  }
+  it.each([[true, true], [true, false], [false, true], [false, false]])(
+    'selects only the bound employee and org, employee=%s org=%s', async (employee, organization) => {
+      layerRows(employee, organization);
+      const result = await gitAuthority(req());
+      if (!employee && !organization) expect(result).toBe(403);
+      else {
+        expect(result).toMatchObject({
+          ownerDid: employee ? owner : org,
+          layer: employee ? 'employee-connection' : 'org-installation',
+        });
+        if (employee && organization) expect(result).toHaveProperty('fallback.ownerDid', org);
+        else expect(result).not.toHaveProperty('fallback');
+      }
+      expect(introspect).not.toHaveBeenCalledWith(expect.objectContaining({ delegatorDid: other }));
+    },
+  );
+  it.each(['employee', 'org'])('pins exactly the %s grant with no fallback', async grantId => {
+    layerRows();
+    const result = await gitAuthority(req({ 'X-Imajin-Grant-Id': grantId }));
+    expect(result).toMatchObject({ grantId });
+    expect(result).not.toHaveProperty('fallback');
+  });
+  it('lets a verified org consent reach its bound employee, but not an unrelated owner', async () => {
+    verify.mockResolvedValue({ ...payload(), sub: agent, actingFor: org });
+    layerRows(true, true, true);
+    expect(await gitAuthority(req())).toMatchObject({ ownerDid: owner, fallback: { ownerDid: org } });
+  });
+  it('fails both layers after removal, pending binding, suspension or retirement', async () => {
+    layers.mockResolvedValue(false);
+    expect(await gitAuthority(req())).toBe(403);
+    expect(introspect).not.toHaveBeenCalled();
+  });
+  it('never borrows another grant after a pinned layer has been revoked', async () => {
+    layerRows();
+    introspect.mockResolvedValue({ authorized: false });
+    expect(await gitAuthority(req({ 'X-Imajin-Grant-Id': 'employee' }))).toBe(403);
+  });
+  it('does not enable installation grants on an unbound agent', async () => {
+    layerRows(false, true);
+    layers.mockResolvedValue(null);
+    expect(await gitAuthority(req({ 'X-Imajin-Grant-Id': 'org' }))).toBe(403);
+  });
+  it('does not silently ignore an empty grant pin', async () => {
+    layerRows();
+    expect(await gitAuthority(req({ 'X-Imajin-Grant-Id': '' }))).toBe(403);
+    expect(introspect).not.toHaveBeenCalled();
+  });
+  it('rejects a credential audience that conflicts with the signed connection pin', async () => {
+    rows();
+    select.mockReturnValue([{ ownerDid: owner, grantId: 'grant', connectionPins: { github: 'reader' },
+      audience: { type: 'dids', values: ['did:imajin:github-pat:writer'] } }]);
+    expect(await gitAuthority(req())).toBe(403);
+    expect(introspect).not.toHaveBeenCalled();
+  });
   it('narrows same-owner PAT choices by grant ID and never accepts a caller-selected label', async () => {
     const candidates = ['writer', 'reader'].map(label => ({
       ownerDid: owner, grantId: `grant-${label}`,

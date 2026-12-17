@@ -200,7 +200,7 @@ let inflightInstallationToken: Promise<string> | undefined;
  * natively. The JWT is used exactly once, to mint an installation token —
  * it is never returned, logged, or cached itself.
  */
-async function mintAppJwt(credential: OrgAppCredential): Promise<string> {
+export async function mintAppJwt(credential: OrgAppCredential): Promise<string> {
   const privateKey = createPrivateKey(credential.privateKeyPem);
   const issuedAt = Math.floor(Date.now() / 1000) - APP_JWT_CLOCK_SKEW_SECONDS;
   return await new SignJWT({})
@@ -216,7 +216,7 @@ interface InstallationTokenResponse {
   expires_at: string;
 }
 
-async function mintInstallationToken(credential: OrgAppCredential): Promise<CachedInstallationToken> {
+export async function mintInstallationToken(credential: OrgAppCredential): Promise<CachedInstallationToken> {
   const appJwt = await mintAppJwt(credential);
   const response = await callGitHubApi<InstallationTokenResponse>({
     method: 'POST',
