@@ -108,7 +108,7 @@ for (const file of files.filter(p => p.includes('/api-spec/') && /\.ya?ml$/.test
   const source = readSource(file);
   const service = file.split('/').at(-1).replace(/\.ya?ml$/, '');
   const hasServiceBase = /url:.*\/\{service\}/.test(source);
-  for (const m of source.matchAll(/^  (\/[^:\n]*):\s*$/gm)) {
+  for (const m of source.matchAll(/^ {2}(\/[^:\n]*):\s*$/gm)) {
     const path = `${hasServiceBase ? `/${service}` : ''}${m[1]}`;
     if (!routes.some(r => r.normalized === path)) {
       add('routes', { kind: 'spec-no-exact-handler', path, ...location(file, source, m.index) });
@@ -117,7 +117,7 @@ for (const file of files.filter(p => p.includes('/api-spec/') && /\.ya?ml$/.test
 }
 const configFile = 'packages/bus/src/config.ts';
 const defaults = sources.get(configFile);
-const consumers = new Map([...defaults.matchAll(/^  '([^']+)':/gm)]
+const consumers = new Map([...defaults.matchAll(/^ {2}'([^']+)':/gm)]
   .map(m => [m[1], location(configFile, defaults, m.index)]));
 for (const [event, sites] of publishers) {
   if (!consumers.has(event)) add('bus', { kind: 'no-default-chain', event, sites });

@@ -43,7 +43,7 @@ function checkMetrics(data) {
     const rows = data.samples[detector];
     const rejected = rows.filter(r => r.verdict === 'false-positive').length;
     const rate = (100 * rejected / rows.length).toFixed(1);
-    const line = report.split('\n').find(text => text.includes(` ${detector}:**`));
+    const line = report.split('\n').find(text => text.includes(` ${detector}:**`) && text.includes('sample FP rate'));
     expect(line).toContain(`reviewed 6, confirmed ${6 - rejected}, FP ${rejected}`);
     expect(line).toContain(`**${rate}%**`);
     expect(line).toContain(`${data.candidateCounts[detector].toLocaleString('en-US')} `);
