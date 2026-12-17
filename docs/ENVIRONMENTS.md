@@ -124,7 +124,28 @@ live spec, such as [auth](https://jin.imajin.ai/auth/api/spec),
 
 ### DFOS relay authority
 
-Registry-host Caddy routing is tracked in `deploy/caddy/registry.caddy` (#3309).
+[`deploy/caddy/registry.caddy`](../deploy/caddy/registry.caddy) is the source of
+truth for `registry.imajin.ai` and `dev-registry.imajin.ai`. It is a fragment
+applied into `/etc/caddy/Caddyfile`, not a standalone config: the `access_log`
+snippet it imports is defined at the top of that server file. Replace only
+these two host blocks, preserving the shared snippet and other hosts; run
+`caddy validate --config /etc/caddy/Caddyfile` and, only on success,
+`systemctl reload caddy`. Applying the fragment is an operator action, not CI.
+
+Both hosts serve `/relay`, `/relay/` and `/relay/*` directly, without a redirect
+hop (dev proxies to localhost:3000; prod to localhost:7000). The exact `/relay/`
+rewrite avoids Next's trailing-slash redirect and preserves the query string.
+Non-relay paths retain the permanent redirect to the corresponding
+`(dev-)jin.imajin.ai/registry` path; the old `/registry/relay` mount remains.
+
+After merge, run `bash scripts/check-registry-relay.sh` (requires Bash, curl
+and Node, no credentials) or pass one or both registry HTTPS origins as arguments.
+It checks unauthenticated GET/POST `/relay/operations` without following redirects,
+the root and trailing-slash relay paths, well-known/OpenAPI advertisements,
+the non-relay 301 destination, and the legacy jin mount. A 401 on the empty
+POST is expected: it proves the write reached the kernel without admitting it.
+Self-URLs must use the registry authority; `https://relay.dfos.com` in `peers`
+is an upstream peer, not a self-URL. No signed-in or acting-as identity is used.
 
 `RELAY_AUTHORITY` is the relay's configured API-AUTH `host[:port]`, without a
 scheme, path or trailing slash. Hosted pm2 environments set

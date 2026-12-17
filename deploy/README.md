@@ -168,6 +168,10 @@ cooldown without invoking PM2, systemd, or any production endpoint.
 
 ## Configuration and deployment
 
+Registry-host Caddy routing is tracked in [`caddy/registry.caddy`](caddy/registry.caddy).
+It is a fragment of the server Caddyfile, not a standalone config; see the
+[relay routing and operator procedure](../docs/ENVIRONMENTS.md#dfos-relay-authority).
+
 | Tracked file | Environment path | Kernel port |
 |---|---|---|
 | `ecosystem.dev.config.js` | `~/dev/ecosystem.config.js` | 3000 |

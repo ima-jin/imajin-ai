@@ -1,0 +1,37 @@
+# Source of truth for registry hosts; fragment of /etc/caddy/Caddyfile (access_log defined there).
+# Operator: replace these blocks in /etc/caddy/Caddyfile, then caddy validate --config /etc/caddy/Caddyfile
+# and only on success: systemctl reload caddy.
+dev-registry.imajin.ai {
+	import access_log
+	# imajin-ai#3309: serve the DFOS relay directly (no redirect); everything else keeps the redirect
+	@relayslash path /relay/
+	handle @relayslash {
+		rewrite * /registry/relay?{query}
+		reverse_proxy localhost:3000
+	}
+	@relay path /relay /relay/*
+	handle @relay {
+		rewrite * /registry{uri}
+		reverse_proxy localhost:3000
+	}
+	handle {
+		redir https://dev-jin.imajin.ai/registry{uri} permanent
+	}
+}
+registry.imajin.ai {
+	import access_log
+	# imajin-ai#3309: serve the DFOS relay directly (no redirect); everything else keeps the redirect
+	@relayslash path /relay/
+	handle @relayslash {
+		rewrite * /registry/relay?{query}
+		reverse_proxy localhost:7000
+	}
+	@relay path /relay /relay/*
+	handle @relay {
+		rewrite * /registry{uri}
+		reverse_proxy localhost:7000
+	}
+	handle {
+		redir https://jin.imajin.ai/registry{uri} permanent
+	}
+}
