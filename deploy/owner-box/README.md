@@ -457,7 +457,7 @@ input and multiple lines refuse; comments are discarded. Signed add/remove
 attestations retain history without deleting rows. Only the current set is
 projected to profile controls and the installer.
 
-The box pulls the owner organization's keys, its live owners' profile keys,
+The box pulls the owner organization's keys, its accepted employee's keys, its live owners' profile keys,
 and named operators' keys through existing unexpired, unrevoked
 `runtime:operate` grants issued by that owner for this agent (or all targets).
 Removed memberships, restricted owner auth-service access, suspended identities,
