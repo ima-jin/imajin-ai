@@ -45,6 +45,7 @@ function validHooks(value: unknown, agentDid: string): boolean {
   const hooks = value as Record<string, unknown>;
   return hooks.enabled === true && hooks.token === openClawWakeTokenTemplate(agentDid)
     && only(hooks.allowedAgentIds, 'main') && hooks.allowRequestSessionKey === true
+    && hooks.defaultSessionKey === OPENCLAW_MAIN_SESSION
     && only(hooks.allowedSessionKeyPrefixes, OPENCLAW_MAIN_SESSION);
 }
 

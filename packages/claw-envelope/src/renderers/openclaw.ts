@@ -134,6 +134,7 @@ function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, publicOr
       token: openClawWakeTokenTemplate(envelope.agentDid),
       allowedAgentIds: ['main'],
       allowRequestSessionKey: true,
+      defaultSessionKey: OPENCLAW_MAIN_SESSION,
       allowedSessionKeyPrefixes: [OPENCLAW_MAIN_SESSION],
     },
     plugins: {
@@ -237,7 +238,10 @@ The generated launcher resolves that exact entry through OpenClaw's SDK and
 supplies it only to the child gateway environment, so both consumers use the
 same sealed value. No token is written to config, argv, logs or bundle files.
 The target is the canonical main session \`agent:main:main\`; fixed-session
-routing is deliberate. Connection requests and chat messages are allowlisted;
+routing is deliberate. \`hooks.defaultSessionKey\` matches that target and the
+allowed prefix; without it, core defaults to \`hook:<uuid>\`, which this narrow
+prefix list does not allow and OpenClaw 2026.12.x refuses to start.
+Connection requests and chat messages are allowlisted;
 chat handling requires the corresponding plugin consumer.
 
 Provisioning mints and seals the bearer inside the kernel vault, owned by
@@ -326,6 +330,11 @@ with absolute paths to Node and this launcher; restart that service through
 its supervisor. A plain \`openclaw gateway restart\` does not transfer the
 launcher's environment to an already installed service. Stop the old service
 before a foreground run; never run two gateways against the same profile.
+After sealing, confirm the gateway actually starts and remains running through
+this launcher before trusting notification wake. \`config validate\` alone is
+not sufficient: it can pass a hooks block that core refuses at startup.
+Once startup succeeds, send a DM to this agent and confirm it wakes in
+\`agent:main:main\`; validation alone is not proof of a working wake.
 The launcher refuses missing/empty store values and never falls back to an
 ambient token. Keep its environment away from unrelated plugin subprocesses;
 core withholds the whole-template name from its own host exec children.
@@ -389,7 +398,7 @@ revocation, TLS, firewall and first-pairing checks before enabling ingress.
     ...(opts.controlUi ? ['Install the owner-box Imajin auth proxy and Caddy ingress; merge the rendered gateway block and complete app registration, firewall and device-pairing checks (openclaw/SETUP.md Owner-box HTTPS Control UI; deploy/openclaw/README.md).'] : []),
     'Install OpenClaw and place the openclaw-imajin-plugin package where its plugin loader discovers it (openclaw/SETUP.md step 1) — a sibling, unpublished (private) package, not something this renderer can install blind.',
     `Seal the keypair JSON for ${envelope.agentDid} via stdin with openclaw secrets store set ${keypairStoreName(envelope)} (openclaw/SETUP.md step 3); never put key material in argv or rendered files.`,
-    'Run openclaw imajin seal-wake --agent main as the gateway OS user/profile, then validate and supervise the gateway through gateway-with-wake.mjs so hooks.token and the plugin resolve the same sealed entry (openclaw/SETUP.md steps 3 and 5).',
+    'Run openclaw imajin seal-wake --agent main as the gateway OS user/profile, then validate and supervise the gateway through gateway-with-wake.mjs so hooks.token and the plugin resolve the same sealed entry; confirm the gateway actually starts and a DM wakes the agent, not only config validate (openclaw/SETUP.md steps 3 and 5).',
     "For the passthrough installer/updater only, replace the top-level keypairPath placeholder with the existing 0600 keypair file's real absolute path and retain that file for updater signing (openclaw/SETUP.md step 3).",
     "Model provider is left to the operator — this renderer does not configure OpenClaw's own model/provider settings (openclaw/SETUP.md step 4).",
     envelope.config.model.via === 'direct'
