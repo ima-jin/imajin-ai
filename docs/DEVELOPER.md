@@ -96,6 +96,13 @@ node scripts/check-migration-ownership.mjs
 
 CI also checks number collisions against moving main. An unchanged schema needs
 no migration; a docs change must not alter schema to make an example look true.
+Use the [generated schema summary](db/schema-summary.md) to assess existing
+columns, types, ownership, foreign keys and indexes before adding storage.
+`node scripts/generate-schema-summary.mjs --check` gates generated drift;
+`node scripts/check-schema-overlap.mjs` and its temporal `--replay` audit are
+warning-only candidate discovery, not proof of duplication or authority to
+consolidate/delete rows. The [migration guide](MIGRATIONS.md) owns the human
+Schema reuse review and regeneration procedure.
 
 ## Authentication and acting identity
 
@@ -271,6 +278,15 @@ Warp emitter to avoid reporting the same run twice.
 tokens and computes cost from `src/lib/inference/pricing.ts`. The principal's
 normal sealed inference connector and `anthropic:infer` / `moonshot:infer`
 grant are sufficient; no billing/admin grant is required for this report.
+For agent turns, verified recent speaker references resolve eligible credentials
+in speaker personal → agent own → speaker org grant → authorized org order;
+speakerless turns use agent own → authorized org. Invalid references continue
+without a speaker; raw DIDs never select a key. Recorded `speakerDid`,
+`speakerReferenceId` and `keySource`, including owner-authorized `incurred.bySpeaker`,
+are distinct from the billed principal, which remains the credential owner.
+Current human controllers inspect these records and manage the agent's own
+write-only key in **Keys** on `/jin` or connector pages; removal retains history.
+See the [inference guide](../apps/kernel/README.md#connectors-and-inference).
 Unknown models use the explicitly estimated connector fallback rate; missing
 token counts stay unpriced. Moonshot JSON and SSE use our rate card, never an
 upstream `usage.cost` or account balance. The existing OpenRouter-specific
