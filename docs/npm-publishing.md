@@ -25,7 +25,8 @@ protection or deploy by pulling source on the production host.
 3. A reviewer merges the release PR with its release commit message intact.
    `tag-release.yml` detects that release through merge history, tags the result
    and explicitly dispatches production deployment against the tag.
-4. `deploy-prod.yml` still waits for the existing `production` Environment
+4. Production releases require two `production` approvals: deploy, then npm publish.
+   `deploy-prod.yml` still waits for the existing `production` Environment
    reviewer approval and must deploy successfully. Tag creation does not bypass
    that gate; a failed, cancelled or skipped deploy publishes nothing.
 5. Its dependent `publish-npm` job calls the reusable publish workflow with
