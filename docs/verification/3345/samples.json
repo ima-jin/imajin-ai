@@ -1,0 +1,621 @@
+{
+  "baseline": "bc5cb43de7e5d3994495431c31377dbaa1e0d418",
+  "date": "2026-12-17",
+  "scope": {
+    "trackedFiles": 4831,
+    "codeFiles": 2689,
+    "routes": 735
+  },
+  "candidateCounts": {
+    "unused": 1731,
+    "routes": 247,
+    "writers": 462,
+    "encodings": 136,
+    "retirements": 302,
+    "bus": 103
+  },
+  "sampling": "Purposive contrast sample: six cases per detector, explicitly selected to cover likely signal and known confounders; not random or a population estimate.",
+  "samples": {
+    "unused": [
+      {
+        "candidate": {
+          "kind": "export",
+          "name": "IntentionParams",
+          "file": "apps/broker-agent/src/client.ts",
+          "line": 14
+        },
+        "verdict": "false-positive",
+        "reason": "Used within its defining module; a locally unused export surface is not unused behavior."
+      },
+      {
+        "candidate": {
+          "kind": "export",
+          "name": "TokenResponse",
+          "file": "apps/broker-agent/src/token.ts",
+          "line": 22
+        },
+        "verdict": "false-positive",
+        "reason": "Used within its defining module; a locally unused export surface is not unused behavior."
+      },
+      {
+        "candidate": {
+          "kind": "export",
+          "name": "parseGitHubSource",
+          "file": "apps/corpus/src/adapters/github.ts",
+          "line": 292
+        },
+        "verdict": "false-positive",
+        "reason": "Used within its defining module; a locally unused export surface is not unused behavior."
+      },
+      {
+        "candidate": {
+          "kind": "file",
+          "file": "apps/kernel/src/lib/notify-templates.ts",
+          "line": 1
+        },
+        "verdict": "confirmed",
+        "reason": "No tracked production imports; maintained template-store imports ./templates instead.",
+        "finding": "F1"
+      },
+      {
+        "candidate": {
+          "kind": "dependency",
+          "file": "packages/provision-bootstrap/package.json",
+          "line": 1,
+          "name": "@imajin/auth"
+        },
+        "verdict": "false-positive",
+        "reason": "Out-of-package build entry in tsup.config.ts imports kernel sources using this dependency; package-local grep misses it."
+      },
+      {
+        "candidate": {
+          "kind": "dependency",
+          "file": "packages/provision-bootstrap/package.json",
+          "line": 1,
+          "name": "@imajin/bus"
+        },
+        "verdict": "false-positive",
+        "reason": "Out-of-package build entry in tsup.config.ts imports kernel sources using this dependency; package-local grep misses it."
+      }
+    ],
+    "routes": [
+      {
+        "candidate": {
+          "kind": "no-local-caller",
+          "file": "apps/kernel/app/.well-known/apple-app-site-association/route.ts",
+          "path": "/.well-known/apple-app-site-association",
+          "normalized": "/.well-known/apple-app-site-association",
+          "line": 1
+        },
+        "verdict": "false-positive",
+        "reason": "Apple platform association endpoint is an intentional external discovery entrypoint, not a page-call requirement."
+      },
+      {
+        "candidate": {
+          "kind": "no-local-caller",
+          "file": "apps/kernel/app/.well-known/assetlinks.json/route.ts",
+          "path": "/.well-known/assetlinks.json",
+          "normalized": "/.well-known/assetlinks.json",
+          "line": 1
+        },
+        "verdict": "false-positive",
+        "reason": "Android platform association endpoint is an intentional external discovery entrypoint."
+      },
+      {
+        "candidate": {
+          "kind": "spec-no-exact-handler",
+          "path": "/corpus/{did}/sync-config",
+          "file": "apps/corpus/api-spec/openapi.yaml",
+          "line": 108
+        },
+        "verdict": "false-positive",
+        "reason": "Corpus uses Express createCorpusApp in src/routes.ts rather than Next route.ts."
+      },
+      {
+        "candidate": {
+          "kind": "spec-no-exact-handler",
+          "path": "/health",
+          "file": "apps/corpus/api-spec/openapi.yaml",
+          "line": 136
+        },
+        "verdict": "false-positive",
+        "reason": "Corpus Express health handler is outside the Next-only inventory."
+      },
+      {
+        "candidate": {
+          "kind": "spec-no-exact-handler",
+          "path": "/auth/api/corpus/search",
+          "file": "apps/kernel/api-spec/auth.yaml",
+          "line": 1444
+        },
+        "verdict": "false-positive",
+        "reason": "auth/api/corpus/[operation]/route.ts dispatches search; literal-spec equality misses dynamic dispatch."
+      },
+      {
+        "candidate": {
+          "kind": "spec-no-exact-handler",
+          "path": "/jin/jin/api/alpha-submissions",
+          "file": "apps/kernel/api-spec/jin.yaml",
+          "line": 1163
+        },
+        "verdict": "false-positive",
+        "reason": "Operation-level servers override the service base to the kernel origin."
+      }
+    ],
+    "writers": [
+      {
+        "candidate": {
+          "kind": "column-overlap",
+          "key": "connectors:sealedKeyField",
+          "sites": [
+            {
+              "file": "apps/kernel/src/lib/kernel/connector-registry-store.ts",
+              "line": 110
+            },
+            {
+              "file": "apps/kernel/src/lib/kernel/external-mcp.ts",
+              "line": 72
+            },
+            {
+              "file": "apps/kernel/src/lib/kernel/org-held-connection.ts",
+              "line": 87
+            }
+          ]
+        },
+        "verdict": "confirmed",
+        "reason": "Followed caller, owner/provider/purpose/slot predicates and upsert targets: two org Anthropic writers replace one reference with different field grammars. External-MCP binding rows in this group are separate.",
+        "finding": "F2"
+      },
+      {
+        "candidate": {
+          "kind": "column-set",
+          "key": "registryApps:revokedAt,status,updatedAt",
+          "sites": [
+            {
+              "operation": "update",
+              "file": "apps/kernel/app/api/admin/registry/apps/[appId]/revoke/route.ts",
+              "line": 49
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/app/api/registry/apps/[appId]/route.ts",
+              "line": 273
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/apps/registry-app-expiry.ts",
+              "line": 45
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/apps/reinstate.ts",
+              "line": 79
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/auth/agent-lifecycle.ts",
+              "line": 125
+            }
+          ]
+        },
+        "verdict": "false-positive",
+        "reason": "Admin revoke, expiry, reinstate and agent lifecycle deliberately update status for distinct authorized transitions."
+      },
+      {
+        "candidate": {
+          "kind": "column-set",
+          "key": "identities:suspendedAt,updatedAt",
+          "sites": [
+            {
+              "operation": "update",
+              "file": "apps/kernel/app/api/admin/users/[did]/suspend/route.ts",
+              "line": 31
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/auth/agent-employee-binding.ts",
+              "line": 86
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/auth/agent-employee-binding.ts",
+              "line": 133
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/auth/agent-employee-binding.ts",
+              "line": 157
+            }
+          ]
+        },
+        "verdict": "false-positive",
+        "reason": "Human suspension and employee-binding lifecycle intentionally update a common status column."
+      },
+      {
+        "candidate": {
+          "kind": "column-set",
+          "key": "consentGrants:status,updatedAt",
+          "sites": [
+            {
+              "operation": "update",
+              "file": "apps/kernel/app/api/broker/consent/[id]/route.ts",
+              "line": 32
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/app/profile/api/profile/[id]/contact-visibility/route.ts",
+              "line": 80
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/app/profile/api/profile/[id]/contact-visibility/route.ts",
+              "line": 105
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/broker/routes/revoke-all.ts",
+              "line": 46
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/jin/front-door.ts",
+              "line": 329
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/kernel/scope-manifest-core.ts",
+              "line": 286
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/kernel/scope-manifest-core.ts",
+              "line": 321
+            }
+          ]
+        },
+        "verdict": "false-positive",
+        "reason": "Consent revocation, visibility withdrawal and scope-manifest paths are separate authorized operations; no contradictory row semantics proven."
+      },
+      {
+        "candidate": {
+          "kind": "column-set",
+          "key": "vaultDelegationGrants:revokedAt,status",
+          "sites": [
+            {
+              "operation": "update",
+              "file": "apps/kernel/app/api/cron/vault-grant-expiry/route.ts",
+              "line": 52
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/app/api/vault/delegation/revoke/route.ts",
+              "line": 73
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/vault/bank-details.ts",
+              "line": 58
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/vault/delete-secret.ts",
+              "line": 47
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/vault/import.ts",
+              "line": 121
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/vault/index.ts",
+              "line": 1199
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/vault/index.ts",
+              "line": 1252
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/vault/ssh-cert.ts",
+              "line": 138
+            }
+          ]
+        },
+        "verdict": "false-positive",
+        "reason": "Expiry, owner revoke, replacement and secret withdrawal all intentionally invalidate custody."
+      },
+      {
+        "candidate": {
+          "kind": "column-set",
+          "key": "registryApps:updatedAt",
+          "sites": [
+            {
+              "operation": "update",
+              "file": "apps/kernel/app/api/registry/apps/[appId]/template/route.ts",
+              "line": 31
+            },
+            {
+              "operation": "update",
+              "file": "apps/kernel/src/lib/kernel/update-app-presentation.ts",
+              "line": 25
+            }
+          ]
+        },
+        "verdict": "false-positive",
+        "reason": "Shared timestamp does not imply the same business operation; nested writer payload extraction also loses fields."
+      }
+    ],
+    "encodings": [
+      {
+        "candidate": {
+          "kind": "field",
+          "value": "attestation-key: CORPUS_VAULT_BOOTSTRAP_DID/_PRIVATE_KEY not set \u2014 cannot fetch ATTESTATION_INTERNAL_API_KEY ",
+          "file": "apps/corpus/src/lib/attestation-key.ts",
+          "line": 98
+        },
+        "verdict": "false-positive",
+        "reason": "attestation-key is a log prefix, not a vault-field builder."
+      },
+      {
+        "candidate": {
+          "kind": "field",
+          "value": "attestation-key: vault fetch degraded (no active grant for this purpose yet) \u2014 ",
+          "file": "apps/corpus/src/lib/attestation-key.ts",
+          "line": 117
+        },
+        "verdict": "false-positive",
+        "reason": "attestation-key is a log prefix, not a vault-field builder."
+      },
+      {
+        "candidate": {
+          "kind": "field",
+          "value": "attestation-key: ATTESTATION_INTERNAL_API_KEY fetched from vault at boot (#2245); ack deferred to first use (#2257)",
+          "file": "apps/corpus/src/lib/attestation-key.ts",
+          "line": 126
+        },
+        "verdict": "false-positive",
+        "reason": "attestation-key is a log prefix, not a vault-field builder."
+      },
+      {
+        "candidate": {
+          "kind": "field",
+          "value": "attestation-key: vault fetch failed at boot \u2014 ingestion attestation forwarding will be skipped",
+          "file": "apps/corpus/src/lib/attestation-key.ts",
+          "line": 130
+        },
+        "verdict": "false-positive",
+        "reason": "attestation-key is a log prefix, not a vault-field builder."
+      },
+      {
+        "candidate": {
+          "kind": "field",
+          "value": "${opts.id}-api-key:${ownerDid}",
+          "file": "apps/kernel/src/lib/kernel/connector-token-paste.ts",
+          "line": 226
+        },
+        "verdict": "confirmed",
+        "reason": "Factory constructs a connector credential namespace outside field-grammar.",
+        "finding": "F2"
+      },
+      {
+        "candidate": {
+          "kind": "field",
+          "value": "anthropic-api-key:${ownerDid}",
+          "file": "apps/kernel/src/lib/kernel/org-held-connection-policy.ts",
+          "line": 8
+        },
+        "verdict": "confirmed",
+        "reason": "Org credential provenance predicate still compares a hand-built field string.",
+        "finding": "F2"
+      }
+    ],
+    "retirements": [
+      {
+        "candidate": {
+          "file": "apps/kernel/src/db/schemas/connectors.ts",
+          "line": 14,
+          "text": "* ## Shadow, not replacement"
+        },
+        "verdict": "confirmed",
+        "reason": "107-day-old shadow-state declaration still matches live dual authority; tracked by open #1929, not a missing new issue.",
+        "finding": "F3"
+      },
+      {
+        "candidate": {
+          "file": "apps/kernel/src/lib/kernel/connector-registry-store.ts",
+          "line": 245,
+          "text": "* currently granted must still ask `auth.channel_links` during the shadow"
+        },
+        "verdict": "confirmed",
+        "reason": "107-day-old reader comment still directs authorization to channel_links; open #1929 owns retirement.",
+        "finding": "F3"
+      },
+      {
+        "candidate": {
+          "file": "apps/kernel/app/api/broker/request/route.ts",
+          "line": 26,
+          "text": "*   mode        string    optional  \u2014 'enforce' (default) | 'shadow'"
+        },
+        "verdict": "false-positive",
+        "reason": "Broker shadow is a supported advisory mode, not a migration deferral."
+      },
+      {
+        "candidate": {
+          "file": "apps/kernel/app/api/broker/request/route.ts",
+          "line": 78,
+          "text": "// Shadow decisions are advisory: always report enforced:false so the caller"
+        },
+        "verdict": "false-positive",
+        "reason": "Non-binding shadow behavior is a current policy contract."
+      },
+      {
+        "candidate": {
+          "file": "packages/tokens/build.mjs",
+          "line": 108,
+          "text": "// --- Simple scalar-scale tokens (spacing, radius, shadow, font.*) ----------"
+        },
+        "verdict": "false-positive",
+        "reason": "CSS shadow design tokens are not retirement markers."
+      },
+      {
+        "candidate": {
+          "file": "apps/kernel/app/jin/operator-approvals-panel.tsx",
+          "line": 828,
+          "text": "/** No / Yes / 5m / 24h \\u2014 reproduces the retired legacy rail's TTL picker exactly (single-call vs. a 5-minute or 24-hour approval window covering further same-tier writes). */"
+        },
+        "verdict": "false-positive",
+        "reason": "References an already-retired rail only to explain the replacement TTL UI."
+      }
+    ],
+    "bus": [
+      {
+        "candidate": {
+          "kind": "no-default-chain",
+          "event": "broker.consent.created",
+          "sites": [
+            {
+              "file": "apps/kernel/app/api/broker/consent/route.ts",
+              "line": 138
+            }
+          ]
+        },
+        "verdict": "false-positive",
+        "reason": "publish.ts independently delivers events to grant-bound subscribers; no default chain is not a dead edge."
+      },
+      {
+        "candidate": {
+          "kind": "no-default-chain",
+          "event": "action.approved",
+          "sites": [
+            {
+              "file": "apps/kernel/src/lib/github/approvals-execution.ts",
+              "line": 175
+            }
+          ]
+        },
+        "verdict": "false-positive",
+        "reason": "No dead delivery is proven; adjacent naming drift is grouped separately as F4."
+      },
+      {
+        "candidate": {
+          "kind": "no-default-chain",
+          "event": "warp.agent.dispatched",
+          "sites": [
+            {
+              "file": "apps/kernel/src/lib/warp/dispatch.ts",
+              "line": 1146
+            }
+          ]
+        },
+        "verdict": "false-positive",
+        "reason": "No dead delivery is proven; adjacent lifecycle naming drift is grouped separately as F4."
+      },
+      {
+        "candidate": {
+          "kind": "no-literal-publisher",
+          "event": "instance.created",
+          "file": "packages/bus/src/config.ts",
+          "line": 95
+        },
+        "verdict": "false-positive",
+        "reason": "Lifecycle publishes through a variable event type in auth/instance-events.ts; literal matcher misses it."
+      },
+      {
+        "candidate": {
+          "kind": "no-literal-publisher",
+          "event": "ticket.purchased",
+          "file": "packages/bus/src/config.ts",
+          "line": 140
+        },
+        "verdict": "false-positive",
+        "reason": "Extracted app may publish through signed public ingest; cannot infer global producer absence from this repo."
+      },
+      {
+        "candidate": {
+          "kind": "no-literal-publisher",
+          "event": "group.controller.added",
+          "file": "packages/bus/src/config.ts",
+          "line": 193
+        },
+        "verdict": "false-positive",
+        "reason": "Default can be consumed by dynamic/external publication; no missing-producer claim without external/runtime inventory."
+      }
+    ]
+  },
+  "modelReview": [
+    {
+      "seam": "Orphan notification implementation",
+      "verdict": "confirmed",
+      "finding": "F1",
+      "reason": "Compared import graph, maintained fallback and consolidation history; not the intentional code fallback."
+    },
+    {
+      "seam": "Parallel org credential representations",
+      "verdict": "confirmed",
+      "finding": "F2",
+      "reason": "Combined writer column overlap with namespace construction and reader union; one existing runtime tracker."
+    },
+    {
+      "seam": "Connector shadow retirement",
+      "verdict": "confirmed",
+      "finding": "F3",
+      "reason": "Combined dated comments with actual channel_links grant reads and open retirement owner."
+    },
+    {
+      "seam": "Bus naming drift, not dead bus delivery",
+      "verdict": "confirmed",
+      "finding": "F4",
+      "reason": "Publish/type/default vocabularies differ; existing #3322 tracks normalization. No dead-edge incident claimed."
+    },
+    {
+      "seam": "Orphan routes inferred from caller absence",
+      "verdict": "false-positive",
+      "reason": "External entrypoints, Express, dynamic dispatch and operation servers explain reviewed route flags."
+    },
+    {
+      "seam": "Dead behavior inferred from unused exports/dependencies",
+      "verdict": "false-positive",
+      "reason": "Local uses and out-of-package build entries explain the reviewed export/dependency flags."
+    }
+  ],
+  "issues": [
+    {
+      "number": 3634,
+      "parent": 615,
+      "kind": "new-finding",
+      "finding": "F1"
+    },
+    {
+      "number": 3319,
+      "parent": 2699,
+      "kind": "existing",
+      "finding": "F2"
+    },
+    {
+      "number": 1929,
+      "parent": 1922,
+      "kind": "existing",
+      "finding": "F3"
+    },
+    {
+      "number": 3322,
+      "parent": 3257,
+      "kind": "existing",
+      "finding": "F4"
+    },
+    {
+      "number": 3635,
+      "parent": 3319,
+      "kind": "guard",
+      "detector": "encodings"
+    },
+    {
+      "number": 3636,
+      "parent": 3345,
+      "kind": "guard",
+      "detector": "retirements"
+    }
+  ]
+}

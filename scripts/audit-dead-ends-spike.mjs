@@ -3,12 +3,21 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const files = execFileSync('git', ['ls-files', 'apps', 'packages', 'scripts', 'deploy'], {
+// Test fixtures supply text, never executable modules or a database.
+const fixture = process.argv[2] === '--fixture'
+  ? JSON.parse(readFileSync(process.argv[3], 'utf8')) : null;
+const readSource = file => fixture ? fixture.files[file] : readFileSync(file, 'utf8');
+const tracked = fixture ? Object.keys(fixture.files).join('\n')
+  : execFileSync('git', ['ls-files', 'apps', 'packages', 'scripts', 'deploy'], {
   encoding: 'utf8',
-}).trim().split('\n').sort();
+});
+const files = tracked.trim().split('\n').filter(p => ![
+  'scripts/audit-dead-ends-spike.mjs',
+  'scripts/__tests__/audit-dead-ends-spike.test.mjs',
+].includes(p)).sort();
 const code = files.filter(p => /\.(?:[cm]?[jt]sx?)$/.test(p)
   && !/(?:__tests__|\/tests\/|\.test\.|\.spec\.|\.d\.ts$|\/dist\/)/.test(p));
-const sources = new Map(code.map(p => [p, readFileSync(p, 'utf8')]));
+const sources = new Map(code.map(p => [p, readSource(p)]));
 const candidates = {
   unused: [], routes: [], writers: [], encodings: [], retirements: [], bus: [],
 };
@@ -77,7 +86,7 @@ for (const file of code.filter(p => p.endsWith('.ts') && p.includes('/src/'))) {
   }
 }
 for (const file of files.filter(p => p.endsWith('/package.json'))) {
-  const manifest = JSON.parse(readFileSync(file, 'utf8'));
+  const manifest = JSON.parse(readSource(file));
   const root = file.slice(0, -'package.json'.length);
   const local = [...sources].filter(([p]) => p.startsWith(root)).map(([, s]) => s).join('\n');
   for (const name of Object.keys(manifest.dependencies ?? {})) {
@@ -96,7 +105,7 @@ for (const route of routes) {
   }
 }
 for (const file of files.filter(p => p.includes('/api-spec/') && /\.ya?ml$/.test(p))) {
-  const source = readFileSync(file, 'utf8');
+  const source = readSource(file);
   const service = file.split('/').at(-1).replace(/\.ya?ml$/, '');
   const hasServiceBase = /url:.*\/\{service\}/.test(source);
   for (const m of source.matchAll(/^  (\/[^:\n]*):\s*$/gm)) {
@@ -117,7 +126,8 @@ for (const [event, site] of consumers) {
   if (!publishers.has(event)) add('bus', { kind: 'no-literal-publisher', event, ...site });
 }
 console.log(JSON.stringify({
-  baseline: execFileSync('git', ['rev-parse', 'origin/main'], { encoding: 'utf8' }).trim(),
+  baseline: fixture ? fixture.baseline
+    : execFileSync('git', ['rev-parse', 'origin/main'], { encoding: 'utf8' }).trim(),
   scope: { trackedFiles: files.length, codeFiles: code.length, routes: routes.length },
   counts: Object.fromEntries(Object.entries(candidates).map(([k, v]) => [k, v.length])),
   candidates,
