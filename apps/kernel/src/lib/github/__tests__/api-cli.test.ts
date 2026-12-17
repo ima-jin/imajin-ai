@@ -16,7 +16,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../git-authority', () => ({
   gitAuthority: async (req: Request) => state.allowed && req.headers.get('authorization') === `Bearer ${state.jwt}`
-    ? { actorDid: 'did:imajin:writer-agent', ownerDid: 'did:imajin:owner', grantId: 'bound-grant', patLabel: 'writer' } : 403,
+    ? { actorDid: 'did:imajin:writer-agent', ownerDid: req.headers.get('x-acting-as') ?? 'did:imajin:owner', grantId: 'bound-grant', patLabel: 'writer' } : 403,
 }));
 vi.mock('../connector', async () => {
   const { fetchGithubApi } = await import('../api-http');
@@ -136,6 +136,27 @@ it('refuses a write before GitHub if its signature or durable audit fails', asyn
     })).status).toBe(403);
     expect(state.upstream).toHaveBeenCalledTimes(before);
   }
+});
+it.each(['did:imajin:owner', 'did:imajin:org'])('attests REST reads exactly once for the verified owner %s', async owner => {
+  const before = state.insert.mock.calls.length;
+  const response = await fetch(`${base}/api/v3/repos/ima-jin/imajin-ai/actions/runs`, {
+    headers: { Authorization: `Bearer ${state.jwt}`, 'X-Acting-As': owner },
+  });
+  expect(response.status).toBe(201);
+  await response.text();
+  expect(state.insert.mock.calls).toHaveLength(before + 1);
+  expect(state.insert).toHaveBeenLastCalledWith(expect.objectContaining({
+    subjectDid: owner, type: 'github.read',
+    payload: expect.objectContaining({ ownerDid: owner, repo: 'ima-jin/imajin-ai', operation: 'GET /repos/ima-jin/imajin-ai/actions/runs' }),
+  }));
+});
+it('refuses a REST read when its durable attestation fails', async () => {
+  const before = state.upstream.mock.calls.length;
+  state.insert.mockRejectedValueOnce(new Error('audit unavailable'));
+  expect((await fetch(`${base}/api/v3/repos/ima-jin/imajin-ai`, {
+    headers: { Authorization: `Bearer ${state.jwt}` },
+  })).status).toBe(403);
+  expect(state.upstream).toHaveBeenCalledTimes(before);
 });
 it('refuses missing and revoked grants before any GitHub call', async () => {
   const before = state.upstream.mock.calls.length;

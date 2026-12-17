@@ -32,6 +32,21 @@ beforeEach(async () => {
 afterEach(async () => { vi.unstubAllGlobals(); await rm(root, { recursive: true, force: true }); });
 
 describe('agent bundle install and updater', () => {
+  it('retains the separate GitHub box unit and routing through promotion, no-op and rollback', async () => {
+    const boxUnit = join(deps.units, 'imajin-github-box.service');
+    const boxRouting = join(root, 'github-box-routing');
+    await writeFile(boxUnit, 'ExecStart=/usr/bin/node /usr/local/libexec/imajin-github-box/github-tls.mjs');
+    await writeFile(boxRouting, 'api_host: 127.0.0.2');
+    expect(await promote(config, release, artifact, deps)).toBe('promoted');
+    expect(await promote(config, release, artifact, deps)).toBe('same-SHA no-op');
+    const nextSha = 'b'.repeat(40);
+    deps.check.mockResolvedValueOnce().mockResolvedValueOnce().mockRejectedValueOnce(new Error('live unavailable')).mockResolvedValueOnce();
+    await expect(promote(config, { ...release, sha: nextSha, artifactPath: `${RELEASE_PATH}/${nextSha}/artifact` }, artifact, deps))
+      .rejects.toThrow('previous service restored');
+    expect(await readFile(boxUnit, 'utf8')).toContain('imajin-github-box/github-tls.mjs');
+    expect(await readFile(boxRouting, 'utf8')).toBe('api_host: 127.0.0.2');
+    expect(deps.ctl.mock.calls.flat()).not.toContain('imajin-github-box.service');
+  });
   function keyFiles(patch = {}) {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     return { publicKey, files: {
