@@ -51,13 +51,15 @@ function ConnectorRow({ connector, agentDid }: Readonly<{ connector: SelfDiscove
   </li>;
 }
 
-export function AgentIdentityCard({ card, claimTransport }: Readonly<{ card: OperatorIdentityCard; claimTransport?: BoxClaimTransport }>) {
+export function AgentIdentityCard({ card, claimTransport, showKeys = true }: Readonly<{
+  card: OperatorIdentityCard; claimTransport?: BoxClaimTransport; showKeys?: boolean;
+}>) {
   const { identity } = card;
   return <article aria-label={`Identity card for ${card.name || identity.handle || identity.did}`}
     className="min-w-0 space-y-3 rounded border border-gray-700 p-4 [overflow-wrap:anywhere]">
     <h3 className="text-base font-semibold">{card.name || identity.handle || identity.did}</h3>
     <BoxClaimControl agentDid={identity.did} transport={claimTransport} />
-    <AgentKeysPanel agentDid={identity.did} />
+    {showKeys && <AgentKeysPanel agentDid={identity.did} />}
     <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
       <div className="min-w-0">
         <dt className="text-gray-400">Signing DID — vault credential consumer and signatures</dt>
