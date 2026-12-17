@@ -94,12 +94,20 @@ origin-form target (for example `/content/<id>/blob`, including the query),
 not the kernel mount prefix. Clients must sign that target; host binding still
 uses only `RELAY_AUTHORITY`.
 
-The relay serves the upstream 0.55 document at `/openapi.json`, advertised by
-`/.well-known/dfos-relay`'s `openapi` field. On the kernel path mount, fetch
-`/registry/relay/openapi.json`. Canonical-host reverse-proxy routing is tracked
-by #3309 (still open): it must forward the advertised root-relative
-`/openapi.json` as well as the well-known path and `/relay/*`; this code does
-not deploy a Caddy change or claim those hosts already serve without redirects.
+The embedded relay serves the upstream document at relay-local `/openapi.json`,
+advertised by its relay-local `/.well-known/dfos-relay` response. On the kernel
+mount, fetch `/registry/relay/openapi.json`; on a registry host, fetch
+`/relay/openapi.json` and `/relay/.well-known/dfos-relay`.
+The checked-in [Caddy fragment](../deploy/caddy/registry.caddy) directly serves
+`/relay`, `/relay/` and `/relay/*`, preserving query strings, while other paths
+retain their permanent redirect to the kernel's `/registry` prefix. Its
+trailing-slash rewrite avoids a Next redirect. Advertised root-relative paths
+are embedded-relay paths: the fragment does not directly expose a registry-host
+root `/openapi.json` or `/.well-known/dfos-relay`; clients must account for the
+mount rather than assume every advertised path is non-redirecting.
+Follow [environment/routing configuration](ENVIRONMENTS.md#dfos-relay-authority)
+for operator validation/reload and credential-free checks. Source configuration
+and fixture tests are not a fresh live-host verification.
 
 ## Operator runbook
 
@@ -129,7 +137,8 @@ case.
 
 `.github/workflows/relay-conformance.yml` runs the upstream
 `github.com/metalabel/dfos` `packages/relay-conformance` Go suite against a
-live dev relay. That suite's `createIdentity()` / `createContent()` helpers
+live dev relay, defaulting to `https://dev-registry.imajin.ai/relay`.
+Direct routing does not change admission. That suite's `createIdentity()` / `createContent()` helpers
 submit unsigned-request identity/content-chain operations (no `Authorization`
 header at all — self-certifying by the operation's own JWS signature, per
 the upstream protocol's actual write contract) and only use `Authorization:
