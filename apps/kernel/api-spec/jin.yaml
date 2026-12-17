@@ -1068,6 +1068,98 @@ components:
         errorMessage: { type: string, nullable: true }
 
 paths:
+  /api/agents/{did}/keys:
+    parameters:
+      - name: did
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [jin]
+      operationId: readAgentKeys
+      summary: Controller-only agent key records and recent turn attribution
+      description: >-
+        Session-only auth service. Requires a current controllersOf(did) controller,
+        checked against the authenticated actor, not the org DID. Verified
+        x-acting-as scopes the projection and must match the stored agent owner;
+        acting-for is refused. Returns principalDid, agentDid, own (provider,
+        vault status and up to 10 signed custody history action/at records per
+        provider), org (stored org owner DID and loaded inference-key metadata),
+        and the latest 20 inference usage rows for this agent. Usage fields are
+        id, turnId, provider, keySource, speakerDid, speakerReferenceId, createdAt.
+        keySource is speaker_personal / agent_own / speaker_org_grant / org;
+        older unattributed rows remain null, never inferred. Loaded org metadata
+        is not proof of runtime access. No unseal, key values, vault field names,
+        ciphertext or wrapped material. All responses are private, no-store.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Metadata-only agent key projection }
+        "401": { description: Session required }
+        "403": { description: Current controller required or acting context refused }
+        "404": { description: Unknown or inactive agent }
+        "503": { description: Generic metadata failure; exception text never returned }
+    post:
+      tags: [jin]
+      operationId: sealAgentOwnKey
+      summary: Seal an agent's own inference key through the existing vault path
+      description: >-
+        Same session/controller/context authorization as GET. The target vault
+        owner is always the agent DID, never the human or acting org. The
+        write-only token is accepted in the JSON body only, never a URL.
+        Uses the existing provider sealApiKey helper; superseded custody
+        history is retained. Does not grant inference scopes. A model must
+        still be selected. Records a node-signed connector.agent-key attestation
+        with actor, provider and action only. Success returns the same metadata
+        projection as GET, never token or model input. Failures never echo input
+        or vault/provider exception text.
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [provider, token]
+              properties:
+                provider: { type: string, enum: [gemini, anthropic, xai, openai, moonshot, zai, openrouter] }
+                token: { type: string, minLength: 1, maxLength: 16384, writeOnly: true, description: Nonblank after trimming }
+                modelId: { type: string, minLength: 1, maxLength: 200, description: Nonblank and must not contain the token }
+      responses:
+        "201": { description: Sealed; metadata-only projection }
+        "400": { description: Invalid JSON, unsupported provider, unexpected field or invalid token/model }
+        "401": { description: Session required }
+        "403": { description: Controller required or acting context refused }
+        "404": { description: Unknown or inactive agent }
+        "503": { description: Generic operation failure without exception or input text }
+    delete:
+      tags: [jin]
+      operationId: removeAgentOwnKey
+      summary: Withdraw agent-key access while retaining signed custody history
+      description: >-
+        Same authorization as GET. JSON body contains only provider from POST's
+        enum. Uses the existing connector revoke helper and appends a signed
+        vault tombstone (including pending Tier 1 or legacy entries); no rows
+        or custody history are deleted. Records connector.agent-key metadata
+        attestation. Returns the same metadata projection as GET.
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [provider]
+              properties:
+                provider: { type: string, enum: [gemini, anthropic, xai, openai, moonshot, zai, openrouter] }
+      responses:
+        "200": { description: Access removed; metadata-only projection }
+        "400": { description: Provider-only JSON body required }
+        "401": { description: Session required }
+        "403": { description: Controller required or acting context refused }
+        "404": { description: Unknown or inactive agent }
+        "503": { description: Generic operation failure without exception or input text }
   /jin/api/alpha-submissions:
     get:
       servers:

@@ -24,6 +24,7 @@ import { SummaryCard } from '@imajin/ui';
 import { InferenceRoutes } from './components/InferenceRoutes';
 import { getActingAs, getActingAsHeaders } from '@imajin/ui/server';
 import OrgServiceKeys from './components/OrgServiceKeys';
+import { AgentKeysSection } from './components/AgentKeysSection';
 import { isAgentCapableSubtype } from '@/src/lib/kernel/connection-principal-policy';
 import {
   CONNECTOR_REGISTRY,
@@ -201,6 +202,7 @@ export default function ConnectionsPage() {
       <InferenceRoutes />
 
       {actingDid && <OrgServiceKeys key={actingDid} orgDid={actingDid} humanSession={humanSession} />}
+      <AgentKeysSection />
       {/* Connector grid */}
       <div className="grid gap-4 sm:grid-cols-2">
         {CONNECTOR_REGISTRY.filter(entry => !actingDid || entry.backendPending || !['static-secret', 'token-paste'].includes(entry.ingestionPattern)).map((entry) => (

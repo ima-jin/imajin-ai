@@ -48,7 +48,7 @@ export function OwnerBoxPreview() {
       className="min-h-11 rounded border border-gray-600 bg-black px-2">
       <option value="owner">Business owner</option><option value="non-owner">Non-owner</option><option value="expired">Expired code</option>
     </select></label>
-    <AgentIdentityCard key={mode} card={card} claimTransport={transport} />
+    <AgentIdentityCard key={mode} card={card} claimTransport={transport} showKeys={false} />
     {proof && <p>{proof}</p>}
   </main>;
 }

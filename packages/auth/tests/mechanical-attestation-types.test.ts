@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { ATTESTATION_TYPES, MECHANICAL_ATTESTATION_TYPES } from '../src/types/attestation';
 
 describe('MECHANICAL_ATTESTATION_TYPES (#1822)', () => {
+  it('classifies agent-key custody changes as mechanical metadata, never a countersignature', () => {
+    expect(ATTESTATION_TYPES).toContain('connector.agent-key');
+    expect(MECHANICAL_ATTESTATION_TYPES).toContain('connector.agent-key');
+  });
   it('classifies GitHub API read provenance as mechanical history, never a countersignature', () => {
     expect(ATTESTATION_TYPES).toContain('github.read');
     expect(MECHANICAL_ATTESTATION_TYPES).toContain('github.read');

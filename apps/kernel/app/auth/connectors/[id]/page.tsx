@@ -16,6 +16,7 @@ import { getConnector } from '@/src/lib/kernel/connector-registry';
 import { ActingConnectorDetail } from '../components/ActingConnectorDetail';
 import { ConnectorUsage } from '../components/ConnectorUsage';
 import { ConnectorSpendBurnDown } from '../components/ConnectorSpendBurnDown';
+import { AgentKeysSection } from '../components/AgentKeysSection';
 
 export default function ConnectorDetailPage(props: Readonly<{ params: Promise<{ id: string }> }>) {
   const params = use(props.params);
@@ -65,6 +66,7 @@ export default function ConnectorDetailPage(props: Readonly<{ params: Promise<{ 
           used to gate the model picker section, so this reuses it rather than
           hand-listing the five brain connector ids a second time. */}
       {entry.modelsRoute && <ConnectorSpendBurnDown entry={entry} />}
+      {entry.modelsRoute && <AgentKeysSection provider={entry.id} />}
 
       {/* Consent note — grant-by-edit applies to on-consent scopes below. */}
       <p className="text-center text-xs text-gray-700 mt-8">
