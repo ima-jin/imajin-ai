@@ -1,3 +1,4 @@
+<!-- Docs replay in progress; refs #2028. -->
 # Imajin
 
 **identity and authority for AI agents.**
