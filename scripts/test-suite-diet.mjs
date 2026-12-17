@@ -4,52 +4,65 @@ import { dirname, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
+const protectedPathTerms = [
+  'auth', 'permission', 'acting', 'org-', 'membership', 'presence', 'parity',
+  'migration', 'schema', 'settle', 'ledger', 'fee', 'money', 'fair', 'vault',
+  'security', 'regression', 'secret', 'trust', 'attest', 'identity', 'countersign',
+];
+
+function normalizeSubject(path, value) {
+  return value.startsWith('.')
+    ? posix.normalize(`${dirname(path)}/${value}`) : value.replace(/^@\//, 'apps/kernel/');
+}
+
+function addSubject(state, path, value) {
+  if (!/^(?:\.|@\/|@imajin\/)/.test(value)) return;
+  const normalized = normalizeSubject(path, value);
+  if (!/__(?:tests|mocks)__|\/tests\/|\/support\//.test(normalized)) state.subjects.add(normalized);
+}
+
+function readCall(node, ast, path, state) {
+  const name = node.expression.getText(ast);
+  const first = node.arguments[0];
+  const literal = first && ts.isStringLiteral(first) ? first.text : null;
+  if ((name === 'import' || name === 'require') && literal) addSubject(state, path, literal);
+  if (/^vi\.(?:mock|doMock)$/.test(name) && literal) state.mocked.add(normalizeSubject(path, literal));
+  if (/^vi\.(?:fn|mock|doMock|spyOn)$/.test(name)) state.mockCalls = true;
+  if (/importActual|requireActual/.test(name)) state.importActual = true;
+  if (/^(?:it|test)(?:\.skip|\.only)?$/.test(name) && literal) state.titles.add(literal);
+  if (/(?:^|\.)readFile(?:Sync)?$/.test(name)) state.readsSource = true;
+  if (/\.toHaveBeenCalled(?:Times|Once)$/.test(name)) state.callCounts = true;
+}
+
 // Review queues, never a deletion allowlist. Ambiguous files stay in (d).
 export function signals(path, source) {
   const ast = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-  const subjects = new Set();
-  const mocked = new Set();
-  const titles = new Set();
-  let mockCalls = false;
-  let importActual = false;
-  let readsSource = false;
-  let callCounts = false;
-  const addSubject = (value) => {
-    if (!/^(?:\.|@\/|@imajin\/)/.test(value)) return;
-    const normalized = value.startsWith('.')
-      ? posix.normalize(`${dirname(path)}/${value}`) : value.replace(/^@\//, 'apps/kernel/');
-    if (!/__(?:tests|mocks)__|\/tests\/|\/support\//.test(normalized)) subjects.add(normalized);
-  };
+  const state = { subjects: new Set(), mocked: new Set(), titles: new Set() };
   const visit = (node) => {
     if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) {
-      addSubject(node.moduleSpecifier.text);
+      addSubject(state, path, node.moduleSpecifier.text);
     }
-    if (ts.isCallExpression(node)) {
-      const name = node.expression.getText(ast);
-      const first = node.arguments[0];
-      const literal = first && ts.isStringLiteral(first) ? first.text : null;
-      if ((name === 'import' || name === 'require') && literal) addSubject(literal);
-      if (/^vi\.(?:mock|doMock)$/.test(name) && literal) mocked.add(literal);
-      if (/^vi\.(?:fn|mock|doMock|spyOn)$/.test(name)) mockCalls = true;
-      if (/importActual|requireActual/.test(name)) importActual = true;
-      if (/^(?:it|test)(?:\.skip|\.only)?$/.test(name) && literal) titles.add(literal);
-      if (/(?:^|\.)readFile(?:Sync)?$/.test(name)) readsSource = true;
-      if (/\.toHaveBeenCalled(?:Times|Once)$/.test(name)) callCounts = true;
-    }
+    if (ts.isCallExpression(node)) readCall(node, ast, path, state);
     ts.forEachChild(node, visit);
   };
   visit(ast);
-  const mockSubjects = new Set([...mocked].map((value) => value.startsWith('.')
-    ? posix.normalize(`${dirname(path)}/${value}`) : value.replace(/^@\//, 'apps/kernel/')));
   return {
-    subjects: [...subjects].sort(), titles: [...titles].sort(),
-    mockOnlyRoute: /\/app\/.*route.*\.test\./.test(path) && mockCalls && !importActual
-      && subjects.size > 0 && [...subjects].every((subject) => mockSubjects.has(subject)),
-    implementation: readsSource || callCounts,
+    subjects: [...state.subjects].sort(), titles: [...state.titles].sort(),
+    mockOnlyRoute: /\/app\/.*route.*\.test\./.test(path) && Boolean(state.mockCalls) && !state.importActual
+      && state.subjects.size > 0 && [...state.subjects].every((subject) => state.mocked.has(subject)),
+    implementation: Boolean(state.readsSource || state.callCounts),
     // Deliberately broad: review may retain more, never infer safe deletion.
-    protected: /auth|permission|acting|org-|membership|presence|parity|migration|schema|settle|ledger|fee|money|fair|vault|security|regression/i.test(path)
-      || /\b(?:401|403)\b|resolveActingDid|actingAs|PGlite/.test(source),
+    protected: protectedPathTerms.some((term) => path.toLowerCase().includes(term))
+      || /\b(?:401|403)\b|resolveActingDid|actingAs|PGlite|requireMcpGrant|resolveActiveGrant|insufficient_scope|VaultDelegationError|ATTESTATION_INTERNAL_API_KEY/.test(source)
+      || /fail.closed|principal|actAs|credential|production gate|never executes env-file|sealed key/i.test(source),
   };
+}
+
+function reviewClass(file, repeated) {
+  if (file.signals.protected) return 'd';
+  if (file.signals.mockOnlyRoute) return 'a';
+  if (repeated.has(file.path)) return 'b';
+  return file.signals.implementation ? 'c' : 'd';
 }
 
 export function classify(files) {
@@ -69,17 +82,16 @@ export function classify(files) {
     duplicateCandidates,
     files: files.map((file) => ({
       ...file,
-      class: file.signals.protected ? 'd' : file.signals.mockOnlyRoute ? 'a'
-        : repeated.has(file.path) ? 'b' : file.signals.implementation ? 'c' : 'd',
+      class: reviewClass(file, repeated),
     })),
   };
 }
 
-export function profile(root, report) {
+export function profile(root, report, reportRoot = root) {
   const paths = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).trim().split('\n');
   const discovered = paths.filter((path) => /\.test\.(?:tsx?|mjs)$/.test(path));
   const measured = new Map(report.testResults.map((result) => [
-    relative(root, result.name).split('\\').join('/'),
+    relative(reportRoot, result.name).split('\\').join('/'),
     {
       durationMs: Math.max(0, result.endTime - result.startTime),
       status: result.status, tests: result.assertionResults.length,
@@ -90,7 +102,8 @@ export function profile(root, report) {
     signals: signals(path, readFileSync(resolve(root, path), 'utf8')),
   })));
   const areas = {};
-  const classes = {};
+  const classes = Object.fromEntries(['a', 'b', 'c', 'd']
+    .map((key) => [key, { files: 0, measuredFiles: 0, durationMs: 0 }]));
   for (const file of classified.files) {
     const area = file.path.startsWith('apps/kernel/')
       ? file.path.split('/').slice(0, 4).join('/') : file.path.split('/').slice(0, 2).join('/');
@@ -102,7 +115,7 @@ export function profile(root, report) {
     }
   }
   return {
-    measuredSourceSha: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+    inventoryHeadSha: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
     method: 'Vitest JSON endTime-startTime; summed file execution, not wall time, collection or coverage cost. Classes are ordered conservative review queues: protected d > a > b > c > retained d. Same subject/title is only a near-duplicate signal, not proof of interchangeable coverage. Unmeasured files have no duration.',
     totals: {
       trackedFiles: discovered.length, reportedFiles: measured.size,
@@ -118,7 +131,7 @@ export function profile(root, report) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [root, json] = process.argv.slice(2);
-  if (!root || !json) throw new Error('Usage: node spikes/test-suite-diet.mjs ROOT VITEST_JSON');
-  process.stdout.write(`${JSON.stringify(profile(resolve(root), JSON.parse(readFileSync(json, 'utf8'))), null, 2)}\n`);
+  const [root, json, reportRoot] = process.argv.slice(2);
+  if (!root || !json) throw new Error('Usage: node scripts/test-suite-diet.mjs ROOT VITEST_JSON [REPORT_ROOT]');
+  process.stdout.write(`${JSON.stringify(profile(resolve(root), JSON.parse(readFileSync(json, 'utf8')), reportRoot), null, 2)}\n`);
 }
