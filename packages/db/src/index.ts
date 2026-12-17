@@ -1,4 +1,6 @@
-export { createDb, getClient } from './client';
+export { createDb, getClient, getDatabasePoolHealth } from './client';
+export { isPoolCheckoutStuck } from './bounds';
+export type { PoolHealth } from './bounds';
 export { checkDatabaseLiveness } from './liveness';
 export { deferAfterCommit } from './transaction-effects';
 export type { AnyDatabase, PostgresJsDatabase } from './client';

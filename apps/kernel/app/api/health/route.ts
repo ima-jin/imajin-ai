@@ -10,7 +10,7 @@ import { registryAppBaseUrl } from '@/src/lib/apps/public-url';
 // never by reading another service's DB directly. Kernel doesn't use
 // createAppHealthHandler itself since its own route also aggregates other
 // services, but shares the pieces that do.
-import { checkAppMigrations, checkDatabaseLiveness, hasPendingMigrations, type MigrationStatus } from '@imajin/db';
+import { checkAppMigrations, checkDatabaseLiveness, getDatabasePoolHealth, hasPendingMigrations, isPoolCheckoutStuck, type MigrationStatus } from '@imajin/db';
 // #2412: the vault file is per-environment state that can silently go missing
 // (a wrong VAULT_PATH once left prod with every sealed secret unresolved while
 // this endpoint reported green). Surfaces path / entry count / last-load time
@@ -104,16 +104,18 @@ export async function GET(request: Request) {
   // Test this process's actual pool without registry/vault/HTTP fan-out.
   if (request && new URL(request.url).searchParams.get('liveness') === '1') {
     const database = await checkDatabaseLiveness();
+    const pool = getDatabasePoolHealth();
+    const alive = database && !isPoolCheckoutStuck(pool);
     return NextResponse.json(
-      { status: database ? 'alive' : 'unavailable', database },
-      { status: database ? 200 : 503 },
+      { status: alive ? 'alive' : 'unavailable', database, pool },
+      { status: alive ? 200 : 503 },
     );
   }
   let services: OperationalApp[];
   try {
     services = await listOperationalApps();
   } catch {
-    return NextResponse.json({ status: 'degraded', error: 'registry_unavailable' }, { status: 503 });
+    return NextResponse.json({ status: 'degraded', error: 'registry_unavailable', pool: getDatabasePoolHealth() }, { status: 503 });
   }
   const [checks, migrations, vault] = await Promise.all([
     Promise.all(services.map(checkService)),
@@ -126,14 +128,17 @@ export async function GET(request: Request) {
   // #2384: degraded if kernel's own schema, or any relayed service's schema, has pending migrations.
   const anyMigrationsPending = hasPendingMigrations(migrations) || checks.some(c => hasPendingMigrations(c.migrations));
   const vaultDegraded = isVaultDegraded(vault);
+  const pool = getDatabasePoolHealth();
+  const poolStuck = isPoolCheckoutStuck(pool);
 
   return NextResponse.json({
-    status: (() => { if (anyDown || anyMigrationsPending || vaultDegraded) { return 'degraded'; } if (allUp) { return 'operational'; } return 'degraded'; })(),
+    status: (() => { if (anyDown || anyMigrationsPending || vaultDegraded || poolStuck) { return 'degraded'; } if (allUp) { return 'operational'; } return 'degraded'; })(),
     version: process.env.NEXT_PUBLIC_VERSION || '0.0.0',
     build: process.env.NEXT_PUBLIC_BUILD_HASH || 'dev',
     timestamp: new Date().toISOString(),
     migrations,
     vault,
+    pool,
     services: checks,
-  });
+  }, { status: poolStuck ? 503 : 200 });
 }

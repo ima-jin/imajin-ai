@@ -8,6 +8,8 @@
  * marked prod "degraded" for a config bug rather than a real outage.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
+import type postgres from 'postgres';
+import { boundSql, getPoolHealth } from '../../../../../../packages/db/src/bounds';
 import { operationalRegistryRows } from '@/src/lib/kernel/__tests__/fixtures/third-party-app';
 
 const { registryWhere } = vi.hoisted(() => ({ registryWhere: vi.fn() }));
@@ -34,8 +36,8 @@ function waitForAbort(_url: string, options: RequestInit): Promise<Response> {
 // connection; the default resolves "caught up" so it never accidentally
 // trips the degraded assertions below. hasPendingMigrations is left real
 // (via importOriginal) since it's pure logic with no DB dependency.
-const { checkAppMigrationsMock, checkDatabaseLivenessMock } = vi.hoisted(() => ({
-  checkAppMigrationsMock: vi.fn(), checkDatabaseLivenessMock: vi.fn(),
+const { checkAppMigrationsMock, checkDatabaseLivenessMock, getDatabasePoolHealthMock } = vi.hoisted(() => ({
+  checkAppMigrationsMock: vi.fn(), checkDatabaseLivenessMock: vi.fn(), getDatabasePoolHealthMock: vi.fn(),
 }));
 
 // #2412: the route reports vault status via getVaultHealth(); mocked so these
@@ -55,7 +57,10 @@ const HEALTHY_VAULT = {
 
 vi.mock('@imajin/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@imajin/db')>();
-  return { ...actual, checkAppMigrations: checkAppMigrationsMock, checkDatabaseLiveness: checkDatabaseLivenessMock };
+  return {
+    ...actual, checkAppMigrations: checkAppMigrationsMock, checkDatabaseLiveness: checkDatabaseLivenessMock,
+    getDatabasePoolHealth: getDatabasePoolHealthMock,
+  };
 });
 
 // Warm the route module's cold transitive import (config, db, vault) in a hook
@@ -81,6 +86,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 200 })));
   checkAppMigrationsMock.mockReset().mockResolvedValue(CAUGHT_UP);
   checkDatabaseLivenessMock.mockReset().mockResolvedValue(true);
+  getDatabasePoolHealthMock.mockReset().mockReturnValue({ max: 10, inFlight: 0, oldestCheckoutMs: 0 });
+  vi.stubEnv('DB_POOL_CHECKOUT_THRESHOLD_MS', '300000');
   getVaultHealthMock.mockReset().mockResolvedValue(HEALTHY_VAULT);
 });
 
@@ -96,7 +103,9 @@ describe('GET /api/health', () => {
     const { GET } = await import('../route');
     const response = await GET(new Request('http://localhost:7000/api/health?liveness=1'));
     expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ status: 'unavailable', database: false });
+    expect(await response.json()).toEqual({
+      status: 'unavailable', database: false, pool: { max: 10, inFlight: 0, oldestCheckoutMs: 0 },
+    });
     expect(fetch).not.toHaveBeenCalled();
     expect(registryWhere).not.toHaveBeenCalled();
   });
@@ -105,7 +114,9 @@ describe('GET /api/health', () => {
     const { GET } = await import('../route');
     const response = await GET(new Request('http://localhost:7000/api/health?liveness=1'));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: 'alive', database: true });
+    expect(await response.json()).toEqual({
+      status: 'alive', database: true, pool: { max: 10, inFlight: 0, oldestCheckoutMs: 0 },
+    });
     expect(checkDatabaseLivenessMock).toHaveBeenCalledOnce();
     expect(registryWhere).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
@@ -117,8 +128,56 @@ describe('GET /api/health', () => {
     const { GET } = await import('../route');
     const response = await GET();
     expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ status: 'degraded', error: 'registry_unavailable' });
+    expect(await response.json()).toEqual({
+      status: 'degraded', error: 'registry_unavailable', pool: { max: 10, inFlight: 0, oldestCheckoutMs: 0 },
+    });
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['', '?liveness=1'])('reports numeric pool health, trips only past the threshold, and recovers after a query %s', async suffix => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    let finish!: (value: unknown) => void;
+    const query = Object.assign(new Promise(resolve => { finish = resolve; }), {
+      state: {}, cancel: vi.fn(),
+    });
+    const raw = Object.assign(vi.fn(() => query), { options: { max: 10 } });
+    const sql = boundSql(raw as unknown as ReturnType<typeof postgres>, { acquireMs: 0, queryMs: 0 });
+    getDatabasePoolHealthMock.mockImplementation(() => getPoolHealth(sql));
+    const { GET } = await import('../route');
+    const request = new Request(`http://localhost:7000/api/health${suffix}`);
+    const pending = Promise.resolve(sql`SELECT 1`);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect((await GET(request)).status).toBe(200);
+    await vi.advanceTimersByTimeAsync(1);
+    const stuck = await GET(request);
+    expect(stuck.status).toBe(503);
+    expect((await stuck.json()).pool).toEqual({ max: 10, inFlight: 1, oldestCheckoutMs: 300_001 });
+    vi.stubEnv('DB_POOL_CHECKOUT_THRESHOLD_MS', '0');
+    expect((await GET(request)).status).toBe(200);
+    vi.stubEnv('DB_POOL_CHECKOUT_THRESHOLD_MS', '10');
+    expect((await GET(request)).status).toBe(503);
+    finish([]);
+    await pending;
+    const healthy = await GET(request);
+    expect(healthy.status).toBe(200);
+    expect((await healthy.json()).pool).toEqual({ max: 10, inFlight: 0, oldestCheckoutMs: 0 });
+  });
+
+  it('never trips a normal query cycle and exposes no pool connection details', async () => {
+    const query = Object.assign(Promise.resolve([]), { state: {}, cancel: vi.fn() });
+    const raw = Object.assign(vi.fn(() => query), { options: { max: 10 } });
+    const sql = boundSql(raw as unknown as ReturnType<typeof postgres>, { acquireMs: 100, queryMs: 400 });
+    getDatabasePoolHealthMock.mockImplementation(() => getPoolHealth(sql));
+    await sql`SELECT 1`;
+    const { GET } = await import('../route');
+    const response = await GET();
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.pool).toEqual({ max: 10, inFlight: 0, oldestCheckoutMs: 0 });
+    expect(Object.values(body.pool).every(value => typeof value === 'number')).toBe(true);
+    vi.stubEnv('DB_POOL_CHECKOUT_THRESHOLD_MS', '0');
+    checkDatabaseLivenessMock.mockResolvedValue(false);
+    expect((await GET(new Request('http://localhost:7000/api/health?liveness=1'))).status).toBe(503);
   });
 
   it('does not append health paths to registered deep links, queries or fragments', async () => {

@@ -24,6 +24,34 @@ export function timeoutSetting(env: NodeJS.ProcessEnv, name: string, fallback: n
 }
 
 type Sql = ReturnType<typeof postgres>;
+type Checkouts = Map<object, number> | null;
+const POOL_HEALTH = Symbol.for('imajin.db.pool-health');
+
+export interface PoolHealth {
+  max: number;
+  inFlight: number;
+  oldestCheckoutMs: number;
+}
+
+/** Read the wrapper's state, including across duplicate module loads. No SQL. */
+export function getPoolHealth(sql: Sql): PoolHealth {
+  return Reflect.get(sql, POOL_HEALTH) as PoolHealth;
+}
+
+export function isPoolCheckoutStuck(pool: PoolHealth, env = process.env): boolean {
+  const threshold = timeoutSetting(env, 'DB_POOL_CHECKOUT_THRESHOLD_MS', 300_000);
+  return threshold > 0 && pool.oldestCheckoutMs > threshold;
+}
+
+function poolHealth(sql: Sql, checkouts: Checkouts): PoolHealth {
+  const now = performance.now();
+  let oldest = now;
+  if (checkouts) {
+    for (const started of checkouts.values()) oldest = Math.min(oldest, started);
+  }
+  return { max: sql.options.max, inFlight: checkouts?.size ?? 0, oldestCheckoutMs: Math.max(0, now - oldest) };
+}
+
 type Pending = Promise<unknown> & {
   cancel(): void;
   // postgres.js 3.x cancel() uses this same field to distinguish queued work.
@@ -46,11 +74,12 @@ function cancelQuery(query: Pending): void {
 }
 
 /** Bound lazy postgres.js queries without eagerly executing SQL fragments. */
-function boundQuery(query: Pending, bounds: DatabaseBounds, assertActive: () => void): Pending {
+function boundQuery(query: Pending, bounds: DatabaseBounds, assertActive: () => void, checkouts: Checkouts): Pending {
   let result: Promise<unknown> | undefined;
   function execute(): Promise<unknown> {
     if (result) return result;
     assertActive();
+    checkouts?.set(query, performance.now());
     let acquireTimer: ReturnType<typeof setTimeout> | undefined;
     let queryTimer: ReturnType<typeof setTimeout> | undefined;
     let rejectDeadline: (error: Error) => void;
@@ -68,6 +97,7 @@ function boundQuery(query: Pending, bounds: DatabaseBounds, assertActive: () => 
     // Total client deadline includes checkout and response consumption.
     if (bounds.queryMs > 0) queryTimer = setTimeout(() => expire('DB_QUERY_TIMEOUT'), bounds.queryMs);
     result = Promise.race([deadline, query]).finally(() => {
+      checkouts?.delete(query);
       clearTimeout(acquireTimer);
       clearTimeout(queryTimer);
     });
@@ -115,7 +145,7 @@ async function acquire<T>(
 }
 
 function transaction(
-  target: Sql, method: 'begin' | 'savepoint', args: unknown[], bounds: DatabaseBounds,
+  target: Sql, method: 'begin' | 'savepoint', args: unknown[], bounds: DatabaseBounds, checkouts: Checkouts,
 ): Promise<unknown> {
   const callback = args.at(-1) as (sql: Sql) => unknown;
   const effects = transactionEffects();
@@ -124,6 +154,7 @@ function transaction(
   let rejectTimeout!: (error: Error) => void;
   let completionTimer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => { rejectTimeout = reject; });
+  checkouts?.set(deadline, performance.now());
   const started = new Promise<void>(resolve => { acquired = resolve; });
   const run = async (sql: Sql) => {
     acquired?.();
@@ -134,7 +165,7 @@ function transaction(
     let active = true;
     const scoped = boundSql(sql, bounds, () => {
       if (!active || !effects.isActive()) throw new DatabaseTimeoutError('DB_QUERY_TIMEOUT');
-    });
+    }, null);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const work = effects.run(() => callback(scoped));
@@ -152,8 +183,16 @@ function transaction(
       ]);
     } finally { active = false; effects.close(); clearTimeout(timer); }
   };
-  const pending = Reflect.apply(Reflect.get(target, method), target, [...args.slice(0, -1), run]) as Promise<unknown>;
-  // Stop measuring checkout once the transaction callback receives its connection.
+  let pending: Promise<unknown>;
+  try {
+    pending = Reflect.apply(Reflect.get(target, method), target, [...args.slice(0, -1), run]) as Promise<unknown>;
+  } catch (error) {
+    checkouts?.delete(deadline);
+    effects.close();
+    throw error;
+  }
+  // Stop the acquire deadline once the callback receives its connection.
+  // The metric still covers the entire transaction, including COMMIT.
   const checkout = acquire(Promise.race([
     pending.then(() => undefined), started,
   ]), bounds.acquireMs, () => undefined).then(() => pending).catch(error => {
@@ -161,28 +200,51 @@ function transaction(
     throw error;
   });
   return Promise.race([checkout, deadline]).then(async value => {
+    checkouts?.delete(deadline);
     clearTimeout(completionTimer);
     await effects.committed();
     return value;
-  }).finally(() => { effects.close(); clearTimeout(completionTimer); });
+  }).finally(() => { checkouts?.delete(deadline); effects.close(); clearTimeout(completionTimer); });
+}
+
+async function reservation(target: Sql, bounds: DatabaseBounds, assertActive: () => void, checkouts: Checkouts) {
+  assertActive();
+  const pending = target.reserve();
+  checkouts?.set(pending, performance.now());
+  try {
+    const reserved = await acquire(pending, bounds.acquireMs, late => late.release());
+    // The reservation owns the slot; its queries must not double count.
+    return boundSql(reserved, bounds, assertActive, checkouts, pending);
+  } catch (error) {
+    checkouts?.delete(pending);
+    throw error;
+  }
 }
 
 /** Keep SQL helpers/fragments intact; wrap only executable queries and scopes. */
-export function boundSql<T extends Sql>(sql: T, bounds: DatabaseBounds, assertActive = () => undefined): T {
+export function boundSql<T extends Sql>(
+  sql: T, bounds: DatabaseBounds, assertActive: () => void = () => undefined, checkouts: Checkouts = new Map(),
+  reservedCheckout?: object,
+): T {
+  const queryCheckouts = reservedCheckout ? null : checkouts;
   const wrap = (value: unknown) => value && typeof value === 'object' && 'cancel' in value && 'then' in value
-    ? boundQuery(value as Pending, bounds, assertActive) : value;
+    ? boundQuery(value as Pending, bounds, assertActive, queryCheckouts) : value;
   return new Proxy(sql, {
     apply(target, thisArg, args) { assertActive(); return wrap(Reflect.apply(target, thisArg, args)); },
     get(target, property) {
+      if (property === POOL_HEALTH) return poolHealth(target, checkouts);
       if (property === 'PostgresError') return target.PostgresError;
+      if (property === 'release' && reservedCheckout) {
+        return () => {
+          try { return Reflect.apply(Reflect.get(target, property) as () => void, target, []); }
+          finally { checkouts?.delete(reservedCheckout); }
+        };
+      }
       if (property === 'begin' || property === 'savepoint') {
-        return (...args: unknown[]) => { assertActive(); return transaction(target, property, args, bounds); };
+        return (...args: unknown[]) => { assertActive(); return transaction(target, property, args, bounds, queryCheckouts); };
       }
       if (property === 'reserve') {
-        return async () => {
-          const reserved = await acquire(target.reserve(), bounds.acquireMs, late => late.release());
-          return boundSql(reserved, bounds);
-        };
+        return () => reservation(target, bounds, assertActive, checkouts);
       }
       const value = Reflect.get(target, property, target);
       if (typeof value !== 'function') return value;

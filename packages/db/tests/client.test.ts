@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 const { create } = vi.hoisted(() => ({
   create: vi.fn(() => Object.assign(() => undefined, {
-    options: { connection: { statement_timeout: 0, idle_in_transaction_session_timeout: 0 } },
+    options: { max: 10, connection: { statement_timeout: 0, idle_in_transaction_session_timeout: 0 } },
   })),
 }));
 vi.mock('postgres', () => ({ default: create }));
@@ -11,7 +11,9 @@ afterEach(() => {
 });
 it('configures conservative server startup timeouts without changing max 10', async () => {
   vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
-  const { getClient } = await import('../src/client');
+  const { getClient, getDatabasePoolHealth } = await import('../src/client');
+  expect(getDatabasePoolHealth()).toEqual({ max: 10, inFlight: 0, oldestCheckoutMs: 0 });
+  expect(create).not.toHaveBeenCalled();
   expect(getClient()).toBe(getClient());
   expect(create).toHaveBeenCalledOnce();
   expect(getClient().options.connection).toMatchObject({
@@ -20,6 +22,7 @@ it('configures conservative server startup timeouts without changing max 10', as
   vi.resetModules();
   const duplicate = await import('../src/client');
   expect(duplicate.getClient()).toBe(getClient());
+  expect(duplicate.getDatabasePoolHealth()).toEqual(getDatabasePoolHealth());
   expect(create).toHaveBeenCalledOnce();
   expect(create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
     max: 10, idle_timeout: 20, connect_timeout: 10,

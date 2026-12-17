@@ -1,6 +1,6 @@
 import postgres from 'postgres';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { boundSql, timeoutSetting } from '../src/bounds';
+import { boundSql, getPoolHealth, isPoolCheckoutStuck, timeoutSetting } from '../src/bounds';
 import { deferAfterCommit } from '../src/transaction-effects';
 
 const bounds = { acquireMs: 100, queryMs: 400 };
@@ -18,13 +18,151 @@ function fixture(assigned = false) {
     values() { return this; },
     raw() { return this; },
   });
-  const sql = Object.assign(vi.fn(() => query), { unsafe: vi.fn(() => query) });
+  const sql = Object.assign(vi.fn(() => query), { unsafe: vi.fn(() => query), options: { max: 10 } });
   return { ...pending, query, sql: sql as unknown as ReturnType<typeof postgres> };
 }
-beforeEach(() => { vi.useFakeTimers(); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] }); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('shared DB bounds', () => {
+  it('counts only execution, reuses one entry, and resets to numeric zero after success', async () => {
+    const f = fixture(true);
+    const sql = boundSql(f.sql, bounds);
+    const query = sql.unsafe('SELECT 1').raw();
+    expect(getPoolHealth(sql)).toEqual({ max: 10, inFlight: 0, oldestCheckoutMs: 0 });
+    const first = Promise.resolve(query);
+    await vi.advanceTimersByTimeAsync(20);
+    const second = Promise.resolve(query);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(getPoolHealth(sql)).toEqual({ max: 10, inFlight: 1, oldestCheckoutMs: 50 });
+    f.resolve([]);
+    await Promise.all([first, second]);
+    expect(getPoolHealth(sql)).toEqual({ max: 10, inFlight: 0, oldestCheckoutMs: 0 });
+    await query;
+    expect(getPoolHealth(sql).inFlight).toBe(0);
+  });
+  it('uses the oldest outstanding start, independently of wall-clock changes and other pools', async () => {
+    const first = fixture(true);
+    const second = fixture(true);
+    const raw = Object.assign(vi.fn(), { options: { max: 2 } });
+    raw.mockReturnValueOnce(first.query).mockReturnValueOnce(second.query);
+    const sql = boundSql(raw as unknown as typeof first.sql, { acquireMs: 0, queryMs: 0 });
+    const a = Promise.resolve(sql`SELECT 1`);
+    await vi.advanceTimersByTimeAsync(100);
+    const b = Promise.resolve(sql`SELECT 2`);
+    await vi.advanceTimersByTimeAsync(50);
+    vi.setSystemTime(new Date('2000-01-01'));
+    expect(getPoolHealth(sql)).toEqual({ max: 2, inFlight: 2, oldestCheckoutMs: 150 });
+    expect(getPoolHealth(boundSql(fixture().sql, bounds)).inFlight).toBe(0);
+    first.resolve([]);
+    await a;
+    expect(getPoolHealth(sql).oldestCheckoutMs).toBe(50);
+    second.resolve([]);
+    await b;
+    expect(getPoolHealth(sql).inFlight).toBe(0);
+  });
+  it.each(['error', 'acquire', 'query', 'cancel'])('removes the entry on %s settlement', async kind => {
+    const f = fixture(kind !== 'acquire');
+    const sql = boundSql(f.sql, bounds);
+    const query = sql.unsafe('SELECT 1');
+    const settled = expect(query).rejects.toThrow();
+    expect(getPoolHealth(sql).inFlight).toBe(1);
+    if (kind === 'error') f.reject(new Error('failed'));
+    else if (kind === 'cancel') query.cancel();
+    else await vi.advanceTimersByTimeAsync(401);
+    await settled;
+    expect(getPoolHealth(sql)).toEqual({ max: 10, inFlight: 0, oldestCheckoutMs: 0 });
+  });
+  it('removes deadline entries even when cancellation cannot settle the underlying query', async () => {
+    const f = fixture(true);
+    Object.assign(f.query, { canceller: () => new Promise(() => undefined) });
+    const sql = boundSql(f.sql, bounds);
+    const settled = expect(sql`SELECT 1`).rejects.toThrow('DB_QUERY_TIMEOUT');
+    await vi.advanceTimersByTimeAsync(401);
+    await settled;
+    expect(getPoolHealth(sql).inFlight).toBe(0);
+    f.resolve([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getPoolHealth(sql).inFlight).toBe(0);
+  });
+  it.each(['success', 'error', 'deadline', 'throw'])('tracks the whole transaction once through %s', async kind => {
+    const f = fixture(true);
+    const commit = deferred<unknown>();
+    Object.assign(f.sql, {
+      begin: (callback: (sql: typeof f.sql) => unknown) => {
+        if (kind === 'throw') throw new Error('synchronous failure');
+        return Promise.resolve(callback(f.sql)).then(() => commit.promise);
+      },
+      savepoint: (callback: (sql: typeof f.sql) => unknown) => Promise.resolve(callback(f.sql)),
+    });
+    const sql = boundSql(f.sql, bounds);
+    if (kind === 'throw') {
+      expect(() => sql.begin(() => undefined)).toThrow('synchronous failure');
+    } else {
+      const work = sql.begin(async tx => {
+        await tx.savepoint(async nested => {
+          const query = Promise.resolve(nested`SELECT 1`);
+          await Promise.resolve();
+          expect(getPoolHealth(sql).inFlight).toBe(1);
+          f.resolve([]);
+          await query;
+        });
+      });
+      const settled = kind === 'success' ? work : expect(work).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(getPoolHealth(sql)).toEqual({ max: 10, inFlight: 1, oldestCheckoutMs: 20 });
+      if (kind === 'success') commit.resolve('committed');
+      else if (kind === 'error') commit.reject(new Error('commit failed'));
+      else await vi.advanceTimersByTimeAsync(401);
+      await settled;
+    }
+    expect(getPoolHealth(sql).inFlight).toBe(0);
+  });
+  it.each(['release', 'reject', 'deadline'])('tracks reservations through %s without double counting queries', async kind => {
+    const f = fixture(true);
+    const connection = deferred<ReturnType<typeof postgres>>();
+    const release = vi.fn();
+    Object.assign(f.sql, { reserve: () => connection.promise, release });
+    const sql = boundSql(f.sql, bounds);
+    const reserved = sql.reserve();
+    expect(getPoolHealth(sql).inFlight).toBe(1);
+    if (kind === 'release') {
+      connection.resolve(f.sql);
+      const scoped = await reserved;
+      const query = Promise.resolve(scoped`SELECT 1`);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(getPoolHealth(sql).inFlight).toBe(1);
+      f.resolve([]);
+      await query;
+      expect(getPoolHealth(sql).inFlight).toBe(1);
+      scoped.release();
+      expect(release).toHaveBeenCalledOnce();
+    } else {
+      const settled = expect(reserved).rejects.toThrow();
+      if (kind === 'reject') connection.reject(new Error('checkout failed'));
+      else await vi.advanceTimersByTimeAsync(101);
+      await settled;
+      if (kind === 'deadline') {
+        connection.resolve(f.sql);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(release).toHaveBeenCalledOnce();
+      }
+    }
+    expect(getPoolHealth(sql)).toEqual({ max: 10, inFlight: 0, oldestCheckoutMs: 0 });
+  });
+  it('uses a strict five-minute default, supports overrides, and lets zero disable the signal', () => {
+    const pool = { max: 10, inFlight: 1, oldestCheckoutMs: 300_000 };
+    expect(isPoolCheckoutStuck(pool, {})).toBe(false);
+    pool.oldestCheckoutMs++;
+    expect(isPoolCheckoutStuck(pool, {})).toBe(true);
+    expect(isPoolCheckoutStuck(pool, { DB_POOL_CHECKOUT_THRESHOLD_MS: '0' })).toBe(false);
+    expect(isPoolCheckoutStuck({ ...pool, oldestCheckoutMs: 11 }, { DB_POOL_CHECKOUT_THRESHOLD_MS: '10' })).toBe(true);
+  });
+  it.each(['-1', '', '1.5', 'NaN', '2147483648'])('rejects invalid pool threshold %s', value => {
+    expect(() => isPoolCheckoutStuck(
+      { max: 10, inFlight: 0, oldestCheckoutMs: 0 }, { DB_POOL_CHECKOUT_THRESHOLD_MS: value },
+    )).toThrow('DB_POOL_CHECKOUT_THRESHOLD_MS must be a non-negative integer');
+  });
   it('preserves the native error constructor rather than wrapping it as a method', () => {
     const f = fixture();
     class DriverError extends Error {}
@@ -62,13 +200,17 @@ describe('shared DB bounds', () => {
   it('delivers effects only after a successful transaction completes', async () => {
     const f = fixture();
     let committed = false;
-    const deliver = vi.fn(async () => { expect(committed).toBe(true); });
+    const sql = boundSql(f.sql, bounds);
+    const deliver = vi.fn(async () => {
+      expect(committed).toBe(true);
+      expect(getPoolHealth(sql).inFlight).toBe(0);
+    });
     Object.assign(f.sql, { begin: async (callback: (sql: typeof f.sql) => unknown) => {
       const value = await callback(f.sql);
       committed = true;
       return value;
     } });
-    expect(await boundSql(f.sql, bounds).begin(async () => {
+    expect(await sql.begin(async () => {
       deferAfterCommit(deliver);
       return 'result';
     })).toBe('result');
