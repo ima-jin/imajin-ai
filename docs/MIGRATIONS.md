@@ -33,6 +33,55 @@ node scripts/migrate.mjs --owner kernel
    and `-- owner: kernel`; app-owned SQL belongs in its app repository.
 4. Commit — it runs automatically on next deploy
 
+### Schema reuse review and generated catalog
+
+Before adding a table, column, index or enum value, read the generated
+[kernel schema summary](db/schema-summary.md) and the relevant `/spec` fields.
+Every migration PR must carry a **Schema reuse** section naming the existing
+tables, columns and `/spec` fields considered, and explaining why each new
+element is not covered. Missing section = human-review send-back, **not** a CI
+failure. Overlap findings are suggestions, not proof of duplication.
+
+New migrations should include a one-line SQL `COMMENT ON TABLE` and
+`COMMENT ON COLUMN` purpose for each new table/column. Explain the domain
+meaning, not merely repeat its name. These comments are the summary’s purpose
+source; existing table ownership notes are a fallback. Do not edit applied SQL
+to backfill comments; any future DDL belongs in its own migration.
+
+The following commands are static SQL analysis only. No database, environment
+file or credentials are needed:
+
+```bash
+node scripts/generate-schema-summary.mjs --write
+node scripts/generate-schema-summary.mjs --check
+node scripts/check-schema-overlap.mjs --base origin/main
+node scripts/check-schema-overlap.mjs --replay
+```
+
+Commit the regenerated summary with migration changes. CI compares generated
+bytes with the committed file and gates only on staleness. The separate overlap
+job is explicitly nonblocking, including reporting errors, and writes the step
+summary plus one updated bot PR comment (fork PRs get summary-only output).
+It never enforces the PR-body section.
+
+The parser in `scripts/lib/migration-ownership-parser.mjs` reads the manifest
+baseline and active root successors, never the archive or external app schemas.
+It tracks literal CREATE/ALTER/DROP table/column/index/constraint DDL, enum
+additions and COMMENT ON, including literal guarded DDL in DO blocks; it does
+not execute functions, dynamic SQL, or infer runtime JSON keys. For new SQL
+syntax, add a parser fixture alongside the migration so the catalog remains
+meaningful.
+
+The [replay audit](db/schema-overlap-audit.md) compares the baseline as a whole
+internally, then each successor’s additions against the preceding schema.
+Candidates are ranked by name tokens (including identity/actor synonyms),
+type and FK target, identical indexes, and possible JSONB storage. Generic
+cross-table boilerplate is suppressed; same-type-only hints stay within a
+table. The full report retains lower-confidence false positives for review.
+Consolidation cards are follow-up work: migrate then deprecate, with an
+attestation for each state change, no row deletes. This tooling does not
+consolidate, rename, drop, or deprecate anything.
+
 ### Scaffolding from Schema Changes
 
 ```bash

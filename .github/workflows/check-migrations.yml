@@ -10,6 +10,55 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  schema-summary:
+    name: Generated kernel schema summary
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check generated summary staleness
+        run: node scripts/generate-schema-summary.mjs --check
+
+  schema-overlap:
+    name: Schema overlap advisory (nonblocking)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Warn about schema reuse candidates
+        continue-on-error: true
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: node scripts/check-schema-overlap.mjs --base "$BASE_REF" --output "$RUNNER_TEMP/schema-overlap.md"
+      - name: Update single advisory PR comment
+        continue-on-error: true
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7
+        with:
+          script: |
+            const { readFileSync } = await import('node:fs');
+            const { publishOverlapComment } = await import(
+              `${process.env.GITHUB_WORKSPACE}/scripts/lib/schema-overlap-comment.mjs`
+            );
+            await publishOverlapComment({
+              github, context,
+              report: readFileSync(`${process.env.RUNNER_TEMP}/schema-overlap.md`, 'utf8'),
+            });
+
   app-grant-constraint:
     name: App grant constraint and concurrent consent
     runs-on: ubuntu-latest
