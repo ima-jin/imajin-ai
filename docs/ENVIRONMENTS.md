@@ -124,6 +124,8 @@ live spec, such as [auth](https://jin.imajin.ai/auth/api/spec),
 
 ### DFOS relay authority
 
+Registry-host Caddy routing is tracked in `deploy/caddy/registry.caddy` (#3309).
+
 `RELAY_AUTHORITY` is the relay's configured API-AUTH `host[:port]`, without a
 scheme, path or trailing slash. Hosted pm2 environments set
 `dev-registry.imajin.ai` (dev) and `registry.imajin.ai` (prod); local development
