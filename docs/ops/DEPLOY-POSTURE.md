@@ -88,6 +88,15 @@ Migration failure, build failure, listener reaping failure and restart failure a
 
 PM2 `online` proves a process exists, not that HTTP responds. Kernel process-liveness checks use a bounded query through the shared DB pool, with no vault or sibling HTTP fan-out. Aggregate readiness answers a different question and must not trigger kernel restart merely because a sibling is unhealthy. The [liveness watchdog](../../deploy/README.md#http-liveness-watchdog) documents bounded checks, persistent cooldown/outbox, node-operator attribution and explicit installation. Its source and stub tests do not establish installation on a host.
 
+Both kernel health modes also return `pool: {max, inFlight, oldestCheckoutMs}`.
+Checkout age strictly above `DB_POOL_CHECKOUT_THRESHOLD_MS` (default 300000 ms)
+triggers 503; 0 disables only this signal. These are caller-visible outstanding
+scopes, not physical socket occupancy: deadlines remove their entries, pipelining
+may exceed `max`, and a held transaction/reservation counts once. No SQL or query
+text is read for the snapshot. The actual-pool probe and server reaper remain
+independent; an empty metric is not proof no driver slot is stuck. See the
+[DB contract](../../packages/db/README.md#pool-checkout-age-signal-and-caller-deadlines).
+
 `scripts/ci-guard-required-contexts.mjs` verifies that declared required CI jobs exist. Live branch-protection checks require suitable ruleset-read authority; an advisory check without that authority is not proof of the live setting. Rebase a migration-bearing branch against current main before readiness and resolve numbering collisions without rewriting applied history.
 
 ## Configuration and credentials

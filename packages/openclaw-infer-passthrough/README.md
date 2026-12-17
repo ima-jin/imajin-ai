@@ -12,7 +12,7 @@ owner-selection and refusal contract under GitHub access below.
 ## Purpose and protocol
 
 This local proxy forwards OpenAI-compatible completions/embeddings/model discovery,
-Anthropic Messages/count-tokens, MCP JSON-RPC and PAT-bound GitHub smart HTTP, REST and GraphQL to the kernel. The
+Anthropic Messages/count-tokens, MCP JSON-RPC and kernel-authorized GitHub smart HTTP, REST and GraphQL to the kernel. The
 [inference spec](https://jin.imajin.ai/infer/api/spec),
 [MCP runbook](../../docs/ops/openclaw-mcp.md) and
 [deployment contract](../../deploy/infer-passthrough/README.md) own the full
@@ -88,28 +88,41 @@ Bearer credential to the kernel for clone/fetch/push; `/api/v3` and `/api/graphq
 serve API calls. Use the [GitHub runbook](../../docs/agents/github-git-read-proxy.md)
 for the non-secret URL rewrite and process-only header injection. Git has no `x-api-key` fallback.
 Do not copy the inference `x-acting-as` selector into git requests: agent git
-authority uses a live `github:read` or `github:write` grant bound to exactly one
-labelled PAT in the owner's vault. Use `X-Imajin-Grant-Id` to select among bindings
+authority uses live `github:read` or `github:write` grants bound to a labelled
+PAT, an accepted employee's connection or the serving org's App installation.
+Without selectors the kernel tries the employee first, with org fallback only
+on absence or a safe denial; partial GraphQL success, mutations and ambiguous
+failures never replay. Bodies above 8 MiB remain employee-only with
+`X-Imajin-Fallback: skipped-size`. Use `X-Imajin-Grant-Id` to pin one grant without fallback
 and `X-Acting-For` to narrow the owner; neither overrides a consent-bound owner.
 
-GitHub enforces the selected PAT's permissions and its 403 is preserved.
-There is no primary-PAT or OAuth fallback for an unbound agent grant.
+GitHub enforces the selected credential's permissions and its 403 is preserved
+when no safe automatic org replay applies. Unbound grants never borrow unrelated credentials.
 Host-static does not serve this transport, and there is no
 proxy mint, credential helper, GitHub login or direct GitHub fallback. Only
 the kernel accesses the owner's GitHub credential. Signed records describe
 attempted operations, not completed transfers or writes. Revocation refuses the
-next call, not an already in-flight transfer. For stock `gh`, use absolute-URL
-`gh api` calls with the agent's Imajin JWT (`token` authorization is accepted);
-high-level `gh pr` does not support this loopback HTTP setup. Source support
+next call, not an already in-flight transfer. Stock gh 2.107.0 supports high-level
+commands through the separately installed `127.0.0.2:443` TLS bridge and non-secret
+`api_host` routing to the existing passthrough, without a GitHub login on the box.
+Only a short-lived Imajin JWT is supplied in process memory/environment; the bridge
+holds no GitHub credential and has one fixed loopback destination, never direct
+GitHub fallback. Legacy absolute-URL `gh api` HTTP remains available.
+Follow the runbook for setup and operator-owned rollout. Source support
 does not prove a private-repository checkout or write on a host.
 
 ## Personal and organization authority
 
-A personal agent uses its human principal's authorized keys. An org bot is an
+A personal agent uses its human principal's authorized keys only when live
+delegation makes that human an eligible speaker; its own key is a separate lane,
+never an unrelated registrant's key. An org bot is an
 agent assigned to the org DID, signing as itself with `sub = azp = agentDid`;
 its configured org goes in `x-acting-as`, not the JWT subject. The kernel rechecks
 assignment and allowed services on each call and records the bot as actor while
-billing the authorized org principal.
+billing the credential owner. Verified recent speaker references permit the
+kernel's strict speaker personal → agent own → speaker org grant → authorized org
+order; speakerless turns use agent own → authorized org. Invalid references
+continue without a speaker, and recorded attribution never itself grants key access.
 
 An assigned org bot does not need a human per-member grant. Human members do.
 Membership alone grants no access to an org-held provider key. Removing or

@@ -49,8 +49,9 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Put Imajin sign-in in front of an OpenClaw Control UI with live owner or scoped operator admission; keep gateway ports loopback-only and device pairing enabled.
 - Revoke an agent to release its handle through a retained-DID tombstone; permanent deletion is limited to zero-history bootstrap identities.
 - Act as an organization under live role and allowed-service checks, keeping the human controller and acting DID separate.
-- Bind new org provisions to the authenticated human employee and query fresh controller authority, shared with box SSH key selection; acting-as or ordinary membership alone cannot command an agent.
+- Assign an org provision to another active human employee for versioned acceptance in **My agents** on `/jin` or `/auth/agents`; until acceptance it stays suspended without grants, bundle or wake preparation. Query fresh controller authority, shared with box SSH key selection; acting-as or ordinary membership alone cannot command an agent.
 - Connect providers and curate each connector's offered models plus its default, with known context/output limits or null for unknowns; curation is discovery, not additional authority.
+- Inspect an agent's own sealed-key metadata and recent turn attribution in **Keys** on `/jin` and connector pages; current human controllers can seal or remove its own key without reading a value. Verified speaker context selects eligible credentials in a strict order; usage bills the credential owner, not automatically the speaker.
 - Issue first grants from the shared scope picker, set or change a provider's signed slot pin across its capabilities, and renew expired or expiring grants through `/auth/agents`; unavailable pins never borrow primary credentials.
 - Explicitly connect two agents you control, including presence identities, with owner-key proof; agents retain their tier and send as themselves, while disconnect preserves history.
 - Open canonical DMs with both members after direct acceptance; hash-only sends recover a recipient only from the effective sender's matching active personal pod, never guessed history.
@@ -58,8 +59,8 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Configure sealed main-session notification wakes through the [first-boot guide](docs/agents/openclaw-first-boot.md#notification-wakes); rendered scopes do not prove live plugin delivery.
 - Manage org-held keys and member grants on `/auth/connectors`; owners/admins renew expiry from `/jin/vault/renew` through countersigned approval.
 - Discover an agent's own identity, models and read-only connector authority, including app-token grantor/slot diagnostics, through `GET /infer/v1/self`; operators see serving-agent cards on `/jin`.
-- Clone, fetch, push and call GitHub REST/GraphQL through the agent-mode loopback proxy with a live grant bound to one owner-held PAT. GitHub enforces that PAT's permissions; [setup and limits](docs/agents/github-git-read-proxy.md) apply.
-- Review an app's declared upstreams, seal a personal key and disconnect from `/connections/upstreams`; signed intents bind calls to the member or their serving agent.
+- Clone, fetch, push and use stock `gh` through the agent-mode loopback proxy with live credential-bound GitHub grants. Accepted employee connections precede authorized org installations only under the runbook's safe fallback rules; an explicit grant pin never falls through. GitHub enforces credential permissions; [setup and limits](docs/agents/github-git-read-proxy.md) apply.
+- Review an app's declared upstreams, including bounded positive-integer path parameters and separate operation/query consent, seal a personal key and disconnect from `/connections/upstreams`; signed intents bind concrete calls to the member or their serving agent.
 - Share media with DIDs or email recipients through sign-in or completed sign-up on the retained recipient DID, track disclosed first opens and revoke access; edit Markdown front matter without losing unknown keys.
 - Send mail as an org's verified custom domain through the node's Postal server, configured under Organization settings on `/jin` ([guide](docs/guide/domain-ownership.md#mail-domains)).
 - Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history; requesting signers can retire their own unapplied proposals without forging a human decision. Org session-reset decisions require an explicitly granted human controller and purpose-bound org signing custody.
@@ -131,14 +132,14 @@ Rows are generated from workspace manifests, with source-grounded summaries wher
 | [`@imajin/input`](packages/input/package.json) | Composable text, voice, location and attachment inputs | Workspace-only (not on public npm) |
 | [`@imajin/llm`](packages/llm/package.json) | Provider adapters, tool contracts and usage-cost calculation | Workspace-only (not on public npm) |
 | [`@imajin/logger`](packages/logger/package.json) | Structured logging and request middleware | [npm metadata](https://registry.npmjs.org/@ima-jin/logger/latest) |
-| [`@imajin/media`](packages/media/package.json) | Media browser, asset display and reference resolution | [npm metadata](https://registry.npmjs.org/@ima-jin/media/latest) |
+| [`@imajin/media`](packages/media/package.json) | Media browser, asset display and reference resolution for Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/media/latest) |
 | [`@imajin/money`](packages/money/package.json) | Currency-safe amounts, signed FX snapshots and rate caching | Workspace-only (not on public npm) |
 | [`@imajin/notify`](packages/notify/package.json) | Credential-provider-backed notification and broadcast client | Workspace-only (not on public npm) |
 | [`@imajin/onboard`](packages/onboard/package.json) | React onboarding gate for handle and identity setup in Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/onboard/latest) |
 | [`@imajin/provision-bootstrap`](packages/provision-bootstrap/package.json) | Compiled service-bootstrap provisioning entrypoint | Workspace-only (not on public npm) |
 | [`@imajin/tokens`](packages/tokens/package.json) | Design tokens | [npm metadata](https://registry.npmjs.org/@ima-jin/tokens/latest) |
 | [`@imajin/trust-graph`](packages/trust-graph/package.json) | Pod membership traversal and trust-graph queries | Workspace-only (not on public npm) |
-| [`@imajin/ui`](packages/ui/package.json) | Shared UI components and theming | [npm metadata](https://registry.npmjs.org/@ima-jin/ui/latest) |
+| [`@imajin/ui`](packages/ui/package.json) | Shared UI components and theming for Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/ui/latest) |
 | [`@imajin/vault-core`](packages/vault-core/package.json) | Vault models, integrity verification, sealing and delegation | [npm metadata](https://registry.npmjs.org/@ima-jin/vault-core/latest) |
 
 ### Plugin and harness surface
@@ -150,7 +151,7 @@ The external plugin, envelope, provisioner, channel, transport, reflex guard and
 | [`@imajin/claw-envelope`](packages/claw-envelope/package.json) | Harness-neutral context envelopes and agent identity bootstrap | Workspace-only (not on public npm) |
 | [`@imajin/claw-provisioner`](packages/claw-provisioner/package.json) | Operator-executed provision-record runner and owner-box Control UI proxy | Workspace-only (not on public npm) |
 | [`@imajin/nanoclaw-imajin-channel`](packages/nanoclaw-imajin-channel/package.json) | DID-addressed chat bridge and token/usage sidecars | Workspace-only (not on public npm) |
-| [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference, MCP and PAT-bound GitHub transport; isolated non-agent host compatibility | Workspace-only (not on public npm) |
+| [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference, MCP and kernel-authorized GitHub transport; isolated non-agent host compatibility | Workspace-only (not on public npm) |
 | [`@imajin/openclaw-reflex-guard`](packages/openclaw-reflex-guard/package.json) | Deterministic outbound instruction checks and reflex scaffold | Workspace-only (not on public npm) |
 | [`@imajin/usage-emitter-claude-code`](packages/usage-emitter-claude-code/package.json) | External incurred-usage observations from local harness sessions | Workspace-only (not on public npm) |
 
@@ -173,7 +174,7 @@ Read [AGENTS.md](AGENTS.md), [canonical patterns](docs/guide/canonical-patterns.
 
 Only the reviewed Release workflow changes manifest versions. Its repository-scoped GitHub App installation token pushes the release branch and opens its PR; CI starts on the native `pull_request` event. Ryan provisions Contents and Pull requests read/write permissions on this repo only, the Actions variable `RELEASE_APP_ID` and secret `RELEASE_APP_PRIVATE_KEY`. Keep the Actions PR-creation setting OFF; no PAT, manual release PR, hand tag or bypass actor. See [release setup](docs/npm-publishing.md#cutting-a-release).
 
-npm publication follows a successful production-gated deploy on the exact deployed SHA. The executing publish job also uses the production environment and may require another approval; tagging alone never publishes. Operator trusted-publisher configuration and real OIDC evidence remain separate checks in the [publishing guide](docs/npm-publishing.md#trusted-publishing-and-provenance).
+After a successful production-gated deploy, all packages in `ALL_PACKAGES` publish to npm first and then mirror to GitHub Packages at the exact deployed SHA. The executing publish job also uses the production environment and may require another approval; tagging alone never publishes. A mirror failure fails the job, and GitHub package visibility is a separate operator setting. Real release/OIDC evidence remains a separate check in the [publishing guide](docs/npm-publishing.md#trusted-publishing-and-provenance).
 
 Full CI validates PRs into main and merge groups, not main pushes or release-target docs PRs. Dev deployment starts on the merged main push after verifying successful merge-group CI for that exact SHA; a separate main Sonar workflow reuses authenticated PR coverage. See [deploy posture](docs/ops/DEPLOY-POSTURE.md).
 
