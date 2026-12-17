@@ -94,10 +94,16 @@ for (const file of files.filter(p => p.endsWith('/package.json'))) {
     if (!local.includes(name)) add('unused', { kind: 'dependency', file, line: 1, name });
   }
 }
+function normalizeRouteSegment(segment) {
+  if (segment.startsWith('[[...') && segment.endsWith(']]')) return `{${segment.slice(5, -2)}}`;
+  if (segment.startsWith('[...') && segment.endsWith(']')) return `{${segment.slice(4, -1)}}`;
+  if (segment.startsWith('[') && segment.endsWith(']')) return `{${segment.slice(1, -1)}}`;
+  return segment;
+}
 const routes = code.filter(p => p.includes('/app/') && p.endsWith('/route.ts')).map(file => {
   const path = '/' + file.slice(file.indexOf('/app/') + '/app/'.length).replace(/\/route\.ts$/, '')
     .split('/').filter(s => !/^\(.+\)$/.test(s)).join('/');
-  return { file, path, normalized: path.replace(/\[\[?\.{0,3}([^\]]+)\]\]?/g, '{$1}') };
+  return { file, path, normalized: path.split('/').map(normalizeRouteSegment).join('/') };
 });
 for (const route of routes) {
   const prefix = route.path.split('/[')[0];

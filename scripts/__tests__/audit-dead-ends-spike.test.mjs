@@ -131,11 +131,15 @@ describe('read-only lexical sweep fixtures', () => {
   it('normalizes groups and parameters without dropping a nested app segment', () => {
     const result = sweep({
       'apps/kernel/app/(group)/api/app/[id]/route.ts': 'export const GET = () => null;',
-      'apps/kernel/api-spec/example.yaml': 'paths:\n  /api/app/{id}:\n    get: {}\n',
+      'apps/kernel/app/files/[...slug]/route.ts': 'export const GET = () => null;',
+      'apps/kernel/app/docs/[[...parts]]/route.ts': 'export const GET = () => null;',
+      'apps/kernel/api-spec/example.yaml': 'paths:\n  /api/app/{id}:\n    get: {}\n  /files/{slug}:\n    get: {}\n  /docs/{parts}:\n    get: {}\n',
     });
     expect(result.candidates.routes).toContainEqual(expect.objectContaining({
       path: '/api/app/[id]', normalized: '/api/app/{id}', kind: 'no-local-caller',
     }));
+    expect(result.candidates.routes).toContainEqual(expect.objectContaining({ normalized: '/files/{slug}' }));
+    expect(result.candidates.routes).toContainEqual(expect.objectContaining({ normalized: '/docs/{parts}' }));
     expect(result.candidates.routes.some(c => c.kind === 'spec-no-exact-handler')).toBe(false);
   });
 
