@@ -457,11 +457,21 @@ input and multiple lines refuse; comments are discarded. Signed add/remove
 attestations retain history without deleting rows. Only the current set is
 projected to profile controls and the installer.
 
-The box pulls the owner organization's keys, its accepted employee's keys, its live owners' profile keys,
-and named operators' keys through existing unexpired, unrevoked
+The box pulls current profile keys from the agent's live controllers: its
+personal owner (`owner`); for an org-owned agent, its accepted employee
+(`employee`) and the org's live owners/admins (`org_owner`, `org_admin`); and
+named operators (`runtime_operate`) through existing unexpired, unrevoked
 `runtime:operate` grants issued by that owner for this agent (or all targets).
-Removed memberships, restricted owner auth-service access, suspended identities,
-expired grants, wrong audiences and revoked capabilities do not contribute keys.
+The serving org DID itself is never a controller and contributes no keys.
+Removed owner/admin memberships, restricted owner/admin auth-service access,
+suspended identities, expired grants, wrong audiences and revoked capabilities
+do not contribute keys.
+
+The employee lane requires a bound, unsuspended human with live membership in
+the serving org. Removed or missing membership, membership in the wrong org,
+a suspended or nonhuman employee, or an unbound employee refuses employee
+control immediately. Losing membership or being suspended retains the recorded
+employee binding; that history does not confer current control or SSH keys.
 No caller-supplied owner/operator list or inbound SSH is accepted.
 
 After render and before template execution, the runner atomically replaces
