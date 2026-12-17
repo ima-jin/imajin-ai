@@ -422,19 +422,29 @@ function columnDefinition(text) {
   };
 }
 
+function referenceTarget(definition) {
+  const reference = /\bREFERENCES\b/i.exec(definition);
+  if (!reference) return null;
+  const tail = definition.slice(reference.index + reference[0].length).trimStart();
+  const target = new RegExp(String.raw`^${SQL_NAME}`).exec(tail);
+  if (!target) return null;
+  const rest = tail.slice(target[0].length).trimStart();
+  const columns = rest.startsWith('(') ? rest.slice(1, rest.indexOf(')')) : 'primary key';
+  return `${schemaName(target[0])}(${compact(columns)})`;
+}
+
 function constraintDefinition(text, table) {
   const named = new RegExp(String.raw`^CONSTRAINT\s+(${IDENTIFIER})\s+`, 'i').exec(text);
   const definition = compact(named ? text.slice(named[0].length) : text);
   const columns = /\(([^)]+)\)/.exec(definition)?.[1].replaceAll('"', '').split(',').map(s => s.trim()) ?? [];
-  const reference = /\bREFERENCES\b/i.exec(definition);
-  const target = reference && new RegExp(String.raw`^REFERENCES\s+(${SQL_NAME})(?:\s*\(([^)]+)\))?`, 'i').exec(definition.slice(reference.index));
+  const target = referenceTarget(definition);
   const tableName = table.split('.').at(-1);
   const suffix = target ? 'fkey' : 'key';
   const implicitName = /^PRIMARY/i.test(definition) ? `${tableName}_pkey` : `${tableName}_${columns.join('_')}_${suffix}`;
   return {
     name: named?.[1].replaceAll('"', '') ?? implicitName,
     definition, columns,
-    target: target ? `${schemaName(target[1])}(${compact(target[2] ?? 'primary key')})` : null,
+    target,
   };
 }
 
@@ -479,7 +489,7 @@ function parseAlterAction(text, table) {
   m = new RegExp(String.raw`^ALTER (?:COLUMN )?(${IDENTIFIER}) (.+)$`, 'i').exec(text);
   if (!m) return [];
   const tail = m[2];
-  const typeTail = /^(?:SET\s+DATA\s+)?TYPE\s+([\s\S]+)$/i.exec(tail)?.[1];
+  const typeTail = /^(?:SET DATA )?TYPE (.+)$/i.exec(tail)?.[1];
   const type = typeTail?.split(/\bUSING\b/i)[0];
   return [{ action: 'alterColumn', table, name: m[1].replaceAll('"', ''), type: type && compact(type), nullable: /^(SET|DROP)\s+NOT\s+NULL/i.test(tail) ? /^DROP/i.test(tail) : undefined }];
 }
