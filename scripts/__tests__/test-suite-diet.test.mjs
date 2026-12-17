@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import process from 'node:process';
@@ -6,6 +6,7 @@ import { classify, profile, signals } from '../test-suite-diet.mjs';
 
 const file = (path, source) => ({ path, signals: signals(path, source) });
 const snapshot = JSON.parse(readFileSync(new URL('../../spikes/3327-test-suite-diet.json', import.meta.url), 'utf8'));
+afterEach(() => vi.unstubAllEnvs());
 
 describe('test-suite diet review queues (not deletion authorization)', () => {
   it('ships a reconciled complete-run profile, fifty files and honest classification samples', () => {
@@ -69,6 +70,7 @@ describe('test-suite diet review queues (not deletion authorization)', () => {
   });
 
   it('remaps CI roots, preserves unmeasured files, and reconciles every report bucket', () => {
+    vi.stubEnv('GIT_TEST_ASSUME_DIFFERENT_OWNER', '1');
     const path = 'scripts/__tests__/test-suite-diet.test.mjs';
     const result = profile(process.cwd(), {
       testResults: [{

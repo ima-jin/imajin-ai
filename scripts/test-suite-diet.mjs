@@ -11,6 +11,12 @@ const protectedPathTerms = [
   'security', 'regression', 'secret', 'trust', 'attest', 'identity', 'countersign',
 ];
 
+function git(root, ...args) {
+  return execFileSync('git', ['-c', `safe.directory=${root}`, ...args], {
+    cwd: root, encoding: 'utf8',
+  }).trim();
+}
+
 function normalizeSubject(path, value) {
   return value.startsWith('.')
     ? posix.normalize(`${dirname(path)}/${value}`) : value.replace(/^@\//, 'apps/kernel/');
@@ -89,7 +95,7 @@ export function classify(files) {
 }
 
 export function profile(root, report, reportRoot = root) {
-  const paths = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).trim().split('\n');
+  const paths = git(root, 'ls-files').split('\n');
   const discovered = paths.filter((path) => /\.test\.(?:tsx?|mjs)$/.test(path));
   const measured = new Map(report.testResults.map((result) => [
     relative(reportRoot, result.name).split('\\').join('/'),
@@ -116,7 +122,7 @@ export function profile(root, report, reportRoot = root) {
     }
   }
   return {
-    inventoryHeadSha: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+    inventoryHeadSha: git(root, 'rev-parse', 'HEAD'),
     method: 'Vitest JSON endTime-startTime; summed file execution, not wall time, collection or coverage cost. Classes are ordered conservative review queues: protected d > a > b > c > retained d. Same subject/title is only a near-duplicate signal, not proof of interchangeable coverage. Unmeasured files have no duration.',
     totals: {
       trackedFiles: discovered.length, reportedFiles: measured.size,
