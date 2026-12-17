@@ -362,3 +362,186 @@ export function buildOwnershipMap(migrationsDir, files = listOwnershipMigrationF
 
   return entries;
 }
+
+// Schema reuse tooling shares this lexer and identity parser. This is static
+// DDL inspection, not a SQL executor: dynamic EXECUTE strings stay opaque.
+const IDENTIFIER = String.raw`(?:"[^"]+"|[A-Za-z_]\w*)`;
+const SQL_NAME = String.raw`${IDENTIFIER}(?:\.${IDENTIFIER})?`;
+const compact = (text) => text.trim().replaceAll(/\s+/g, ' ');
+export const schemaName = (text) => {
+  const parts = text.replaceAll('"', '').replaceAll(/\s/g, '').split('.');
+  return parts.length === 1 ? `public.${parts[0]}` : parts.join('.');
+};
+
+function opaqueTokenEnd(sql, i) {
+  if (sql[i] === "'") return consumeStringLiteral(sql, i, false).next;
+  if (sql[i] === '"') {
+    while (++i < sql.length) {
+      if (sql[i] !== '"') continue;
+      if (sql[i + 1] !== '"') break;
+      i += 1;
+    }
+    return i + 1;
+  }
+  const tag = matchDollarQuoteTag(sql, i);
+  return tag ? consumeDollarQuotedString(sql, i, tag).next : null;
+}
+
+/** Split outside strings, quoted identifiers, dollar bodies and parentheses. */
+export function splitSql(sql, separator = ';') {
+  const result = [];
+  let start = 0;
+  let depth = 0;
+  let i = 0;
+  while (i < sql.length) {
+    const end = opaqueTokenEnd(sql, i);
+    if (end !== null) {
+      i = end;
+      continue;
+    }
+    if (sql[i] === '(') depth += 1;
+    if (sql[i] === ')') depth -= 1;
+    if (sql[i] === separator && depth === 0) {
+      result.push(sql.slice(start, i).trim());
+      start = i + 1;
+    }
+    i += 1;
+  }
+  result.push(sql.slice(start).trim());
+  return result.filter(Boolean);
+}
+
+function columnDefinition(text) {
+  const match = new RegExp(String.raw`^(${IDENTIFIER})\s+([\s\S]+)$`).exec(text.trim());
+  if (!match) return null;
+  const [, rawName, tail] = match;
+  const boundary = /\b(?:DEFAULT|NOT|NULL|PRIMARY|UNIQUE|REFERENCES|CHECK|CONSTRAINT|GENERATED|COLLATE)\b/i.exec(tail);
+  const type = compact(boundary ? tail.slice(0, boundary.index) : tail);
+  return {
+    name: rawName.replaceAll('"', ''), type,
+    nullable: !/\bNOT\s+NULL\b|\bPRIMARY\s+KEY\b/i.test(tail),
+    definition: compact(tail),
+  };
+}
+
+function referenceTarget(definition) {
+  const reference = /\bREFERENCES\b/i.exec(definition);
+  if (!reference) return null;
+  const tail = definition.slice(reference.index + reference[0].length).trimStart();
+  const target = new RegExp(`^${SQL_NAME}`).exec(tail);
+  if (!target) return null;
+  const rest = tail.slice(target[0].length).trimStart();
+  const columns = rest.startsWith('(') ? rest.slice(1, rest.indexOf(')')) : 'primary key';
+  return `${schemaName(target[0])}(${compact(columns)})`;
+}
+
+function constraintDefinition(text, table) {
+  const named = new RegExp(String.raw`^CONSTRAINT\s+(${IDENTIFIER})\s+`, 'i').exec(text);
+  const definition = compact(named ? text.slice(named[0].length) : text);
+  const open = definition.indexOf('(');
+  const close = definition.indexOf(')', open);
+  const columns = open >= 0 && close > open
+    ? definition.slice(open + 1, close).replaceAll('"', '').split(',').map(s => s.trim()) : [];
+  const target = referenceTarget(definition);
+  const tableName = table.split('.').at(-1);
+  const suffix = target ? 'fkey' : 'key';
+  const implicitName = /^PRIMARY/i.test(definition) ? `${tableName}_pkey` : `${tableName}_${columns.join('_')}_${suffix}`;
+  return {
+    name: named?.[1].replaceAll('"', '') ?? implicitName,
+    definition, columns,
+    target,
+  };
+}
+
+function inlineConstraints(column, table) {
+  const result = [];
+  if (/\bPRIMARY\s+KEY\b|\bUNIQUE\b/i.test(column.definition)) {
+    const kind = /PRIMARY/i.test(column.definition) ? 'PRIMARY KEY' : 'UNIQUE';
+    result.push(constraintDefinition(`${kind} (${column.name})`, table));
+  }
+  const ref = /\bREFERENCES\b[\s\S]+/i.exec(column.definition);
+  if (ref) result.push(constraintDefinition(`FOREIGN KEY (${column.name}) ${ref[0]}`, table));
+  return result;
+}
+
+function parseTableBody(body, table) {
+  const columns = [];
+  const constraints = [];
+  for (const part of splitSql(body, ',')) {
+    if (/^(?:CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK|EXCLUDE)\b/i.test(part)) {
+      constraints.push(constraintDefinition(part, table));
+    } else {
+      const column = columnDefinition(part);
+      if (!column) continue;
+      columns.push(column);
+      constraints.push(...inlineConstraints(column, table));
+    }
+  }
+  return { columns, constraints };
+}
+
+function parseAlterAction(text, table) {
+  text = compact(text);
+  let m = /^ADD (?:COLUMN )?(?:IF NOT EXISTS )?(.+)$/i.exec(text);
+  if (m) {
+    const body = parseTableBody(m[1], table);
+    return [{ action: 'add', table, ...body }];
+  }
+  m = new RegExp(String.raw`^DROP\s+(COLUMN|CONSTRAINT)\s+(?:IF\s+EXISTS\s+)?(${IDENTIFIER})`, 'i').exec(text);
+  if (m) return [{ action: m[1].toLowerCase() === 'column' ? 'dropColumn' : 'dropConstraint', table, name: m[2].replaceAll('"', '') }];
+  m = new RegExp(String.raw`^RENAME\s+COLUMN\s+(${IDENTIFIER})\s+TO\s+(${IDENTIFIER})`, 'i').exec(text);
+  if (m) return [{ action: 'renameColumn', table, name: m[1].replaceAll('"', ''), to: m[2].replaceAll('"', '') }];
+  m = new RegExp(`^ALTER (?:COLUMN )?(${IDENTIFIER}) (.+)$`, 'i').exec(text);
+  if (!m) return [];
+  const tail = m[2];
+  const typeTail = /^(?:SET DATA )?TYPE (.+)$/i.exec(tail)?.[1];
+  const type = typeTail?.split(/\bUSING\b/i)[0];
+  return [{ action: 'alterColumn', table, name: m[1].replaceAll('"', ''), type: type && compact(type), nullable: /^(SET|DROP)\s+NOT\s+NULL/i.test(tail) ? /^DROP/i.test(tail) : undefined }];
+}
+
+function parseGuardedDdl(text) {
+  const start = text.indexOf('$');
+  const tag = matchDollarQuoteTag(text, start);
+  const body = stripSqlComments(text.slice(start + tag.length, text.lastIndexOf(tag)));
+  return splitSql(body).flatMap(part => {
+    const masked = part.replaceAll(/'(?:[^']|'')*'/g, literal => ' '.repeat(literal.length));
+    const ddl = /\b(?:CREATE|ALTER|COMMENT|DROP)\b/i.exec(masked);
+    return ddl ? parseSchemaStatement(part.slice(ddl.index)) : [];
+  });
+}
+
+function parseTableStatement(text, identity) {
+  const table = `${identity.schema}.${identity.name}`;
+  if (identity.action === 'create') {
+    const open = text.indexOf('(');
+    if (open < 0) return [];
+    return [{ action: 'createTable', table, ...parseTableBody(text.slice(open + 1, text.lastIndexOf(')')), table) }];
+  }
+  if (identity.action === 'drop') return [{ action: 'dropTable', table }];
+  if (identity.action === 'rename') return [{ action: 'renameTable', table, to: `${identity.schema}.${identity.renameTo}` }];
+  const head = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?${SQL_NAME}\s+`, 'i').exec(text);
+  return head ? splitSql(text.slice(head[0].length), ',').flatMap(part => parseAlterAction(part, table)) : [];
+}
+
+function parseSchemaStatement(text) {
+  // Literal guarded DDL only; function bodies and EXECUTE strings stay opaque.
+  if (/^DO\s+\$/i.test(text)) return parseGuardedDdl(text);
+  if (/^ALTER\s+TABLE\s+ONLY\s+/i.test(text)) return parseSchemaStatement(text.replace(/^ALTER\s+TABLE\s+ONLY\s+/i, 'ALTER TABLE '));
+  const identity = parseStatements(text).find(s => s.index === 0 && s.kind === 'table');
+  if (identity) return parseTableStatement(text, identity);
+  let m = new RegExp(String.raw`^CREATE\s+(UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(${SQL_NAME})\s+ON\s+(?:ONLY\s+)?(${SQL_NAME})\s+([\s\S]+)$`, 'i').exec(text);
+  if (m) return [{ action: 'index', table: schemaName(m[3]), name: m[2].replaceAll('"', ''), definition: `${m[1] ? 'UNIQUE ' : ''}${compact(m[4])}` }];
+  m = new RegExp(String.raw`^DROP\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+EXISTS\s+)?(${SQL_NAME})`, 'i').exec(text);
+  if (m) return [{ action: 'dropIndex', name: schemaName(m[1]) }];
+  m = new RegExp(String.raw`^COMMENT\s+ON\s+(TABLE|COLUMN)\s+(${IDENTIFIER}(?:\.${IDENTIFIER}){0,2})\s+IS\s+('(?:[^']|'')*'|NULL)$`, 'i').exec(text);
+  if (m) return [{ action: 'comment', kind: m[1].toLowerCase(), name: m[2].replaceAll('"', ''), purpose: m[3] === 'NULL' ? '' : m[3].slice(1, -1).replaceAll("''", "'") }];
+  m = new RegExp(String.raw`^CREATE\s+TYPE\s+(${SQL_NAME})\s+AS\s+ENUM\s*\(([\s\S]+)\)$`, 'i').exec(text);
+  if (m) return [{ action: 'enum', name: schemaName(m[1]), values: splitSql(m[2], ',') }];
+  m = new RegExp(String.raw`^ALTER\s+TYPE\s+(${SQL_NAME})\s+ADD\s+VALUE\s+(?:IF\s+NOT\s+EXISTS\s+)?('(?:[^']|'')*')`, 'i').exec(text);
+  return m ? [{ action: 'enum', name: schemaName(m[1]), values: [m[2]] }] : [];
+}
+
+/** Ordered schema-detail operations from literal DDL; no database required. */
+export function parseSchemaStatements(sql) {
+  return splitSql(stripSqlComments(sql)).flatMap(parseSchemaStatement);
+}
