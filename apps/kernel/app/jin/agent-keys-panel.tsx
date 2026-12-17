@@ -83,11 +83,11 @@ function AgentKeyControl({ record, path, refresh }: Readonly<{
   return <div className="space-y-3 border border-gray-800 p-3">
     <p><strong>{record.provider}</strong> · Agent&apos;s own key: {record.status === 'ready' ? 'sealed' : record.status}</p>
     <form onSubmit={seal} className="flex flex-wrap items-end gap-2">
-      <label className="grid gap-1">Agent key
+      <label className="grid gap-1"><span>Agent key</span>
         <input name="token" type="password" autoComplete="new-password" required maxLength={16_384}
           disabled={busy} className="min-h-11 border border-gray-700 bg-gray-950 px-2" />
       </label>
-      <label className="grid gap-1">Model ID (optional)
+      <label className="grid gap-1"><span>Model ID (optional)</span>
         <input name="modelId" maxLength={200} disabled={busy}
           className="min-h-11 border border-gray-700 bg-gray-950 px-2" />
       </label>
@@ -95,7 +95,7 @@ function AgentKeyControl({ record, path, refresh }: Readonly<{
       {(record.status !== 'absent') && <button type="button" disabled={busy} className={buttonClass}
         onClick={() => void submit('DELETE', { provider: record.provider })}>Remove agent key</button>}
     </form>
-    {notice && <p role="status">{notice}</p>}
+    {notice && <output className="block">{notice}</output>}
     <details><summary className="min-h-11 cursor-pointer py-3">Custody history ({record.history.length})</summary>
       {record.history.length === 0 ? <p>No custody events recorded.</p> : <ul>{record.history.map((event, index) =>
         <li key={`${event.at}:${index}`}>{event.action} · {event.at}</li>)}</ul>}
