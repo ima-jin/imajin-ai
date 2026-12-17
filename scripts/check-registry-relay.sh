@@ -62,11 +62,17 @@ const [base, wellKnownFile, openapiFile] = process.argv.slice(2);
 try {
   const documents = [wellKnownFile, openapiFile].map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
   const host = new URL(base).host;
-  let canonical = false;
+  const [wellKnown, openapi] = documents;
+  if (typeof wellKnown?.openapi !== 'string' || new URL(wellKnown.openapi, base).origin !== base) {
+    throw new Error('noncanonical OpenAPI advertisement');
+  }
+  if (!Array.isArray(openapi?.servers) || openapi.servers.length === 0 ||
+      openapi.servers.some(server => server?.url !== base)) {
+    throw new Error('registry authority missing from OpenAPI servers');
+  }
   function inspect(value) {
     if (typeof value === 'string') {
       if (/(?:dev-)?jin\.imajin\.ai/i.test(value)) throw new Error('jin self-URL advertised');
-      if (value === host || value.startsWith(`${base}/`) || value === base) canonical = true;
     } else if (Array.isArray(value)) {
       value.forEach(inspect);
     } else if (value && typeof value === 'object') {
@@ -74,7 +80,6 @@ try {
     }
   }
   documents.forEach(inspect);
-  if (!canonical) throw new Error('registry authority missing from advertisements');
   console.log(`PASS: ${host} advertisements name registry, not jin (upstream relay.dfos.com peer allowed)`);
 } catch {
   console.error('FAIL: invalid JSON or noncanonical relay advertisements');

@@ -109,13 +109,19 @@ describe('registry relay host checks (offline curl fixtures, not live evidence)'
       ['GET /relay/.well-known/dfos-relay', { status: 308 }],
       ['GET /relay/.well-known/dfos-relay', { status: 404 }],
       ['GET /relay/.well-known/dfos-relay', { body: 'not JSON' }],
+      ['GET /relay/.well-known/dfos-relay', { body: '{}' }],
+      ['GET /relay/.well-known/dfos-relay', { body: '{"openapi":"https://wrong.example/openapi.json"}' }],
       ['GET /relay/.well-known/dfos-relay', { body: '{"openapi":"https://jin.imajin.ai/registry/relay/openapi.json"}' }],
       ['GET /relay/openapi.json', { status: 503 }],
+      ['GET /relay/openapi.json', { body: 'not JSON' }],
       ['GET /relay/openapi.json', { body: '{"servers":[{"url":"https://dev-jin.imajin.ai/registry/relay"}]}' }],
+      ['GET /relay/openapi.json', { body: '{"servers":[{"url":"https://wrong.example"}]}' }],
+      ['GET /relay/openapi.json', { body: '{"servers":[]}' }],
+      ['GET /relay/openapi.json', { body: '{"servers":[null]}' }],
       ['GET /relay/openapi.json', { body: '{}' }],
       ['GET /other', { status: 302 }],
       ['GET /other', { location: 'https://wrong.example/registry/other' }],
-    ])('%s fails closed for %s: %j', (request, response) => {
+    ])(`fails closed for ${base}: %s %j`, (request, response) => {
       const [method, path] = request.split(' ');
       const result = run({ [`${method} ${base}${path}`]: response });
       expect(result.status).not.toBe(0);
