@@ -4,6 +4,7 @@ import { dirname, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import ts from 'typescript';
+import { resolveGitBinary } from './lib/git-version.mjs';
 
 const protectedPathTerms = [
   'auth', 'permission', 'acting', 'org-', 'membership', 'presence', 'parity',
@@ -12,7 +13,7 @@ const protectedPathTerms = [
 ];
 
 function git(root, ...args) {
-  return execFileSync('git', ['-c', `safe.directory=${root}`, ...args], {
+  return execFileSync(resolveGitBinary(), ['-c', `safe.directory=${root}`, ...args], {
     cwd: root, encoding: 'utf8',
   }).trim();
 }
@@ -54,7 +55,8 @@ export function signals(path, source) {
   };
   visit(ast);
   return {
-    subjects: [...state.subjects].sort(), titles: [...state.titles].sort(),
+    subjects: [...state.subjects].sort((left, right) => left.localeCompare(right, 'en')),
+    titles: [...state.titles].sort((left, right) => left.localeCompare(right, 'en')),
     mockOnlyRoute: /\/app\/.*route.*\.test\./.test(path) && Boolean(state.mockCalls) && !state.importActual
       && state.subjects.size > 0 && [...state.subjects].every((subject) => state.mocked.has(subject)),
     implementation: Boolean(state.readsSource || state.callCounts),
@@ -98,7 +100,7 @@ export function profile(root, report, reportRoot = root) {
   const paths = git(root, 'ls-files').split('\n');
   const discovered = paths.filter((path) => /\.test\.(?:tsx?|mjs)$/.test(path));
   const measured = new Map(report.testResults.map((result) => [
-    relative(reportRoot, result.name).split('\\').join('/'),
+    relative(reportRoot, result.name).replaceAll('\\', '/'),
     {
       durationMs: Math.max(0, result.endTime - result.startTime),
       status: result.status, tests: result.assertionResults.length,
