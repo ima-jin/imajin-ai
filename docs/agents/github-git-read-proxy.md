@@ -1,10 +1,12 @@
 # Agent GitHub access through the kernel
 
 The box talks to its loopback passthrough; only the kernel talks to GitHub.
-GitHub's fine-grained PAT is the permission set. There are no proxy-side
-repository or operation permission lists. Use a separate fine-grained PAT
-when an agent needs different permissions. GitHub's production environment
-reviewer remains the production gate.
+GitHub's selected credential is the permission set: a labelled fine-grained PAT,
+an accepted employee's connection, or the serving org's App installation.
+There are no proxy-side repository or operation permission lists. Different
+PAT permissions require a separate PAT; installations retain GitHub's own
+repository/permission selection. GitHub's production environment reviewer
+remains the production gate.
 
 No GitHub token, deploy key, credential helper or `gh auth login` belongs on
 the agent box. Its existing runtime supplies only its short-lived Imajin
@@ -29,8 +31,11 @@ switcher, select or add the intended connection slot, then fill in **App ID**,
 **Installation ID** and **App private key (PEM)** under **GitHub App
 installation**. Select **Connect GitHub App installation**. The key is
 write-only and cleared after every submission or slot/identity change.
-The page checks live org-admin authority before showing custody controls.
-Personal context continues to show the existing personal OAuth controls.
+The page resolves the selected identity's scope before mounting org controls,
+then checks live human org-admin authority. Personal, agent and presence
+contexts use the personal connector path without org installation reads or
+an org-admin alert. Actual org status/permission failures stay visible;
+they never select personal OAuth as a fallback.
 After connection, select the desired connector scopes and **Save connector
 scopes**; use **Disconnect installation** to withdraw that slot's custody.
 The API below is the equivalent operator-workstation automation path.
@@ -301,8 +306,8 @@ unset GH_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_0 GIT_CONFIG_COUNT
 `gh pr create`, `gh issue create`, `gh issue comment`, and human-approved
 `gh pr merge` use the same transport; do not merge or enqueue as a verification
 step. Stock high-level commands cannot inject `X-Imajin-Grant-Id` or
-`X-Acting-As`. Use one unambiguous kernel binding; employee-first/org fallback
-is #3607, not a local credential decision. For explicit selection use `gh api
+`X-Acting-As`. Use one unambiguous kernel binding per layer; employee-first/org
+fallback is the kernel policy above, not a local credential decision. For explicit selection use `gh api
 -H 'X-Imajin-Grant-Id: GRANT_ID'` (and the verified acting-as-org selector when
 needed). The box never derives an owner from a username or gh login.
 
