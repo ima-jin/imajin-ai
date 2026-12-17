@@ -214,15 +214,7 @@ async function reservation(target: Sql, bounds: DatabaseBounds, assertActive: ()
   try {
     const reserved = await acquire(pending, bounds.acquireMs, late => late.release());
     // The reservation owns the slot; its queries must not double count.
-    return new Proxy(boundSql(reserved, bounds, assertActive, null), {
-      get(scoped, property) {
-        if (property === 'release') return () => {
-          try { return reserved.release(); }
-          finally { checkouts?.delete(pending); }
-        };
-        return Reflect.get(scoped, property);
-      },
-    });
+    return boundSql(reserved, bounds, assertActive, checkouts, pending);
   } catch (error) {
     checkouts?.delete(pending);
     throw error;
@@ -232,16 +224,23 @@ async function reservation(target: Sql, bounds: DatabaseBounds, assertActive: ()
 /** Keep SQL helpers/fragments intact; wrap only executable queries and scopes. */
 export function boundSql<T extends Sql>(
   sql: T, bounds: DatabaseBounds, assertActive: () => void = () => undefined, checkouts: Checkouts = new Map(),
+  reservedCheckout?: object,
 ): T {
   const wrap = (value: unknown) => value && typeof value === 'object' && 'cancel' in value && 'then' in value
-    ? boundQuery(value as Pending, bounds, assertActive, checkouts) : value;
+    ? boundQuery(value as Pending, bounds, assertActive, reservedCheckout ? null : checkouts) : value;
   return new Proxy(sql, {
     apply(target, thisArg, args) { assertActive(); return wrap(Reflect.apply(target, thisArg, args)); },
     get(target, property) {
       if (property === POOL_HEALTH) return poolHealth(target, checkouts);
       if (property === 'PostgresError') return target.PostgresError;
+      if (property === 'release' && reservedCheckout) {
+        return () => {
+          try { return Reflect.apply(Reflect.get(target, property) as () => void, target, []); }
+          finally { checkouts?.delete(reservedCheckout); }
+        };
+      }
       if (property === 'begin' || property === 'savepoint') {
-        return (...args: unknown[]) => { assertActive(); return transaction(target, property, args, bounds, checkouts); };
+        return (...args: unknown[]) => { assertActive(); return transaction(target, property, args, bounds, reservedCheckout ? null : checkouts); };
       }
       if (property === 'reserve') {
         return () => reservation(target, bounds, assertActive, checkouts);
