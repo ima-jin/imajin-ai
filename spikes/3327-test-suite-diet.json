@@ -1,0 +1,1259 @@
+{
+  "totals": {
+    "trackedFiles": 1838,
+    "reportedFiles": 1831,
+    "tests": 32180,
+    "passed": 32121,
+    "failed": 0,
+    "pending": 59,
+    "success": true
+  },
+  "areas": {
+    "apps/broker-agent": {
+      "files": 4,
+      "measuredFiles": 4,
+      "durationMs": 200.821533203125
+    },
+    "apps/corpus": {
+      "files": 32,
+      "measuredFiles": 32,
+      "durationMs": 17620.29833984375
+    },
+    "apps/kernel/__tests__/cloudflare-discovery.test.ts": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 14.77197265625
+    },
+    "apps/kernel/__tests__/cloudflare-spec.test.ts": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 294.166748046875
+    },
+    "apps/kernel/__tests__/instrumentation.test.ts": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 11.669921875
+    },
+    "apps/kernel/__tests__/sync-handlers-s7503.test.ts": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 36.7353515625
+    },
+    "apps/kernel/app/.well-known": {
+      "files": 6,
+      "measuredFiles": 6,
+      "durationMs": 53.50146484375
+    },
+    "apps/kernel/app/[handle]": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 283.030517578125
+    },
+    "apps/kernel/app/__tests__": {
+      "files": 8,
+      "measuredFiles": 8,
+      "durationMs": 3325.793212890625
+    },
+    "apps/kernel/app/admin": {
+      "files": 9,
+      "measuredFiles": 9,
+      "durationMs": 7284.2373046875
+    },
+    "apps/kernel/app/alpha": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 1298.08251953125
+    },
+    "apps/kernel/app/anthropic": {
+      "files": 2,
+      "measuredFiles": 2,
+      "durationMs": 62.234130859375
+    },
+    "apps/kernel/app/api": {
+      "files": 80,
+      "measuredFiles": 80,
+      "durationMs": 32607.253173828125
+    },
+    "apps/kernel/app/auth": {
+      "files": 182,
+      "measuredFiles": 182,
+      "durationMs": 104118.95678710938
+    },
+    "apps/kernel/app/calendar": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 5.8759765625
+    },
+    "apps/kernel/app/chat": {
+      "files": 16,
+      "measuredFiles": 16,
+      "durationMs": 2990.2607421875
+    },
+    "apps/kernel/app/components": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 1584.678466796875
+    },
+    "apps/kernel/app/connections": {
+      "files": 25,
+      "measuredFiles": 25,
+      "durationMs": 9738.96044921875
+    },
+    "apps/kernel/app/consent": {
+      "files": 2,
+      "measuredFiles": 2,
+      "durationMs": 28.889404296875
+    },
+    "apps/kernel/app/corpus": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 20.72265625
+    },
+    "apps/kernel/app/dev": {
+      "files": 9,
+      "measuredFiles": 9,
+      "durationMs": 7323.44189453125
+    },
+    "apps/kernel/app/disclosures": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 60.59521484375
+    },
+    "apps/kernel/app/gemini": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 16.472412109375
+    },
+    "apps/kernel/app/google": {
+      "files": 3,
+      "measuredFiles": 3,
+      "durationMs": 260.73681640625
+    },
+    "apps/kernel/app/health": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 295.875
+    },
+    "apps/kernel/app/infer": {
+      "files": 10,
+      "measuredFiles": 10,
+      "durationMs": 416.848876953125
+    },
+    "apps/kernel/app/jin": {
+      "files": 92,
+      "measuredFiles": 92,
+      "durationMs": 80731.72607421875
+    },
+    "apps/kernel/app/local": {
+      "files": 3,
+      "measuredFiles": 3,
+      "durationMs": 32.3779296875
+    },
+    "apps/kernel/app/mcp": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 18.45654296875
+    },
+    "apps/kernel/app/media": {
+      "files": 3,
+      "measuredFiles": 3,
+      "durationMs": 155.001708984375
+    },
+    "apps/kernel/app/moonshot": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 20.3818359375
+    },
+    "apps/kernel/app/notify": {
+      "files": 15,
+      "measuredFiles": 15,
+      "durationMs": 4733.2783203125
+    },
+    "apps/kernel/app/oauth": {
+      "files": 2,
+      "measuredFiles": 2,
+      "durationMs": 32.161376953125
+    },
+    "apps/kernel/app/openai": {
+      "files": 2,
+      "measuredFiles": 2,
+      "durationMs": 32.86328125
+    },
+    "apps/kernel/app/openrouter": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 25.509521484375
+    },
+    "apps/kernel/app/pay": {
+      "files": 53,
+      "measuredFiles": 53,
+      "durationMs": 6218.91455078125
+    },
+    "apps/kernel/app/profile": {
+      "files": 27,
+      "measuredFiles": 27,
+      "durationMs": 2475.08837890625
+    },
+    "apps/kernel/app/project": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 143.613037109375
+    },
+    "apps/kernel/app/quickbooks": {
+      "files": 4,
+      "measuredFiles": 4,
+      "durationMs": 129.224365234375
+    },
+    "apps/kernel/app/reach": {
+      "files": 4,
+      "measuredFiles": 4,
+      "durationMs": 5446.272705078125
+    },
+    "apps/kernel/app/registry": {
+      "files": 10,
+      "measuredFiles": 10,
+      "durationMs": 1494.18505859375
+    },
+    "apps/kernel/app/stripe": {
+      "files": 3,
+      "measuredFiles": 3,
+      "durationMs": 41.3876953125
+    },
+    "apps/kernel/app/subscribe": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 312.901611328125
+    },
+    "apps/kernel/app/typesafe": {
+      "files": 2,
+      "measuredFiles": 2,
+      "durationMs": 44.236328125
+    },
+    "apps/kernel/app/usage": {
+      "files": 9,
+      "measuredFiles": 9,
+      "durationMs": 223.684326171875
+    },
+    "apps/kernel/app/warp": {
+      "files": 10,
+      "measuredFiles": 10,
+      "durationMs": 232.4423828125
+    },
+    "apps/kernel/app/xai": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 25.5771484375
+    },
+    "apps/kernel/app/zai": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 27.672119140625
+    },
+    "apps/kernel/public/jin": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 16.664794921875
+    },
+    "apps/kernel/src/components": {
+      "files": 10,
+      "measuredFiles": 10,
+      "durationMs": 5726.646484375
+    },
+    "apps/kernel/src/contexts": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 39.398681640625
+    },
+    "apps/kernel/src/cron": {
+      "files": 8,
+      "measuredFiles": 8,
+      "durationMs": 1632.69482421875
+    },
+    "apps/kernel/src/db": {
+      "files": 18,
+      "measuredFiles": 18,
+      "durationMs": 56986.61279296875
+    },
+    "apps/kernel/src/hooks": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 90.03662109375
+    },
+    "apps/kernel/src/lib": {
+      "files": 786,
+      "measuredFiles": 786,
+      "durationMs": 485101.12744140625
+    },
+    "packages/auth-client": {
+      "files": 14,
+      "measuredFiles": 14,
+      "durationMs": 776.0263671875
+    },
+    "packages/auth": {
+      "files": 56,
+      "measuredFiles": 56,
+      "durationMs": 19785.350341796875
+    },
+    "packages/bus": {
+      "files": 43,
+      "measuredFiles": 43,
+      "durationMs": 4097.457275390625
+    },
+    "packages/cid": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 10.970458984375
+    },
+    "packages/claw-envelope": {
+      "files": 12,
+      "measuredFiles": 12,
+      "durationMs": 626.545166015625
+    },
+    "packages/claw-provisioner": {
+      "files": 5,
+      "measuredFiles": 5,
+      "durationMs": 336.796142578125
+    },
+    "packages/config": {
+      "files": 11,
+      "measuredFiles": 11,
+      "durationMs": 217.9228515625
+    },
+    "packages/db": {
+      "files": 7,
+      "measuredFiles": 7,
+      "durationMs": 3517.148681640625
+    },
+    "packages/dfos": {
+      "files": 5,
+      "measuredFiles": 5,
+      "durationMs": 588.0361328125
+    },
+    "packages/email": {
+      "files": 5,
+      "measuredFiles": 5,
+      "durationMs": 305.212646484375
+    },
+    "packages/fair": {
+      "files": 21,
+      "measuredFiles": 19,
+      "durationMs": 2034.646484375
+    },
+    "packages/llm": {
+      "files": 2,
+      "measuredFiles": 2,
+      "durationMs": 114.444091796875
+    },
+    "packages/logger": {
+      "files": 4,
+      "measuredFiles": 4,
+      "durationMs": 57.498046875
+    },
+    "packages/media": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 2.69091796875
+    },
+    "packages/money": {
+      "files": 6,
+      "measuredFiles": 6,
+      "durationMs": 133.1611328125
+    },
+    "packages/nanoclaw-imajin-channel": {
+      "files": 14,
+      "measuredFiles": 14,
+      "durationMs": 286.789306640625
+    },
+    "packages/notify": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 20.156005859375
+    },
+    "packages/onboard": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 1.76611328125
+    },
+    "packages/openclaw-infer-passthrough": {
+      "files": 25,
+      "measuredFiles": 25,
+      "durationMs": 6180.38671875
+    },
+    "packages/openclaw-reflex-guard": {
+      "files": 10,
+      "measuredFiles": 10,
+      "durationMs": 64.866943359375
+    },
+    "packages/ui": {
+      "files": 3,
+      "measuredFiles": 3,
+      "durationMs": 21.92041015625
+    },
+    "packages/usage-emitter-claude-code": {
+      "files": 4,
+      "measuredFiles": 4,
+      "durationMs": 835.8408203125
+    },
+    "packages/vault-core": {
+      "files": 13,
+      "measuredFiles": 13,
+      "durationMs": 539.133544921875
+    },
+    "scripts/__tests__": {
+      "files": 99,
+      "measuredFiles": 98,
+      "durationMs": 662745.4543457031
+    },
+    "spikes/pq-mls": {
+      "files": 4,
+      "measuredFiles": 0,
+      "durationMs": 0
+    }
+  },
+  "classes": {
+    "a": {
+      "files": 0,
+      "measuredFiles": 0,
+      "durationMs": 0
+    },
+    "b": {
+      "files": 1,
+      "measuredFiles": 1,
+      "durationMs": 13.563232421875
+    },
+    "c": {
+      "files": 155,
+      "measuredFiles": 154,
+      "durationMs": 162216.79223632812
+    },
+    "d": {
+      "files": 1682,
+      "measuredFiles": 1676,
+      "durationMs": 1383214.9143066406
+    }
+  },
+  "slowest50": [
+    {
+      "path": "scripts/__tests__/infer-passthrough-update.test.mjs",
+      "durationMs": 413752.2409667969,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/kernel/__tests__/external-mcp.integration.test.ts",
+      "durationMs": 97834.88671875,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/jin/__tests__/record-events.test.ts",
+      "durationMs": 79825.57495117188,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/ci-guard-harness-boundary.test.mjs",
+      "durationMs": 49487.653076171875,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/check-env.test.mjs",
+      "durationMs": 29795.44140625,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/api/registry/apps/by-template/__tests__/route.test.ts",
+      "durationMs": 27298.345458984375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/auth/__tests__/instance-registry.integration.test.ts",
+      "durationMs": 27268.0908203125,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/deploy-shell-scripts.test.mjs",
+      "durationMs": 24148.4052734375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/auth/developer/apps/components/__tests__/visibility.test.tsx",
+      "durationMs": 20286.11962890625,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/kernel/__tests__/connectors-purpose-migration.test.ts",
+      "durationMs": 19841.51904296875,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/kernel/__tests__/api-specs.test.ts",
+      "durationMs": 18310.111083984375,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/ci-guard-edge-classes.test.mjs",
+      "durationMs": 17668.951904296875,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/check-registry-relay.test.mjs",
+      "durationMs": 16568.01513671875,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/ci-guard-no-issue-refs-in-copy.test.mjs",
+      "durationMs": 15522.292724609375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/db/schemas/__tests__/retire-legacy-events-registry-row.test.ts",
+      "durationMs": 14466.710205078125,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/agent-passthrough-artifact.test.mjs",
+      "durationMs": 13964.25634765625,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/auth/__tests__/unique-app-grant-migration.test.ts",
+      "durationMs": 13439.5703125,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/inference/__tests__/usage-ledger.test.ts",
+      "durationMs": 13433.707275390625,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/db/schemas/__tests__/conversation-members-unique.test.ts",
+      "durationMs": 11791.780029296875,
+      "status": "passed"
+    },
+    {
+      "path": "packages/auth/tests/kernel-webhook-lock.test.ts",
+      "durationMs": 11706.0849609375,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/agent-reporter.test.mjs",
+      "durationMs": 11214.5458984375,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/infer-passthrough-health.test.mjs",
+      "durationMs": 10516.388916015625,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/vault/__tests__/ssh-ca.integration.test.ts",
+      "durationMs": 10316.108642578125,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/watchdog-wrapper.test.mjs",
+      "durationMs": 9735.70068359375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/auth/agents/__tests__/provisioner-ui.test.tsx",
+      "durationMs": 9467.9423828125,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/auth/connectors/components/__tests__/OrgServiceKeys.test.tsx",
+      "durationMs": 8860.2734375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/kernel/__tests__/connection-provider-literals.test.ts",
+      "durationMs": 8813.07763671875,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/db/schemas/__tests__/registry-apps-nav-metadata-migration.test.ts",
+      "durationMs": 8561.849853515625,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/auth/components/__tests__/IdentityMembersPanel.test.tsx",
+      "durationMs": 8505.870361328125,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/vault/__tests__/ssh-ca-spec.test.ts",
+      "durationMs": 8102.253662109375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/kernel/__tests__/external-mcp-spec.test.ts",
+      "durationMs": 7981.80859375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/auth/agents/__tests__/page.test.tsx",
+      "durationMs": 6486.835205078125,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/profile/__tests__/ssh-keys.integration.test.ts",
+      "durationMs": 6268.5048828125,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/vault/__tests__/rotate-internal-secret.test.ts",
+      "durationMs": 6248.763916015625,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/apps/__tests__/provision-visibility-outcome.test.ts",
+      "durationMs": 6084.980712890625,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/auth/__tests__/session-cookie-writers.test.ts",
+      "durationMs": 6045.876708984375,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/check-migration-ownership.test.mjs",
+      "durationMs": 6007.010986328125,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/auth/connectors/components/__tests__/ConnectionSlots.test.tsx",
+      "durationMs": 5983.935302734375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/jin/__tests__/operator-approvals-panel.test.tsx",
+      "durationMs": 5868.631591796875,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/inference/__tests__/org-held-inference.integration.test.ts",
+      "durationMs": 5749.31787109375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/loops/__tests__/signed-receipts.test.ts",
+      "durationMs": 5653.9482421875,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/jin/__tests__/cloudflare-panel.test.tsx",
+      "durationMs": 5540.84228515625,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/deploy-readiness.test.mjs",
+      "durationMs": 5386.444580078125,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/reach/[handle]/openapi.json/__tests__/route.test.ts",
+      "durationMs": 5334.900146484375,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/auth/connectors/components/__tests__/ConnectorDetail.test.tsx",
+      "durationMs": 5332.9091796875,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/src/lib/loops/__tests__/query.test.ts",
+      "durationMs": 5312.604248046875,
+      "status": "passed"
+    },
+    {
+      "path": "packages/auth/tests/session-stall-repro.test.ts",
+      "durationMs": 5203.939208984375,
+      "status": "passed"
+    },
+    {
+      "path": "scripts/__tests__/liveness-probe.test.mjs",
+      "durationMs": 5061.411376953125,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/jin/__tests__/provisioned-app-scopes.test.tsx",
+      "durationMs": 5054.543701171875,
+      "status": "passed"
+    },
+    {
+      "path": "apps/kernel/app/jin/__tests__/registered-app-scopes-panel.test.tsx",
+      "durationMs": 4989.631103515625,
+      "status": "passed"
+    }
+  ],
+  "issue": 3327,
+  "baselineSha": "bc5cb43de7e5d3994495431c31377dbaa1e0d418",
+  "measurement": {
+    "runUrl": "https://github.com/ima-jin/imajin-ai/actions/runs/50104792520",
+    "sha": "83237ea15f9a385822bf55d08756f488169414dc",
+    "baselineTree": "4ea4c18e466dc754f16bdc15c8f1c67ae504bd29",
+    "measuredTree": "4ea4c18e466dc754f16bdc15c8f1c67ae504bd29",
+    "source": "Vitest 2.1.9 native JSON reporter replay of all four retained coverage-shard blobs from one successful full CI run",
+    "reportRoot": "/__w/imajin-ai/imajin-ai",
+    "coverage": true,
+    "unitWorkersPerShard": 4,
+    "summedExecutionSeconds": 1545.4452697753907,
+    "caveat": "Summed file execution is not parallel wall time; no test removal or before/after improvement measured. Node 24 local run crashed in V8/Wasm; Node 22 local attempt and kernel typecheck were OOM-killed; neither produced a full local JSON report. Baseline tree exactly matches measured CI tree; this spike adds one new profiler test file."
+  },
+  "method": "Vitest JSON endTime-startTime; summed file execution, not wall time, collection or coverage cost. Classes are ordered conservative review queues: protected d > a > b > c > retained d. Same subject/title is only a near-duplicate signal, not proof of interchangeable coverage. Unmeasured files have no duration.",
+  "limitations": [
+    "Classes are conservative triage queues, not a semantically verified waste census or deletion allowlist; retained d includes unreviewed files.",
+    "a detector only identifies fully mocked imported route subjects; zero candidates is not proof that all mock-heavy tests are valuable.",
+    "b uses same subject/test-title overlap; shared DB/helper imports and different layers produce false positives. Protected boundaries veto any automatic prune.",
+    "c detects readFile/call-count signals; architecture, deployment, accessibility and contract guards may be legitimate. Review individual assertions before any change.",
+    "Two fair/src tests and four PQ spike tests are outside current root include globs; this spike adds a seventh unmeasured file. No coverage configuration changes proposed."
+  ],
+  "unmeasured": [
+    "packages/fair/src/__tests__/disclosure.test.ts",
+    "packages/fair/src/__tests__/settlement.test.ts",
+    "scripts/__tests__/test-suite-diet.test.mjs",
+    "spikes/pq-mls/src/browser.test.ts",
+    "spikes/pq-mls/src/round-trip.test.ts",
+    "spikes/pq-mls/test/node.test.ts",
+    "spikes/pq-mls/test/openmls.test.ts"
+  ],
+  "samples": {
+    "a": [],
+    "b": [
+      "apps/kernel/src/lib/media/__tests__/article-core.test.ts"
+    ],
+    "c": [
+      "apps/broker-agent/src/__tests__/agent.test.ts",
+      "apps/broker-agent/src/__tests__/bot-delivery.test.ts",
+      "apps/kernel/app/__tests__/decorative-svg-accessibility.test.tsx",
+      "apps/kernel/app/__tests__/error.s9383.test.tsx",
+      "apps/kernel/app/__tests__/public-metadata.test.ts"
+    ],
+    "d": [
+      "apps/broker-agent/src/__tests__/sequential.test.ts",
+      "apps/broker-agent/src/__tests__/token.test.ts",
+      "apps/corpus/__tests__/corpus.test.ts",
+      "apps/corpus/src/__tests__/attestation-forwarder.test.ts",
+      "apps/corpus/src/__tests__/continuous-sync.test.ts"
+    ]
+  },
+  "reviewCandidates": {
+    "a": [],
+    "b": [
+      "apps/kernel/src/lib/media/__tests__/article-core.test.ts"
+    ],
+    "c": [
+      "apps/broker-agent/src/__tests__/agent.test.ts",
+      "apps/broker-agent/src/__tests__/bot-delivery.test.ts",
+      "apps/kernel/app/__tests__/decorative-svg-accessibility.test.tsx",
+      "apps/kernel/app/__tests__/error.s9383.test.tsx",
+      "apps/kernel/app/__tests__/public-metadata.test.ts",
+      "apps/kernel/app/__tests__/sync-handlers.test.ts",
+      "apps/kernel/app/admin/keys/__tests__/page.test.tsx",
+      "apps/kernel/app/api/alpha/__tests__/route.test.ts",
+      "apps/kernel/app/api/cron/usage-billed-ingest/__tests__/route.test.ts",
+      "apps/kernel/app/chat/api/keys/[did]/__tests__/route.test.ts",
+      "apps/kernel/app/connections/__tests__/connection-requests.test.tsx",
+      "apps/kernel/app/connections/__tests__/page.s9383.test.tsx",
+      "apps/kernel/app/connections/__tests__/relationship-labels.test.tsx",
+      "apps/kernel/app/connections/bump/__tests__/BumpConnect.s9383.test.tsx",
+      "apps/kernel/app/dev/cloudflare-preview/__tests__/transport.test.ts",
+      "apps/kernel/app/dev/runs-preview/__tests__/preview.test.tsx",
+      "apps/kernel/app/health/__tests__/page.s9383.test.tsx",
+      "apps/kernel/app/jin/__tests__/cloudflare-classification.test.tsx",
+      "apps/kernel/app/jin/__tests__/run-composer.test.tsx",
+      "apps/kernel/app/jin/__tests__/run-session-controls.test.tsx",
+      "apps/kernel/app/jin/__tests__/use-cancellable-timeout.test.tsx",
+      "apps/kernel/app/media/api/transcribe/__tests__/route.test.ts",
+      "apps/kernel/app/notify/api/broadcast/__tests__/registry.test.ts",
+      "apps/kernel/app/notify/api/interest/__tests__/registry.test.ts",
+      "apps/kernel/app/notify/api/unsubscribe/__tests__/registry.test.ts",
+      "apps/kernel/app/pay/api/__tests__/spec-route.test.ts",
+      "apps/kernel/app/pay/api/health/__tests__/route.test.ts",
+      "apps/kernel/app/pay/api/webhook/__tests__/bus-consumer-handlers.test.ts",
+      "apps/kernel/app/pay/r/[handle]/__tests__/PrintInvoiceButton.test.tsx",
+      "apps/kernel/app/pay/r/[handle]/__tests__/invoice-print.test.ts",
+      "apps/kernel/app/pay/r/[handle]/__tests__/invoice.test.tsx",
+      "apps/kernel/app/profile/api/forest/[groupDid]/config/__tests__/route.test.ts",
+      "apps/kernel/app/profile/api/forest/[groupDid]/config/public/__tests__/route.test.ts",
+      "apps/kernel/app/profile/api/profile/[id]/stream/__tests__/route.test.ts",
+      "apps/kernel/app/profile/components/__tests__/VerifiedDomains.test.tsx",
+      "apps/kernel/public/jin/__tests__/sw.test.ts",
+      "apps/kernel/src/components/media/__tests__/AccessRecipients.test.tsx",
+      "apps/kernel/src/components/media/__tests__/AssetDetail.s9383.test.tsx",
+      "apps/kernel/src/components/media/__tests__/AssetFilename.s9383.test.tsx",
+      "apps/kernel/src/cron/__tests__/scheduler.test.ts",
+      "apps/kernel/src/lib/alpha/__tests__/read-body.test.ts",
+      "apps/kernel/src/lib/apps/__tests__/featured.test.ts",
+      "apps/kernel/src/lib/apps/__tests__/provision-proposals.test.ts",
+      "apps/kernel/src/lib/apps/__tests__/service-scopes.test.ts",
+      "apps/kernel/src/lib/apps/__tests__/visibility.test.ts",
+      "apps/kernel/src/lib/chat/__tests__/message-helpers.test.ts",
+      "apps/kernel/src/lib/decisions/__tests__/organize.test.ts",
+      "apps/kernel/src/lib/federation/__tests__/relay-well-known.test.ts",
+      "apps/kernel/src/lib/github/__tests__/scope-manifest.test.ts",
+      "apps/kernel/src/lib/google/__tests__/meet.test.ts",
+      "apps/kernel/src/lib/inference/__tests__/capture.test.ts",
+      "apps/kernel/src/lib/inference/__tests__/consent.test.ts",
+      "apps/kernel/src/lib/inference/__tests__/context.test.ts",
+      "apps/kernel/src/lib/inference/__tests__/resolve.test.ts",
+      "apps/kernel/src/lib/jin/__tests__/ops-liveness.test.ts",
+      "apps/kernel/src/lib/kernel/__tests__/app-nav.test.ts",
+      "apps/kernel/src/lib/kernel/__tests__/connection-provider-literals.test.ts",
+      "apps/kernel/src/lib/kernel/__tests__/consent-scope-projection.test.ts",
+      "apps/kernel/src/lib/kernel/__tests__/discovery-spec.test.ts",
+      "apps/kernel/src/lib/kernel/__tests__/egress-fetch-https.test.ts",
+      "apps/kernel/src/lib/kernel/__tests__/registry-audiences-are-slugs.test.ts",
+      "apps/kernel/src/lib/kernel/__tests__/scope-manifest-core.test.ts",
+      "apps/kernel/src/lib/mail/__tests__/send.test.ts",
+      "apps/kernel/src/lib/media/__tests__/asset-rename-fs.test.ts",
+      "apps/kernel/src/lib/media/__tests__/blob-store-lore.test.ts",
+      "apps/kernel/src/lib/media/__tests__/bundle-upload.test.ts",
+      "apps/kernel/src/lib/media/__tests__/media-uploaded-integration.test.ts",
+      "apps/kernel/src/lib/media/__tests__/projection-reactor-actor.test.ts",
+      "apps/kernel/src/lib/media/__tests__/projection-revoke.test.ts",
+      "apps/kernel/src/lib/media/__tests__/scope-manifest-e2e.test.ts",
+      "apps/kernel/src/lib/media/__tests__/transcode-variants.test.ts",
+      "apps/kernel/src/lib/media/__tests__/update-asset.test.ts",
+      "apps/kernel/src/lib/notify/__tests__/backlog.test.ts",
+      "apps/kernel/src/lib/notify/__tests__/grant-expiry.test.ts",
+      "apps/kernel/src/lib/notify/__tests__/template-store.test.ts",
+      "apps/kernel/src/lib/notify/__tests__/vapid.test.ts",
+      "apps/kernel/src/lib/notify/__tests__/web-push.test.ts",
+      "apps/kernel/src/lib/pay/__tests__/checkout-notification-owner.test.ts",
+      "apps/kernel/src/lib/pay/__tests__/notify-events-service.test.ts",
+      "apps/kernel/src/lib/pay/__tests__/reconciliation.test.ts",
+      "apps/kernel/src/lib/pay/__tests__/refund-lookup-pglite.test.ts",
+      "apps/kernel/src/lib/pay/__tests__/stripe-bus-convergence.test.ts",
+      "apps/kernel/src/lib/pay/__tests__/stripe-relay.test.ts",
+      "apps/kernel/src/lib/pay/__tests__/webhook-handlers.test.ts",
+      "apps/kernel/src/lib/pay/__tests__/withdraw-intent.test.ts",
+      "apps/kernel/src/lib/pay/payment-requests/__tests__/claim.test.ts",
+      "apps/kernel/src/lib/pay/payment-requests/__tests__/emt-announce.test.ts",
+      "apps/kernel/src/lib/pay/providers/__tests__/seller-pledge-refund.test.ts",
+      "apps/kernel/src/lib/pay/providers/__tests__/seller-stripe-payments.test.ts",
+      "apps/kernel/src/lib/profile/__tests__/backfill-contact.test.ts",
+      "apps/kernel/src/lib/profile/__tests__/legal-entity.test.ts",
+      "apps/kernel/src/lib/quickbooks/__tests__/realm-index.test.ts",
+      "apps/kernel/src/lib/registry/__tests__/cloudflare.test.ts",
+      "apps/kernel/src/lib/registry/relay/__tests__/create-relay.test.ts",
+      "apps/kernel/src/lib/stripe/__tests__/webhook-events.test.ts",
+      "apps/kernel/src/lib/stripe/__tests__/webhook-index.test.ts",
+      "apps/kernel/src/lib/warp/__tests__/usage-hook.test.ts",
+      "apps/kernel/src/lib/ws/__tests__/heartbeat.test.ts",
+      "apps/kernel/src/lib/ws/__tests__/notification-backlog.test.ts",
+      "apps/kernel/src/lib/ws/__tests__/runtime.test.ts",
+      "packages/bus/tests/broker.test.ts",
+      "packages/bus/tests/chain-config-null-scope-conflict.test.ts",
+      "packages/bus/tests/consent-request-notify.test.ts",
+      "packages/bus/tests/payment-request-notify.test.ts",
+      "packages/bus/tests/publish-app-event.test.ts",
+      "packages/bus/tests/publish-chain-log.test.ts",
+      "packages/bus/tests/webhook.test.ts",
+      "packages/claw-envelope/tests/cli.test.ts",
+      "packages/config/tests/forest-config.test.ts",
+      "packages/config/tests/form-guard.test.ts",
+      "packages/config/tests/node-self.test.ts",
+      "packages/config/tests/rate-limit-callers.test.ts",
+      "packages/config/tests/registry-service-url.test.ts",
+      "packages/db/tests/client.test.ts",
+      "packages/db/tests/liveness.test.ts",
+      "packages/db/tests/transaction-effects.test.ts",
+      "packages/dfos/tests/content-publish.test.ts",
+      "packages/dfos/tests/dependency-pins.test.ts",
+      "packages/dfos/tests/verify-chain-sync-throw.test.ts",
+      "packages/logger/tests/pino.test.ts",
+      "packages/nanoclaw-imajin-channel/tests/imajin-client.test.ts",
+      "packages/nanoclaw-imajin-channel/tests/usage-emitter/index.test.ts",
+      "packages/openclaw-infer-passthrough/tests/shutdown.test.ts",
+      "packages/openclaw-reflex-guard/tests/audit-log.test.ts",
+      "packages/openclaw-reflex-guard/tests/guard-config.test.ts",
+      "packages/openclaw-reflex-guard/tests/jsonl-writer.test.ts",
+      "packages/usage-emitter-claude-code/tests/index.test.ts",
+      "packages/usage-emitter-claude-code/tests/mapper.test.ts",
+      "scripts/__tests__/agent-reporter.test.mjs",
+      "scripts/__tests__/bump-workspace-version.test.mjs",
+      "scripts/__tests__/check-env.test.mjs",
+      "scripts/__tests__/ci-guard-harness-boundary.test.mjs",
+      "scripts/__tests__/ci-guard-no-issue-refs-in-copy.test.mjs",
+      "scripts/__tests__/ci-workflow-shape.test.mjs",
+      "scripts/__tests__/db-aware-liveness.test.mjs",
+      "scripts/__tests__/db-pool-repro.test.mjs",
+      "scripts/__tests__/deploy-apps.test.mjs",
+      "scripts/__tests__/deploy-readiness.test.mjs",
+      "scripts/__tests__/detect-release-commit.test.mjs",
+      "scripts/__tests__/kernel-baseline.test.mjs",
+      "scripts/__tests__/liveness-probe.test.mjs",
+      "scripts/__tests__/node-key-inventory.test.mjs",
+      "scripts/__tests__/owner-box-runner.test.mjs",
+      "scripts/__tests__/ownership-map.test.mjs",
+      "scripts/__tests__/prepare-npm-publish.test.mjs",
+      "scripts/__tests__/profile-ssh-keys.test.mjs",
+      "scripts/__tests__/provision-service-bootstrap-entrypoint.test.mjs",
+      "scripts/__tests__/provision-service-bootstrap-insert.test.mjs",
+      "scripts/__tests__/resolve-publish-params.test.mjs",
+      "scripts/__tests__/sdk-packages-closure.test.mjs",
+      "scripts/__tests__/shim-esm-subpaths.test.mjs",
+      "scripts/__tests__/tag-release-parse.test.mjs",
+      "scripts/__tests__/watchdog-wrapper.test.mjs",
+      "scripts/__tests__/workspace-packages-cjs-resolve.test.mjs",
+      "spikes/pq-mls/test/openmls.test.ts"
+    ]
+  },
+  "duplicateSample": {
+    "subject": "apps/kernel/src/db",
+    "title": "preserves an explicitly supplied POSTED status",
+    "paths": [
+      "apps/kernel/src/lib/mcp/__tests__/media-write.test.ts",
+      "apps/kernel/src/lib/media/__tests__/article-core.test.ts"
+    ]
+  },
+  "keep": [
+    "apps/kernel/src/lib/mcp/__tests__/scope-gate.test.ts",
+    "apps/kernel/app/infer/v1/models/usable/__tests__/principal-isolation.test.ts",
+    "apps/kernel/src/lib/inference/__tests__/presence-query-usage.test.ts",
+    "apps/kernel/src/lib/profile/__tests__/presence-query-settle.test.ts",
+    "apps/kernel/src/lib/mcp/__tests__/agent-usage-parity.test.ts",
+    "scripts/__tests__/schema-migration-guards.test.mjs",
+    "apps/kernel/src/db/schemas/__tests__/conversation-members-unique.test.ts",
+    "apps/kernel/src/lib/pay/__tests__/settlement-invariants.test.ts",
+    "packages/fair/tests/settlement-invariants.test.ts",
+    "packages/fair/tests/rail-fee-golden.test.ts",
+    "scripts/__tests__/infer-passthrough-update.test.mjs"
+  ],
+  "children": [
+    {
+      "number": 3637,
+      "url": "https://github.com/ima-jin/imajin-ai/issues/3637",
+      "title": "test(ci): prune repeated monorepo fixture work from passthrough updater tests",
+      "size": 3,
+      "parent": "https://github.com/ima-jin/imajin-ai/issues/3327",
+      "expectedSaving": {
+        "fileExecutionSeconds": [
+          100,
+          250
+        ],
+        "prCriticalPathSeconds": [
+          0,
+          190
+        ],
+        "status": "hypothesis; preserve all 48 cases; no file-count saving"
+      }
+    },
+    {
+      "number": 3638,
+      "url": "https://github.com/ima-jin/imajin-ai/issues/3638",
+      "title": "test(kernel): consolidate six compatible model-picker fixture files without dropping cases",
+      "size": 3,
+      "parent": "https://github.com/ima-jin/imajin-ai/issues/3327",
+      "expectedSaving": {
+        "collectionPreparationSeconds": [
+          0.2,
+          0.8
+        ],
+        "prCriticalPathSeconds": [
+          0,
+          0.8
+        ],
+        "netFewerFiles": 5,
+        "status": "hypothesis; preserve each provider/case; safe no-go allowed"
+      }
+    }
+  ],
+  "decision": {
+    "url": "https://github.com/ima-jin/imajin-ai/issues/3327#issuecomment-7823367011",
+    "recommendation": "A \u2014 behavior/evidence budget; advisory cost justification; preserve boundary cases; no blanket deletion quota",
+    "status": "proposed for Ryan"
+  },
+  "rawEvidence": {
+    "artifactUid": "01a28624-6d57-79e0-b363-00284592dacb",
+    "filename": "3327-test-suite-evidence.zip",
+    "runUrl": "https://platform.warp.dev/runs/01a28614-d2a5-7aa1-a76d-7725ff0c1dee"
+  },
+  "ci": {
+    "pull_request": {
+      "sampleSize": 20,
+      "from": "2026-12-16T18:41:01Z",
+      "through": "2026-12-17T16:44:40Z",
+      "meanElapsedSeconds": 1119.45,
+      "maxElapsedSeconds": 2313.0,
+      "meanActiveWallSeconds": 1046.7,
+      "meanJobSeconds": {
+        "Test shard 2/4": 289.4,
+        "Test shard 4/4": 219.2,
+        "Test shard 3/4": 350.8,
+        "Test shard 1/4": 415.0,
+        "Test": 38.4,
+        "Provisioning entrypoint": 42.85,
+        "CI Guards": 32.85,
+        "Security Audit": 21.3,
+        "Lint & Typecheck": 90.35,
+        "Check Migrations": 14.5,
+        "SonarCloud": 138.05,
+        "Build": 186.95
+      },
+      "runs": [
+        {
+          "id": 50104792520,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/50104792520",
+          "headSha": "83237ea15f9a385822bf55d08756f488169414dc",
+          "elapsedSeconds": 829.0
+        },
+        {
+          "id": 50100041637,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/50100041637",
+          "headSha": "806c26356a6b2ba3ab8f3197da07754c50e96bcd",
+          "elapsedSeconds": 779.0
+        },
+        {
+          "id": 50085926041,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/50085926041",
+          "headSha": "ff092c4cfa87fa53180784737d16b05c521f13fd",
+          "elapsedSeconds": 808.0
+        },
+        {
+          "id": 50001700739,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/50001700739",
+          "headSha": "9cf4fcbc7564e68d481dbe8cc790cf7471c96b97",
+          "elapsedSeconds": 828.0
+        },
+        {
+          "id": 49981920172,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49981920172",
+          "headSha": "543c684936a91d4d0e3de66be055d2f2ca21db48",
+          "elapsedSeconds": 820.0
+        },
+        {
+          "id": 49980033895,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49980033895",
+          "headSha": "376fb49649a0d033f5e39f8e7d47b7bac779e02a",
+          "elapsedSeconds": 791.0
+        },
+        {
+          "id": 49971636049,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49971636049",
+          "headSha": "cb2556283a6855fd628f100605efe103599e4be1",
+          "elapsedSeconds": 553.0
+        },
+        {
+          "id": 49969588734,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49969588734",
+          "headSha": "00006e0fcd28690e59af03b4866da402898e4015",
+          "elapsedSeconds": 1118.0
+        },
+        {
+          "id": 49968871831,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49968871831",
+          "headSha": "242938bbe5a5eeb5e48837ea1d3b7e12bba8f3d7",
+          "elapsedSeconds": 1202.0
+        },
+        {
+          "id": 49967684842,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49967684842",
+          "headSha": "fc6036bc8f329295aaa2180067136a3c65668c4a",
+          "elapsedSeconds": 1726.0
+        },
+        {
+          "id": 49964329704,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49964329704",
+          "headSha": "2226bb93fd10d46fd1561dcfb2ca9a6b33bde2df",
+          "elapsedSeconds": 2143.0
+        },
+        {
+          "id": 49962853201,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49962853201",
+          "headSha": "9a80de0dc0233d5f7bff67ab047007ec2164ae1a",
+          "elapsedSeconds": 2109.0
+        },
+        {
+          "id": 49947638801,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49947638801",
+          "headSha": "ba42be11e12791df10fd15e7da945ddf020eea6b",
+          "elapsedSeconds": 805.0
+        },
+        {
+          "id": 49936855183,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49936855183",
+          "headSha": "fa934784b2c079ace3113419f06c20ecb1fbbee3",
+          "elapsedSeconds": 491.0
+        },
+        {
+          "id": 49930773304,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49930773304",
+          "headSha": "2fcc086a1683db30952ebcbd452cacb6a2272434",
+          "elapsedSeconds": 1154.0
+        },
+        {
+          "id": 49927156669,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49927156669",
+          "headSha": "7cffcc422ae3640ddb982908171557ad89dcdf19",
+          "elapsedSeconds": 981.0
+        },
+        {
+          "id": 49925251479,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49925251479",
+          "headSha": "b5ab8161d8c5b18392df4860a06b7efbdd9d1ff5",
+          "elapsedSeconds": 1347.0
+        },
+        {
+          "id": 49890941934,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49890941934",
+          "headSha": "e14ce0d56e31621b64e36ddf02ed0cdbde24ec70",
+          "elapsedSeconds": 2313.0
+        },
+        {
+          "id": 49881957421,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49881957421",
+          "headSha": "cfae895ef1cc393522e3e43010d2653729f9cc1f",
+          "elapsedSeconds": 788.0
+        },
+        {
+          "id": 49874818189,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49874818189",
+          "headSha": "9a4e91cdbcd91b0d91c1702a2919eeffc321d478",
+          "elapsedSeconds": 804.0
+        }
+      ]
+    },
+    "merge_group": {
+      "sampleSize": 20,
+      "from": "2026-12-16T00:39:45Z",
+      "through": "2026-12-17T16:58:55Z",
+      "meanElapsedSeconds": 827.1,
+      "maxElapsedSeconds": 2492.0,
+      "meanActiveWallSeconds": 789.6,
+      "meanJobSeconds": {
+        "Test shard 3/4": 197.0,
+        "Test shard 1/4": 211.5,
+        "Test shard 4/4": 175.75,
+        "Test shard 2/4": 254.7,
+        "Test": 12.0,
+        "Check Migrations": 16.65,
+        "Lint & Typecheck": 51.65,
+        "CI Guards": 30.75,
+        "Build": 95.65
+      },
+      "runs": [
+        {
+          "id": 50107782147,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/50107782147",
+          "headSha": "bc5cb43de7e5d3994495431c31377dbaa1e0d418",
+          "elapsedSeconds": 485.0
+        },
+        {
+          "id": 50103844616,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/50103844616",
+          "headSha": "7ef34e9063f9e624d648442c9184e76018a3443a",
+          "elapsedSeconds": 163.0
+        },
+        {
+          "id": 50088939817,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/50088939817",
+          "headSha": "9a82ac0656ba59e4136aa94d3117ee18c65c7ef6",
+          "elapsedSeconds": 452.0
+        },
+        {
+          "id": 49997296025,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49997296025",
+          "headSha": "9769697caeafe26611e856802f6ad931b11ec708",
+          "elapsedSeconds": 673.0
+        },
+        {
+          "id": 49996765338,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49996765338",
+          "headSha": "9b5f34a4c39df9c2168c0400da2476e397527ff1",
+          "elapsedSeconds": 331.0
+        },
+        {
+          "id": 49976468189,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49976468189",
+          "headSha": "be7730810316d74fb44a7f25dcea7f9133e735ee",
+          "elapsedSeconds": 959.0
+        },
+        {
+          "id": 49976378776,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49976378776",
+          "headSha": "0f70d6dd7b4f2a5fedfa2abac6d1e321c8d47829",
+          "elapsedSeconds": 966.0
+        },
+        {
+          "id": 49976376382,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49976376382",
+          "headSha": "f8739f0b9287b21c7397c230a3d03c64b28cbd67",
+          "elapsedSeconds": 629.0
+        },
+        {
+          "id": 49976205914,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49976205914",
+          "headSha": "e6b4bd7c41c55cd90cd8bcf1eb5c48ab6badab70",
+          "elapsedSeconds": 808.0
+        },
+        {
+          "id": 49953513218,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49953513218",
+          "headSha": "79fdd3179dcffc0bce0fa58a3660d0ea13b7ae61",
+          "elapsedSeconds": 370.0
+        },
+        {
+          "id": 49944428473,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49944428473",
+          "headSha": "49b8a28e37f793edee147b06d9dfcd4160ffbf77",
+          "elapsedSeconds": 752.0
+        },
+        {
+          "id": 49944364168,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49944364168",
+          "headSha": "9ba96e1522cabe95a253c964187912d274c6145d",
+          "elapsedSeconds": 527.0
+        },
+        {
+          "id": 49928785625,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49928785625",
+          "headSha": "2c1f5484f5078e4bb8784b564bfd8206e3cf6ffb",
+          "elapsedSeconds": 777.0
+        },
+        {
+          "id": 49923612034,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49923612034",
+          "headSha": "08908db46e5d757eabd5888daa2051a8c33a0ba5",
+          "elapsedSeconds": 1188.0
+        },
+        {
+          "id": 49890063607,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49890063607",
+          "headSha": "7eceba0a5799cb75c6c94b44b0d87b21ee79566a",
+          "elapsedSeconds": 2492.0
+        },
+        {
+          "id": 49890059178,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49890059178",
+          "headSha": "e38500f9d1b455586c66ec33f7e24a7042982267",
+          "elapsedSeconds": 1856.0
+        },
+        {
+          "id": 49890055641,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49890055641",
+          "headSha": "e05f450428fbb2ec6d75761b8126e24ec26b269b",
+          "elapsedSeconds": 1675.0
+        },
+        {
+          "id": 49833839623,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49833839623",
+          "headSha": "3c579150ec98fff8dce004f7231b2bd087e3446b",
+          "elapsedSeconds": 535.0
+        },
+        {
+          "id": 49695829363,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49695829363",
+          "headSha": "d6fe996b5a1b65585a79bd26652c51f92e8641ac",
+          "elapsedSeconds": 476.0
+        },
+        {
+          "id": 49685493939,
+          "url": "https://github.com/ima-jin/imajin-ai/actions/runs/49685493939",
+          "headSha": "ab975995e2f606966e99ab0441e61cea30f45f41",
+          "elapsedSeconds": 428.0
+        }
+      ]
+    }
+  },
+  "reportUrl": "https://github.com/ima-jin/imajin-ai/issues/3327#issuecomment-7823403123"
+}
