@@ -226,8 +226,9 @@ export function boundSql<T extends Sql>(
   sql: T, bounds: DatabaseBounds, assertActive: () => void = () => undefined, checkouts: Checkouts = new Map(),
   reservedCheckout?: object,
 ): T {
+  const queryCheckouts = reservedCheckout ? null : checkouts;
   const wrap = (value: unknown) => value && typeof value === 'object' && 'cancel' in value && 'then' in value
-    ? boundQuery(value as Pending, bounds, assertActive, reservedCheckout ? null : checkouts) : value;
+    ? boundQuery(value as Pending, bounds, assertActive, queryCheckouts) : value;
   return new Proxy(sql, {
     apply(target, thisArg, args) { assertActive(); return wrap(Reflect.apply(target, thisArg, args)); },
     get(target, property) {
@@ -240,7 +241,7 @@ export function boundSql<T extends Sql>(
         };
       }
       if (property === 'begin' || property === 'savepoint') {
-        return (...args: unknown[]) => { assertActive(); return transaction(target, property, args, bounds, reservedCheckout ? null : checkouts); };
+        return (...args: unknown[]) => { assertActive(); return transaction(target, property, args, bounds, queryCheckouts); };
       }
       if (property === 'reserve') {
         return () => reservation(target, bounds, assertActive, checkouts);
