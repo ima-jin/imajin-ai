@@ -88,11 +88,17 @@ describe('Keys panel', () => {
   it('removes by provider only, keeping material out of the request', async () => {
     const mock = install();
     render(<AgentKeysPanel agentDid={agent} />);
-    await openPanel();
+    const panel = await openPanel();
+    const absent = data();
+    absent.own[0].status = 'absent';
+    mock.mockResolvedValue(Response.json(absent));
     fireEvent.click(screen.getByRole('button', { name: 'Remove agent key' }));
     await waitFor(() => expect(mock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(true));
     const [, init] = mock.mock.calls.find(([, init]) => init?.method === 'DELETE')!;
     expect(JSON.parse(init.body)).toEqual({ provider: 'anthropic' });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove agent key' })).toBeNull());
+    expect(panel.querySelector('details')?.open).toBe(true);
+    expect(panel.textContent).toContain("Agent's own key: absent");
   });
   it.each(['http', 'network'])('reports %s mutation failure generically without consuming private errors', async failure => {
     const mock = install();

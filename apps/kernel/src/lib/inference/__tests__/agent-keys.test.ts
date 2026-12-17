@@ -117,6 +117,13 @@ describe('metadata-only key reads', () => {
 });
 
 describe('existing vault mutation path', () => {
+  it('does not mutate custody when the metadata attestation cannot be signed', async () => {
+    mocks.attest.mockRejectedValue(new Error('unavailable'));
+    await expect(mutateAgentKey(agent, person, 'anthropic')).rejects.toThrow('unavailable');
+    expect(mocks.revoke).not.toHaveBeenCalled();
+    expect(mocks.tombstone).not.toHaveBeenCalled();
+    expect(mocks.values).not.toHaveBeenCalled();
+  });
   it('seals for the agent, not the controller, and attests metadata only', async () => {
     await mutateAgentKey(agent, person, 'anthropic', { provider: 'anthropic', token: 'example', modelId: 'model-one' });
     expect(mocks.seal).toHaveBeenCalledWith(agent, 'example', undefined, 'model-one');

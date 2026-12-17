@@ -77,6 +77,12 @@ describe('agent keys controller boundary', () => {
     mocks.controllers.mockResolvedValue(null);
     expect((await GET(request('GET'), params)).status).toBe(404);
   });
+  it('allows the stored personal owner without selecting an org implicitly', async () => {
+    mocks.controllers.mockResolvedValue({ ownerDid: person, controllers: new Map([[person, 'owner']]) });
+    expect((await POST(request('POST', { provider: 'anthropic', token: 'example' }), params)).status).toBe(201);
+    expect(mocks.read).toHaveBeenLastCalledWith(agent, person);
+    expect(mocks.mutate).toHaveBeenLastCalledWith(agent, person, 'anthropic', expect.anything());
+  });
   it.each([{}, [], null, { provider: 'invalid' }, { provider: 'anthropic', token: 'example' }])('validates removal input case %#', async body => {
     expect((await DELETE(request('DELETE', body), params)).status).toBe(400);
     expect(mocks.mutate).not.toHaveBeenCalled();

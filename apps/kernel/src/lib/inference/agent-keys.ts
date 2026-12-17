@@ -48,12 +48,12 @@ export async function readAgentKeys(agentDid: string, ownerDid: string | null) {
   const [owner] = ownerDid ? await db.select({ scope: identities.scope }).from(identities)
     .where(eq(identities.id, ownerDid)).limit(1) : [];
   const orgDid = owner && isOrgScope(owner.scope) ? ownerDid : null;
-  const orgKeys = orgDid ? (await listConnectorRegistrations(orgDid))
+  const loadedConnections = orgDid ? (await listConnectorRegistrations(orgDid))
     .filter(row => row.slot === 'primary' && row.purpose === 'inference'
       && isAgentKeyProvider(row.provider) && isLiveConnection(row)
       && hasOrgConnectionProvenance(row) && !!row.sealedKeyField)
     .map(row => ({ provider: row.provider, status: 'loaded', loadedAt: row.loadedAt })) : [];
-  return { agentDid, own, org: { did: orgDid, keys: orgKeys }, turns: await recentAgentKeyUsage(agentDid) };
+  return { agentDid, own, org: { did: orgDid, keys: loadedConnections }, turns: await recentAgentKeyUsage(agentDid) };
 }
 
 export interface AgentKeyInput { provider: AgentKeyProvider; token: string; modelId?: string }

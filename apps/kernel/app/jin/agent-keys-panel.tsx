@@ -47,6 +47,7 @@ export function KeyResolutionOrder() {
 }
 
 const buttonClass = 'min-h-11 border border-gray-700 px-3 text-amber-300 disabled:opacity-40';
+const keysChanged = 'imajin:agent-keys-changed';
 function AgentKeyControl({ record, path, refresh }: Readonly<{
   record: KeyRecord; path: string; refresh: () => void;
 }>) {
@@ -105,7 +106,8 @@ function AgentKeyControl({ record, path, refresh }: Readonly<{
 /** Metadata visibility, never key visibility. Auth stays in the route, not these controls. */
 export function AgentKeysPanel({ agentDid, provider }: Readonly<{ agentDid: string; provider?: string }>) {
   const path = `/jin/api/agents/${encodeURIComponent(agentDid)}/keys`;
-  const { data, error, refresh } = useActingProjection(path, 30_000, acceptsKeys);
+  const { data, error } = useActingProjection(path, 30_000, acceptsKeys, keysChanged);
+  const refresh = () => globalThis.dispatchEvent(new Event(keysChanged));
   if (!data && !error) return null;
   const own = data?.own.filter(record => !provider || record.provider === provider) ?? [];
   return <SummaryCard title="Keys" aria-label={`Keys for ${agentDid}`} needsAction={error}
