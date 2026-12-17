@@ -113,7 +113,35 @@ describe('production npm publication contract', () => {
     expect(publish.with).toEqual({
       package: 'all', registries: 'both', ref: '${{ needs.deploy.outputs.deployed_sha }}',
     });
-    expect(prod.concurrency).toEqual({ group: 'deploy-prod', 'cancel-in-progress': false });
+    expect(prod.concurrency).toBeUndefined();
+    expect(prod.jobs.deploy.concurrency).toEqual({ group: 'deploy-prod', 'cancel-in-progress': false });
+    // Release tags differ: never key this group by ref, or stale approvals survive.
+    expect(publish.concurrency).toEqual({ group: 'deploy-prod-publish', 'cancel-in-progress': true });
+    expect(actual['runs-on']).toBe('ubuntu-latest');
+    expect(read('.github/workflows/deploy-prod.yml')).toContain('# Default success() blocks publication');
+    for (const job of Object.values(prod.jobs)) {
+      for (const step of job.steps ?? []) expect(step.if ?? '').not.toContain('always()');
+    }
+  });
+
+  it('announces the second production approval in the successful deploy summary with its run URL', () => {
+    const step = prod.jobs.deploy.steps.at(-1);
+    expect(step.name).toBe('Explain npm publish approval');
+    expect(step.if).toBeUndefined(); // Default success(): never announce a failed deploy.
+    const directory = mkdtempSync(join(tmpdir(), 'publish-summary-'));
+    const summary = join(directory, 'summary');
+    const result = spawnSync(shell, ['-e', '-c', step.run], {
+      env: { ...process.env, GITHUB_STEP_SUMMARY: summary, GITHUB_SERVER_URL: 'https://github.com',
+        GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: '123' },
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(summary, 'utf8')).toContain('npm publish now awaits a second production approval');
+    expect(readFileSync(summary, 'utf8')).toContain(`https://github.com/${repository}/actions/runs/123`);
+    const doc = read('docs/npm-publishing.md').replace(/\s+/g, ' ');
+    expect(doc).toContain('two `production` approvals: deploy, then npm publish');
+    expect(doc).toContain('`deploy-prod-publish`');
+    expect(doc).toContain('newer release cancels');
   });
 
   it('binds the executing npm job to production and grants OIDC on both sides of the call', () => {

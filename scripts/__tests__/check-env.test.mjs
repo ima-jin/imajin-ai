@@ -105,12 +105,12 @@ function writeEcosystem(dir, env, appNames) {
   );
 }
 
-function run(dir, args) {
+function run(dir, args, envOverrides = {}) {
   try {
     const stdout = execFileSync('pnpm', ['exec', 'tsx', SCRIPT, ...args], {
       encoding: 'utf8',
       cwd: REPO_ROOT,
-      env: { ...process.env, CHECK_ENV_ROOT: dir },
+      env: { ...process.env, CHECK_ENV_ROOT: dir, ...envOverrides },
     });
     return { stdout, status: 0 };
   } catch (e) {
@@ -163,6 +163,80 @@ describe('check-env local workspace discovery (#2517)', () => {
       expect(result.stdout.includes('wrong port')).toBe(status !== 0);
     },
   );
+});
+
+describe('check-env ecosystem env (#3307)', () => {
+  function writeEnvApps(dir, env, apps) {
+    writeFileSync(join(dir, 'deploy', `ecosystem.${env}.config.js`),
+      `module.exports = ${JSON.stringify({ apps })};\n`);
+  }
+
+  it.each(['dev', 'prod'])('checks corpus and kernel with the real %s ecosystem and no server env', (env) => {
+    const dir = makeRoot();
+    writeExample(dir, '');
+    writeLocal(dir);
+    mkdirSync(join(dir, 'apps/kernel'));
+    writeFileSync(join(dir, 'apps/kernel/package.json'), '{}');
+    writeFileSync(join(dir, 'apps/kernel/.env.example'), 'RELAY_AUTHORITY=\n');
+    writeFileSync(join(dir, 'apps/kernel/.env.local'), '');
+    const manifest = `ecosystem.${env}.config.js`;
+    writeFileSync(join(dir, 'deploy', manifest), readFileSync(join(REPO_ROOT, 'deploy', manifest)));
+    const vault = join(dir, 'vault.json');
+    writeFileSync(vault, '{}');
+    const result = run(dir, ['--env', env, 'corpus', 'kernel'], {
+      VAULT_PATH: vault, VAULT_ALLOW_BOOTSTRAP: '0',
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('All checks passed.');
+    expect(result.stdout).not.toContain('RELAY_AUTHORITY');
+  });
+
+  it.each(['dev', 'prod'])('accepts required vars supplied by the %s service ecosystem env', (env) => {
+    const dir = makeRoot();
+    writeExample(dir, 'RELAY_AUTHORITY=\nPORT=\n');
+    writeLocal(dir);
+    writeEnvApps(dir, env, [{
+      cwd: `/home/jin/${env}/imajin-ai/apps/${SERVICE}`,
+      env: { RELAY_AUTHORITY: 'registry.example.test', PORT: 8013 },
+    }]);
+    expect(run(dir, ['--env', env, SERVICE]).status).toBe(0);
+  });
+
+  it.each([
+    ['missing from both sources', SERVICE, 'dev', {}],
+    ['empty ecosystem value', SERVICE, 'dev', { RELAY_AUTHORITY: '  ' }],
+    ['another service', 'kernel', 'dev', { RELAY_AUTHORITY: 'registry.example.test' }],
+    ['another environment', SERVICE, 'prod', { RELAY_AUTHORITY: 'registry.example.test' }],
+  ])('still errors for a required var %s', (_label, service, env, values) => {
+    const dir = makeRoot();
+    writeExample(dir, 'RELAY_AUTHORITY=\n');
+    writeLocal(dir);
+    writeEnvApps(dir, env, [{ cwd: `/apps/${service}`, env: values }]);
+    const result = run(dir, ['--env', 'dev', SERVICE]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toMatch(/missing.*RELAY_AUTHORITY/);
+  });
+
+  it('does not borrow env from a sibling process sharing the same cwd', () => {
+    const dir = makeRoot();
+    writeExample(dir, 'RELAY_AUTHORITY=\n');
+    writeLocal(dir);
+    writeEnvApps(dir, 'dev', [
+      { cwd: `/apps/${SERVICE}`, env: {} },
+      { cwd: `/apps/${SERVICE}`, env: { RELAY_AUTHORITY: 'registry.example.test' } },
+    ]);
+    expect(run(dir, [SERVICE]).status).toBe(1);
+  });
+
+  it('validates ecosystem ports with pm2 precedence over .env.local', () => {
+    const dir = makeRoot();
+    writeExample(dir, 'PORT=\n');
+    writeLocal(dir, 'PORT=8013\n');
+    writeEnvApps(dir, 'dev', [{ cwd: `/apps/${SERVICE}`, env: { PORT: 9999 } }]);
+    const result = run(dir, [SERVICE]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('wrong port');
+  });
 });
 
 describe('check-env annotations', () => {

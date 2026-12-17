@@ -25,14 +25,22 @@ protection or deploy by pulling source on the production host.
 3. A reviewer merges the release PR with its release commit message intact.
    `tag-release.yml` detects that release through merge history, tags the result
    and explicitly dispatches production deployment against the tag.
-4. `deploy-prod.yml` still waits for the existing `production` Environment
+4. Production releases require two `production` approvals: deploy, then npm publish.
+   `deploy-prod.yml` still waits for the existing `production` Environment
    reviewer approval and must deploy successfully. Tag creation does not bypass
    that gate; a failed, cancelled or skipped deploy publishes nothing.
 5. Its dependent `publish-npm` job calls the reusable publish workflow with
    `package: all`, `registries: both` and the exact deployed SHA, resolved from
-   `github.event.inputs.ref || github.ref_name` at deploy time. No manual publish
-   step is needed. `tag-release.yml` only tags, dispatches deployment and handles
+   `github.event.inputs.ref || github.ref_name` at deploy time. Approve the second
+   `production` deployment for npm publish in that run; the deploy step summary
+   links to the run and announces the pending approval. No manual publish command
+   is needed. `tag-release.yml` only tags, dispatches deployment and handles
    close-out; it never publishes npm packages.
+
+Concurrency is job-scoped: `deploy-prod` serializes deploys without cancelling a
+running deploy. The separate `deploy-prod-publish` group spans release refs;
+a newer release cancels an older pending or running publish. An unapproved npm
+publish never holds the deploy lock or blocks the next production deploy.
 
 Release close-out is automatic: a separate `close-out` job
 creates the GitHub Release with generated notes and
@@ -143,12 +151,11 @@ on a reusable-workflow call. The actual `publish` job in `publish-packages.yml`
 therefore declares `production` for npmjs, so its OIDC token carries that
 environment claim; the GitHub Packages-only path has no environment. The caller
 grants `id-token: write` and waits for the production deploy through `needs: deploy`.
-The existing production approval gates this release path, not tag creation.
-GitHub evaluates protection rules per job: the sequential publishing job may
-request another approval for the same `production` environment after deployment.
-Do not bypass or weaken its protection rules to avoid that prompt; reconciling
-a strict single-approval requirement with separate environment-bound jobs needs
-an operator decision.
+GitHub evaluates protection rules per job: this release path requires two
+production approvals, first for deploy and then for npm publish after deployment
+succeeds. The second gate is intentional and visible in the deploy step summary.
+Do not rename the environment, bypass its protection rules or move the npm job
+off its GitHub-hosted runner to avoid that prompt.
 
 `scripts/publish-package.sh` tries OIDC with a throwaway npm config that has no
 static auth token. npmjs publication uses public access and provenance. If that
