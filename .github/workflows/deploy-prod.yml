@@ -15,14 +15,13 @@ on:
 # until a reviewer approves the pending deployment — from anywhere, no ssh.
 # The run log is the record of what was deployed, by whom, approved by whom.
 # npm publishing must follow a successful production-gated deploy.
-concurrency:
-  group: deploy-prod
-  cancel-in-progress: false
-
 jobs:
   deploy:
     runs-on: [self-hosted, imajin]
     environment: production
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
     outputs:
       deployed_sha: ${{ steps.source.outputs.sha }}
     defaults:
@@ -241,17 +240,26 @@ jobs:
         run: ./scripts/pm2-health-check.sh prod "$ECOSYSTEM_FILE" --deploy
 
       - name: Remove deploy stopped-process list
-        if: ${{ always() }}
+        if: ${{ !cancelled() }}
         run: |
           if [ -n "${PM2_DEPLOY_STOPPED_FILE:-}" ]; then
             rm -f -- "$PM2_DEPLOY_STOPPED_FILE"
           fi
+
+      - name: Explain npm publish approval
+        run: |
+          echo "npm publish now awaits a second production approval: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
   publish-npm:
     name: Publish packages to npmjs and GitHub Packages
     needs: deploy
     # Default success() blocks publication after failed, cancelled or skipped
     # deploys. Never replace it with always().
+    # Separate from deploy-prod: a pending publish must not hold the deploy lock.
+    # Shared across refs so a newer release supersedes a stale publish approval.
+    concurrency:
+      group: deploy-prod-publish
+      cancel-in-progress: true
     permissions:
       contents: read
       packages: write

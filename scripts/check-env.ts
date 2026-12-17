@@ -15,6 +15,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { SERVICES, type ServiceDefinition } from "../packages/config/src/services.js";
 
 // ── ANSI colours & symbols ───────────────────────────────────────────────────
@@ -145,12 +146,14 @@ function parseAnnotations(filePath: string): Map<string, KeyAnnotation> {
 // in `.../apps/<name>`). See deploy/README.md.
 
 interface DeployTargets {
-  /** False when the ecosystem file couldn't be read/parsed — callers fall back to the pre-#2246 heuristic. */
+  /** False when no local targets are declared — callers fall back to the pre-#2246 heuristic. */
   known: boolean;
   names: Set<string>;
+  envByService: Map<string, Map<string, string>>;
 }
 
 const deployTargetsCache = new Map<"dev" | "prod", DeployTargets>();
+const require = createRequire(import.meta.url);
 
 function loadDeployTargets(env: "dev" | "prod"): DeployTargets {
   const cached = deployTargetsCache.get(env);
@@ -158,16 +161,27 @@ function loadDeployTargets(env: "dev" | "prod"): DeployTargets {
 
   const file = path.join(ROOT, "deploy", env === "prod" ? "ecosystem.prod.config.js" : "ecosystem.dev.config.js");
   const names = new Set<string>();
+  const envByService = new Map<string, Map<string, string>>();
   if (fs.existsSync(file)) {
-    const text = fs.readFileSync(file, "utf-8");
-    const cwdPattern = /"cwd"\s*:\s*"([^"]+)"/g;
-    let match: RegExpExecArray | null;
-    while ((match = cwdPattern.exec(text)) !== null) {
-      const appMatch = /\/apps\/([^/"]+)\/?$/.exec(match[1]);
-      if (appMatch) names.add(appMatch[1]);
+    // These checked-in CommonJS manifests are also loaded by pm2. Read each
+    // process's env, not a file-wide regex that could borrow another app's vars.
+    const config = require(file) as {
+      apps: { cwd?: string; env?: Record<string, string | number | boolean> }[];
+    };
+    for (const app of config.apps) {
+      const name = /\/apps\/([^/]+)\/?$/.exec(app.cwd ?? "")?.[1];
+      if (!name) continue;
+      names.add(name);
+      // The service process precedes companions sharing its cwd (kernel-cron).
+      // Companion-only settings must not satisfy the main service's contract.
+      if (envByService.has(name)) continue;
+      const values = Object.entries(app.env ?? {})
+        .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== "")
+        .map(([key, value]): [string, string] => [key, String(value)]);
+      envByService.set(name, new Map(values));
     }
   }
-  const result: DeployTargets = { known: names.size > 0, names };
+  const result: DeployTargets = { known: names.size > 0, names, envByService };
   deployTargetsCache.set(env, result);
   return result;
 }
@@ -377,9 +391,13 @@ function checkService(svc: ServiceDefinition, env: "dev" | "prod"): ServiceResul
     };
   }
 
-  const { missing, optionalMissing } = classifyMissingKeys(example, local, annotations);
+  // pm2's explicit env wins over .env.local at runtime. Keep local-only
+  // annotation/extra-key warnings, but validate required keys and ports against
+  // the effective service env, never another process's or another env's values.
+  const effective = new Map([...local, ...(loadDeployTargets(env).envByService.get(svc.name) ?? [])]);
+  const { missing, optionalMissing } = classifyMissingKeys(example, effective, annotations);
   const { vaultSourcedPresent, deprecatedPresent } = findAnnotatedPresentKeys(annotations, local);
-  const wrongPorts = findWrongPorts(local, svc, env);
+  const wrongPorts = findWrongPorts(effective, svc, env);
 
   // Warn about extra keys in .env.local not in .env.example
   const extra = findExtraKeys(example, local);
