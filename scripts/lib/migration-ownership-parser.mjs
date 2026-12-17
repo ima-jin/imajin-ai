@@ -428,7 +428,7 @@ function referenceTarget(definition) {
   const reference = /\bREFERENCES\b/i.exec(definition);
   if (!reference) return null;
   const tail = definition.slice(reference.index + reference[0].length).trimStart();
-  const target = new RegExp(String.raw`^${SQL_NAME}`).exec(tail);
+  const target = new RegExp(`^${SQL_NAME}`).exec(tail);
   if (!target) return null;
   const rest = tail.slice(target[0].length).trimStart();
   const columns = rest.startsWith('(') ? rest.slice(1, rest.indexOf(')')) : 'primary key';
@@ -491,7 +491,7 @@ function parseAlterAction(text, table) {
   if (m) return [{ action: m[1].toLowerCase() === 'column' ? 'dropColumn' : 'dropConstraint', table, name: m[2].replaceAll('"', '') }];
   m = new RegExp(String.raw`^RENAME\s+COLUMN\s+(${IDENTIFIER})\s+TO\s+(${IDENTIFIER})`, 'i').exec(text);
   if (m) return [{ action: 'renameColumn', table, name: m[1].replaceAll('"', ''), to: m[2].replaceAll('"', '') }];
-  m = new RegExp(String.raw`^ALTER (?:COLUMN )?(${IDENTIFIER}) (.+)$`, 'i').exec(text);
+  m = new RegExp(`^ALTER (?:COLUMN )?(${IDENTIFIER}) (.+)$`, 'i').exec(text);
   if (!m) return [];
   const tail = m[2];
   const typeTail = /^(?:SET DATA )?TYPE (.+)$/i.exec(tail)?.[1];

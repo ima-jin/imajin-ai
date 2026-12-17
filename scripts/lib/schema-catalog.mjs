@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { listMigrationFiles, parseSchemaStatements, inferOwnerForSchema } from './migration-ownership-parser.mjs';
 
 export const compare = (a, b) => a < b ? -1 : Number(a > b);
-export const markdown = (value) => String(value ?? '').replaceAll('|', '\\|').replaceAll(/\s+/g, ' ').trim();
+export const markdown = (value) => String(value ?? '').replaceAll('|', String.raw`\|`).replaceAll(/\s+/g, ' ').trim();
 
 /** Same active root chain as migrate.mjs: manifest baseline, then successors. */
 export function readChain(root, read = (path) => readFileSync(join(root, path), 'utf8'), files = null) {
