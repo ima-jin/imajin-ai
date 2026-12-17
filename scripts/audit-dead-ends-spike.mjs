@@ -5,10 +5,11 @@ import { readFileSync } from 'node:fs';
 
 // Test fixtures supply text, never executable modules or a database.
 const fixture = process.argv[2] === '--fixture'
-  ? JSON.parse(readFileSync(process.argv[3], 'utf8')) : null;
+  ? JSON.parse(readFileSync(0, 'utf8')) : null;
+const git = process.platform === 'win32' ? 'C:/Program Files/Git/cmd/git.exe' : '/usr/bin/git';
 const readSource = file => fixture ? fixture.files[file] : readFileSync(file, 'utf8');
 const tracked = fixture ? Object.keys(fixture.files).join('\n')
-  : execFileSync('git', ['ls-files', 'apps', 'packages', 'scripts', 'deploy'], {
+  : execFileSync(git, ['ls-files', 'apps', 'packages', 'scripts', 'deploy'], {
   encoding: 'utf8',
 });
 const files = tracked.trim().split('\n').filter(p => ![
@@ -42,8 +43,8 @@ for (const [file, source] of sources) {
     }
   }
   for (const m of source.matchAll(/\.(insert|update)\((\w+)\)\s*\.(?:values|set)\(\{([^}]+)\}/g)) {
-    const columns = [...m[3].matchAll(/(?:^|[,\n])\s*(\w+)\s*(?=:|,|$)/g)]
-      .map(x => x[1]).sort();
+    const columns = m[3].split(/[,\n]/).map(part => /^\s*(\w+)\s*(?=:|$)/.exec(part)?.[1])
+      .filter(Boolean).sort((a, b) => a.localeCompare(b));
     const key = `${m[2]}:${columns.join(',')}`;
     if (!writerGroups.has(key)) writerGroups.set(key, []);
     writerGroups.get(key).push({ operation: m[1], ...location(file, source, m.index) });
@@ -54,15 +55,15 @@ for (const [file, source] of sources) {
     }
   }
   for (const m of source.matchAll(/\bprovider\s*:\s*['"]([^'"]+)['"]/g)) {
-    add('encodings', { kind: 'provider', value: m[1], ...location(file, source, m.index) });
+    add('encodings', { kind: 'provider', ...location(file, source, m.index) });
   }
   for (const m of source.matchAll(/[`'"]([^`'"\n]*(?:-api-key:|-token:|-key:)[^`'"\n]*)[`'"]/g)) {
-    add('encodings', { kind: 'field', value: m[1], ...location(file, source, m.index) });
+    add('encodings', { kind: 'field', ...location(file, source, m.index) });
   }
   source.split('\n').forEach((line, i) => {
     if (/^\s*(?:\/\/|\/\*|\*)[^]*\b(?:legacy|deprecated|shadow|TODO.{0,20}retire)\b/i.test(line)
       && !/#\d+/.test(line)) {
-      add('retirements', { file, line: i + 1, text: line.trim() });
+      add('retirements', { file, line: i + 1 });
     }
   });
   for (const m of source.matchAll(/\bpublish(?:<[^>]+>)?\(\s*['"]([^'"]+)['"]/g)) {
@@ -93,7 +94,7 @@ for (const file of files.filter(p => p.endsWith('/package.json'))) {
     if (!local.includes(name)) add('unused', { kind: 'dependency', file, line: 1, name });
   }
 }
-const routes = code.filter(p => /\/app\/.*\/route\.ts$/.test(p)).map(file => {
+const routes = code.filter(p => p.includes('/app/') && p.endsWith('/route.ts')).map(file => {
   const path = '/' + file.slice(file.indexOf('/app/') + '/app/'.length).replace(/\/route\.ts$/, '')
     .split('/').filter(s => !/^\(.+\)$/.test(s)).join('/');
   return { file, path, normalized: path.replace(/\[\[?\.{0,3}([^\]]+)\]\]?/g, '{$1}') };
@@ -109,7 +110,8 @@ for (const file of files.filter(p => p.includes('/api-spec/') && /\.ya?ml$/.test
   const service = file.split('/').at(-1).replace(/\.ya?ml$/, '');
   const hasServiceBase = /url:.*\/\{service\}/.test(source);
   for (const m of source.matchAll(/^ {2}(\/[^:\n]*):\s*$/gm)) {
-    const path = `${hasServiceBase ? `/${service}` : ''}${m[1]}`;
+    const prefix = hasServiceBase ? '/' + service : '';
+    const path = prefix + m[1];
     if (!routes.some(r => r.normalized === path)) {
       add('routes', { kind: 'spec-no-exact-handler', path, ...location(file, source, m.index) });
     }
@@ -125,9 +127,10 @@ for (const [event, sites] of publishers) {
 for (const [event, site] of consumers) {
   if (!publishers.has(event)) add('bus', { kind: 'no-literal-publisher', event, ...site });
 }
-console.log(JSON.stringify({
+// Emit locations/identifiers only, never source lines or credential-field values.
+process.stdout.write(JSON.stringify({
   baseline: fixture ? fixture.baseline
-    : execFileSync('git', ['rev-parse', 'origin/main'], { encoding: 'utf8' }).trim(),
+    : execFileSync(git, ['rev-parse', 'origin/main'], { encoding: 'utf8' }).trim(),
   scope: { trackedFiles: files.length, codeFiles: code.length, routes: routes.length },
   counts: Object.fromEntries(Object.entries(candidates).map(([k, v]) => [k, v.length])),
   candidates,

@@ -1,7 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,10 +9,6 @@ const read = path => readFileSync(join(root, path), 'utf8');
 const audit = JSON.parse(read('docs/verification/3345/samples.json'));
 const report = read('docs/verification/3345-dead-ends-audit.md');
 const detectors = ['unused', 'routes', 'writers', 'encodings', 'retirements', 'bus'];
-const temporary = [];
-afterEach(() => {
-  for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
-});
 
 function checkEvidence(data) {
   expect(Object.keys(data.samples).sort()).toEqual([...detectors].sort());
@@ -109,16 +104,13 @@ describe('audit acceptance artifacts', () => {
 });
 
 function sweep(files) {
-  const directory = mkdtempSync(join(tmpdir(), 'audit-spike-'));
-  temporary.push(directory);
-  const fixture = join(directory, 'sources.json');
-  writeFileSync(fixture, JSON.stringify({
+  const input = JSON.stringify({
     baseline: 'fixture',
     files: { 'packages/bus/src/config.ts': "const DEFAULTS = {\n  'fixture.unpublished': []\n};", ...files },
-  }));
+  });
   return JSON.parse(execFileSync(process.execPath, [
-    join(root, 'scripts/audit-dead-ends-spike.mjs'), '--fixture', fixture,
-  ], { encoding: 'utf8' }));
+    join(root, 'scripts/audit-dead-ends-spike.mjs'), '--fixture',
+  ], { encoding: 'utf8', input }));
 }
 
 describe('read-only lexical sweep fixtures', () => {
@@ -177,6 +169,8 @@ describe('read-only lexical sweep fixtures', () => {
     expect(result.candidates.retirements).toEqual([
       expect.objectContaining({ line: 2 }),
     ]);
+    expect(JSON.stringify(result)).not.toContain('vendor-api-key:');
+    expect(JSON.stringify(result)).not.toContain('TODO retire after replacement');
   });
 
   it('reports both bus set differences, not matched literal publication', () => {

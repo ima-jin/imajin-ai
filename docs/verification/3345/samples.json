@@ -351,7 +351,6 @@
       {
         "candidate": {
           "kind": "field",
-          "value": "attestation-key: CORPUS_VAULT_BOOTSTRAP_DID/_PRIVATE_KEY not set \u2014 cannot fetch ATTESTATION_INTERNAL_API_KEY ",
           "file": "apps/corpus/src/lib/attestation-key.ts",
           "line": 98
         },
@@ -361,7 +360,6 @@
       {
         "candidate": {
           "kind": "field",
-          "value": "attestation-key: vault fetch degraded (no active grant for this purpose yet) \u2014 ",
           "file": "apps/corpus/src/lib/attestation-key.ts",
           "line": 117
         },
@@ -371,7 +369,6 @@
       {
         "candidate": {
           "kind": "field",
-          "value": "attestation-key: ATTESTATION_INTERNAL_API_KEY fetched from vault at boot (#2245); ack deferred to first use (#2257)",
           "file": "apps/corpus/src/lib/attestation-key.ts",
           "line": 126
         },
@@ -381,7 +378,6 @@
       {
         "candidate": {
           "kind": "field",
-          "value": "attestation-key: vault fetch failed at boot \u2014 ingestion attestation forwarding will be skipped",
           "file": "apps/corpus/src/lib/attestation-key.ts",
           "line": 130
         },
@@ -391,7 +387,6 @@
       {
         "candidate": {
           "kind": "field",
-          "value": "${opts.id}-api-key:${ownerDid}",
           "file": "apps/kernel/src/lib/kernel/connector-token-paste.ts",
           "line": 226
         },
@@ -402,7 +397,6 @@
       {
         "candidate": {
           "kind": "field",
-          "value": "anthropic-api-key:${ownerDid}",
           "file": "apps/kernel/src/lib/kernel/org-held-connection-policy.ts",
           "line": 8
         },
@@ -415,8 +409,7 @@
       {
         "candidate": {
           "file": "apps/kernel/src/db/schemas/connectors.ts",
-          "line": 14,
-          "text": "* ## Shadow, not replacement"
+          "line": 14
         },
         "verdict": "confirmed",
         "reason": "107-day-old shadow-state declaration still matches live dual authority; tracked by open #1929, not a missing new issue.",
@@ -425,8 +418,7 @@
       {
         "candidate": {
           "file": "apps/kernel/src/lib/kernel/connector-registry-store.ts",
-          "line": 245,
-          "text": "* currently granted must still ask `auth.channel_links` during the shadow"
+          "line": 245
         },
         "verdict": "confirmed",
         "reason": "107-day-old reader comment still directs authorization to channel_links; open #1929 owns retirement.",
@@ -435,8 +427,7 @@
       {
         "candidate": {
           "file": "apps/kernel/app/api/broker/request/route.ts",
-          "line": 26,
-          "text": "*   mode        string    optional  \u2014 'enforce' (default) | 'shadow'"
+          "line": 26
         },
         "verdict": "false-positive",
         "reason": "Broker shadow is a supported advisory mode, not a migration deferral."
@@ -444,8 +435,7 @@
       {
         "candidate": {
           "file": "apps/kernel/app/api/broker/request/route.ts",
-          "line": 78,
-          "text": "// Shadow decisions are advisory: always report enforced:false so the caller"
+          "line": 78
         },
         "verdict": "false-positive",
         "reason": "Non-binding shadow behavior is a current policy contract."
@@ -453,8 +443,7 @@
       {
         "candidate": {
           "file": "packages/tokens/build.mjs",
-          "line": 108,
-          "text": "// --- Simple scalar-scale tokens (spacing, radius, shadow, font.*) ----------"
+          "line": 108
         },
         "verdict": "false-positive",
         "reason": "CSS shadow design tokens are not retirement markers."
@@ -462,8 +451,7 @@
       {
         "candidate": {
           "file": "apps/kernel/app/jin/operator-approvals-panel.tsx",
-          "line": 828,
-          "text": "/** No / Yes / 5m / 24h \\u2014 reproduces the retired legacy rail's TTL picker exactly (single-call vs. a 5-minute or 24-hour approval window covering further same-tier writes). */"
+          "line": 828
         },
         "verdict": "false-positive",
         "reason": "References an already-retired rail only to explain the replacement TTL UI."
