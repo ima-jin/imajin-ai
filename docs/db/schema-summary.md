@@ -92,7 +92,7 @@ Kernel-verified single-use app sign-in codes.
 
 Indexes and constraints:
 
-- `app_authorization_codes_code_hash_pkey`: PRIMARY KEY (code_hash)
+- `app_authorization_codes_pkey`: PRIMARY KEY (code_hash)
 - `idx_app_authorization_codes_retention`: (coalesce(consumed_at, expires_at))
 
 ### auth.app_authorization_usage
@@ -107,7 +107,7 @@ Indexes and constraints:
 
 Indexes and constraints:
 
-- `app_authorization_usage_attestation_id_pkey`: PRIMARY KEY (attestation_id)
+- `app_authorization_usage_pkey`: PRIMARY KEY (attestation_id)
 
 ### auth.attestation_signatures
 
@@ -1793,7 +1793,7 @@ Retained signed mail audit intents; background retries chain confirmed delivery 
 
 Indexes and constraints:
 
-- `mail_audit_outbox_id_pkey`: PRIMARY KEY (id)
+- `mail_audit_outbox_pkey`: PRIMARY KEY (id)
 
 ### kernel.mail_domains
 
@@ -1818,7 +1818,7 @@ Send-only Postal records and verification state; signed lifecycle history is ret
 
 Indexes and constraints:
 
-- `mail_domains_owner_did_domain_pkey`: PRIMARY KEY (owner_did, domain)
+- `mail_domains_pkey`: PRIMARY KEY (owner_did, domain)
 - `mail_domains_ready_check`: CHECK (state <> 'verified' OR (ownership_verified AND dns_ok))
 - `mail_domains_state_check`: CHECK (state IN ('pending', 'verified', 'disabled'))
 
@@ -1903,7 +1903,7 @@ Append-only signed suspend/resume history; no credentials.
 Indexes and constraints:
 
 - `idx_org_connection_events_org`: (org_did, created_at)
-- `org_connection_events_id_pkey`: PRIMARY KEY (id)
+- `org_connection_events_pkey`: PRIMARY KEY (id)
 
 ### kernel.org_connection_member_grants
 
@@ -1925,7 +1925,7 @@ Retained per-member grants on org-owned connections; signed grant/revoke provena
 Indexes and constraints:
 
 - `idx_org_connection_member_grants_member`: (org_did, member_did)
-- `org_connection_member_grants_id_pkey`: PRIMARY KEY (id)
+- `org_connection_member_grants_pkey`: PRIMARY KEY (id)
 - `uniq_org_connection_member_grant_active`: UNIQUE (org_did, member_did, connection_id) WHERE revoked_at IS NULL
 
 ### kernel.org_connection_suspensions
@@ -2466,7 +2466,7 @@ Retained signed connection-email claims and outcomes; ambiguous delivery never a
 
 Indexes and constraints:
 
-- `email_attempts_id_pkey`: PRIMARY KEY (id)
+- `email_attempts_pkey`: PRIMARY KEY (id)
 - `idx_notify_email_attempts_pair`: (recipient_did, from_did)
 
 ### notify.notifications
@@ -3839,8 +3839,8 @@ Private alpha intake; operator triage and real deletion retain signed audit hist
 
 Indexes and constraints:
 
-- `alpha_submissions_id_pkey`: PRIMARY KEY (id)
 - `alpha_submissions_intent_check`: CHECK (intent IN ('tester', 'integrator', 'partner', 'demo'))
+- `alpha_submissions_pkey`: PRIMARY KEY (id)
 - `alpha_submissions_status_check`: CHECK (status IN ('ok', 'suspected_spam'))
 - `idx_alpha_submissions_created`: (created_at, id)
 - `idx_alpha_submissions_intent_created`: (intent, created_at, id)
@@ -3910,7 +3910,7 @@ Shared public intake abuse admission and quarantine.
 
 Indexes and constraints:
 
-- `form_burst_buckets_key_pkey`: PRIMARY KEY (key)
+- `form_burst_buckets_pkey`: PRIMARY KEY (key)
 
 ### www.mailing_lists
 
@@ -3946,7 +3946,7 @@ Shared public intake abuse admission and quarantine.
 
 Indexes and constraints:
 
-- `public_form_submissions_id_pkey`: PRIMARY KEY (id)
+- `public_form_submissions_pkey`: PRIMARY KEY (id)
 
 ### www.subscriptions
 

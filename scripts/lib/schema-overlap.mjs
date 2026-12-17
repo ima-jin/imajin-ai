@@ -21,28 +21,46 @@ function similarity(a, b) {
   return common / Math.max(left.size, right.size, 1);
 }
 
+function tableElements(tableName, table) {
+  const result = [];
+  result.push({ key: `table:${tableName}`, kind: 'table', table: tableName, name: tableName.split('.').at(-1), migration: table.migration });
+  for (const [name, column] of table.columns) {
+    result.push({ ...column, key: `column:${tableName}.${name}`, kind: 'column', table: tableName, fk: foreignKeys(table, name).join(';') });
+  }
+  for (const [name, index] of table.indexes) {
+    result.push({ ...index, key: `index:${tableName}.${name}`, kind: 'index', table: tableName, name });
+  }
+  for (const constraint of table.constraints.values()) {
+    if (/^(?:PRIMARY KEY|UNIQUE)\b/i.test(constraint.definition)) {
+      result.push({ ...constraint, key: `index:${tableName}.${constraint.name}`, kind: 'index', table: tableName });
+    }
+  }
+  return result;
+}
+
 export function elements(catalog, externalSchemas = {}) {
   const result = [];
   for (const [tableName, table] of catalog.tables) {
-    if (externalSchemas[tableName.split('.')[0]]) continue;
-    result.push({ key: `table:${tableName}`, kind: 'table', table: tableName, name: tableName.split('.').at(-1), migration: table.migration });
-    for (const [name, column] of table.columns) {
-      result.push({ ...column, key: `column:${tableName}.${name}`, kind: 'column', table: tableName, fk: foreignKeys(table, name).join(';') });
-    }
-    for (const [name, index] of table.indexes) {
-      result.push({ ...index, key: `index:${tableName}.${name}`, kind: 'index', table: tableName, name });
-    }
-    for (const constraint of table.constraints.values()) {
-      if (/^(?:PRIMARY KEY|UNIQUE)\b/i.test(constraint.definition)) {
-        result.push({ ...constraint, key: `index:${tableName}.${constraint.name}`, kind: 'index', table: tableName });
-      }
-    }
+    if (!externalSchemas[tableName.split('.')[0]]) result.push(...tableElements(tableName, table));
   }
   for (const [name, values] of catalog.enums) {
     if (externalSchemas[name.split('.')[0]]) continue;
     for (const [value, migration] of values) result.push({ key: `enum:${name}.${value}`, kind: 'enum', table: name, name: value, migration });
   }
   return result;
+}
+
+function indexSignature(definition) {
+  return definition.toLowerCase().replace(/^primary key\s*/, 'unique ')
+    .replace(/\busing btree\s*/, '').replaceAll(/\s+/g, ' ').trim();
+}
+
+function columnReasons(added, prior) {
+  const reasons = [];
+  const sameType = normalizedType(added.type) === normalizedType(prior.type);
+  if (sameType && added.fk && added.fk === prior.fk) reasons.push('same type and FK target');
+  if (sameType && added.table === prior.table) reasons.push('same type in same table');
+  return reasons;
 }
 
 function reasonsFor(added, prior) {
@@ -53,17 +71,18 @@ function reasonsFor(added, prior) {
   if (added.kind === prior.kind) {
     const routine = added.kind === 'column' && ROUTINE.has(added.name) && !sameTable;
     if (names >= 0.75 && !routine) reasons.push('similar normalized name');
-    if (added.kind === 'column') {
-      const sameType = normalizedType(added.type) === normalizedType(prior.type);
-      if (sameType && added.fk && added.fk === prior.fk) reasons.push('same type and FK target');
-      if (sameType && sameTable) reasons.push('same type in same table');
-    }
-    if (added.kind === 'index' && sameTable && added.definition === prior.definition) reasons.push('same index definition');
+    if (added.kind === 'column') reasons.push(...columnReasons(added, prior));
+    if (added.kind === 'index' && sameTable && indexSignature(added.definition) === indexSignature(prior.definition)) reasons.push('same index definition');
   }
   if (added.kind === 'column' && prior.kind === 'column' && normalizedType(prior.type) === 'jsonb' && (sameTable || tableNames >= 0.5)) {
     reasons.push('JSONB may already hold this field');
   }
   return reasons;
+}
+
+function candidateScore(added, prior, reasons) {
+  return reasons.reduce((sum, reason) => sum + (reason === 'same index definition' ? 100 : 20), 0)
+    + Math.round(similarity(added.name, prior.name) * 20) + (added.table === prior.table ? 10 : 0);
 }
 
 /** Candidates are evidence for human review, never declarations of equivalence. */
@@ -77,9 +96,7 @@ export function findOverlaps(additions, existing, { internal = false } = {}) {
       const reasons = reasonsFor(added, prior);
       if (!reasons.length) continue;
       if (internal) seen.add(pair);
-      const score = reasons.reduce((sum, reason) => sum + (reason === 'same index definition' ? 100 : 20), 0)
-        + Math.round(similarity(added.name, prior.name) * 20)
-        + (added.table === prior.table ? 10 : 0);
+      const score = candidateScore(added, prior, reasons);
       findings.push({ added: added.key, candidate: prior.key, migration: added.migration, score, reasons });
     }
   }

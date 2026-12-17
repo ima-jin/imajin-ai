@@ -53,6 +53,7 @@ describe('shared static schema parser', () => {
       IF NOT EXISTS (SELECT 1 WHERE 'ALTER TABLE no.fake ADD y int' = '') THEN
         ALTER TABLE kernel.records ADD COLUMN literal text;
       END IF;
+      -- CREATE TABLE kernel.comment_fake (x text);
       EXECUTE 'CREATE TABLE kernel.dynamic (x text)';
       END $guard$;`);
     expect(ops).toHaveLength(1);
@@ -198,6 +199,23 @@ describe('advisory overlap and replay', () => {
     const result = cli('check-schema-overlap.mjs', dir, ['--base', 'base']);
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
+  });
+});
+
+describe('additional advisory CLI contracts', () => {
+  it('CLI near-name false positive exits zero and produces a warning', () => {
+    const dir = scratch();
+    const git = (args) => execFileSync('/usr/bin/git', args, { cwd: dir, stdio: 'pipe' });
+    git(['init']); git(['add', '.']); git(['commit', '-m', 'test: baseline']); git(['branch', 'base']);
+    writeFileSync(join(dir, 'migrations', near.filename), near.sql);
+    const result = cli('check-schema-overlap.mjs', dir, ['--base', 'base']);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('similar normalized name');
+  });
+  it('ranks a real equivalent constraint-backed index above weak name hints', () => {
+    const findings = compareChains([baseline], [baseline, migration('CREATE UNIQUE INDEX records_pk_copy ON kernel.records USING btree (id);')]);
+    expect(findings[0].reasons).toContain('same index definition');
+    expect(findings[0].candidate).toBe('index:kernel.records.records_pkey');
   });
 });
 
