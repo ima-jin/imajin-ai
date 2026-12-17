@@ -1,4 +1,5 @@
 # Database connection recovery
+<!-- Pool checkout-age observability: #3357. -->
 
 ## Stuck-backend reaper
 `apps/kernel/src/cron/db-reaper.ts` runs directly in each environment's
