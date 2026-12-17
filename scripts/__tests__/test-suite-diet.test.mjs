@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
+import { URL } from 'node:url';
+import process from 'node:process';
 import { classify, profile, signals } from '../test-suite-diet.mjs';
 
 const file = (path, source) => ({ path, signals: signals(path, source) });
