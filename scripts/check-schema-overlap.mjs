@@ -10,6 +10,16 @@ const root = resolve(process.env.SCHEMA_REUSE_ROOT ?? join(dirname(fileURLToPath
 const args = process.argv.slice(2);
 const valueAfter = (flag) => args[args.indexOf(flag) + 1];
 
+function readBaseChain() {
+  if (args.includes('--base-dir')) return readChain(resolve(valueAfter('--base-dir')));
+  const git = (parameters) => execFileSync('/usr/bin/git', parameters, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const baseRef = args.includes('--base') ? valueAfter('--base') : 'origin/main';
+  const base = git(['merge-base', baseRef, 'HEAD']).trim();
+  const read = (path) => git(['show', `${base}:${path}`]);
+  const files = git(['ls-tree', '--name-only', `${base}:migrations`]).trim().split('\n').filter(name => name.endsWith('.sql'));
+  return readChain(root, read, files);
+}
+
 function run() {
   const chain = readChain(root);
   const ownership = ownershipAt(root);
@@ -22,12 +32,7 @@ function run() {
     console.log(`Replay: ${chain.length} active migrations, ${findings.length} candidate pairs; wrote docs/db/schema-overlap-audit.md (warning only).`);
     return;
   }
-  const git = (parameters) => execFileSync('/usr/bin/git', parameters, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  const baseRef = args.includes('--base') ? valueAfter('--base') : 'origin/main';
-  const base = git(['merge-base', baseRef, 'HEAD']).trim();
-  const read = (path) => git(['show', `${base}:${path}`]);
-  const files = git(['ls-tree', '--name-only', `${base}:migrations`]).trim().split('\n').filter(name => name.endsWith('.sql'));
-  const findings = compareChains(readChain(root, read, files), chain, ownership);
+  const findings = compareChains(readBaseChain(), chain, ownership);
   const report = renderFindings(findings);
   if (args.includes('--output')) writeFileSync(resolve(valueAfter('--output')), report);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);

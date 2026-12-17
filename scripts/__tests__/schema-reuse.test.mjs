@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { parseSchemaStatements, splitSql, parseStatements, stripSqlComments } from '../lib/migration-ownership-parser.mjs';
 import { buildCatalog, renderSummary, readChain, ownershipAt, foreignKeys } from '../lib/schema-catalog.mjs';
 import { compareChains, replay, tokens, renderFindings } from '../lib/schema-overlap.mjs';
@@ -174,15 +174,11 @@ describe('advisory overlap and replay', () => {
   });
   it('CLI reports findings in output and step summary but exits zero, including operational errors', () => {
     const dir = scratch();
-    const git = (args) => execFileSync('/usr/bin/git', args, { cwd: dir, stdio: 'pipe' });
-    git(['init']);
-    git(['add', '.']);
-    git(['commit', '-m', 'test: baseline']);
-    git(['branch', 'base']);
+    const base = scratch();
     writeFileSync(join(dir, 'migrations', duplicate.filename), duplicate.sql);
     const summary = join(dir, 'summary.txt');
     const output = join(dir, 'overlap.md');
-    const result = cli('check-schema-overlap.mjs', dir, ['--base', 'base', '--output', output], { GITHUB_STEP_SUMMARY: summary });
+    const result = cli('check-schema-overlap.mjs', dir, ['--base-dir', base, '--output', output], { GITHUB_STEP_SUMMARY: summary });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('same type and FK target');
     expect(readFileSync(summary, 'utf8')).toBe(readFileSync(output, 'utf8'));
@@ -193,22 +189,27 @@ describe('advisory overlap and replay', () => {
   });
   it('CLI clean addition is silent with exit zero', () => {
     const dir = scratch();
-    const git = (args) => execFileSync('/usr/bin/git', args, { cwd: dir, stdio: 'pipe' });
-    git(['init']); git(['add', '.']); git(['commit', '-m', 'test: baseline']); git(['branch', 'base']);
+    const base = scratch();
     writeFileSync(join(dir, 'migrations', clean.filename), clean.sql);
-    const result = cli('check-schema-overlap.mjs', dir, ['--base', 'base']);
+    const result = cli('check-schema-overlap.mjs', dir, ['--base-dir', base]);
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
   });
 });
 
 describe('additional advisory CLI contracts', () => {
+  it('loads an actual git merge-base without fixture author configuration', () => {
+    const output = join(scratch(), 'report.md');
+    const result = cli('check-schema-overlap.mjs', root, ['--base', 'HEAD', '--output', output]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    expect(readFileSync(output, 'utf8')).toContain('No overlap candidates.');
+  });
   it('CLI near-name false positive exits zero and produces a warning', () => {
     const dir = scratch();
-    const git = (args) => execFileSync('/usr/bin/git', args, { cwd: dir, stdio: 'pipe' });
-    git(['init']); git(['add', '.']); git(['commit', '-m', 'test: baseline']); git(['branch', 'base']);
+    const base = scratch();
     writeFileSync(join(dir, 'migrations', near.filename), near.sql);
-    const result = cli('check-schema-overlap.mjs', dir, ['--base', 'base']);
+    const result = cli('check-schema-overlap.mjs', dir, ['--base-dir', base]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('similar normalized name');
   });

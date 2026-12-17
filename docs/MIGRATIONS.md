@@ -63,6 +63,8 @@ bytes with the committed file and gates only on staleness. The separate overlap
 job is explicitly nonblocking, including reporting errors, and writes the step
 summary plus one updated bot PR comment (fork PRs get summary-only output).
 It never enforces the PR-body section.
+For offline fixture comparisons, `--base-dir /path/to/baseline-checkout`
+uses that directory’s active SQL chain instead of resolving a git merge-base.
 
 The parser in `scripts/lib/migration-ownership-parser.mjs` reads the manifest
 baseline and active root successors, never the archive or external app schemas.
