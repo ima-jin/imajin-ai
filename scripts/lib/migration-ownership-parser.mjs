@@ -392,10 +392,11 @@ export function splitSql(sql, separator = ';') {
   const result = [];
   let start = 0;
   let depth = 0;
-  for (let i = 0; i < sql.length; i += 1) {
+  let i = 0;
+  while (i < sql.length) {
     const end = opaqueTokenEnd(sql, i);
     if (end !== null) {
-      i = end - 1;
+      i = end;
       continue;
     }
     if (sql[i] === '(') depth += 1;
@@ -404,6 +405,7 @@ export function splitSql(sql, separator = ';') {
       result.push(sql.slice(start, i).trim());
       start = i + 1;
     }
+    i += 1;
   }
   result.push(sql.slice(start).trim());
   return result.filter(Boolean);
@@ -436,7 +438,10 @@ function referenceTarget(definition) {
 function constraintDefinition(text, table) {
   const named = new RegExp(String.raw`^CONSTRAINT\s+(${IDENTIFIER})\s+`, 'i').exec(text);
   const definition = compact(named ? text.slice(named[0].length) : text);
-  const columns = /\(([^)]+)\)/.exec(definition)?.[1].replaceAll('"', '').split(',').map(s => s.trim()) ?? [];
+  const open = definition.indexOf('(');
+  const close = definition.indexOf(')', open);
+  const columns = open >= 0 && close > open
+    ? definition.slice(open + 1, close).replaceAll('"', '').split(',').map(s => s.trim()) : [];
   const target = referenceTarget(definition);
   const tableName = table.split('.').at(-1);
   const suffix = target ? 'fkey' : 'key';
