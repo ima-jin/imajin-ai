@@ -200,7 +200,7 @@ describe('shared DB bounds', () => {
   it('delivers effects only after a successful transaction completes', async () => {
     const f = fixture();
     let committed = false;
-    let sql: typeof f.sql;
+    const sql = boundSql(f.sql, bounds);
     const deliver = vi.fn(async () => {
       expect(committed).toBe(true);
       expect(getPoolHealth(sql).inFlight).toBe(0);
@@ -210,7 +210,6 @@ describe('shared DB bounds', () => {
       committed = true;
       return value;
     } });
-    sql = boundSql(f.sql, bounds);
     expect(await sql.begin(async () => {
       deferAfterCommit(deliver);
       return 'result';
