@@ -134,10 +134,14 @@ describe('connector status pills', () => {
 describe('acting identity context', () => {
   const orgDid = 'did:imajin:artifact';
   const actorDid = 'did:imajin:admin';
-  function orgFetch(subtype?: string) {
+  function orgFetch(subtype?: string, actingScope = 'business', groupOk = true) {
+    const actingSubtype = localStorage.getItem('imajin:acting-as')?.endsWith(':personal') ? 'human' : 'agent';
     const fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/auth/api/session') return jsonResponse({ scope: 'actor', subtype, name: 'Personal name', handle: 'personal' });
+      if (url.startsWith('/auth/api/identity/')) return jsonResponse({
+        did: localStorage.getItem('imajin:acting-as'), scope: actingScope, subtype: actingSubtype,
+      });
       if (url === '/infer/v1/models/usable?explain=1') {
         const actingDid = localStorage.getItem('imajin:acting-as');
         return jsonResponse({ routes: [{
@@ -151,7 +155,7 @@ describe('acting identity context', () => {
       if (url.startsWith('/auth/api/groups/')) return jsonResponse({
         groupDid: orgDid, scope: 'business', name: 'Artifact', viewerRole: 'admin', viewerDid: actorDid,
         controllers: [{ controllerDid: actorDid, scope: 'actor', subtype: null, role: 'admin', allowedServices: null }],
-      });
+      }, groupOk);
       if (url === '/connections/api/org-held') return jsonResponse({ connections: [] });
       if (url.startsWith('/connections/api/org-held/status?')) return jsonResponse({ connections: [] });
       if (url === '/auth/api/org-connections') return jsonResponse({ connections: [], suspensions: [], events: [] });
@@ -160,6 +164,22 @@ describe('acting identity context', () => {
     vi.stubGlobal('fetch', fetch);
     return fetch;
   }
+  it.each(['agent', 'personal'])('hides the org section and alert when acting as %s', async kind => {
+    localStorage.setItem('imajin:acting-as', `did:imajin:${kind}`);
+    const fetch = orgFetch('human', 'actor');
+    await act(async () => { render(<ConnectionsPage />); });
+    expect(screen.queryByRole('region', { name: 'Org service keys' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => String(url).startsWith('/auth/api/identity/'))).toBe(true);
+    expect(fetch.mock.calls.some(([url]) => /\/groups\/|\/org-held/.test(String(url)))).toBe(false);
+  });
+  it('shows the genuine org fetch failure on the landing page', async () => {
+    localStorage.setItem('imajin:acting-as', orgDid);
+    orgFetch('human', 'business', false);
+    render(<ConnectionsPage />);
+    expect((await screen.findByRole('alert')).textContent).toBe('Unable to load organization service keys.');
+  });
+
   it('keeps the personal grid and does not call org routes in personal context', async () => {
     const fetch = orgFetch();
     render(<ConnectionsPage />);
