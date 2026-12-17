@@ -9,6 +9,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 const { mockEmailSql } = vi.hoisted(() => ({ mockEmailSql: vi.fn() }));
+vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({
+  prepareMechanicalAttestation: async (input: unknown) => ({ payload: input, signature: 'fixture-signature' }),
+}));
 vi.mock('@imajin/db', () => ({
   getClient: () => ({
     begin: async (_isolation: string, callback: (tx: unknown) => Promise<unknown>) => callback({ unsafe: mockEmailSql }),
@@ -38,6 +41,7 @@ describe('connection request verified email policy (#3013)', () => {
     mockEmailSql
       .mockResolvedValueOnce([]) // advisory lock
       .mockResolvedValueOnce([{ value: 'verified@example.com' }])
+      .mockResolvedValueOnce([]) // no pending/uncertain claim
       .mockResolvedValueOnce([]); // no prior successful email
   }
 
@@ -64,6 +68,31 @@ describe('connection request verified email policy (#3013)', () => {
     expect(recordedChannels()).toEqual(['inapp', 'ws']);
   });
 
+  it.each([new Error('SMTP response lost'), 'Postal 500: unknown'])('forbids retry after ambiguous provider failure %s', async error => {
+    verifiedRecipient();
+    vi.mocked(sendEmail).mockResolvedValueOnce({ success: false, error });
+    const res = await POST(makeReq(requestBody()));
+    expect(await res.json()).toMatchObject({ sent: false, retryable: false, deliveredMayHaveOccurred: true });
+    const outcome = mockEmailSql.mock.calls.find(([sql]) => sql.includes('UPDATE notify.email_attempts'));
+    expect(outcome?.[1][1]).toBe('uncertain');
+  });
+
+  it.each([
+    'invalid_mail_message_ref', 'mail_signing_or_sender_unavailable', 'mail_not_configured',
+    'SMTP not fully configured', 'POSTAL_API_URL not configured', 'POSTAL_API_KEY not configured',
+    'No API key configured',
+  ])('allows safe retry for the explicit pre-transport error %s', async error => {
+    verifiedRecipient();
+    vi.mocked(sendEmail).mockResolvedValueOnce({ success: false, error });
+    const res = await POST(makeReq(requestBody()));
+    const body = await res.json();
+    expect(body).toMatchObject({ sent: false, emailResolved: true });
+    expect(body.retryable).toBeUndefined();
+    expect(body.deliveredMayHaveOccurred).toBeUndefined();
+    const outcome = mockEmailSql.mock.calls.find(([sql]) => sql.includes('UPDATE notify.email_attempts'));
+    expect(outcome?.[1][1]).toBe('failed');
+  });
+
   it('respects email opt-out without losing in-app notification', async () => {
     mockSelectLimit.mockResolvedValueOnce([{ email: false, inapp: true }]);
     await POST(makeReq(requestBody()));
@@ -80,7 +109,7 @@ describe('connection request verified email policy (#3013)', () => {
     vi.mocked(sendEmail).mockResolvedValueOnce(result);
     const res = await POST(makeReq(requestBody()));
     expect(await res.json()).toMatchObject({ sent: false, emailResolved: true });
-    expect(mockEmailSql).toHaveBeenCalledTimes(3);
+    expect(mockEmailSql).toHaveBeenCalledTimes(6);
     expect(mockInsertValues).toHaveBeenCalledOnce();
     expect(recordedChannels()).toEqual(['inapp', 'ws']);
   });
@@ -98,7 +127,8 @@ describe('connection request verified email policy (#3013)', () => {
   });
 
   it('skips duplicate email while retaining one new notification row', async () => {
-    mockEmailSql.mockResolvedValueOnce([]).mockResolvedValueOnce([{ value: 'verified@example.com' }]).mockResolvedValueOnce([{ exists: 1 }]);
+    mockEmailSql.mockResolvedValueOnce([]).mockResolvedValueOnce([{ value: 'verified@example.com' }])
+      .mockResolvedValueOnce([]).mockResolvedValueOnce([{ exists: 1 }]);
     await POST(makeReq(requestBody()));
     expect(sendEmail).not.toHaveBeenCalled();
     expect(mockInsertValues).toHaveBeenCalledOnce();

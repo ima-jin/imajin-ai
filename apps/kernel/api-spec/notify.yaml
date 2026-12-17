@@ -408,6 +408,14 @@ paths:
         agent signature verified under its current registered key before any
         persistence or delivery. Other generic kinds retain the destination
         restriction. A notification does not grant reset or admin authority.
+        Connection-request email commits a durable pair claim before transport
+        and records the outcome afterwards, without holding a database connection
+        or lock during the send. Only verified recipient credentials are used.
+        Confirmed pre-transport failures may retry. Pending or ambiguous delivery
+        returns retryable=false and deliveredMayHaveOccurred=true. Claims never
+        expire automatically: SMTP cannot guarantee exactly-once delivery across
+        a crash between provider acceptance and recording the outcome. Such
+        claims require operator reconciliation, not a blind resend.
       security:
         - bearerAuth: []
         - legacyNotifyAuth: []
@@ -441,8 +449,8 @@ paths:
                   sent: { type: boolean }
                   emailResolved: { type: boolean }
                   error: { type: string, description: "Safe delivery error; raw provider details are never returned." }
-                  retryable: { type: boolean, const: false, description: "Present on a post-delivery audit failure; never retry that send." }
-                  deliveredMayHaveOccurred: { type: boolean, const: true, description: "Present on a post-delivery audit failure; provider acceptance is not an audited success or inbox delivery." }
+                  retryable: { type: boolean, const: false, description: "Present on a post-delivery audit failure or pending/ambiguous connection email; never retry that send." }
+                  deliveredMayHaveOccurred: { type: boolean, const: true, description: "Provider acceptance may have occurred; not a guarantee of inbox delivery." }
         "400":
           description: Invalid request
         "401":
