@@ -12,7 +12,7 @@ const valueAfter = (flag) => args[args.indexOf(flag) + 1];
 
 function readBaseChain() {
   if (args.includes('--base-dir')) return readChain(resolve(valueAfter('--base-dir')));
-  const git = (parameters) => execFileSync('/usr/bin/git', parameters, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const git = (parameters) => execFileSync('/usr/bin/git', ['-c', `safe.directory=${root}`, ...parameters], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   const baseRef = args.includes('--base') ? valueAfter('--base') : 'origin/main';
   const base = git(['merge-base', baseRef, 'HEAD']).trim();
   const read = (path) => git(['show', `${base}:${path}`]);

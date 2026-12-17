@@ -145,8 +145,9 @@ export function renderSummary(chain, ownership = {}) {
     group = nextGroup;
     out.push(...renderTable(key, table, entry));
   }
-  if (catalog.enums.size) out.push('## Enum types', '');
-  for (const [name, values] of [...catalog.enums].sort(([a], [b]) => compare(a, b))) {
+  const enums = [...catalog.enums].filter(([name]) => !ownership.externalSchemas?.[name.split('.')[0]]);
+  if (enums.length) out.push('## Enum types', '');
+  for (const [name, values] of enums.sort(([a], [b]) => compare(a, b))) {
     out.push(`- \`${name}\`: ${markdown([...values.keys()].join(', '))}`);
   }
   return `${out.join('\n').trimEnd()}\n`;

@@ -170,6 +170,7 @@ describe('advisory overlap and replay', () => {
   it('excludes externally owned schemas from both outputs', () => {
     const ownership = { externalSchemas: { kernel: {} } };
     expect(renderSummary([baseline], ownership)).not.toContain('### kernel.records');
+    expect(renderSummary([baseline], ownership)).not.toContain('kernel.record_state');
     expect(compareChains([baseline], [baseline, duplicate], ownership)).toEqual([]);
   });
   it('CLI reports findings in output and step summary but exits zero, including operational errors', () => {
