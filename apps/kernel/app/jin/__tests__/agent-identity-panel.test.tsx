@@ -7,6 +7,7 @@ import { discoveryInferenceRoutes } from '@/src/lib/inference/self-discovery';
 
 const acting = vi.hoisted(() => ({ headers: {} as Record<string, string> }));
 vi.mock('@imajin/ui/server', () => ({ getActingAsHeaders: () => acting.headers }));
+vi.mock('../agent-keys-panel', () => ({ AgentKeysPanel: () => null }));
 
 const org = 'did:imajin:artifact';
 const card: OperatorIdentityCard = {

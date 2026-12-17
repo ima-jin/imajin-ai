@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { BoxClaimControl, type BoxClaimTransport } from './box-claim-control';
+import { AgentKeysPanel } from './agent-keys-panel';
 
 import type { SelfDiscoveryCard, SelfDiscoveryConnector } from '@/src/lib/inference/self-discovery-card';
 
@@ -56,6 +57,7 @@ export function AgentIdentityCard({ card, claimTransport }: Readonly<{ card: Ope
     className="min-w-0 space-y-3 rounded border border-gray-700 p-4 [overflow-wrap:anywhere]">
     <h3 className="text-base font-semibold">{card.name || identity.handle || identity.did}</h3>
     <BoxClaimControl agentDid={identity.did} transport={claimTransport} />
+    <AgentKeysPanel agentDid={identity.did} />
     <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
       <div className="min-w-0">
         <dt className="text-gray-400">Signing DID — vault credential consumer and signatures</dt>

@@ -27,6 +27,7 @@ export const ATTESTATION_TYPES = [
   'github.write',
   'ops.liveness.restart',
   'connector.org-held',
+  'connector.agent-key',
   'connector.external-mcp',
   'connector.disconnected',
   'warp.brief.recorded',
@@ -366,6 +367,7 @@ export type AttestationType = typeof ATTESTATION_TYPES[number];
  * excluded from any "pending your countersignature" view or query.
  */
 export const MECHANICAL_ATTESTATION_TYPES = [
+  'connector.agent-key',
   'agent.employee.binding',
   'inference.channel-speaker',
   'profile.ssh-key.added',
