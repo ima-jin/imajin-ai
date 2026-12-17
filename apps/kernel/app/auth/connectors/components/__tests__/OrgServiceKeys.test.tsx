@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import OrgServiceKeys from '../OrgServiceKeys';
 
 const orgDid = 'did:imajin:artifact';
@@ -9,6 +9,7 @@ const actorDid = 'did:imajin:admin';
 const loadedAt = '2026-11-02T21:00:00.000Z';
 const keyEndpoint = '/connections/api/org-held/anthropic';
 const grantsEndpoint = `${keyEndpoint}/grants`;
+const identity = (scope = 'business', subtype: string | null = null) => ({ did: orgDid, scope, subtype });
 const metadata = () => ({ provider: 'anthropic', status: 'loaded', loadedByDid: actorDid, loadedAt });
 const member = (controllerDid: string, role = 'member') => ({
   controllerDid, role, name: controllerDid === memberDid ? 'Ryan' : 'Admin', handle: null,
@@ -31,9 +32,14 @@ function keyChange(method: string | undefined) {
 function transport(options: { loaded?: boolean; role?: string; group?: ReturnType<typeof fixture>; readStatus?: number } = {}) {
   let loaded = options.loaded ?? true;
   let granted = false;
+  const group = options.group ?? fixture(options.role);
+  const staticResponses: Record<string, unknown> = {
+    [`/auth/api/identity/${encodeURIComponent(orgDid)}`]: identity(),
+    '/auth/api/org-connections': { connections: [], suspensions: [], events: [] },
+  };
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.startsWith('/auth/api/groups/')) return Response.json(options.group ?? fixture(options.role));
-    if (url === '/auth/api/org-connections') return Response.json({ connections: [], suspensions: [], events: [] });
+    if (url in staticResponses) return Response.json(staticResponses[url]);
+    if (url.startsWith('/auth/api/groups/')) return Response.json(group);
     if (url === '/connections/api/org-held' || url.startsWith('/connections/api/org-held/status?')) {
       const row = url === '/connections/api/org-held' ? metadata() : { provider: 'anthropic', status: 'loaded', loadedAt };
       return Response.json({ connections: loaded ? [row] : [] }, { status: options.readStatus ?? 200 });
@@ -59,6 +65,80 @@ async function panel(humanSession = true) {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('org service-key cards', () => {
+  it.each(['business', 'community', 'family'])('shows the section for an acting %s identity', async scope => {
+    const fetch = transport();
+    fetch.mockResolvedValueOnce(Response.json(identity(scope)));
+    await panel();
+    expect(screen.getByRole('region', { name: 'Org service keys' })).toBeDefined();
+    expect(fetch.mock.calls[0][0]).toBe(`/auth/api/identity/${encodeURIComponent(orgDid)}`);
+  });
+
+  it.each(['agent', 'presence', 'human', null])('hides a non-org actor/%s without org reads or alerts', async subtype => {
+    const fetch = transport();
+    fetch.mockResolvedValueOnce(Response.json(identity('actor', subtype)));
+    await act(async () => { render(<OrgServiceKeys orgDid={orgDid} humanSession />); });
+    expect(screen.queryByRole('region', { name: 'Org service keys' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { did: 'did:imajin:other', scope: 'business' },
+    { did: orgDid },
+  ])('fails closed for invalid identity metadata %#', async body => {
+    const fetch = transport();
+    fetch.mockResolvedValueOnce(Response.json(body));
+    render(<OrgServiceKeys orgDid={orgDid} humanSession />);
+    expect((await screen.findByRole('alert')).textContent).toBe('Unable to load organization service keys.');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('region', { name: 'Org service keys' })).toBeNull();
+  });
+
+  it.each([403, 404, 503])('does not treat identity lookup failure %i as a non-org identity', async status => {
+    const fetch = transport();
+    fetch.mockResolvedValueOnce(Response.json({}, { status }));
+    render(<OrgServiceKeys orgDid={orgDid} humanSession />);
+    expect((await screen.findByRole('alert')).textContent).toBe('Unable to load organization service keys.');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an identity network failure', async () => {
+    const fetch = transport();
+    fetch.mockRejectedValueOnce(new Error('offline'));
+    render(<OrgServiceKeys orgDid={orgDid} humanSession />);
+    await screen.findByRole('alert');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a network failure after verifying the org identity', async () => {
+    const fetch = transport();
+    fetch.mockResolvedValueOnce(Response.json(identity())).mockRejectedValueOnce(new Error('offline'));
+    render(<OrgServiceKeys orgDid={orgDid} humanSession />);
+    expect((await screen.findByRole('alert')).textContent).toBe('Unable to load organization service keys.');
+    expect(screen.getByRole('region', { name: 'Org service keys' })).toBeDefined();
+  });
+
+  it.each([403, 503])('preserves the org error when the org-held read fails with %i', async readStatus => {
+    transport({ readStatus });
+    render(<OrgServiceKeys orgDid={orgDid} humanSession />);
+    expect((await screen.findByRole('alert')).textContent).toBe('Unable to load organization service keys.');
+  });
+
+  it('hides old org content immediately on an identity change and ignores a late lookup', async () => {
+    const fetch = transport();
+    const view = render(<OrgServiceKeys orgDid={orgDid} humanSession />);
+    await screen.findByText(/Keys held by Artifact/);
+    let resolve!: (response: Response) => void;
+    fetch.mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+    view.rerender(<OrgServiceKeys orgDid="did:imajin:pending" humanSession />);
+    expect(screen.queryByRole('region', { name: 'Org service keys' })).toBeNull();
+    fetch.mockResolvedValueOnce(Response.json({ did: 'did:imajin:agent', scope: 'actor', subtype: 'agent' }));
+    await act(async () => { view.rerender(<OrgServiceKeys orgDid="did:imajin:agent" humanSession />); });
+    await act(async () => { resolve(Response.json({ did: 'did:imajin:pending', scope: 'business' })); });
+    expect(screen.queryByRole('region', { name: 'Org service keys' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('shows org identity, loaded provenance, stable grant anchor and existing suspend controls', async () => {
     const fetch = transport();
     const card = await panel();
@@ -171,14 +251,14 @@ describe('org service-key cards', () => {
 
   it.each([401, 503])('does not expose controls after group read failure %i', async status => {
     const fetch = transport();
-    fetch.mockResolvedValueOnce(Response.json({}, { status }));
+    fetch.mockResolvedValueOnce(Response.json(identity())).mockResolvedValueOnce(Response.json({}, { status }));
     render(<OrgServiceKeys orgDid={orgDid} humanSession />);
     await screen.findByRole('alert');
     expect(screen.queryByRole('button')).toBeNull();
   });
   it('lets an ordinary member read verified status even when group act-as is forbidden', async () => {
     const fetch = transport({ role: 'member' });
-    fetch.mockResolvedValueOnce(Response.json({}, { status: 403 }));
+    fetch.mockResolvedValueOnce(Response.json(identity())).mockResolvedValueOnce(Response.json({}, { status: 403 }));
     const card = await panel();
     expect(card.getByText('Loaded')).toBeDefined();
     expect(card.getByText('Read-only')).toBeDefined();
@@ -248,6 +328,7 @@ describe('per-provider human-member grants', () => {
     const fetch = transport();
     const legacy = { ...metadata(), [field]: null };
     fetch.mockImplementation(async (url: string) => {
+      if (url.startsWith('/auth/api/identity/')) return Response.json(identity());
       if (url.startsWith('/auth/api/groups/')) return Response.json(fixture());
       if (url === '/connections/api/org-held') return Response.json({ connections: [legacy] });
       return Response.json({ grants: [], connections: [], events: [], suspensions: [] });

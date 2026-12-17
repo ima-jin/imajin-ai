@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { CONNECTOR_REGISTRY } from '@/src/lib/kernel/connector-registry';
-import { isAgentCapableSubtype } from '@/src/lib/kernel/connection-principal-policy';
+import { isAgentCapableSubtype, isOrgScope } from '@/src/lib/kernel/connection-principal-policy';
 import OrgConnectionsPanel from '../../components/OrgConnectionsPanel';
 import { ConnectorDetail } from './ConnectorDetail';
 import { loadedMetadata, sectionHeaders, type LoadedKey, type Member } from './ConnectorMode';
@@ -15,7 +15,7 @@ async function readGroup(orgDid: string, options: RequestInit): Promise<Group | 
   if (response.status === 403) return null;
   if (!response.ok) throw new Error('Organization membership read failed');
   const data: Group = await response.json();
-  if (data.groupDid !== orgDid || !['business', 'community', 'family'].includes(data.scope)) {
+  if (data.groupDid !== orgDid || !isOrgScope(data.scope)) {
     throw new Error('Organization identity mismatch');
   }
   return data;
@@ -38,9 +38,39 @@ function canManageGroup(group: Group, humanSession: boolean) {
     && (viewer.allowedServices === null || viewer.allowedServices.includes('connections'));
 }
 
-export default function OrgConnectorSection({ orgDid, humanSession, connectorId }: Readonly<{
+type OrgConnectorProps = Readonly<{
   orgDid: string; humanSession: boolean; connectorId?: string;
-}>) {
+}>;
+const loadError = 'Unable to load organization service keys.';
+
+export default function OrgConnectorSection(props: OrgConnectorProps) {
+  const { orgDid } = props;
+  const [identity, setIdentity] = useState<{ did: string; state: 'org' | 'hidden' | 'error' } | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function resolveIdentity() {
+      try {
+        const response = await fetch(`/auth/api/identity/${encodeURIComponent(orgDid)}`, {
+          cache: 'no-store', signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Identity read failed');
+        const data = await response.json();
+        if (data.did !== orgDid || typeof data.scope !== 'string') throw new Error('Identity mismatch');
+        if (!controller.signal.aborted) setIdentity({ did: orgDid, state: isOrgScope(data.scope) ? 'org' : 'hidden' });
+      } catch {
+        if (!controller.signal.aborted) setIdentity({ did: orgDid, state: 'error' });
+      }
+    }
+    void resolveIdentity();
+    return () => controller.abort();
+  }, [orgDid]);
+
+  if (identity?.did !== orgDid || identity.state === 'hidden') return null;
+  if (identity.state === 'error') return <p role="alert" className="text-red-400">{loadError}</p>;
+  return <OrgConnectorContent key={orgDid} {...props} />;
+}
+
+function OrgConnectorContent({ orgDid, humanSession, connectorId }: OrgConnectorProps) {
   const [group, setGroup] = useState<Group | null>(null);
   const [connections, setConnections] = useState<LoadedKey[] | null>(null);
   const [error, setError] = useState('');
@@ -63,8 +93,9 @@ export default function OrgConnectorSection({ orgDid, humanSession, connectorId 
           .map(loadedMetadata) : [];
         if (controller.signal.aborted) return;
         setGroup(data); setConnections(keys); setStatusUnavailable(!read.ok);
+        if (!read.ok) setError(loadError);
       } catch {
-        if (!controller.signal.aborted) setError('Unable to load organization service keys.');
+        if (!controller.signal.aborted) setError(loadError);
       }
     }
     void load();
