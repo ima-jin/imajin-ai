@@ -1,5 +1,36 @@
 # Database connection recovery
-<!-- Pool checkout-age observability: #3357. -->
+
+## Pool checkout-age signal and caller deadlines
+Kernel's `/api/health` (including `?liveness=1`, the watchdog probe) reports
+`pool: { max, inFlight, oldestCheckoutMs }`, with numeric values only.
+`oldestCheckoutMs` is **0** when no checkout is in flight. The wrapper keeps
+one map entry per executing top-level query, transaction, or reservation;
+lazy fragments do not count, and queries/savepoints inside a held scope do
+not double count its slot. Age uses a monotonic clock and includes acquisition
+wait and response consumption. It is caller-visible outstanding work, **not**
+an authoritative count of busy backend sockets (pipelining can also make
+`inFlight` exceed `max`).
+
+`DB_POOL_CHECKOUT_THRESHOLD_MS` defaults to **300000 ms** (five minutes, matching
+the reaper default); **0 disables** this signal's 503. Invalid settings fail
+validation using the same non-negative integer rules as the other DB bounds.
+Health returns **503** only when the oldest age is strictly greater than this
+threshold; an independent failed liveness probe still returns 503 when disabled.
+
+Success, errors and caller deadlines remove the entry; reservations remain
+tracked until release (or acquisition timeout). **Bounds only protect the caller.**
+A timed-out query may leave a driver slot occupied even after `inFlight`
+returns to zero. This signal detects outstanding long checkouts, not those
+already abandoned by a deadline; it does not replace the actual-pool liveness
+probe. The server-side reaper (#3206) reclaims stuck slots by terminating the
+backend/socket; client cancellation alone cannot guarantee that.
+
+The DB-package wire-stall reproduction tests both `prepare: true` and
+`prepare: false` against a loopback protocol stub withholding ReadyForQuery.
+Disabling prepared statements does not reclaim the stuck slot: the caller
+deadline settles, but a second checkout still reaches its acquisition deadline.
+This deterministic driver reproduction needs no database or app server and
+does not claim to reproduce PostgreSQL's `pg_stat_activity` state.
 
 ## Stuck-backend reaper
 `apps/kernel/src/cron/db-reaper.ts` runs directly in each environment's
