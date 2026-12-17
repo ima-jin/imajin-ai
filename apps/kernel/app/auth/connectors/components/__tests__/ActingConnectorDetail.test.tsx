@@ -10,18 +10,23 @@ vi.mock('../ConnectorDetail', () => ({
   ConnectorDetail: ({ entry, mode }: { entry: { id: string }; mode?: { orgDid: string; canManage: boolean } }) =>
     <p>{mode ? `Org ${mode.orgDid} ${entry.id} ${mode.canManage ? 'human' : 'read-only'}` : `Personal ${entry.id}`}</p>,
 }));
-vi.mock('../GithubInstallationConnection', () => ({
-  GithubInstallationConnection: ({ orgDid, humanSession }: { orgDid: string; humanSession: boolean }) =>
-    <p>GitHub installation {orgDid} {humanSession ? 'human' : 'read-only'}</p>,
-}));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 afterEach(() => { cleanup(); state.acting = null; vi.unstubAllGlobals(); });
 const entry = getConnector('anthropic')!;
 
-function transport(session: Record<string, unknown> = { scope: 'actor', subtype: 'human' }, status = 200, scope = 'business', groupStatus = 200) {
-  const subtype = state.acting?.endsWith(':personal') ? 'human' : 'agent';
+function transport(session: Record<string, unknown> = { scope: 'actor', subtype: 'human' }, status = 200, scope = 'business', groupStatus = 200, installationStatus: number | 'network' = 200) {
+  const subtype = state.acting?.endsWith(':personal') ? 'human' : state.acting?.split(':').at(-1);
   const fetch = vi.fn(async (url: string) => {
     if (url === '/auth/api/session') return Response.json(session, { status });
     if (url.startsWith('/auth/api/identity/')) return Response.json({ did: state.acting, scope, subtype });
+    if (url === '/github/api/installations') {
+      if (installationStatus === 'network') throw new TypeError('Network unavailable');
+      return Response.json({ ownerDid: state.acting, slot: 'primary', credentialStatus: 'absent',
+        activeScopes: [], canManage: true }, { status: installationStatus });
+    }
+    if (url === '/connections/api/connectors/github/connections') return Response.json({
+      ownerDid: state.acting, connections: [{ slot: 'primary', label: 'Primary', connected: false }],
+    });
     if (url.startsWith('/auth/api/groups/')) return Response.json({
       groupDid: state.acting, scope, name: 'Artifact', viewerDid: 'did:imajin:human', viewerRole: 'admin',
       controllers: [{ controllerDid: 'did:imajin:human', scope: 'actor', subtype: 'human', role: 'admin', allowedServices: null }],
@@ -53,14 +58,82 @@ describe('connector detail acting identity', () => {
     expect(await screen.findByText('Personal github')).toBeDefined();
     expect(screen.queryByText(/GitHub installation/)).toBeNull();
   });
-  it('routes GitHub to the acting org installation, not the raw session identity', async () => {
+  it.each(['business', 'community', 'family'])('routes GitHub to the acting %s installation, not the raw session identity', async scope => {
     state.acting = 'did:imajin:fixture-org';
-    transport({
+    const fetch = transport({
       id: 'did:imajin:personal', handle: 'personal-handle', scope: 'actor', subtype: 'human',
-    });
+    }, 200, scope);
     render(<ActingConnectorDetail entry={getConnector('github')!} />);
-    await screen.findByText('GitHub installation did:imajin:fixture-org human');
+    await screen.findByRole('region', { name: 'GitHub App installation' });
+    await screen.findByText('Installation: Not connected');
+    expect(fetch).toHaveBeenCalledWith('/auth/api/identity/did%3Aimajin%3Afixture-org', expect.objectContaining({ cache: 'no-store' }));
     expect(document.body.textContent).not.toMatch(/personal-handle|did:imajin:personal|Personal github/);
+  });
+  it.each(['agent', 'presence', 'personal'])('uses personal GitHub for an acting %s with no org-admin alert or installation read', async kind => {
+    state.acting = `did:imajin:${kind}`;
+    const fetch = transport(undefined, 200, 'actor');
+    render(<ActingConnectorDetail entry={getConnector('github')!} />);
+    await screen.findByText('Personal github');
+    expect(screen.queryByRole('region', { name: 'GitHub App installation' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => url.includes('/github/api/installations'))).toBe(false);
+  });
+  it.each([403, 503, 'network'] as const)('preserves the real org installation error through the detail mount: %s', async installationStatus => {
+    state.acting = 'did:imajin:artifact';
+    const fetch = transport(undefined, 200, 'business', 200, installationStatus);
+    render(<ActingConnectorDetail entry={getConnector('github')!} />);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Only a current human organization owner or admin with GitHub-service access can connect an installation.');
+    expect(screen.queryByText('Personal github')).toBeNull();
+    expect(screen.queryByLabelText('App private key (PEM)')).toBeNull();
+    expect(fetch).toHaveBeenCalledWith('/github/api/installations', expect.objectContaining({
+      headers: expect.objectContaining({ 'X-Acting-As': state.acting }),
+    }));
+  });
+  it.each(['denied', 'network', 'wrong-did', 'missing-scope'])('fails visibly without selecting either GitHub credential path on identity %s', async failure => {
+    state.acting = 'did:imajin:artifact';
+    const fetch = vi.fn(async (url: string) => {
+      if (url === '/auth/api/session') return Response.json({ scope: 'actor', subtype: 'human' });
+      if (failure === 'network') throw new TypeError('Network unavailable');
+      return Response.json({ did: failure === 'wrong-did' ? 'did:imajin:other' : state.acting,
+        scope: failure === 'missing-scope' ? null : 'business' }, { status: failure === 'denied' ? 503 : 200 });
+    });
+    vi.stubGlobal('fetch', fetch);
+    render(<ActingConnectorDetail entry={getConnector('github')!} />);
+    expect((await screen.findByRole('alert')).textContent).toBe('Unable to load GitHub connector identity.');
+    expect(screen.queryByText('Personal github')).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => url.includes('/github/api/installations'))).toBe(false);
+  });
+  it('waits for identity type and ignores a late org result after switching to an agent', async () => {
+    state.acting = 'did:imajin:artifact';
+    let finishIdentity!: (response: Response) => void;
+    const pendingIdentity = new Promise<Response>(resolve => { finishIdentity = resolve; });
+    const fetch = vi.fn(async (url: string) => {
+      if (url === '/auth/api/session') return Response.json({ scope: 'actor', subtype: 'human' });
+      if (url.endsWith('artifact')) return pendingIdentity;
+      return Response.json({ did: state.acting, scope: 'actor', subtype: 'agent' });
+    });
+    vi.stubGlobal('fetch', fetch);
+    render(<ActingConnectorDetail entry={getConnector('github')!} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('Loading connector context…')).toBeDefined();
+    expect(screen.queryByText('Personal github')).toBeNull();
+    await act(async () => {
+      state.acting = 'did:imajin:agent';
+      globalThis.dispatchEvent(new Event('imajin:acting-as-changed'));
+    });
+    await screen.findByText('Personal github');
+    await act(async () => { finishIdentity(Response.json({ did: 'did:imajin:artifact', scope: 'business' })); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => url.includes('/github/api/installations'))).toBe(false);
+  });
+  it.each(['agent', 'presence', 'unauthenticated'])('keeps GitHub org management unavailable to a %s session', async subtype => {
+    state.acting = 'did:imajin:artifact';
+    const fetch = transport({ scope: 'actor', subtype }, subtype === 'unauthenticated' ? 401 : 200);
+    render(<ActingConnectorDetail entry={getConnector('github')!} />);
+    await screen.findByText('A direct human org-admin session is required to connect a GitHub App installation.');
+    expect(fetch.mock.calls.some(([url]) => url.includes('/github/api/installations'))).toBe(false);
+    expect(screen.queryByLabelText('App ID')).toBeNull();
   });
   it('mounts personal mode without deriving ownership from a raw session DID or handle', async () => {
     const fetch = vi.fn();
