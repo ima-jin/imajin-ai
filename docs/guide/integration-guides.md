@@ -29,9 +29,13 @@ Top-level `did`/`actAs`/`keypairPath` are only passthrough-updater compatibility
 fields and cannot replace the plugin's sealed identity map.
 
 Merge both generated `wsNotifications` blocks and the Gateway hooks block,
-then use the agent-authenticated sealer as the gateway OS user/profile.
-The effective owner's hook credential stays in vault/local-store custody,
-not rendered config. Follow [notification wakes](../agents/openclaw-first-boot.md#notification-wakes)
+then run `openclaw imajin seal-wake --agent main` as the gateway OS user/profile.
+Plugin hook tokens use matching store SecretRefs; core `hooks.token` is the
+whole `${NAME}` env template, not a SecretRef object. Validate and supervise
+the gateway with the generated `gateway-with-wake.mjs`, which resolves that
+entry into its child environment only, never argv, config or a temporary file.
+The effective owner's credential stays in vault/local-store custody.
+Follow [notification wakes](../agents/openclaw-first-boot.md#notification-wakes)
 for main-session routing, existing-provision preparation and live verification;
 workspace-only re-apply does not install runtime config.
 

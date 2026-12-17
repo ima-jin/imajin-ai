@@ -13,7 +13,7 @@ lets the people who depend on us tell us where to focus our energy and spend as 
 This policy explains how to report issues responsibly and what guarantees do — and do not — exist
 today.
 
-Agent GitHub access follows the PAT-bound authority described below.
+Agent GitHub access follows the credential-bound employee/org authority described below.
 
 ## Reporting a Vulnerability
 
@@ -162,14 +162,23 @@ close them as the work lands. As of this writing:
   ownership (or a unique signed instance binding only without a provision),
   live employee membership, auth-enabled org owner/admin roles and audience-bound
   runtime grants determine the result; org DIDs themselves are excluded.
-  New org provisions bind only the authenticated active human employee, never
-  another requested human or a guessed legacy employee. Revocation, suspension
-  and role changes take effect on the next read. Box SSH key selection reuses
-  this resolver and includes admins/employees, not the org's own keys.
+  Org provisions default to the authenticated human; owner/admin assignment to
+  another active human is held pending and suspended, without grants, bundle
+  or wake preparation until that employee accepts the current version.
+  My agents lists only the session human's bindings across orgs, independently
+  of acting context. Decisions are node-witnessed, not employee-device signatures.
+  Decline revokes; self-revoke/removal/suspension retain agents, handles and
+  history. Rebind needs fresh acceptance and restored membership cannot resume
+  them. Legacy null employees are never guessed. Box SSH key selection reuses
+  accepted live controller authority, including admins/employees, not org keys.
 - **Notification wake hooks have separate custody.** The kernel seals the
   effective owner's bearer and grants it only to the provisioned agent.
-  Bundles carry store references, not values; the authenticated helper writes
-  through stdin as the gateway user/profile. Matching map-mode/Gateway config
+  Bundles carry store references, not values; `openclaw imajin seal-wake --agent main`
+  authenticates as the agent and seals through stdin as the gateway user/profile.
+  Plugin tokens use matching SecretRefs, while core `hooks.token` is a whole
+  env template. The generated wrapper resolves the exact store entry through
+  OpenClaw's SDK into only the child gateway/validation environment, never argv,
+  config or a temporary file; no ambient-token fallback. Matching map-mode/Gateway config
   is required before materialization, but is not proof of delivery or rollout.
   Existing unavailable custody refuses rather than silently rotating a secret.
   See [notification wakes](docs/agents/openclaw-first-boot.md#notification-wakes).
@@ -215,18 +224,27 @@ close them as the work lands. As of this writing:
   raw-body HMAC-SHA256 verification before parsing, with a 2 MiB cap and a
   purpose-bound vault secret; missing/revoked secret grants fail closed.
   Run one daemon writer per store, not a multi-process scheduler.
-- **GitHub proxy authority is PAT-bound.** Agents can clone, fetch, push and call GitHub REST/GraphQL through the loopback passthrough using their own Imajin JWT. A live `github:read` or `github:write` grant binds exactly one labelled PAT in the granting owner's vault; unbound grants never borrow primary or OAuth credentials. GitHub enforces the PAT's repository and operation permissions, including its own 403 responses. `X-Imajin-Grant-Id` selects among bindings and `X-Acting-For` narrows the owner; neither creates authority.
+- **GitHub proxy authority is credential-bound.** Agents use their own Imajin JWT
+  and live scoped consent/grants through the loopback passthrough. Accepted org
+  employee bindings can use that employee's explicitly granted OAuth/PAT connection,
+  then the org's explicitly granted App installation when absent or safely denied.
+  Personal PAT grants still bind one label, never an unrelated primary credential.
+  Installation custody needs a direct human owner/admin acting as the org with
+  GitHub-service access. Agent/presence/personal contexts do not mount org-only
+  controls; genuine org permission/status failures remain errors.
+  GitHub enforces each credential's repositories and operations, not a parallel
+  proxy allowlist. A pinned `X-Imajin-Grant-Id` never falls through; `X-Acting-For`
+  only narrows authority. Neither selector grants access.
   A directly authenticated human seals the fine-grained PAT under the verified
   personal or acting-as-org owner DID via `POST /github/api/pats`, completing
   required custody approval. The human-issued `POST /auth/api/grants` delegation
   names the agent, a GitHub capability and exactly one
   `did:imajin:github-pat:<label>` audience. The agent JWT and live `app.authorized`
   consent must intersect that grant on `github:read` or `github:write`.
-  Both scopes use the same PAT lookup for reads and writes; a scope name is
+  For this explicit PAT lane, both scopes use the same lookup for reads and writes; a scope name is
   not a proxy-side write ceiling. An agent can push only where the bound PAT
   and GitHub repository protections permit it, never beyond that authority.
-  There are no proxy-side repository or operation permission lists; a separate
-  PAT is needed for different permissions. Selectors cannot override a
+  Different PAT permissions require a separate PAT. Selectors cannot override a
   consent-bound owner, and agent git rejects inference's `x-acting-as` header.
   Only the kernel accesses the owner's GitHub credential. Host-static mode
   does not serve this transport; there is no proxy mint or direct GitHub fallback.
@@ -236,6 +254,30 @@ close them as the work lands. As of this writing:
   Signing/storage failure blocks the operation; GitHub's production environment
   reviewer remains the production gate. See the
   [GitHub contract](docs/agents/github-git-read-proxy.md).
+  Automatic org replay requires a side-effect-free denial: REST 401/403/404,
+  or a read-only GraphQL response with only permission-shaped errors and no
+  returned top-level data. Partial success, GraphQL mutations/subscriptions,
+  ambiguity, 429 and network/server failures never replay. Bodies above 8 MiB
+  stay employee-only with `X-Imajin-Fallback: skipped-size`; each attempt signs
+  its layer/fallback. Live withdrawal is checked before cached installation-token
+  use. The stock-gh TLS bridge holds no GitHub credential and has a fixed
+  loopback destination; routing is not a host firewall.
+- **Speaker attribution is not key authority or billing ownership.** Inference
+  verifies recent human message/channel references or live audience-bound
+  human delegation. Raw DIDs cannot select credentials; invalid references
+  continue speakerless. Strict eligible-key order is speaker personal → agent own
+  → speaker org grant → authorized org; scheduled speakerless turns omit human
+  lanes. All existing live authority checks remain. Recorded speaker/source/reference
+  does not move billing away from the credential owner. Keys read/seal/remove is
+  session-only and current-controller-gated in verified personal/org context;
+  values are write-only, metadata never unseals, and removal retains tombstones.
+  Org fallback metadata and Warp `not-probed` status are not credential tests.
+- **Connection mail has an SMTP crash window.** A signed durable claim commits
+  before sending, with no DB transaction held during SMTP. Only confirmed
+  pre-transport failures retry. Pending/uncertain/abandoned claims and outcome
+  failures suppress resend for operator reconciliation, retaining attempt history.
+  SMTP acceptance and DB commit cannot be atomic; duplicate suppression does not
+  guarantee eventual delivery. Audit-only outbox retries are separate.
 - **The node key is a server secret.** `AUTH_PRIVATE_KEY` sits in the kernel's process
   environment and plays every node role at once: signing identity, vault sealing and
   delegation keys, session-token key. A kernel compromise can forge anything the node

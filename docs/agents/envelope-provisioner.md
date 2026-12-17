@@ -55,12 +55,19 @@ for the identity boundary.
 
 ### Organization employee and controller authority
 
-An org provision binds `employeeDid` to the authenticated active human member
-while `servingDid` remains the verified acting org. A different explicit employee
-is refused with `400 employee_acceptance_required`; nonmembers, removed,
-suspended and nonhuman callers cannot self-bind. Provisioning for someone else
-requires a separate acceptance flow, not a guessed employee. Idempotent replay
-cannot change the binding; personal and legacy null bindings stay nullable.
+An org provision defaults `employeeDid` to the authenticated active human member
+while `servingDid` remains the verified acting org. A human owner/admin may assign
+another active human member, but that versioned binding stays pending with a
+suspended identity and no grants, bundle or wake preparation until acceptance.
+On `/jin` or `/auth/agents`, **My agents** lists the session human's assignments
+across orgs, independently of the selected acting context. Only the bound employee
+can accept/decline the current version or revoke their accepted binding.
+Decisions and activation/grants commit with a node-signed witness record, not
+an employee-device signature. Signing failure rolls back the decision.
+Decline revokes the provision; self-revoke, member removal or suspension retain
+the suspended agent, handle and history. Admin rebind always requires fresh
+acceptance; restoring membership does not resume it. Idempotent replay cannot
+change the binding; personal and legacy null bindings stay nullable.
 Reads expose stored `employeeDid`, not a cached authority decision.
 
 The live controller resolver separately admits the personal owner, bound active
@@ -121,7 +128,9 @@ provisioning attempt. Key columns:
   DID. Agent `X-Acting-For` delegation cannot provision.
 - `agent_did` — nullable until the identity-mint step succeeds.
 - `employee_did` — nullable indexed human binding for org provisions; legacy
-  rows stay null and current membership is checked independently.
+  rows stay null and current membership is checked independently. Assignment
+  status/version and provisioning actor are stored separately; pending or
+  suspended bindings cannot boot, mint grants or prepare wake custody.
 - `harness` — `'nanoclaw'` or `'openclaw'` (both implemented — see §8).
 - `placement` — `'hosted'` or `'local'`.
 - `status` — `pending -> identity_minted -> grants_issued -> envelope_rendered

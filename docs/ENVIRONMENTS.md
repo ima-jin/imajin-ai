@@ -64,17 +64,23 @@ in [first boot](agents/openclaw-first-boot.md).
 
 OpenClaw notification wakes use an effective-owner vault grant and an
 agent-bound local store reference, not a new shared environment secret.
-Supply the generated sealer's agent credential only through its protected
-process environment; do not persist the hook bearer in box configuration.
+Run the plugin's `seal-wake` command as the gateway user/profile, then launch
+through the generated wrapper. Core's whole env-template token is populated
+only in that child environment from the exact sealed store entry; it is not
+a hand-set environment credential or a rendered SecretRef object.
+Do not persist the hook bearer in box configuration or shell startup files.
 See [first boot](agents/openclaw-first-boot.md#notification-wakes) for runtime
 setup; a workspace-only refresh does not install hooks.
 
 ## Database isolation
 
-New org provisions store a nullable human employee binding; apply the ordinary
-`0244_agent_provision_employee.sql` migration through the reviewed migration
-runner. Legacy null bindings remain unchanged. Controller and SSH authority
-are evaluated live, not from an environment owner override.
+Org provisions store a nullable human employee binding with versioned acceptance.
+Apply the ordinary employee-binding/acceptance, speaker-attribution and retained
+notification-attempt migrations through the reviewed runner. Legacy null bindings
+remain unchanged. Pending assignments stay suspended until employee acceptance;
+controller and SSH authority are evaluated live, not from an environment owner
+override. The [generated schema summary](db/schema-summary.md) describes the active
+baseline and successors; it is not evidence a particular database applied them.
 
 Use a separate database and credential per environment. The recorded kernel
 names are `imajin_dev` and `imajin_prod`. Standalone applications own their
@@ -87,6 +93,14 @@ a dedicated development database. Do not point a local test runner at production
 The shared `@imajin/db` client bounds pools, acquisition and statement deadlines;
 liveness probes use that same pool. Defaults and `DB_*` overrides are in the
 [database deadline runbook](../deploy/README.md#database-deadlines-and-pool-stall-reproduction).
+
+Both kernel health modes expose `pool: {max, inFlight, oldestCheckoutMs}`.
+`DB_POOL_CHECKOUT_THRESHOLD_MS` defaults to 300000 ms; an age strictly above it
+returns 503, while 0 disables this signal only. It measures caller-visible work,
+including acquisition/response wait, not backend socket occupancy: caller
+deadlines remove entries even if a driver slot remains stuck. Keep the independent
+pool probe and reaper; `prepare:false` is not a stuck-slot recovery mechanism.
+See the [DB package](../packages/db/README.md) for metric limits.
 
 Kernel-owned listeners always use the DB-aware kernel liveness path. Independent
 HTTP listeners opt in through their ecosystem entry's `LIVENESS_PATH`, a
