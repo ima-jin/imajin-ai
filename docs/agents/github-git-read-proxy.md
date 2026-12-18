@@ -404,12 +404,17 @@ plugin's existing `AgentGithubAuth` cache mints/refreshes. Stopping/replacing
 the plugin closes the listener and clears its cache. A pending mint cannot
 publish a credential after disposal. No tool or gateway RPC returns it.
 
-Set the passthrough's `INFER_PROXY_GITHUB_CHANNEL_CONFIG` to the path of a
-root-owned non-secret JSON file readable by its service account, containing:
+Create root-owned `/etc/imajin/github-box/channel.json`, mode 0640 with group
+`imajin-infer`, containing this non-secret configuration:
 
 ```json
 { "port": 8789, "pluginUid": 1000, "agentUid": 1000, "bridgeUid": 991 }
 ```
+
+This default file lives outside both updaters' replacement paths, so managed
+upgrades preserve the channel without service drop-ins. For a separately
+managed deployment, `INFER_PROXY_GITHUB_CHANNEL_CONFIG` may name another
+non-secret configuration file; it never contains a token.
 
 `pluginUid` must equal `agentUid`; `bridgeUid` is the dedicated trusted
 passthrough/TLS service account (`imajin-infer` on agent boxes; use actual

@@ -110,8 +110,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ProxyConfig {
         principalDid: hostStatic ? requireEnv(env, 'INFER_PROXY_PRINCIPAL_DID') : '',
       }));
   return {
-    githubChannel: env.INFER_PROXY_GITHUB_CHANNEL_CONFIG
-      ? loadGithubChannelFile(env.INFER_PROXY_GITHUB_CHANNEL_CONFIG) : undefined,
+    githubChannel: loadGithubChannelFile(env.INFER_PROXY_GITHUB_CHANNEL_CONFIG),
     authMode,
     host: env.INFER_PROXY_HOST || DEFAULT_HOST,
     port: parsePositiveInt(env, 'INFER_PROXY_PORT', DEFAULT_PORT),

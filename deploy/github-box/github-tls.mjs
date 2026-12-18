@@ -27,6 +27,12 @@ export function passthroughPath(path) {
   return `/api/v3${path}`;
 }
 
+export function configuredAgentUid(value) {
+  if (typeof value !== 'string' || !/^\d+$/.test(value.trim()) ||
+      !Number.isSafeInteger(Number(value))) throw new Error('GitHub box agent UID unavailable');
+  return Number(value);
+}
+
 function fail(res, status, message = 'GitHub box passthrough unavailable; direct fallback is disabled') {
   if (res.headersSent) res.destroy();
   else {
@@ -63,6 +69,9 @@ function forwardToPassthrough(req, res, path, origin) {
       res.writeHead(response.statusCode ?? 502, {
         'content-type': response.headers['content-type'] ?? 'application/octet-stream',
         'cache-control': 'no-store',
+        ...(typeof response.headers['x-imajin-request-id'] === 'string' &&
+          /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(response.headers['x-imajin-request-id'])
+          ? { 'x-imajin-request-id': response.headers['x-imajin-request-id'] } : {}),
       });
       response.on('error', () => fail(res, 502));
       response.pipe(res);
@@ -113,7 +122,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const server = createGithubTlsServer({
       cert: readFileSync('/etc/imajin/github-box/tls.crt'),
       key: readFileSync('/etc/imajin/github-box/tls.key'),
-    }, 8787, Number(readFileSync('/etc/imajin/github-box/agent-uid', 'utf8').trim()));
+    }, 8787, configuredAgentUid(readFileSync('/etc/imajin/github-box/agent-uid', 'utf8')));
     server.on('error', () => {
       console.error('GitHub box TLS listener unavailable');
       process.exitCode = 1;

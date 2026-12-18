@@ -1,10 +1,14 @@
 import { randomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createProxyServer } from '../src/server.js';
 import { loadConfig } from '../src/config.js';
-import { githubChannelConfig, type GithubChannelConfig } from '../src/github-channel.js';
+import { githubChannelConfig, loadGithubChannelFile, type GithubChannelConfig } from '../src/github-channel.js';
 import { hasLocalPeerUid, peerUidFromTable } from '../src/local-peer.mjs';
 
 const { log } = vi.hoisted(() => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -124,6 +128,28 @@ describe('plugin-only Github messenger', () => {
     expect(response.status).toBe(401);
     expect(pluginCalls).toBe(0);
     expect(upstream).not.toHaveBeenCalled();
+  });
+  it.skipIf(uid !== 0)('refuses a real different-UID process before contacting the plugin', async () => {
+    const url = `${await proxy()}/api/v3/user`;
+    const status = await new Promise<string>((resolve, reject) => {
+      execFile(process.execPath, ['-e',
+        'fetch(process.argv[1]).then(r=>process.stdout.write(String(r.status))).catch(()=>process.exit(1))', url],
+      { uid: 65534, gid: 65534, env: {}, timeout: 5000 }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    });
+    expect(status).toBe('401');
+    expect(pluginCalls).toBe(0);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+  it('loads only non-secret channel configuration and redacts parse/IO errors', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'github-channel-config-'));
+    const path = join(directory, 'channel.json');
+    writeFileSync(path, JSON.stringify(config));
+    expect(loadGithubChannelFile(path)).toEqual(config);
+    const marker = randomBytes(32).toString('hex');
+    writeFileSync(path, marker);
+    expect(() => loadGithubChannelFile(path)).toThrow('Invalid or unavailable GitHub local channel configuration');
+    expect(() => loadGithubChannelFile(join(directory, marker))).toThrow('Invalid or unavailable GitHub local channel configuration');
+    expect(loadConfig({ KERNEL_BASE_URL: 'https://kernel.test' }).githubChannel).toBeUndefined();
   });
   it('does not retry a kernel credential rejection or log a raw error', async () => {
     upstream.mockRejectedValueOnce(new Error(token));

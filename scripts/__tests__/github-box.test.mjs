@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { URL } from 'node:url';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { createGithubTlsServer, passthroughPath, passthroughOrigin } from '../../deploy/github-box/github-tls.mjs';
+import { createGithubTlsServer, passthroughPath, passthroughOrigin, configuredAgentUid } from '../../deploy/github-box/github-tls.mjs';
 
 let upstream;
 let tls;
@@ -32,6 +32,12 @@ beforeAll(async () => {
   });
   tls = createGithubTlsServer({ cert, key: readFileSync(join(directory, 'key')) }, await listen(upstream));
   await listen(tls);
+});
+it.each(['', ' ', '-1', '1.5', '1000x', '9007199254740992', undefined])('rejects malformed stored agent UID %#', value => {
+  expect(() => configuredAgentUid(value)).toThrow('agent UID unavailable');
+});
+it.each(['0', '1000\n'])('accepts the numeric stored agent UID %s', value => {
+  expect(configuredAgentUid(value)).toBe(Number(value));
 });
 afterAll(async () => {
   for (const server of [tls, upstream]) {

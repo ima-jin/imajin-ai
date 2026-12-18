@@ -53,8 +53,14 @@ async function readChannelResponse(response: IncomingMessage): Promise<unknown> 
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export function loadGithubChannelFile(path: string): GithubChannelConfig {
-  try { return githubChannelConfig(JSON.parse(readFileSync(path, 'utf8'))); }
+export function loadGithubChannelFile(path?: string): GithubChannelConfig | undefined {
+  let raw: string;
+  try { raw = readFileSync(path ?? '/etc/imajin/github-box/channel.json', 'utf8'); }
+  catch (error) {
+    if (!path && (error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new Error('Invalid or unavailable GitHub local channel configuration');
+  }
+  try { return githubChannelConfig(JSON.parse(raw)); }
   catch { throw new Error('Invalid or unavailable GitHub local channel configuration'); }
 }
 
