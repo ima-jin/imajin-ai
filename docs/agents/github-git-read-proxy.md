@@ -192,6 +192,28 @@ Do not run this custody command on an agent box.
 
 ## Bind one agent grant to one PAT
 
+On `/auth/agents`, first-grant and capability-addition forms show **Granting as**
+with the verified personal/org grantor. Selecting a GitHub capability requires
+an explicit available **GitHub credential audience**, even with one option.
+The form sends exactly one audience DID and matching `connectionPins.github`;
+missing or unavailable choices never become `all`. Personal OAuth/PAT options
+come from that personal owner; acting-org App installations come from that org.
+Collapsed grant cards display the audience and pin, and connector grant links
+open the matching card. Installation grants are the read baseline, not a write
+credential.
+
+Connector slots name their provider kind and own server-captured `accountLogin`
+or `installationId`, not an inferred email. Legacy connected OAuth with no login
+shows **login unknown — reconnect to label**; installations retain their own
+fallback label. Reads never fetch a provider profile or unseal a credential.
+New slots require a label; default labels may prefill from that slot's login
+without replacing custom text. Each slot lists only the verified owner's live
+explicit pin/connection-audience references, with agent name/DID, capabilities,
+expiry and grant link. Remove/disconnect refreshes references before confirmation,
+names the affected grants and retains existing corpus-source warnings. Cancel
+sends no mutation; read failure or owner mismatch refuses rather than silently
+disconnecting. References are metadata, not a new grant or a primary fallback.
+
 Use the existing human-issued delegation rail (`POST /auth/api/grants`).
 Set `agentDid` to the agent, include `github:write` (or `github:read`) in
 `capabilities`, and set the audience to exactly one PAT DID:
