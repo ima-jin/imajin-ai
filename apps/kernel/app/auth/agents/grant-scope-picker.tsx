@@ -2,7 +2,13 @@ import { useState, type ComponentProps } from 'react';
 import { GRANT_SCOPE_REGISTRY } from '@imajin/auth/grant-scopes';
 import { scopeEntry } from '@imajin/auth/scope-vocabulary';
 
-export interface GrantConnectionChoice { provider: string; slot: string; label: string }
+export interface GrantConnectionChoice {
+  provider: string;
+  slot: string;
+  label: string;
+  audienceDid?: string;
+  credentialKind?: string;
+}
 
 export function readGrantConnectionPins(data: FormData): Record<string, string> | undefined {
   const entries = [...data.entries()].filter((entry): entry is [string, string] =>
@@ -36,7 +42,8 @@ export default function GrantScopePicker({ excludedScopes, connections = [], con
       ))}
     </select>
     {providers.map(provider => {
-      const choices = connections.filter(connection => connection.provider === provider);
+      const choices = [...new Map(connections.filter(connection => connection.provider === provider)
+        .map(connection => [connection.slot, connection])).values()];
       const pinned = connectionPins?.[provider];
       if (!pinned && choices.length < 2) return null;
       return (

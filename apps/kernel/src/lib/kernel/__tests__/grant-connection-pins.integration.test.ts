@@ -21,6 +21,7 @@ vi.mock('../../auth/emit-mechanical-attestation', () => ({
   prepareMechanicalAttestation: h.signing,
 }));
 vi.mock('../../auth/grant-principal', () => ({ requireGrantPrincipal: h.principal }));
+vi.mock('@/src/lib/vault/field-status', () => ({ vaultFieldStatus: async () => 'absent' }));
 vi.mock('@/src/lib/vault/import-authority', () => ({
   controlsImportOwner: vi.fn(async (actor: string, owner: string) => actor === 'did:imajin:human' && owner === 'did:imajin:org'),
 }));
@@ -389,7 +390,7 @@ describe('acting-identity picker metadata', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toEqual({ ownerDid: owner, connections: [
       { provider: 'github', slot: 'work', label: 'work' }, { provider: 'github', slot: 'primary', label: 'primary' },
-      { provider: 'github', slot: 'billing', label: 'billing' }, { provider: 'anthropic', slot: 'inference', label: 'inference' },
+      { provider: 'anthropic', slot: 'inference', label: 'inference' },
     ] });
   });
   it('refuses unauthorized picker reads', async () => {
