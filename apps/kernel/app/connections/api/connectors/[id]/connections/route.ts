@@ -71,6 +71,11 @@ export async function GET(request: NextRequest, context: Context) {
         slot,
         label: registration?.label ?? slot,
         accountEmail: state?.accountEmail ?? state?.gmailEmailAddress ?? registration?.accountEmail ?? null,
+        ...(connector.id === 'github' ? {
+          accountLogin: registration?.accountLogin ?? null,
+          installationId: installation ? registration?.installationId ?? null : null,
+          credentialKind: installation ? 'installation' : 'oauth',
+        } : {}),
         connected: connector.ingestionPattern === 'native' ? scopes.length > 0 : status === 'ready',
         configured: status === 'ready' || configStatus === 'ready' || configStatus === 'pending-grant',
         scopes,

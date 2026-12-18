@@ -82,6 +82,7 @@ import type { GitAuthority } from './git-authority';
 import { ConnectionRemovedError, connectionVaultField } from '../kernel/connection-slots';
 import { currentConnectionSlot } from '../kernel/connector-connection-context';
 import { connectionInstallationToken } from './installation';
+import { readGithubAccountLogin } from './account-identity';
 import { GithubConnectionUnavailable } from './proxy-layers';
 import {
   isPullRequest,
@@ -193,6 +194,7 @@ const gh = createConnectorOAuth<GitHubConfig, GitHubTokens>({
     tokens.refreshToken !== undefined &&
     tokens.expiresAt !== undefined &&
     Date.now() >= tokens.expiresAt - 60_000,
+  readAccountLogin: readGithubAccountLogin,
 });
 
 // ── Public exports (shared interface unchanged) ─────────────────────────────────

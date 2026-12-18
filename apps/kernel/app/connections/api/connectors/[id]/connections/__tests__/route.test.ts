@@ -46,6 +46,41 @@ beforeEach(() => {
 });
 
 describe('connection metadata API', () => {
+  it.each(['did:human', 'did:org'])('projects installation identity with no email for the verified owner %s without unsealing', async ownerDid => {
+    h.auth.mockResolvedValue({ ok: true, ownerDid });
+    h.list.mockResolvedValue([{
+      provider: 'github', slot: 'primary', label: 'App', status: 'active',
+      sealedKeyField: `github-installation:${ownerDid}`, accountLogin: 'artifactadsinc', installationId: '456',
+      privateKeyPem: 'must-not-project', accessToken: 'must-not-project',
+    }]);
+    h.status.mockResolvedValue('ready');
+    const response = await GET(request(), context('github'));
+    expect(await response.json()).toEqual({ ownerDid, connections: [{
+      slot: 'primary', label: 'App', accountEmail: null, accountLogin: 'artifactadsinc',
+      installationId: '456', credentialKind: 'installation', connected: true, configured: true, scopes: [],
+    }] });
+    expect(h.list).toHaveBeenCalledWith(ownerDid);
+    expect(h.status).toHaveBeenCalledWith(`github-installation:${ownerDid}`);
+  });
+  it('uses custody, not retained identity, to report disconnected installations', async () => {
+    h.list.mockResolvedValue([{
+      provider: 'github', slot: 'primary', sealedKeyField: 'github-installation:did:owner',
+      accountLogin: 'artifactadsinc', installationId: '456',
+    }]);
+    const body = await (await GET(request(), context('github'))).json();
+    expect(body.connections[0]).toMatchObject({ connected: false, credentialKind: 'installation' });
+  });
+  it('projects OAuth login separately from email and never lends an installation ID to OAuth', async () => {
+    h.list.mockResolvedValue([{
+      provider: 'github', slot: 'primary', sealedKeyField: 'github-oauth:did:owner',
+      accountLogin: 'operator', installationId: 'old',
+    }]);
+    h.status.mockResolvedValue('ready');
+    const body = await (await GET(request(), context('github'))).json();
+    expect(body.connections[0]).toMatchObject({
+      connected: true, accountLogin: 'operator', accountEmail: null, installationId: null, credentialKind: 'oauth',
+    });
+  });
   it('does not list billing slots or lend their custody references to an inference card', async () => {
     h.list.mockResolvedValue([
       { provider: 'anthropic', purpose: 'billing', slot: 'billing', sealedKeyField: 'billing-only-reference' },

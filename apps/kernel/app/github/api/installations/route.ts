@@ -58,9 +58,10 @@ export async function POST(request: Request): Promise<Response> {
         installationId: credential.installationId, action: 'installation-connect', phase: 'requested' },
     });
     await db.insert(attestations).values(audit);
-    await sealInstallation(ownerDid, slot, credential);
+    const accountIdentity = await sealInstallation(ownerDid, slot, credential);
     await recordConnectorRegistration({
       ownerDid, provider: 'github', slot, sealedKeyField: installationField(ownerDid, slot),
+      ...accountIdentity,
       orgSealProvenance: { loadedByDid: actorDid, loadedAt: new Date() },
     });
     return Response.json({ slot, audienceDid: `did:imajin:github-installation:${slot}` }, { status: 201 });

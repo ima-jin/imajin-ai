@@ -163,6 +163,21 @@ describe('connectorRegistryId', () => {
 // ── recordConnectorRegistration ───────────────────────────────────────────────
 
 describe('recordConnectorRegistration', () => {
+  it('persists account identity on insert and reconnect, and clears an old installation ID for OAuth', async () => {
+    await recordConnectorRegistration({
+      ownerDid: OWNER, provider: 'github', slot: 'work', accountLogin: 'artifactadsinc', installationId: '456',
+    });
+    for (const payload of [insertValues[0], conflictSets[0]]) {
+      expect(payload).toMatchObject({ accountLogin: 'artifactadsinc', installationId: '456' });
+    }
+    await recordConnectorRegistration({
+      ownerDid: OWNER, provider: 'github', slot: 'work', accountLogin: 'operator', installationId: null,
+    });
+    expect(conflictSets[1]).toMatchObject({ accountLogin: 'operator', installationId: null });
+    await recordConnectorRegistration({ ownerDid: OWNER, provider: 'github', slot: 'work' });
+    expect(conflictSets[2]).not.toHaveProperty('accountLogin');
+    expect(conflictSets[2]).not.toHaveProperty('installationId');
+  });
   it.each(['anthropic', 'openai'])('registers %s billing through the same vendor identity path', async vendor => {
     await recordConnectorRegistration({
       ownerDid: OWNER, provider: vendor, purpose: 'billing', sealedKeyField: `billing-reference:${OWNER}`,

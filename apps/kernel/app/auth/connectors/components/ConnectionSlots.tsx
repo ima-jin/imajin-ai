@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { connectionSlot } from '@/src/lib/kernel/connection-slots';
+import { getConnector } from '@/src/lib/kernel/connector-registry';
 
 const SlotContext = createContext('primary');
 export const useConnectionSlot = () => useContext(SlotContext);
@@ -22,12 +23,35 @@ interface Connection {
   slot: string;
   label: string;
   accountEmail: string | null;
+  accountLogin?: string | null;
+  installationId?: string | null;
+  credentialKind?: 'oauth' | 'installation';
   connected: boolean;
   configured?: boolean;
   scopes?: string[];
 }
 
 const PRIMARY: Connection = { slot: 'primary', label: 'Primary', accountEmail: null, connected: false };
+
+function accountIdentity(connection: Connection, connectorId: string): string {
+  if (!connection.connected) return 'No account connected';
+  if (connectorId !== 'github') return connection.accountEmail || 'Account connected';
+  if (connection.credentialKind === 'installation') {
+    if (!connection.accountLogin) return 'GitHub App installation';
+    const installationLabel = connection.installationId ? `installation ${connection.installationId}` : 'GitHub App installation';
+    return `@${connection.accountLogin} · ${installationLabel}`;
+  }
+  return connection.accountLogin ? `@${connection.accountLogin}` : 'login unknown — reconnect to label';
+}
+
+function providerLabel(connectorId: string, connection?: Connection, actingDid?: string): string {
+  const entry = getConnector(connectorId);
+  if (connectorId === 'github') {
+    const installation = connection?.credentialKind === 'installation' || (!connection?.credentialKind && actingDid);
+    return `GitHub · ${installation ? 'App installation' : 'OAuth (personal)'}`;
+  }
+  return `${entry?.name ?? connectorId} · ${entry?.ingestionPattern === 'oauth' ? 'OAuth' : 'Connections'}`;
+}
 const inputClass = 'w-full min-w-0 rounded-lg border border-white/20 bg-black/30 px-3 py-2 text-sm text-white';
 const buttonClass = 'rounded-lg border border-white/20 px-3 py-2 text-sm text-gray-200 hover:bg-white/10 disabled:opacity-50';
 
@@ -195,7 +219,7 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
     <div className="min-w-0 space-y-4">
       <section aria-label="Connections" className="min-w-0 rounded-xl border border-white/10 bg-white/5 p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-white">Connections</h2>
+          <h2 className="text-lg font-semibold text-white">{providerLabel(connectorId, selected, actingDid)}</h2>
           <button type="button" className={buttonClass} onClick={() => setAdding(!adding)} disabled={loading || busy}>
             {adding ? 'Cancel add' : 'Add connection'}
           </button>
@@ -220,7 +244,7 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
                       </span>
                     </span>
                     <span className="mt-1 block break-all text-sm text-gray-300">
-                      {connection.accountEmail ?? 'No account connected'}
+                      {accountIdentity(connection, connectorId)}
                     </span>
                     <span className="mt-1 block break-all font-mono text-xs text-gray-500">{connection.slot}</span>
                   </button>
@@ -242,14 +266,14 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
                 {!selected && <option value={slot}>{slot} — not found</option>}
                 {connections.map((c) => (
                   <option key={c.slot} value={c.slot}>
-                    {c.label} ({c.slot}){c.accountEmail ? ` — ${c.accountEmail}` : ''}{c.connected ? ' — Connected' : ' — Not connected'}
+                    {c.label} ({c.slot}) — {accountIdentity(c, connectorId)}{c.connected ? ' — Connected' : ' — Not connected'}
                   </option>
                 ))}
               </select>
             </label>
             {selected && (
               <div className="space-y-2">
-                <p className="break-all text-sm text-gray-400">{selected.accountEmail ?? 'No account connected'} · {selected.slot}</p>
+                <p className="break-all text-sm text-gray-400">{accountIdentity(selected, connectorId)} · {selected.slot}</p>
                 <form onSubmit={(event) => { void save(event, false); }} className="flex flex-wrap gap-2">
                   <label className="min-w-0 flex-1 basis-40 text-xs text-gray-400">
                     <span className="block">Connection label</span>

@@ -108,11 +108,18 @@ describe('org App installation custody', () => {
     await expect(sealInstallation(owner, 'work', credential)).rejects.toThrow('github_installation_unavailable');
     expect(mocks.seal).not.toHaveBeenCalled();
   });
-  it('seals exactly one verified installation per owner/slot without returning credentials', async () => {
+  it('seals exactly one verified installation per owner/slot and returns only display identity', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
-      id: 456, app_id: 123, account: { type: 'Organization' }, suspended_at: null,
+      id: 456, app_id: 123, account: { type: 'Organization', login: 'artifactadsinc' }, suspended_at: null,
     })));
-    expect(await sealInstallation(owner, 'work', credential)).toBeUndefined();
+    expect(await sealInstallation(owner, 'work', credential)).toEqual({ accountLogin: 'artifactadsinc', installationId: '456' });
     expect(mocks.seal).toHaveBeenCalledWith(installationField(owner, 'work'), JSON.stringify(credential));
+  });
+  it('keeps a verified installation connected when GitHub omits its login', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      id: 456, app_id: 123, account: { type: 'Organization' },
+    })));
+    expect(await sealInstallation(owner, 'work', credential)).toEqual({ accountLogin: null, installationId: '456' });
+    expect(mocks.seal).toHaveBeenCalledOnce();
   });
 });

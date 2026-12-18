@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { randomBytes } from 'node:crypto';
 
 const installationToken = vi.hoisted(() => vi.fn());
+const registerIdentity = vi.hoisted(() => vi.fn());
 vi.mock('../installation', () => ({ connectionInstallationToken: installationToken }));
 
 /**
@@ -67,7 +68,7 @@ vi.mock('drizzle-orm', () => ({
   ),
 }));
 vi.mock('@/src/lib/vault', () => ({ sealAndStoreV2: sealMock, loadAndUnseal: loadMock }));
-vi.mock('../../kernel/connector-registry-store', () => ({ recordConnectorRegistration: vi.fn(), readConnectorRegistration: vi.fn() }));
+vi.mock('../../kernel/connector-registry-store', () => ({ recordConnectorRegistration: registerIdentity, readConnectorRegistration: vi.fn() }));
 
 /**
  * @/src/db mock — routes select().from(table) to the correct terminal mock
@@ -1388,6 +1389,28 @@ describe('buildAuthorizeUrl (#1333)', () => {
 });
 
 describe('exchangeCodeAndStore (#1333)', () => {
+  it.each(['did:imajin:human', 'did:imajin:org'])('captures the provider login for the exact owner and slot: %s', async ownerDid => {
+    setConfig();
+    const accessToken = randomBytes(32).toString('hex');
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ access_token: accessToken }))
+      .mockResolvedValueOnce(Response.json({ login: 'operator', email: null }));
+    await exchangeCodeAndStore(ownerDid, 'code', {}, undefined, 'work');
+    expect(registerIdentity).toHaveBeenCalledWith({
+      ownerDid, provider: 'github', slot: 'work', sealedKeyField: `github-oauth:${ownerDid}:work`,
+      accountLogin: 'operator', installationId: null,
+    });
+    expect(JSON.stringify(registerIdentity.mock.calls)).not.toContain(accessToken);
+  });
+  it('does not undo a successful seal or keep stale identity when the profile lookup fails', async () => {
+    setConfig();
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ access_token: randomBytes(32).toString('hex') }))
+      .mockRejectedValueOnce(new Error('profile unavailable'));
+    await expect(exchangeCodeAndStore(OWNER, 'code')).resolves.toBeUndefined();
+    expect(registerIdentity).toHaveBeenCalledWith(expect.objectContaining({ accountLogin: null, installationId: null }));
+    expect(sealMock).toHaveBeenCalledOnce();
+  });
   it('exchanges the auth code and seals the token bundle per-DID', async () => {
     setConfig();
     (fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1423,6 +1446,16 @@ describe('exchangeCodeAndStore (#1333)', () => {
 // ── Device flow (#1391) ──────────────────────────────────────────────────
 
 describe('GitHub device flow (#1391)', () => {
+  it('captures the GitHub login for a named device-flow slot', async () => {
+    setDeviceConfig();
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ access_token: randomBytes(32).toString('hex') }))
+      .mockResolvedValueOnce(Response.json({ login: 'device-owner' }));
+    expect(await pollDeviceTokenOnce(OWNER, 'device-code', 'work')).toBe('authorized');
+    expect(registerIdentity).toHaveBeenCalledWith(expect.objectContaining({
+      ownerDid: OWNER, slot: 'work', accountLogin: 'device-owner', installationId: null,
+    }));
+  });
   it('requests the device code from GitHub with the client id only', async () => {
     setDeviceConfig();
     (fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1596,14 +1629,15 @@ describe('OAuth credential preference (#1333)', () => {
     sealedOAuth({ refreshToken: 'grt', expiresAt: Date.now() - 1000 });
     (fetch as unknown as ReturnType<typeof vi.fn>)
       .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'gho_at2', refresh_token: 'grt2', expires_in: 28800, scope: 'repo' }) })
+      .mockResolvedValueOnce(Response.json({ login: 'operator' }))
       .mockResolvedValueOnce({ ok: true, json: async () => MOCK_ISSUE });
 
     await getIssue(OWNER, REPO, 42);
 
-    // First fetch is the refresh; second is the API call with the fresh token.
+    // Refresh and server-only profile lookup precede the API call with the fresh token.
     const refreshBody = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1].body as string;
     expect(refreshBody).toContain('grant_type=refresh_token');
-    const apiInit = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[1][1];
+    const apiInit = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[2][1];
     expect(apiInit.headers['Authorization']).toBe('Bearer gho_at2');
     // Refreshed bundle re-sealed at the OAuth field.
     expect(sealMock.mock.calls.some(([field]) => field === oauthVaultField(OWNER))).toBe(true);
