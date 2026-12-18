@@ -49,7 +49,7 @@
 - **[Usage evidence](../DEVELOPER.md#incurred-only-cost-reports)** — gateway observations, emitter health and separately authorized Warp/Kimi billed statements.
 - **[Business owner boxes](../../deploy/owner-box/README.md)** — one-time encrypted claim, pinned-template installation, derived readiness cards, profile SSH keys and owner-confirmed tailnet access; distinct from Local key downloads.
 - **[OpenClaw browser access](../../deploy/openclaw/README.md)** — Imajin sign-in, live owner/operator admission, loopback gateway and explicit device pairing.
-- **[Agent GitHub access](../agents/github-git-read-proxy.md)** — stock gh/git over the loopback TLS bridge, employee-first/org-installation authority, exact grant pins and GitHub-enforced permissions.
+- **[Agent GitHub access](../agents/github-git-read-proxy.md)** — plugin-only grant-bound mint/cache, UID-authenticated messenger transport, explicit credential audiences, slot dependency warnings and signed HTTP outcomes; live rollout remains separate.
 
 ## Quick Links
 

@@ -242,7 +242,8 @@ pushes, REST and GraphQL. A read-only PAT can reach a write endpoint and
 receive GitHub's own 403. There is no kernel permission override.
 
 The existing grants revoke action (whole grant or capability) stops the next
-call, including pack upload after advertisement. No token or grant is cached.
+call, including pack upload after advertisement. No cached authorization decision
+replaces these live checks; plugin and installation-token caches are separate.
 If multiple live bindings match, select one with `X-Imajin-Grant-Id`.
 `X-Acting-For` can additionally narrow the granting owner. Neither selector
 creates authority or overrides a consent-bound owner.
