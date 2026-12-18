@@ -5,11 +5,17 @@ import { GithubInstallationConnection } from '../GithubInstallationConnection';
 const navigation = vi.hoisted(() => ({ query: '' }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(navigation.query) }));
 const org = 'did:imajin:fixture-org';
-function setup(options: { denied?: boolean; failure?: boolean; pending?: boolean; wrongOwner?: boolean; wrongListOwner?: boolean; failScopes?: boolean; failDisconnect?: boolean; statusPatch?: Record<string, unknown> } = {}) {
+function setup(options: { denied?: boolean; failure?: boolean; pending?: boolean; wrongOwner?: boolean; wrongListOwner?: boolean; failScopes?: boolean; failDisconnect?: boolean; statusPatch?: Record<string, unknown>; liveGrant?: boolean; failGrants?: boolean } = {}) {
   let connected = false;
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://kernel.test');
     const slot = url.searchParams.get('slot') ?? 'primary';
+    if (url.pathname === '/auth/api/grants/slot-references') return Response.json({
+      ownerDid: org, grants: options.liveGrant ? [{
+        grantId: 'grant_org', agentDid: 'did:org-agent', agentName: 'Org Jin', capabilities: ['github:read'],
+        expiresAt: '2099-01-01T00:00:00.000Z', audience: { type: 'all' }, slots: ['work'],
+      }] : [],
+    }, { status: options.failGrants ? 503 : 200 });
     if (url.pathname === '/connections/api/connectors/github/connections') return Response.json({
       ownerDid: options.wrongListOwner ? 'personal' : org, connections: [
         { slot: 'primary', label: 'Primary', connected: false },
@@ -120,13 +126,36 @@ it.each([true, false])('disconnects only the selected org installation, failure=
   const fetch = setup({ pending: true, failDisconnect });
   vi.stubGlobal('confirm', vi.fn(() => true));
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect installation' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalled());
   await waitFor(() => expect(fetch).toHaveBeenCalledWith('/github/api/disconnect?slot=work', expect.objectContaining({ method: 'POST' })));
   if (failDisconnect) await screen.findByText('Installation could not be disconnected. Try again.');
   else await screen.findByText('Organization installation disconnected.');
 });
 it('does not disconnect when confirmation is cancelled', async () => {
   const fetch = setup({ pending: true });
-  vi.stubGlobal('confirm', vi.fn(() => false));
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal('confirm', confirm);
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect installation' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalled());
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('/disconnect'))).toBe(false);
+});
+it('lists and names org agent grants before installation disconnect, with acting headers on every reference read', async () => {
+  navigation.query = 'slot=work';
+  const fetch = setup({ pending: true, liveGrant: true });
+  await screen.findByText('Org Jin');
+  const confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm);
+  fireEvent.click(await screen.findByRole('button', { name: 'Disconnect installation' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Org Jin (did:org-agent) — grant_org')));
+  for (const [url, init] of fetch.mock.calls) {
+    if (String(url).includes('slot-references')) expect(new Headers(init?.headers).get('X-Acting-As')).toBe(org);
+  }
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('/disconnect'))).toBe(false);
+});
+it('blocks org installation disconnect when grants cannot be checked', async () => {
+  const fetch = setup({ pending: true, failGrants: true });
+  const confirm = vi.fn(); vi.stubGlobal('confirm', confirm);
+  fireEvent.click(await screen.findByRole('button', { name: 'Disconnect installation' }));
+  await screen.findByText('Installation could not be disconnected. Try again.');
+  expect(confirm).not.toHaveBeenCalled();
   expect(fetch.mock.calls.some(([url]) => String(url).includes('/disconnect'))).toBe(false);
 });

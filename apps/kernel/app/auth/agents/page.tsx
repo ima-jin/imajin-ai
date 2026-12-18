@@ -291,7 +291,7 @@ function GrantCard({
   }
 
   return (
-    <div className="rounded-lg border border-gray-800 bg-gray-950 p-3 space-y-2">
+    <div id={`grant-${grant.grantId}`} className="rounded-lg border border-gray-800 bg-gray-950 p-3 space-y-2">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
           <span className={`px-1.5 py-0.5 text-xs rounded border capitalize ${GRANT_STATUS_STYLES[status]}`}>

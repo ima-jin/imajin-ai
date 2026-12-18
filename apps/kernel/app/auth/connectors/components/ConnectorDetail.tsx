@@ -36,6 +36,7 @@ import {
 import { buildConnectHref, readConnectOutcome } from '@/src/lib/kernel/connect-outcome';
 import { validateStripeCredentialPair, validateStripeWebhookSecret } from '@/src/lib/stripe/credential-pair';
 import { ConnectionSlots, slotRoute, useConnectionSlot, useRefreshConnections } from './ConnectionSlots';
+import { useSlotConfirmation } from './SlotGrants';
 import { GoogleSetupChecklist } from './GoogleSetupChecklist';
 import { GitHubSetupChecklist, GitHubOrgAccessNote } from './GitHubSetupChecklist';
 import { BillingCredentialSection } from './BillingCredentialSection';
@@ -713,6 +714,7 @@ function useDisconnect(
 ) {
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  const confirmSlot = useSlotConfirmation();
 
   const mounted = useRef(false);
   useEffect(() => {
@@ -722,10 +724,10 @@ function useDisconnect(
 
   async function handleDisconnect() {
     if (!disconnectRoute) return;
-    if (!window.confirm(confirmMessage)) return;
     setDisconnecting(true);
     setDisconnectError(null);
     try {
+      if (!await confirmSlot(confirmMessage)) return;
       const r = await fetch(disconnectRoute, { ...requestOptions, method });
       if (!r.ok) {
         const data = await r.json().catch(() => ({})) as { error?: string };

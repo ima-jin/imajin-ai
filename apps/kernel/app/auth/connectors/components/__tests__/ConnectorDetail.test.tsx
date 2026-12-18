@@ -44,6 +44,12 @@ function jsonResponse(body: StatusBody, ok = true): Response {
 function installFetch(bodies: Record<string, StatusBody>) {
   const spy = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.startsWith('/connections/api/connectors/')) return jsonResponse({
+      ownerDid: 'did:fixture-owner', connections: [],
+    });
+    if (url.startsWith('/auth/api/grants/slot-references')) return jsonResponse({
+      ownerDid: 'did:fixture-owner', grants: [],
+    });
     return jsonResponse(bodies[url] ?? {});
   });
   vi.stubGlobal('fetch', spy);
