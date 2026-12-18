@@ -35,6 +35,17 @@ beforeEach(() => {
 });
 
 describe('live GitHub mint ceiling', () => {
+  it('omits implicit agent GitHub scopes without requiring a selection', async () => {
+    expect(await githubMintAuthority({ ...input(), github: undefined, implicit: true }))
+      .toEqual({ expiresIn: 600, omitGithub: true });
+    expect(h.introspect).not.toHaveBeenCalled();
+  });
+  it('preserves non-agent app consent behavior without a GitHub agent selection', async () => {
+    rows({}, { subtype: 'app', suspendedAt: null });
+    expect(await githubMintAuthority({ ...input(), github: undefined })).toEqual({ expiresIn: 600 });
+    rows({}, { subtype: 'human', suspendedAt: null });
+    expect(await githubMintAuthority(input())).toEqual({ error: 'github_agent_required', status: 403 });
+  });
   it.each(['github:read', 'github:write'])('mints only requested %s bounded by live consent and the exact grant', async scope => {
     const result = await githubMintAuthority({ ...input(), scopes: [scope] });
     expect(result).toMatchObject({ githubGrant: selection });

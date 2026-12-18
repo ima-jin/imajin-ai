@@ -57,13 +57,14 @@ async function layerError(appDid: string, selection: GithubTokenBinding, scopes:
 /** No custody reads: the normal live delegation and employee gates remain authoritative. */
 export async function githubMintAuthority(input: {
   appDid: string; scopes: string[]; github?: GithubTokenBinding; aud?: string;
-  authorization: Authorization;
+  authorization: Authorization; implicit?: boolean;
 }) {
   const [agent] = await db.select().from(identities).where(eq(identities.id, input.appDid)).limit(1);
   if (agent?.subtype !== 'agent') {
     return input.github ? denied('github_agent_required') : { expiresIn: 600 };
   }
   if (agent.suspendedAt) return denied('github_agent_inactive');
+  if (input.implicit) return { expiresIn: 600, omitGithub: true };
   if (!input.github) return denied('github_selection_required');
   if (input.aud !== undefined) return denied('github_token_audience_mismatch');
   const consent = input.authorization;

@@ -245,9 +245,10 @@ describe('GitHub agent mint opt-in', () => {
   it('never bundles GitHub consent into the default inference token', async () => {
     nextSelect([REGISTRY_APP_ROW]);
     nextSelect([{ ...ATTESTATION_ROW, payload: { scopes: ['infer:completions', 'github:read', 'github:write'] } }]);
+    mocks.githubMint.mockResolvedValue({ expiresIn: 600, omitGithub: true });
     const response = await POST(makeRequest(VALID_BODY) as never);
     expect((await response.json()).scopes).toEqual(['infer:completions']);
-    expect(mocks.githubMint).not.toHaveBeenCalled();
+    expect(mocks.githubMint).toHaveBeenCalledWith(expect.objectContaining({ implicit: true }));
   });
   it.each([
     { github: null }, { github: {} }, { github: { ...githubSelection, grantId: '' } },

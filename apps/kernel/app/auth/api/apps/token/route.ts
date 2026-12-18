@@ -220,15 +220,17 @@ async function mintAppToken(request: NextRequest) {
     return NextResponse.json({ error: mint.github ? 'github_consent_narrowed' : `Scope '${scope}' was not granted` }, { status: 403, headers: cors });
   }
 
-  // GitHub is opt-in per mint, never bundled into an inference/default token.
-  const grantedScopes = scope ? [scope] : approvedScopes.filter(value => !isGithubScope(value));
-  const github = grantedScopes.some(isGithubScope)
-    ? await githubMintAuthority({ appDid, scopes: grantedScopes.filter(isGithubScope),
-      github: mint.github, aud, authorization: att })
+  const requestedScopes = scope ? [scope] : approvedScopes;
+  const github = requestedScopes.some(isGithubScope)
+    ? await githubMintAuthority({ appDid, scopes: requestedScopes.filter(isGithubScope),
+      github: mint.github, aud, authorization: att, implicit: scope === undefined })
     : { expiresIn: 600 };
   if ('error' in github) {
     return NextResponse.json({ error: github.error }, { status: github.status, headers: cors });
   }
+  // GitHub is opt-in for agents; ordinary registered app defaults are unchanged.
+  const grantedScopes = 'omitGithub' in github
+    ? requestedScopes.filter(value => !isGithubScope(value)) : requestedScopes;
 
   const claims = {
     sub: att.issuerDid,
