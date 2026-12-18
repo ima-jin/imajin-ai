@@ -47,6 +47,10 @@ chmod 0644 /etc/imajin/github-box/tls.crt
 install -o root -g root -m 0644 /etc/imajin/github-box/tls.crt /usr/local/share/ca-certificates/imajin-github-box.crt
 update-ca-certificates >/dev/null
 install -o root -g root -m 0644 "$source_dir/github-tls.mjs" /usr/local/libexec/imajin-github-box/github-tls.mjs
+install -o root -g root -m 0644 "$source_dir/../../packages/openclaw-infer-passthrough/src/local-peer.mjs" /usr/local/libexec/imajin-github-box/local-peer.mjs
+[[ ! -L /etc/imajin/github-box/agent-uid ]] || exit 1
+id -u "$agent_user" > /etc/imajin/github-box/agent-uid
+chmod 0644 /etc/imajin/github-box/agent-uid
 cat > /etc/systemd/system/imajin-github-box.service <<'UNIT'
 [Unit]
 Description=GitHub box HTTPS to agent passthrough (no direct fallback)
@@ -84,4 +88,4 @@ chmod 0644 /etc/profile.d/imajin-github-box.sh
 systemctl daemon-reload
 systemctl enable imajin-github-box.service >/dev/null
 systemctl restart imajin-github-box.service
-printf 'Box routing installed. Supply the runtime Imajin JWT per process; see docs/agents/github-git-read-proxy.md.\n'
+printf 'Box routing installed. Configure the plugin local credential channel; see docs/agents/github-git-read-proxy.md.\n'

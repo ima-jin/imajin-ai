@@ -5,6 +5,7 @@ import { pathToFileURL, URL, URLSearchParams } from 'node:url';
 import process from 'node:process';
 import console from 'node:console';
 import { setTimeout } from 'node:timers';
+import { hasLocalPeerUid } from './local-peer.mjs';
 
 const UPSTREAM_PROTOCOLS = new Set(['http:']);
 const UPSTREAM_HOSTS = new Set(['127.0.0.1']);
@@ -86,9 +87,14 @@ export function passthroughOrigin(port) {
 }
 
 /** Transport only: no credential storage, minting, identity selection or external destination. */
-export function createGithubTlsServer(tls, port = 8787) {
+export function createGithubTlsServer(tls, port = 8787, agentUid = process.getuid?.()) {
   const origin = passthroughOrigin(port);
-  return createServer({ ...tls, minVersion: 'TLSv1.2' }, (req, res) => {
+  return createServer({ ...tls, minVersion: 'TLSv1.2' }, async (req, res) => {
+    if (!await hasLocalPeerUid(req.socket, [agentUid])) {
+      req.resume();
+      fail(res, 403, 'GitHub box local user refused');
+      return;
+    }
     const path = passthroughPath(req.url ?? '/');
     const authority = req.socket.localPort === 443
       ? req.socket.localAddress : `${req.socket.localAddress}:${req.socket.localPort}`;
@@ -107,7 +113,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const server = createGithubTlsServer({
       cert: readFileSync('/etc/imajin/github-box/tls.crt'),
       key: readFileSync('/etc/imajin/github-box/tls.key'),
-    });
+    }, 8787, Number(readFileSync('/etc/imajin/github-box/agent-uid', 'utf8').trim()));
     server.on('error', () => {
       console.error('GitHub box TLS listener unavailable');
       process.exitCode = 1;

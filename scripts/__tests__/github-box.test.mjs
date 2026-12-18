@@ -143,6 +143,28 @@ it('preserves duplicate query keys, plus, spaces and reserved characters as data
 it('requires a trusted per-box certificate, not insecure TLS', async () => {
   await expect(send('/graphql', {}, [])).rejects.toThrow();
 });
+it('refuses a TLS caller outside the configured agent UID before reaching 8787', async () => {
+  const existing = tls;
+  const before = calls.length;
+  const directory = mkdtempSync(join(tmpdir(), 'github-box-uid-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-noenc', '-days', '1',
+    '-subj', '/CN=loopback', '-addext', 'subjectAltName=IP:127.0.0.1',
+    '-keyout', join(directory, 'key'), '-out', join(directory, 'cert')], { stdio: 'ignore' });
+  const otherCert = readFileSync(join(directory, 'cert'));
+  tls = createGithubTlsServer({ cert: otherCert, key: readFileSync(join(directory, 'key')) },
+    upstream.address().port, process.getuid() + 1);
+  await listen(tls);
+  try {
+    const response = await send('/graphql', { 'x-agent-uid': String(process.getuid() + 1) }, otherCert);
+    expect(response.status).toBe(403);
+    expect(response.body).toContain('local user refused');
+    expect(calls).toHaveLength(before);
+  } finally {
+    tls.closeAllConnections();
+    await new Promise(resolve => tls.close(resolve));
+    tls = existing;
+  }
+});
 it('keeps the separate TLS unit outside both passthrough updater replacement sets', () => {
   const setup = readFileSync(new URL('../../deploy/github-box/setup.sh', import.meta.url), 'utf8');
   expect(setup).toContain('gh config set api_host 127.0.0.2 --host github.com');
@@ -155,11 +177,13 @@ it('keeps the separate TLS unit outside both passthrough updater replacement set
   const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
   for (const text of ['setup.sh AGENT_UNIX_USER', 'Jin', 'ryan-artifact-jin', 'workflow', 'fine-grained PAT']) expect(doc).toContain(text);
 });
-it('documents the bounded minter without claiming ordinary-turn credential delivery', () => {
+it('documents the bounded minter and messenger-only ordinary-turn delivery', () => {
   const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
   for (const text of ['github-agent-token:v1', 'github_grant_revoked', 'github_consent_narrowed',
     'github_pin_mismatch', 'github_installation_read_only', '60 seconds before expiry',
-    'AgentGithubAuth', 'never rewrites a live consent', 'no private gh/git']) {
+    'AgentGithubAuth', 'never rewrites a live consent', 'messenger, never a principal',
+    'githubLocalChannel', '/proc/net/tcp', 'The kernel is the system of record',
+    'oauth_token: default', 'outcome']) {
     expect(doc).toContain(text);
   }
   expect(doc).not.toContain('export GH_TOKEN=');

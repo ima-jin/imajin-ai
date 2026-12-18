@@ -12,8 +12,9 @@ remains the production gate.
 
 No GitHub token, deploy key, credential helper or `gh auth login` belongs on
 the agent box. The kernel mints short-lived GitHub-scoped Imajin `app+jwt`
-tokens, proving the agent DID. **Ordinary turns still have no private gh/git
-delivery bridge**: routing setup alone does not provide authentication.
+tokens, proving the agent DID. The plugin supplies them privately to the
+passthrough per request; ordinary gh/git processes receive no credential.
+Routing setup alone does not provide authentication.
 
 ## Organization installation (operator workstation only)
 
@@ -138,9 +139,9 @@ HTTP route, using synthetic authority and GitHub responses. It proves
 transport, attempt order, grant pinning, signed layer metadata and secret-free
 output; it is not proof of a deployed GitHub installation.
 
-After merge, operator setup and the private command bridge, on
-`ryan-artifact-jin` use the existing git rewrite and runtime mint below.
-These command checks remain pending until that bridge exists; do not
+After merge and operator setup of the plugin channel below, on
+`ryan-artifact-jin` use the existing git rewrite.
+These command checks are operator-seat proof, not CI; do not
 hand-supply a JWT to simulate ordinary-turn delivery. With no employee GitHub grant,
 `git -c credential.helper= ls-remote https://github.com/artifactadsinc/artifactagent.git HEAD`
 must succeed and the corresponding kernel record must name
@@ -237,9 +238,11 @@ Requires stock **gh 2.107.0**, Node, OpenSSL, git, `ca-certificates`, systemd
 and the existing `imajin-infer` service account. The script generates per-box
 TLS material locally (private key `root:imajin-infer`, mode 0640), trusts its
 public certificate, and enables `imajin-github-box.service` at `127.0.0.2:443`.
-REST GET/HEAD/OPTIONS also receive node-signed `github.read` attempted-operation
-records (repo and operation), while existing GraphQL/write and git records
-keep their current rail. Audit failure refuses the call.
+The setup records the agent's numeric UID in root-owned
+`/etc/imajin/github-box/agent-uid`. Before forwarding each request, the TLS
+bridge checks the exact reverse established IPv4 loopback socket tuple in
+Linux's `/proc/net/tcp` against that UID. Other local users are refused with
+403; absent/unreadable/ambiguous peer evidence is a refusal, never permission.
 
 That listener has exactly one destination: `127.0.0.1:8787`. It never stores
 credentials or calls GitHub. REST and GraphQL still use the kernel's existing
@@ -269,7 +272,7 @@ Normal updates retain them, including same-SHA updates and rollback. Re-run
 the setup step from a trusted release to update the bridge and renew its
 certificate before expiration (one-year certificate, renewed within 30 days).
 It does not alter either updater's release pin or the inference service.
-A stopped passthrough, untrusted/expired certificate, missing JWT, missing
+A stopped passthrough, untrusted/expired certificate, missing plugin token, missing
 grant or unavailable PAT binding fails; no request is retried at github.com.
 This is routing, not a host firewall: an operator explicitly removing this
 configuration or making a direct request is outside this transport contract.
@@ -352,7 +355,7 @@ consent through the normal authorization rail before GitHub minting.
 Hand-made registrations remain authoritative. No schema change or new
 credential storage is needed.
 
-### Producers and the command boundary
+### Producers and the private local channel
 
 The plugin's `src/inference-auth.ts` / `AgentInferenceAuth` is inference-only.
 The separate `src/github-auth.ts` / `AgentGithubAuth.credential(agentId, request)`
@@ -362,20 +365,86 @@ scope and credential binding, coalesces concurrent mints, and refreshes
 60 seconds before expiry. Identity rotation and explicit cache invalidation
 prevent reuse. A failed refresh never returns a stale token.
 
-There is **no producer for `IMAJIN_AGENT_TOKEN` in ordinary exec** and no
-private gh/git command bridge yet. The TLS listener and passthrough only
-transport auth; they never mint it. Wake-launch paths intentionally remove
-inherited tokens. Do not copy an inference JWT into gh, populate serialized
-tool parameters/exec env maps, enable `github_identity_settings`, use native
+The passthrough is a **messenger, never a principal**. It asks the plugin for
+the configured agent's current credential for every GitHub request, then
+attaches it only to the kernel-bound Authorization header. It never owns an
+agent key, mints, derives, persists or caches a GitHub credential. It ignores
+incoming Authorization, including a legacy `hosts.yml` `oauth_token: default`
+placeholder: that string is inert gh startup compatibility, not authority,
+and need not be replaced. Stock gh may require this non-secret sentinel to
+pass its login preflight. No `gh auth login`, keyring entry or real token in
+hosts.yml/git config is required.
+
+The opt-in plugin `githubLocalChannel` configuration is non-secret. It binds
+one OS-user/agent boundary to one explicit kernel grant; it is not a
+caller-selected agent registry. Run the plugin as that agent's OS user.
+For example (substitute real numeric UIDs and existing grant metadata):
+
+```json
+{
+  "githubLocalChannel": {
+    "port": 8789,
+    "passthroughUid": 991,
+    "agentId": "main",
+    "github": {
+      "scope": "github:write",
+      "grantId": "grant-selected-by-the-agent",
+      "ownerDid": "did:imajin:credential-owner",
+      "audienceDid": "did:imajin:github-connection:primary"
+    }
+  }
+}
+```
+
+The plugin listens only on `127.0.0.1`, inside its service lifecycle, and
+accepts only `POST /github-credential` with an empty body (`Content-Length: 0`)
+from the configured passthrough UID. Linux kernel socket UID evidence, not
+an HTTP header or bearer secret, authenticates this local channel. Only the
+plugin's existing `AgentGithubAuth` cache mints/refreshes. Stopping/replacing
+the plugin closes the listener and clears its cache. A pending mint cannot
+publish a credential after disposal. No tool or gateway RPC returns it.
+
+Set the passthrough's `INFER_PROXY_GITHUB_CHANNEL_CONFIG` to the path of a
+root-owned non-secret JSON file readable by its service account, containing:
+
+```json
+{ "port": 8789, "pluginUid": 1000, "agentUid": 1000, "bridgeUid": 991 }
+```
+
+`pluginUid` must equal `agentUid`; `bridgeUid` is the dedicated trusted
+passthrough/TLS service account (`imajin-infer` on agent boxes; use actual
+`id -u` results). That service UID must have no unrelated users/processes.
+The passthrough checks each direct GitHub caller's socket UID (agent or
+trusted TLS service), and checks the plugin listener's UID before sending
+the token request. Thus a different local user cannot bypass the TLS gate
+by calling 8787 or obtain a token from the plugin channel. Root and processes
+already controlling either trusted UID are outside the isolation boundary,
+as with Unix peer credentials. One OS user cannot isolate multiple mutually
+untrusted agents: use separate user/service instances for those.
+
+This is a Linux-only equivalent peer-credential gate: all three processes
+must share the host network namespace and be able to read `/proc/net/tcp`.
+No UID evidence, no configured channel, a stopped plugin, invalid/expired
+token, timeout or mint refusal yields a value-free 401 at the passthrough,
+with no kernel request, caller-token fallback, alternate mint or retry.
+The bounded, no-store channel response lives only in request-local memory.
+Kernel denials are not retried by the messenger. Explicitly grant-bound
+tokens cannot silently fall back to the org installation; selecting that
+independent read grant is an operator configuration change, not a retry.
+
+There is **no producer for `IMAJIN_AGENT_TOKEN` in ordinary exec**. No wrapper
+or environment injection is involved. Wake paths still remove inherited
+tokens. Do not copy an inference JWT into gh, populate serialized tool
+parameters/exec env maps, enable `github_identity_settings`, use native
 GitHub login, or persist a JWT in config, logs, files or a gateway environment.
-The future command bridge must bind private credentials to one authorized
-invocation without bypassing OpenClaw approval/sandbox behavior. Cache
-availability alone is not evidence of ordinary-turn command delivery.
+Existing api_host/insteadOf routing remains the complete gh/git-side setup.
 
-### Operator rollout after the private bridge
+### Operator rollout after merge
 
-After private command delivery is implemented and merged, Jin's host goes
-first, then `ryan-artifact-jin`. Verify ordinary-turn reads, isolated
+After both kernel/passthrough and companion plugin changes merge, Jin's host
+goes first, then `ryan-artifact-jin`. Configure the non-secret channel on both
+services and rerun box setup to install the UID-gated TLS bridge.
+Verify ordinary-turn reads, isolated
 throwaway-repository writes, signed records and refusals with an empty gh
 credential store containing only non-secret routing. Only after that proof
 may the operator withdraw the native host login and repeat the checks.
@@ -390,11 +459,27 @@ on the box as a workaround.
 
 ## Records and verification
 
-Every smart-HTTP request is signed before transfer. Every API method other
-than GET/HEAD/OPTIONS produces a node-signed `github.write` attempted-operation
-record before the write: agent DID, owner DID, grant ID, PAT label, repository
-and operation. Signing/storage failure refuses the write. Records contain no
-request bodies, query-string secrets or credentials.
+**The kernel is the system of record.** Every authorized proxied attempt,
+API and git smart-HTTP, read and write, writes a node-signed `requested`
+attestation before upstream access and an immutable `outcome` attestation
+when the proxy obtains an HTTP response (or a value-free transport failure).
+Both name `actorDid` (agent), `ownerDid` (verified delegator), `grantId`,
+`repo`, `operation`, `requestId`, layer and fallback disposition.
+API reads use `github.read`, other API methods and git receive-pack use
+`github.write`; git upload-pack uses `github.git.fetch`. Outcome includes
+HTTP `status` and `succeeded`, `refused` or `unavailable` (null status for
+an exception). HTTP 200 is transport acceptance, not a claim that every
+git ref update succeeded or that the response body was fully consumed.
+No new log table or mutation/deletion of historical records is used.
+Signing/storage failure refuses the call; an outcome audit failure cancels
+the upstream response and never triggers another credential/layer attempt.
+These audit failures cannot undo a write GitHub already accepted.
+Records contain no request bodies, raw query strings, credentials or errors.
+
+The passthrough creates a random `X-Imajin-Request-Id` per request and forwards
+it to the kernel. Its local diagnostic log contains only request ID and
+HTTP outcome (or `disconnected`); it is not an authority or an audit ledger.
+The kernel generates its own correlation ID when no valid ID is provided.
 
 REST repository provenance comes from its path. GraphQL records include a
 request hash; standard repository/PR/issue node-ID inputs are resolved with

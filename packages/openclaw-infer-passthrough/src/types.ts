@@ -41,6 +41,7 @@ export interface ProviderRouteConfig {
 }
 
 export interface ProxyConfig {
+  githubChannel?: import('./github-channel.js').GithubChannelConfig;
   /** Default is agent. host-static is exclusively for separate non-agent host consumers. */
   authMode?: 'agent' | 'host-static';
   host: string;

@@ -15,6 +15,7 @@
  */
 import { readFileSync } from 'node:fs';
 import type { ProviderRouteConfig, ProxyConfig } from './types.js';
+import { loadGithubChannelFile } from './github-channel.js';
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 8787;
@@ -109,6 +110,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ProxyConfig {
         principalDid: hostStatic ? requireEnv(env, 'INFER_PROXY_PRINCIPAL_DID') : '',
       }));
   return {
+    githubChannel: env.INFER_PROXY_GITHUB_CHANNEL_CONFIG
+      ? loadGithubChannelFile(env.INFER_PROXY_GITHUB_CHANNEL_CONFIG) : undefined,
     authMode,
     host: env.INFER_PROXY_HOST || DEFAULT_HOST,
     port: parsePositiveInt(env, 'INFER_PROXY_PORT', DEFAULT_PORT),

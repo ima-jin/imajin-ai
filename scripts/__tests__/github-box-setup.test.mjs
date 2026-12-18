@@ -15,6 +15,7 @@ beforeEach(() => {
   mkdirSync(join(directory, 'bin'));
   // Relocate only privileged destinations; execute the shipped shell logic unchanged.
   script = readFileSync(new URL('../../deploy/github-box/setup.sh', import.meta.url), 'utf8');
+  script = script.replace('$source_dir/../../packages/openclaw-infer-passthrough/src/local-peer.mjs', '$source_dir/local-peer.mjs');
   for (const prefix of ['/etc/imajin', '/etc/systemd', '/etc/profile.d', '/usr/local/libexec', '/usr/local/share']) {
     script = script.replaceAll(prefix, `${directory}${prefix}`);
     mkdirSync(`${directory}${prefix}`, { recursive: true });
@@ -23,6 +24,7 @@ beforeEach(() => {
   mkdirSync(join(directory, 'etc/systemd/system'));
   writeFileSync(join(directory, 'setup.sh'), script);
   writeFileSync(join(directory, 'github-tls.mjs'), readFileSync(new URL('../../deploy/github-box/github-tls.mjs', import.meta.url)));
+  writeFileSync(join(directory, 'local-peer.mjs'), readFileSync(new URL('../../packages/openclaw-infer-passthrough/src/local-peer.mjs', import.meta.url)));
   executable('id', "console.log(process.env.TEST_UID ?? '0');");
   for (const name of ['getent', 'chown', 'update-ca-certificates']) executable(name, '');
   executable('systemctl', `require('fs').appendFileSync(${JSON.stringify(join(directory, 'systemctl'))}, process.argv.slice(2).join(' ')+'\\n');`);

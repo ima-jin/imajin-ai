@@ -1,14 +1,18 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { readAgentCredential } from './agent-handler.js';
+import { randomUUID } from 'node:crypto';
+import { pluginGithubCredential } from './github-channel.js';
+import { createLogger } from './logger.js';
 import { stripTrailingSlashes } from './url-utils.js';
 import type { ProxyConfig } from './types.js';
+
+const log = createLogger('github-messenger');
 
 function reject(res: ServerResponse, status: number): void {
   res.writeHead(status, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
   const messages: Record<number, string> = {
-    401: 'GitHub proxy requires a live agent credential with the requested scope',
+    401: 'GitHub plugin token unavailable, expired or refused; local user authorization required',
     403: 'GitHub proxy denied: a live GitHub grant bound to one stored PAT is required',
     409: 'GitHub proxy requires X-Acting-For or X-Imajin-Grant-Id to select one PAT binding',
   };
@@ -26,11 +30,16 @@ function gitHeaders(req: IncomingMessage, token: string): Headers {
 
 /** Agent mode only; no host principal, minting, retries or direct GitHub fallback. */
 async function forwardGithubRequest(
-  config: Pick<ProxyConfig, 'kernelBaseUrl' | 'kernelTimeoutMs'>,
+  config: Pick<ProxyConfig, 'kernelBaseUrl' | 'kernelTimeoutMs' | 'githubChannel'>,
   req: IncomingMessage, res: ServerResponse,
   api: boolean,
 ): Promise<void> {
   const controller = new AbortController();
+  const requestId = randomUUID();
+  res.setHeader('X-Imajin-Request-Id', requestId);
+  res.once('close', () => log.info({
+    requestId, outcome: res.writableFinished ? res.statusCode : 'disconnected',
+  }, 'GitHub messenger request'));
   const disconnected = () => controller.abort();
   res.once('close', disconnected);
   try {
@@ -40,15 +49,17 @@ async function forwardGithubRequest(
       reject(res, 400);
       return;
     }
-    // gh's enterprise transport uses "token"; only an Imajin JWT is accepted.
-    const authorization = req.headers.authorization?.replace(/^token /, 'Bearer ');
-    const credential = readAgentCredential({ ...req.headers, authorization }, false);
-    if ('status' in credential) {
+    let token: string;
+    try {
+      token = await pluginGithubCredential(config.githubChannel, req);
+    } catch {
       req.resume();
       reject(res, 401);
       return;
     }
-    const headers = gitHeaders(req, credential.token);
+    // Incoming Authorization (including the inert gh placeholder) is never authority.
+    const headers = gitHeaders(req, token);
+    headers.set('X-Imajin-Request-Id', requestId);
     const path = api ? apiPath(url.pathname) : url.pathname;
     const upstream = await fetch(`${stripTrailingSlashes(config.kernelBaseUrl)}${path}${url.search}`, {
       method: req.method, headers, redirect: 'manual',

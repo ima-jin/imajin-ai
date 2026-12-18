@@ -23,8 +23,10 @@ const directory = mkdtempSync(join(tmpdir(), 'stock-gh-'));
 let kernel: Server;
 let proxy: Server;
 let tls: Server;
+let plugin: Server;
 let jwt: string;
 let denied = false;
+let pluginAvailable = true;
 const repoName = 'ima-jin/box-fixture';
 const pr = {
   id: 'PR_fixture', number: 1, title: 'Fixture PR', state: 'OPEN', url: `https://github.com/${repoName}/pull/1`,
@@ -63,7 +65,7 @@ function command(executable: string, args: string[], input?: string, extraEnv = 
     const child = execFile(executable, args, {
       cwd: directory, timeout: 20_000,
       env: { PATH: process.env.PATH, HOME: directory, GH_CONFIG_DIR: join(directory, 'gh'),
-        GH_HOST: 'github.com', GH_TOKEN: jwt, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1',
+        GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1',
         SSL_CERT_FILE: join(directory, 'cert'), GIT_SSL_CAINFO: join(directory, 'cert'),
         GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', ...extraEnv },
     }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) || 1 : 0, output: stdout + stderr }));
@@ -146,11 +148,19 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
     })}`;
     jwt = `${unsigned}.${sign(null, Buffer.from(unsigned), generateKeyPairSync('ed25519').privateKey).toString('base64url')}`;
     kernel = createServer((req, res) => { void serveFixture(req, res).catch(() => res.destroy()); });
-    proxy = createProxyServer(loadConfig({ KERNEL_BASE_URL: `http://127.0.0.1:${await listen(kernel)}` }));
+    plugin = createServer((_req, res) => {
+      res.writeHead(pluginAvailable ? 200 : 401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(pluginAvailable ? { token: jwt, expiresAt: Date.now() + 600_000 } : {}));
+    });
+    const uid = process.getuid!();
+    proxy = createProxyServer({ ...loadConfig({ KERNEL_BASE_URL: `http://127.0.0.1:${await listen(kernel)}` }),
+      githubChannel: { port: await listen(plugin), agentUid: uid, bridgeUid: uid, pluginUid: uid } });
     await listen(proxy, 8787);
     tls = createGithubTlsServer({ cert: readFileSync(join(directory, 'cert')), key: readFileSync(join(directory, 'key')) });
     await listen(tls, 443, '127.0.0.2');
     expect((await command(binary!, ['config', 'set', 'api_host', '127.0.0.2', '--host', 'github.com'])).code).toBe(0);
+    // Inert gh startup sentinel only; the messenger ignores Authorization entirely.
+    writeFileSync(join(directory, 'gh', 'hosts.yml'), 'github.com:\n    oauth_token: default\n    api_host: 127.0.0.2\n    git_protocol: https\n');
     execFileSync('git', ['init', '--bare', join(directory, 'ima-jin', 'box-fixture.git')], { stdio: 'ignore' });
     execFileSync('git', ['--git-dir', join(directory, 'ima-jin', 'box-fixture.git'), 'config', 'http.receivepack', 'true']);
     writeFileSync(join(directory, '.gitconfig'), `[url "https://127.0.0.2/github/git/"]\n insteadOf = https://github.com/\n[credential]\n helper =\n`);
@@ -159,7 +169,7 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
     console.log(version);
   });
   afterAll(async () => {
-    for (const server of [tls, proxy, kernel]) {
+    for (const server of [tls, proxy, kernel, plugin]) {
       server?.closeAllConnections();
       if (server) await new Promise<void>(resolve => server.close(() => resolve()));
     }
@@ -180,13 +190,15 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
     expect(records.length).toBeGreaterThan(before);
     expect(result.output).not.toContain(jwt);
   }, 30_000);
-  it('missing runtime JWT cannot use the routing-only config as authority', async () => {
+  it('missing plugin token cannot use the routing-only config as authority', async () => {
+    pluginAvailable = false;
     const before = records.length;
-    const result = await command(binary!, ['api', `repos/${repoName}`], undefined, { GH_TOKEN: '' });
-    console.log(`$ gh api repos/${repoName} # no runtime JWT\n${result.output.trim()}\nexit ${result.code}`);
+    const result = await command(binary!, ['api', `repos/${repoName}`]);
+    console.log(`$ gh api repos/${repoName} # plugin unavailable\n${result.output.trim()}\nexit ${result.code}`);
     expect(result.code).not.toBe(0);
     expect(result.output).toMatch(/auth|credential|401/i);
     expect(records).toHaveLength(before);
+    pluginAvailable = true;
   });
   it.each([
     ['search', 'issues', '--repo', repoName, '--json', 'number'],
@@ -195,15 +207,13 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
   ])('stock gh %s %s routes API calls', async (...args) => {
     const before = records.length;
     const legacy = args.some(value => value.startsWith('http:'));
-    const result = await command(binary!, args, undefined, legacy ? { GH_HOST: '127.0.0.1', GH_TOKEN: '', GH_ENTERPRISE_TOKEN: jwt } : {});
+    const result = await command(binary!, args, undefined, legacy ? { GH_HOST: '127.0.0.1', GH_ENTERPRISE_TOKEN: 'default' } : {});
     console.log(`$ gh ${args.join(' ')}\n${result.output.trim()}\nexit ${result.code}`);
     if (result.code) console.log('LAST QUERY', records.at(-1)?.query);
     expect(result.code).toBe(0);
     expect(records.length).toBeGreaterThan(before);
   });
   it('git clone/fetch/push use the same passthrough without a credential helper', async () => {
-    const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://127.0.0.2/github/git/.extraHeader',
-      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${jwt}` };
     for (const args of [
       ['clone', `https://github.com/${repoName}.git`, 'checkout'],
       ['-C', 'checkout', 'fetch', 'origin'],
@@ -216,7 +226,7 @@ describe.skipIf(!enabled)('stock gh 2.107.0 through the box (local protocol fixt
         execFileSync('git', ['-C', join(directory, 'checkout'), 'add', 'fixture.txt']);
         execFileSync('git', ['-C', join(directory, 'checkout'), 'commit', '-m', 'test: local box fixture'], { stdio: 'ignore' });
       }
-      const result = await command('git', args, undefined, env);
+      const result = await command('git', args);
       console.log(`$ git ${args.join(' ')}\n${result.output.trim()}\nexit ${result.code}`);
       expect(result.code).toBe(0);
     }
