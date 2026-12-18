@@ -59,7 +59,20 @@ function boxEnvironment(): NodeJS.ProcessEnv {
 }
 async function commitFixture(): Promise<void> {
   await git(['-C', repository, 'add', 'content.txt']);
-  await git(['-C', repository, 'commit', '-m', 'test fixture']);
+  const tree = (await git(['-C', repository, 'write-tree'])).toString().trim();
+  const parent = await git(['-C', repository, 'rev-parse', '--verify', 'refs/heads/main'])
+    .then(value => value.toString().trim(), () => undefined);
+  // Synthetic protocol data in a temporary repo, not a run-identity configuration.
+  const object = Buffer.from([
+    `tree ${tree}`,
+    ...(parent ? [`parent ${parent}`] : []),
+    'author Fixture <fixture@example.test> 1700000000 +0000',
+    'committer Fixture <fixture@example.test> 1700000000 +0000',
+    '', 'test fixture', '',
+  ].join('\n'));
+  const commit = (await git(['-C', repository, 'hash-object', '-t', 'commit', '-w', '--stdin'],
+    process.env, object)).toString().trim();
+  await git(['-C', repository, 'update-ref', 'refs/heads/main', commit]);
 }
 
 beforeAll(async () => {
