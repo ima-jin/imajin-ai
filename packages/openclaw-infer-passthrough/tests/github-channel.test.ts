@@ -144,11 +144,10 @@ describe('plugin-only Github messenger', () => {
   });
   it('refuses an unsolicited credential response that races the plugin UID check', async () => {
     const actualGate = peerGate.hasLocalPeerUid;
+    let finishAuthentication!: (allowed: boolean) => void;
+    const authentication = new Promise<boolean>(resolve => { finishAuthentication = resolve; });
     const gate = vi.spyOn(peerGate, 'hasLocalPeerUid').mockImplementation(async (socket, allowed) => {
-      if (allowed.length === 1) {
-        await new Promise(resolve => setTimeout(resolve, 30));
-        return false;
-      }
+      if (allowed.length === 1) return authentication;
       return actualGate(socket, allowed);
     });
     const eager = createTcpServer(socket => {
@@ -165,6 +164,7 @@ describe('plugin-only Github messenger', () => {
       expect(upstream).not.toHaveBeenCalled();
       expect(pluginCalls).toBe(0);
     } finally {
+      finishAuthentication(false);
       gate.mockRestore();
       await new Promise<void>(resolve => eager.close(() => resolve()));
     }
