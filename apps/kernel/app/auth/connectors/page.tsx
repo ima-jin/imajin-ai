@@ -203,6 +203,9 @@ export default function ConnectionsPage() {
 
       {actingDid && <OrgServiceKeys key={actingDid} orgDid={actingDid} humanSession={humanSession} />}
       <AgentKeysSection />
+      <Link href="/auth/connectors/remote" className="block rounded-xl border border-white/10 p-5 mb-6 text-amber-300">
+        Connect a remote OAuth MCP server
+      </Link>
       {/* Connector grid */}
       <div className="grid gap-4 sm:grid-cols-2">
         {CONNECTOR_REGISTRY.filter(entry => !actingDid || entry.backendPending || !['static-secret', 'token-paste'].includes(entry.ingestionPattern)).map((entry) => (

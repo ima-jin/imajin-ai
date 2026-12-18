@@ -92,7 +92,7 @@ async function readBounded(response: Response, id: number, parseSse = true): Pro
 }
 
 /** Streamable HTTP may return either JSON or SSE; neither is streamed to callers. */
-async function readRpc(response: Response, id: number) {
+export async function readRpc(response: Response, id: number) {
   const text = await readBounded(response, id);
   const messages: unknown[] = response.headers.get('content-type')?.includes('text/event-stream')
     ? sseMessages(text)
