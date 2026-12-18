@@ -55,7 +55,7 @@ jobs:
           echo "✅ Synced ecosystem config to $ECOSYSTEM_FILE"
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       # --ignore-scripts above blocks install/postinstall scripts for every
       # dependency (githubactions:S6505). apps/corpus's better-sqlite3 is the
