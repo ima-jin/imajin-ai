@@ -75,6 +75,19 @@ async function bearerIdentity(request: Request, bearer: string): Promise<Caller 
 
 type BoundGrant = { grantId: string; ownerDid: string; audience: unknown; connectionPins?: Record<string, string> | null };
 
+function matchesMintBinding(row: BoundGrant, binding?: GithubTokenBinding) {
+  return !binding || (row.ownerDid === binding.ownerDid && row.grantId === binding.grantId);
+}
+
+function conflictingSelection(binding: GithubTokenBinding | undefined, owner: string | null, grant: string | null) {
+  if (!binding) return false;
+  return (owner && owner !== binding.ownerDid) || (grant && grant !== binding.grantId);
+}
+
+function directAuthority(actorDid: string, ownerDid: string, selected: string | null): GitAuthority | number {
+  return selected && selected !== ownerDid ? 403 : { actorDid, ownerDid };
+}
+
 async function boundAuthority(caller: Caller, row: BoundGrant): Promise<GitAuthority | null> {
   const binding = githubConnectionBinding(row.audience);
   if (!binding) return null;
@@ -99,12 +112,10 @@ export async function gitAuthority(request: Request): Promise<GitAuthority | num
   if (!caller) return 401;
   const selected = request.headers.get('x-acting-for');
   const grantId = request.headers.get('x-imajin-grant-id');
-  if (caller.githubGrant && ((selected && selected !== caller.githubGrant.ownerDid)
-    || (grantId && grantId !== caller.githubGrant.grantId))) return 403;
+  if (conflictingSelection(caller.githubGrant, selected, grantId)) return 403;
   if (request.headers.has('x-imajin-grant-id') && !grantId?.trim()) return 403;
   if (caller.ownerDid) {
-    if (selected && selected !== caller.ownerDid) return 403;
-    return { actorDid: caller.actorDid, ownerDid: caller.ownerDid };
+    return directAuthority(caller.actorDid, caller.ownerDid, selected);
   }
   const layers = await githubAgentLayers(caller.actorDid);
   if (layers === false) return 403;
@@ -119,7 +130,7 @@ export async function gitAuthority(request: Request): Promise<GitAuthority | num
       eq(delegationGrants.status, 'active'), gt(delegationGrants.expiresAt, new Date())));
   const candidates = rows.filter(row => (!selected || row.ownerDid === selected)
     && ownerPermitted(caller, row.ownerDid, layers)
-    && (!caller.githubGrant || (row.ownerDid === caller.githubGrant.ownerDid && row.grantId === caller.githubGrant.grantId))
+    && matchesMintBinding(row, caller.githubGrant)
     && (!grantId || row.grantId === grantId));
   const grants = await mapWithConcurrency(candidates, 4, row => boundAuthority(caller, row));
   const authorized = grants.filter((grant): grant is GitAuthority => grant !== null);

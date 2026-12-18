@@ -18,9 +18,10 @@
  *   principalDid?: string,   // resolve this principal's live grant at mint time
  *   scope?: string,          // optional single scope to narrow to (must be granted)
  *   aud?: string,            // optional target service
+ *   github?: { grantId: string, ownerDid: string, audienceDid: string }, // agent GitHub selection
  *   nonce: string,           // client-generated, >= 16 chars
  *   timestamp: string,       // ISO; must be within 60s
- *   signature: string        // ed25519 hex over `${appDid}:${selector}:${nonce}:${timestamp}`
+ *   signature: string        // legacy challenge, or versioned githubMintChallenge when github is present
  * }
  * Returns: { token, expiresIn, scopes }; code mode adds subjectDid, attestationId.
  */
@@ -137,77 +138,11 @@ async function resolveMintAuthorization(mint: MintRequest, app: { name: string; 
   return { att };
 }
 
-async function mintAppToken(request: NextRequest) {
-  const cors = { ...corsHeaders(request), 'Cache-Control': 'no-store' };
+type MintApp = Pick<typeof registryApps.$inferSelect,
+  'name' | 'callbackUrl' | 'visibility' | 'ownerDid' | 'signInAudience'>;
 
-  let body: Record<string, unknown>;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400, headers: cors });
-  }
-  const mint = validateMintRequest(body);
-  if ('error' in mint) {
-    return NextResponse.json({ error: mint.error }, { status: mint.status, headers: cors });
-  }
-  const { appDid, selector, code, scope, aud, nonce, timestamp, signature } = mint;
-  if (mint.github && request.headers.has('x-acting-as')) {
-    return NextResponse.json({ error: 'github_acting_as_refused' }, { status: 403, headers: cors });
-  }
-  if (mint.github && aud !== undefined) {
-    return NextResponse.json({ error: 'github_token_audience_mismatch' }, { status: 403, headers: cors });
-  }
-
-  // Proof of possession: app must sign with its own key. Resolve the public
-  // key from registry.apps — the source of truth for developer app keys
-  // (#1739) — rather than auth.identities. A promoted actor row for this
-  // appDid can be stale or orphaned (e.g. a pre-#1735 `agent_<appId>`
-  // sentinel, or a row `promoteActorOnGrant` skipped via onConflictDoNothing
-  // because one already existed), which would poison PoP verification even
-  // though the app's real key in registry.apps is fine.
-  const [app] = await db
-    .select({
-      publicKey: registryApps.publicKey,
-      name: registryApps.name,
-      status: registryApps.status,
-      visibility: registryApps.visibility,
-      ownerDid: registryApps.ownerDid,
-      signInAudience: registryApps.signInAudience,
-      callbackUrl: registryApps.callbackUrl,
-    })
-    .from(registryApps)
-    .where(eq(registryApps.appDid, appDid))
-    .limit(1);
-  if (!app) {
-    return NextResponse.json({ error: 'Unknown app DID' }, { status: 404, headers: cors });
-  }
-  if (app.status !== 'active') {
-    return NextResponse.json({ error: 'App is not active' }, { status: 403, headers: cors });
-  }
-
-  // #1990: when the caller names a specific resource audience, it must
-  // itself be a registered, active app — an arbitrary string can no longer
-  // stand in for a resource server. Omitting `aud` keeps the pre-existing
-  // generic 'imajin:apps' default (createAppToken's fallback) untouched.
-  if (aud && !(await resolveActiveAppByAudience(aud))) {
-    return appNotRegisteredResponse(request);
-  }
-
-  const challenge = mint.github ? githubMintChallenge({ ...mint, github: mint.github })
-    : `${appDid}:${selector}:${nonce}:${timestamp}`;
-  const pop = await verifySignature(challenge, signature, app.publicKey);
-  if (!pop) {
-    return NextResponse.json({ error: 'Invalid proof-of-possession signature' }, { status: 401, headers: cors });
-  }
-
-  const authorization = await resolveMintAuthorization(mint, app);
-  if ('error' in authorization) {
-    return NextResponse.json(
-      { error: authorization.error, ...(authorization.code ? { code: authorization.code } : {}) },
-      { status: authorization.status, headers: cors },
-    );
-  }
-  const { att } = authorization;
+async function issueToken(mint: MintRequest, app: MintApp, att: typeof attestations.$inferSelect, cors: Record<string, string>) {
+  const { appDid, code, scope, aud } = mint;
   if (!await canConsentToApp(app, att.issuerDid)) {
     return NextResponse.json({ error: PRIVATE_APP_CONSENT_ERROR }, { status: 403, headers: cors });
   }
@@ -253,6 +188,54 @@ async function mintAppToken(request: NextRequest) {
     },
     { headers: cors }
   );
+}
+
+function githubRequestError(request: Request, mint: MintRequest) {
+  if (!mint.github) return null;
+  if (request.headers.has('x-acting-as')) return 'github_acting_as_refused';
+  return mint.aud === undefined ? null : 'github_token_audience_mismatch';
+}
+
+async function mintAppToken(request: NextRequest) {
+  const cors = { ...corsHeaders(request), 'Cache-Control': 'no-store' };
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400, headers: cors });
+  }
+  const mint = validateMintRequest(body);
+  if ('error' in mint) {
+    return NextResponse.json({ error: mint.error }, { status: mint.status, headers: cors });
+  }
+  const githubError = githubRequestError(request, mint);
+  if (githubError) return NextResponse.json({ error: githubError }, { status: 403, headers: cors });
+  const { appDid, selector, aud, nonce, timestamp, signature } = mint;
+  // Registry keys are authoritative, not a potentially stale promoted identity key.
+  const [app] = await db.select({
+    publicKey: registryApps.publicKey, name: registryApps.name, status: registryApps.status,
+    visibility: registryApps.visibility, ownerDid: registryApps.ownerDid,
+    signInAudience: registryApps.signInAudience, callbackUrl: registryApps.callbackUrl,
+  }).from(registryApps).where(eq(registryApps.appDid, appDid)).limit(1);
+  if (!app) return NextResponse.json({ error: 'Unknown app DID' }, { status: 404, headers: cors });
+  if (app.status !== 'active') {
+    return NextResponse.json({ error: 'App is not active' }, { status: 403, headers: cors });
+  }
+  // A named resource audience must be a registered active app; omission keeps the default.
+  if (aud && !(await resolveActiveAppByAudience(aud))) return appNotRegisteredResponse(request);
+  const challenge = mint.github ? githubMintChallenge({ ...mint, github: mint.github })
+    : `${appDid}:${selector}:${nonce}:${timestamp}`;
+  if (!await verifySignature(challenge, signature, app.publicKey)) {
+    return NextResponse.json({ error: 'Invalid proof-of-possession signature' }, { status: 401, headers: cors });
+  }
+  const authorization = await resolveMintAuthorization(mint, app);
+  if ('error' in authorization) {
+    return NextResponse.json(
+      { error: authorization.error, ...(authorization.code ? { code: authorization.code } : {}) },
+      { status: authorization.status, headers: cors },
+    );
+  }
+  return issueToken(mint, app, authorization.att, cors);
 }
 
 export async function POST(request: NextRequest) {
