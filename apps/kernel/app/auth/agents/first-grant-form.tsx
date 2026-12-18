@@ -65,7 +65,7 @@ export default function FirstGrantForm({ agentLabel, submitting, onIssue, connec
         />
         {githubSelected && githubChoices.length > 0 && (
           <label className="block text-xs text-gray-400">
-            GitHub credential audience
+            <span>GitHub credential audience</span>
             <select name="githubAudience" aria-label={`GitHub credential audience for ${agentLabel}`}
               required defaultValue="" disabled={blocked}
               className="block min-h-11 max-w-full px-2 py-1 border border-gray-700 rounded bg-black text-white">
