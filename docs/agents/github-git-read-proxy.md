@@ -9,8 +9,11 @@ repository/permission selection. GitHub's production environment reviewer
 remains the production gate.
 
 No GitHub token, deploy key, credential helper or `gh auth login` belongs on
-the agent box. Its existing runtime supplies only its short-lived Imajin
-`app+jwt`, proving its agent DID. Refresh it through the normal agent runtime.
+the agent box. The proxy requires the calling agent's short-lived Imajin
+`app+jwt`, proving its agent DID. **Ordinary agent turns currently have no
+gh/git credential producer or delivery bridge**; the box routing setup below
+does not supply authentication. See [Runtime credentials](#runtime-credentials-imajin-only-never-a-github-token)
+before attempting rollout.
 
 ## Organization installation (operator workstation only)
 
@@ -135,7 +138,9 @@ transport, attempt order, grant pinning, signed layer metadata and secret-free
 output; it is not proof of a deployed GitHub installation.
 
 After merge and operator setup, on `ryan-artifact-jin` use the existing git
-rewrite and runtime Imajin JWT below. With no employee GitHub grant,
+rewrite and, once implemented, ordinary-turn credential delivery described
+below. These checks are blocked until that delivery exists; manually supplying
+a JWT does not prove it. With no employee GitHub grant,
 `git -c credential.helper= ls-remote https://github.com/artifactadsinc/artifactagent.git HEAD`
 must succeed and the corresponding kernel record must name
 `layer: org-installation`. After Ryan grants his own OAuth connection,
@@ -270,23 +275,96 @@ configuration or making a direct request is outside this transport contract.
 
 ## Runtime credentials (Imajin only, never a GitHub token)
 
-Ordinary-turn credential production and delivery are not implemented; routing setup alone does not authenticate gh or git.
-The agent runtime supplies a fresh `IMAJIN_AGENT_TOKEN` securely. gh requires
-an auth value even behind a gateway: `GH_TOKEN` below contains **only the
-short-lived Imajin app+jwt**, never a PAT or GitHub OAuth credential. The
-passthrough accepts its `Authorization: token` form and the kernel verifies
-the signed DID, live consent and grant on every call. Nothing is written to
-hosts.yml, keyring or git config except non-secret routing. Start a fresh
-process with no inherited GitHub credentials or debug tracing:
+### Auth gates: scopes and grants are both required
+
+Both `apps/kernel/src/lib/github/api-route.ts` and `git-route.ts` call
+`gitAuthority` in `git-authority.ts`. For an agent bearer request it verifies
+the signed app token, its audience, an active agent identity and the live
+`app.authorized` attestation referenced by `attestationId`. At least one of
+`github:read` or `github:write` must occur in **both** the JWT's `scope` and
+that live consent. An inference-only token is rejected with HTTP 401 even
+when the agent has a GitHub delegation grant.
+
+The kernel then introspects the matching live GitHub delegation, including
+its credential audience, owner and connection pin, on every request.
+Missing/revoked/expired authority is refused; a selector cannot add authority.
+The grant is therefore an additional gate, not a substitute for JWT scopes.
+GitHub's selected credential still decides upstream repository and operation
+permissions; the org installation remains the read-only baseline for this
+rollout, and writes use the bound employee's human-granted connection.
+
+Agent bearer requests must not carry `X-Acting-As`: this route rejects it
+rather than deriving an owner from a personal session or an arbitrary org
+selector. The stored employee/org binding and live grants determine owners;
+`X-Acting-For` and `X-Imajin-Grant-Id` only narrow those choices. Direct human
+operator requests are different: verified personal or acting-as-org context
+uses `resolveActingDid` / `actingAs`, as in the setup sections above.
+
+### Existing producers and the missing delivery
+
+In `ima-jin/openclaw-imajin-plugin`, `src/inference-auth.ts`'s
+`AgentInferenceAuth.credential(agentId)` is an existing **inference** producer.
+It signs a fresh challenge with that agent's sealed identity and calls
+`POST /auth/api/apps/token` with `appDid = principalDid = agent DID` and
+`scope: infer:completions`. It caches only in memory, coalesces concurrent
+mints and refreshes 60 seconds before expiry. Its inference transport consumes
+the credential internally; it does not set `IMAJIN_AGENT_TOKEN` or deliver
+credentials to ordinary exec calls.
+
+The kernel's automatic agent registration/self-consent in
+`apps/kernel/src/lib/auth/agent-app.ts` restricts `AGENT_APP_SCOPES` to
+`infer:completions` and `infer:usage-read`. The generic app-token route can
+mint a requested single scope already present in app consent, but that does
+not extend the automatic agent consent or create a GitHub delegation. Merely
+copying the inference JWT into gh's environment cannot satisfy the proxy.
+GitHub-capable automatic consent/minting, bounded by the agent's live grants,
+and ordinary-turn command delivery remain unimplemented.
+
+`deploy/github-box/github-tls.mjs` is transport only.
+`packages/openclaw-infer-passthrough/src/git-handler.ts` normalizes gh's
+`Authorization: token` form to `Bearer`; `agent-handler.ts`'s
+`readAgentCredential` requires a fresh, well-shaped `app+jwt` before
+forwarding. Neither listener mints credentials or chooses a host identity.
+A placeholder such as `default` fails locally with HTTP 401, before the
+kernel or either GitHub layer is reached.
+
+There is currently **no producer for `IMAJIN_AGENT_TOKEN` in this path**.
+`packages/claw-envelope/src/renderers/openclaw-wake-launcher.ts` and the
+plugin's `src/wake-seal.ts` intentionally remove it from child environments.
+The wake hook credential is purpose-bound and must not be reused.
+The plugin's `src/vault/secret-handle-store.ts` exposes `withSecretEnv` as a
+single-command, opaque-handle handoff primitive, but its exec bridge is not
+wired (see the plugin's `docs/vault-handoff.md`). It is a precedent, not
+working gh/git delivery. A `before_tool_call` rewrite alone is not proof of
+secret isolation: putting a JWT in serialized exec parameters would violate
+the transcript boundary.
+
+### Command credential boundary
+
+A working ordinary-turn bridge must resolve the trusted calling `agentId`,
+mint the appropriate GitHub-capable app token and deliver it only at the
+command execution boundary. gh's `GH_TOKEN` (or `GH_ENTERPRISE_TOKEN` for
+the legacy loopback enterprise transport) may contain only that short-lived
+Imajin JWT, never a GitHub token. git's equivalent is a child-process-only
+`GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` entry for
+`http.https://127.0.0.2/github/git/.extraHeader`, carrying bearer auth.
+These names describe the delivery contract, not variables to populate by
+pasting a token into a shell or tool call.
+
+No JWT may enter model-visible tool parameters/results, command arguments,
+logs, `hosts.yml`, keyring, git config, service environment files or a
+long-lived gateway environment. Per-command credentials must be refreshed
+before expiry, isolated across agents/identity rotation, and discarded after
+use. A failed mint must stop execution rather than use a stale token, native
+GitHub credential, wake token or direct-GitHub fallback. Inherited GitHub
+credentials and HTTP/shell debug tracing must not bypass this boundary.
+Do not enable OpenClaw `github_identity_settings`, a credential helper or
+`gh auth login` as a workaround.
+
+Once that bridge is implemented, commands contain only non-secret arguments:
 
 ```sh
-unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_DEBUG GIT_TRACE_CURL
-export GH_HOST=github.com GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
-export GH_TOKEN="${IMAJIN_AGENT_TOKEN}"
-export GIT_TERMINAL_PROMPT=0
-export GIT_CONFIG_COUNT=1
-export GIT_CONFIG_KEY_0='http.https://127.0.0.2/github/git/.extraHeader'
-export GIT_CONFIG_VALUE_0="Authorization: Bearer ${IMAJIN_AGENT_TOKEN}"
+gh api user --jq .login
 gh pr list -R ima-jin/imajin-ai
 gh pr view PR_NUMBER -R ima-jin/imajin-ai
 gh pr checks PR_NUMBER -R ima-jin/imajin-ai
@@ -301,7 +379,6 @@ git clone https://github.com/ima-jin/imajin-ai.git
 git -C imajin-ai fetch origin
 # Only in an authorized throwaway repository:
 git -C imajin-ai push origin HEAD:refs/heads/agent-work
-unset GH_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_0 GIT_CONFIG_COUNT
 ```
 
 `gh pr create`, `gh issue create`, `gh issue comment`, and human-approved
@@ -309,14 +386,14 @@ unset GH_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_0 GIT_CONFIG_COUNT
 step. Stock high-level commands cannot inject `X-Imajin-Grant-Id` or
 `X-Acting-As`. Use one unambiguous kernel binding per layer; employee-first/org
 fallback is the kernel policy above, not a local credential decision. For explicit selection use `gh api
--H 'X-Imajin-Grant-Id: GRANT_ID'` (and the verified acting-as-org selector when
-needed). The box never derives an owner from a username or gh login.
+-H 'X-Imajin-Grant-Id: GRANT_ID'`; do not add `X-Acting-As` to agent bearer
+requests. The box never derives an owner from a username or gh login.
 
-Legacy absolute-URL HTTP remains available without TLS: in a separate process,
-unset `GH_TOKEN`, set `GH_HOST=127.0.0.1` and
-`GH_ENTERPRISE_TOKEN="${IMAJIN_AGENT_TOKEN}"`, then run
+Legacy absolute-URL HTTP transport remains available without TLS, but it
+has the same missing ordinary-turn credential delivery. An exec bridge would
+need to supply the child-only enterprise auth environment before running
 `gh api http://127.0.0.1:8787/api/v3/repos/ima-jin/imajin-ai` or POST complete
-GraphQL JSON to `http://127.0.0.1:8787/api/graphql --input -`.
+GraphQL JSON to `http://127.0.0.1:8787/api/graphql` with `--input -`.
 
 The connector device-flow OAuth scope remains `repo`. For writes touching
 `.github/workflows` or org/team reads that need `workflow`/`read:org`, use an
@@ -324,6 +401,52 @@ appropriately permissioned fine-grained PAT sealed in the kernel and bind the
 agent grant to it; never widen OAuth scopes or put the PAT on the box here.
 
 ### Operator rollout after merge
+
+**Operator proof pending:** the following ordinary-turn checks require the
+missing GitHub-capable producer and exec bridge, not only this documentation
+or the TLS service. Run them after the runtime implementation is merged and
+available on dev; do not hand-supply a JWT. From a fresh DM turn on
+`ryan-artifact-jin`, using its own agent identity and existing routing, run:
+
+```sh
+gh api user --jq .login
+gh api repos/artifactadsinc/artifactagent --jq .permissions
+gh pr list -R artifactadsinc/artifactagent
+git -c credential.helper= ls-remote https://github.com/artifactadsinc/artifactagent.git HEAD
+gh api user -H 'X-Imajin-Grant-Id: grant_07f537109f1649bf99f3b86f' --jq .login
+gh api repos/artifactadsinc/artifactagent -H 'X-Imajin-Grant-Id: grant_07f537109f1649bf99f3b86f' --jq .permissions
+```
+
+Expect HTTP 200 and Ryan's connected GitHub login (`veteze`) from `/user`,
+HTTP 200 with `push: true` from repository permissions, a successful PR list
+(possibly empty), and exit 0 with a HEAD object ID from git. Corresponding
+signed records must name the calling agent DID, `employee-connection` and
+`grant_07f537109f1649bf99f3b86f`; no credential values belong in evidence.
+No human cookie or `X-Acting-As` is supplied.
+
+For the org read baseline, obtain the **full non-secret grant ID** from the
+existing org grant record whose ID begins `grant_d21ce`; do not use the
+abbreviated ID as a selector. With that ID in `ORG_READ_GRANT_ID`, run:
+
+```sh
+gh api repos/artifactadsinc/artifactagent -H "X-Imajin-Grant-Id: ${ORG_READ_GRANT_ID}" --jq .full_name
+```
+
+Expect HTTP 200, `artifactadsinc/artifactagent`, and a signed record naming
+`org-installation` and that grant, with no employee fallback for the pin.
+This proves pinned org reads, not automatic fallback. For automatic fallback,
+use an operator-provisioned agent fixture with no employee GitHub grant and
+the same org read grant, repeat the unpinned PR-list/git read commands, and
+expect successful reads with `org-installation` records. Do not revoke Ryan's
+live grant merely to create that fixture.
+
+Repeat from a new ordinary DM command after the cached token enters its
+pre-expiry refresh window: expect the same success and only non-secret mint
+metadata indicating renewal. A missing GitHub consent scope must yield 401;
+an isolated fixture with its GitHub delegation revoked must fail the next
+request with 403 and no upstream GitHub attempt. Inspect only sanitized
+records and presence-only credential checks; never dump environments,
+auth headers, `hosts.yml`, keyrings or raw HTTP logs into evidence.
 
 Jin's host goes first: verify CLI reads and throwaway-repository writes,
 attestations and refusals using an isolated empty `GH_CONFIG_DIR` carrying
