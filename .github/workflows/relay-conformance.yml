@@ -82,7 +82,8 @@ jobs:
           # (This is the silent-green guard: no tests == broken CI, not success.)
           if [ "$TOTAL" -eq 0 ]; then
             echo ""
-            echo "=== ERROR: no conformance tests ran (0 total) ==="
+            # Keep the zero-test error diagnostic separate from the stdout summary.
+            echo "=== ERROR: no conformance tests ran (0 total) ===" >&2
             echo "The suite path may have moved again, or 'go test' failed to build."
             echo "Check dfos/packages/relay-conformance and the go.mod there."
             exit 1
