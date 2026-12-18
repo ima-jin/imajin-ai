@@ -31,6 +31,7 @@ let repository: string;
 let checkout: string;
 let kernel: Server;
 let proxy: Server;
+let plugin: Server;
 let localUrl: string;
 let jwt: string;
 const realFetch = globalThis.fetch;
@@ -51,16 +52,27 @@ async function listen(server: Server): Promise<string> {
 function boxEnvironment(): NodeJS.ProcessEnv {
   return {
     PATH: process.env.PATH, HOME: directory, GIT_CONFIG_NOSYSTEM: '1',
-    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '3',
+    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '2',
     GIT_CONFIG_KEY_0: `url.${localUrl}/github/git/.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/',
-    GIT_CONFIG_KEY_1: `http.${localUrl}/github/git/.extraHeader`, GIT_CONFIG_VALUE_1: `Authorization: Bearer ${jwt}`,
-    GIT_CONFIG_KEY_2: 'credential.helper', GIT_CONFIG_VALUE_2: '',
+    GIT_CONFIG_KEY_1: 'credential.helper', GIT_CONFIG_VALUE_1: '',
   };
 }
 async function commitFixture(): Promise<void> {
   await git(['-C', repository, 'add', 'content.txt']);
-  await git(['-C', repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
-    'commit', '-m', 'test fixture', '-m', 'Co-Authored-By: Warp <agent@warp.dev>']);
+  const tree = (await git(['-C', repository, 'write-tree'])).toString().trim();
+  const parent = await git(['-C', repository, 'rev-parse', '--verify', 'refs/heads/main'])
+    .then(value => value.toString().trim(), () => undefined);
+  // Synthetic protocol data in a temporary repo, not a run-identity configuration.
+  const object = Buffer.from([
+    `tree ${tree}`,
+    ...(parent ? [`parent ${parent}`] : []),
+    'author Fixture <fixture@example.test> 1700000000 +0000',
+    'committer Fixture <fixture@example.test> 1700000000 +0000',
+    '', 'test fixture', '',
+  ].join('\n'));
+  const commit = (await git(['-C', repository, 'hash-object', '-t', 'commit', '-w', '--stdin'],
+    process.env, object)).toString().trim();
+  await git(['-C', repository, 'update-ref', 'refs/heads/main', commit]);
 }
 
 beforeAll(async () => {
@@ -88,7 +100,14 @@ beforeAll(async () => {
     })().catch(() => res.destroy());
   });
   const kernelUrl = await listen(kernel);
-  proxy = createProxyServer(loadConfig({ KERNEL_BASE_URL: kernelUrl }));
+  plugin = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ token: jwt, expiresAt: Date.now() + 600_000 }));
+  });
+  await listen(plugin);
+  const uid = process.getuid!();
+  proxy = createProxyServer({ ...loadConfig({ KERNEL_BASE_URL: kernelUrl }),
+    githubChannel: { port: (plugin.address() as AddressInfo).port, agentUid: uid, bridgeUid: uid, pluginUid: uid } });
   localUrl = await listen(proxy);
   runtime.upstream.mockImplementation(async (url: string, init: RequestInit) => {
     expect(url.startsWith('https://github.com/ima-jin/private.git/')).toBe(true);
@@ -115,7 +134,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   vi.unstubAllGlobals();
-  for (const server of [proxy, kernel]) {
+  for (const server of [proxy, kernel, plugin]) {
     server?.closeAllConnections();
     if (server) await new Promise<void>(resolve => server.close(() => resolve()));
   }
@@ -125,6 +144,7 @@ afterAll(async () => {
 it('real git clones/pulls/pushes through both HTTP boundaries, denies missing grant/revoke, and leaves no credential on disk', async () => {
   const env = boxEnvironment();
   expect(JSON.stringify(env)).not.toContain(runtime.token);
+  expect(JSON.stringify(env)).not.toContain(jwt);
   await git(['clone', 'https://github.com/ima-jin/private.git', checkout], env);
   expect((await readFile(join(checkout, 'content.txt'), 'utf8')).replaceAll('\r\n', '\n')).toBe('first\n');
   await writeFile(join(repository, 'content.txt'), 'second\n');

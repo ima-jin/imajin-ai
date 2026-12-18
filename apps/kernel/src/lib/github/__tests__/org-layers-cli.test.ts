@@ -50,6 +50,7 @@ import { githubApiRoute } from '../api-route';
 
 let kernel: Server;
 let proxy: Server;
+let plugin: Server;
 let origin: string;
 let directory: string;
 const realFetch = globalThis.fetch;
@@ -65,7 +66,7 @@ async function gh(path: string, pin?: string) {
     execFile('gh', args, {
       timeout: 15_000,
       env: { PATH: process.env.PATH, HOME: directory, GH_CONFIG_DIR: join(directory, 'gh'),
-        GH_HOST: '127.0.0.1', GH_ENTERPRISE_TOKEN: state.jwt, GH_PROMPT_DISABLED: '1' },
+        GH_HOST: '127.0.0.1', GH_ENTERPRISE_TOKEN: 'default', GH_PROMPT_DISABLED: '1' },
     }, (error, stdout) => resolve({ status: error ? 1 : 0, output: stdout.trim() }));
   });
 }
@@ -89,7 +90,14 @@ beforeAll(async () => {
     })().catch(() => res.destroy());
   });
   const kernelUrl = await listen(kernel);
-  proxy = createProxyServer(loadConfig({ KERNEL_BASE_URL: kernelUrl }));
+  plugin = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ token: state.jwt, expiresAt: Date.now() + 600_000 }));
+  });
+  await listen(plugin);
+  const uid = process.getuid!();
+  proxy = createProxyServer({ ...loadConfig({ KERNEL_BASE_URL: kernelUrl }),
+    githubChannel: { port: (plugin.address() as AddressInfo).port, agentUid: uid, bridgeUid: uid, pluginUid: uid } });
   origin = await listen(proxy);
   state.upstream.mockImplementation(async (url: string, init: RequestInit) => {
     const employee = new Headers(init.headers).get('authorization') === `Bearer ${state.employeeToken}`;
@@ -105,7 +113,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   vi.unstubAllGlobals();
-  for (const server of [proxy, kernel]) {
+  for (const server of [proxy, kernel, plugin]) {
     server?.closeAllConnections();
     if (server) await new Promise<void>(resolve => server.close(() => resolve()));
   }

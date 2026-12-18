@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { createServer } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createProxyServer } from '../src/server.js';
 import { loadConfig } from '../src/config.js';
@@ -18,13 +19,23 @@ function credential(): string {
 const advertisement = 'application/x-git-upload-pack-advertisement';
 const prefix = '/github/git/ima-jin/private.git/';
 let server: ReturnType<typeof createProxyServer>;
+let plugin: ReturnType<typeof createServer>;
+let pluginAvailable: boolean;
 let base: string;
 let upstream: ReturnType<typeof vi.fn>;
 let token: string;
 beforeEach(async () => {
   vi.clearAllMocks();
   token = credential();
-  server = createProxyServer(loadConfig({ KERNEL_BASE_URL: 'https://kernel.test' }));
+  pluginAvailable = true;
+  plugin = createServer((_req, res) => {
+    res.writeHead(pluginAvailable ? 200 : 401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(pluginAvailable ? { token, expiresAt: Date.now() + 600_000 } : {}));
+  });
+  await new Promise<void>(resolve => plugin.listen(0, '127.0.0.1', resolve));
+  const uid = process.getuid!();
+  server = createProxyServer({ ...loadConfig({ KERNEL_BASE_URL: 'https://kernel.test' }),
+    githubChannel: { port: (plugin.address() as AddressInfo).port, agentUid: uid, bridgeUid: uid, pluginUid: uid } });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   upstream = vi.fn().mockImplementation(async () => new Response('0000', { headers: { 'Content-Type': advertisement } }));
@@ -34,6 +45,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   server.closeAllConnections();
   await new Promise<void>(resolve => server.close(() => resolve()));
+  plugin.closeAllConnections();
+  await new Promise<void>(resolve => plugin.close(() => resolve()));
 });
 function get(suffix = 'info/refs?service=git-upload-pack', headers: Record<string, string> = { Authorization: `Bearer ${token}` }) {
   return fetch(`${base}${prefix}${suffix}`, { headers });
@@ -108,7 +121,8 @@ describe('local git passthrough', () => {
     expect(response.status).toBe(200);
     expect(upstream).toHaveBeenCalledTimes(2);
   });
-  it.each([{}, { Authorization: 'Bearer invalid' }, { 'x-api-key': 'invalid' }])('refuses absent or invalid agent credentials %#', async headers => {
+  it.each([{}, { Authorization: 'Bearer invalid' }, { 'x-api-key': 'invalid' }])('refuses unavailable plugin credentials despite caller headers %#', async headers => {
+    pluginAvailable = false;
     expect((await get(undefined, headers)).status).toBe(401);
     expect(upstream).not.toHaveBeenCalled();
   });

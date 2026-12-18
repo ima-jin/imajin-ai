@@ -1,5 +1,4 @@
-import { db, attestations } from '@/src/db';
-import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
+import { githubProxyAudit } from './proxy-audit';
 import { gitAuthority } from './git-authority';
 import { proxyGitRepository } from './connector';
 import { gitError, gitReadTarget } from './git-http';
@@ -14,16 +13,10 @@ export async function githubGitRoute(request: Request): Promise<Response> {
     const authority = await gitAuthority(request);
     if (typeof authority === 'number') return gitError(authority);
     return await proxyLayers(authority, request, async (serving, attempt, fallback) => {
-      const audit = await prepareMechanicalAttestation({
-        subjectDid: serving.ownerDid,
-        type: write ? 'github.write' : 'github.git.fetch',
-        contextId: target.repo,
-        contextType: 'github',
-        payload: { ...serving, fallback, repo: target.repo, operation: target.suffix, phase: 'requested' },
-      });
-      // Existing signed history, not a new log table. Audit failure refuses the fetch.
-      await db.insert(attestations).values(audit);
-      return proxyGitRepository(serving, attempt, target);
+      const audit = githubProxyAudit(serving, { repo: target.repo, operation: target.suffix },
+        write ? 'github.write' : 'github.git.fetch', fallback, attempt);
+      await audit.requested();
+      return audit.result(() => proxyGitRepository(serving, attempt, target));
     });
   } catch {
     return gitError(403);

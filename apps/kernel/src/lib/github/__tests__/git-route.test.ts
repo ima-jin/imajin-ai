@@ -24,6 +24,27 @@ beforeEach(() => {
 });
 
 describe('kernel git route', () => {
+  it.each(['did:imajin:personal', 'did:imajin:org'])('records read and write HTTP outcomes for delegator %s', async ownerDid => {
+    authority.mockResolvedValue({ actorDid: 'did:imajin:agent', ownerDid, grantId: 'grant', patLabel: 'writer' });
+    for (const [service, status] of [['git-upload-pack', 200], ['git-receive-pack', 403]] as const) {
+      (service === 'git-upload-pack' ? read : write).mockResolvedValueOnce(new Response('0000', { status }));
+      const response = await GET(new Request(`https://kernel.test/github/git/ima-jin/private.git/info/refs?service=${service}`));
+      expect(response.status).toBe(status);
+      expect(sign).toHaveBeenCalledWith(expect.objectContaining({
+        subjectDid: ownerDid, payload: expect.objectContaining({
+          actorDid: 'did:imajin:agent', ownerDid, grantId: 'grant', repo: 'ima-jin/private',
+          operation: `info/refs?service=${service}`, phase: 'outcome', status,
+          outcome: status === 200 ? 'succeeded' : 'refused',
+        }),
+      }));
+    }
+  });
+  it('refuses a response if its outcome cannot be persisted, with no retry', async () => {
+    insert.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('audit unavailable'));
+    const response = await GET(request());
+    expect(response.status).toBe(403);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
   it.each([
     'admin', 'secrets', 'environments', 'deployments', 'deployment_protection_rules',
     'actions/runs/1/approve', 'pulls', 'issues', 'comments', 'graphql', 'HEAD',

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { URL } from 'node:url';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { createGithubTlsServer, passthroughPath, passthroughOrigin } from '../../deploy/github-box/github-tls.mjs';
+import { createGithubTlsServer, passthroughPath, passthroughOrigin, configuredAgentUid } from '../../deploy/github-box/github-tls.mjs';
 
 let upstream;
 let tls;
@@ -32,6 +32,12 @@ beforeAll(async () => {
   });
   tls = createGithubTlsServer({ cert, key: readFileSync(join(directory, 'key')) }, await listen(upstream));
   await listen(tls);
+});
+it.each(['', ' ', '-1', '1.5', '1000x', '9007199254740992', undefined])('rejects malformed stored agent UID %#', value => {
+  expect(() => configuredAgentUid(value)).toThrow('agent UID unavailable');
+});
+it.each(['0', '1000\n'])('accepts the numeric stored agent UID %s', value => {
+  expect(configuredAgentUid(value)).toBe(Number(value));
 });
 afterAll(async () => {
   for (const server of [tls, upstream]) {
@@ -143,6 +149,28 @@ it('preserves duplicate query keys, plus, spaces and reserved characters as data
 it('requires a trusted per-box certificate, not insecure TLS', async () => {
   await expect(send('/graphql', {}, [])).rejects.toThrow();
 });
+it('refuses a TLS caller outside the configured agent UID before reaching 8787', async () => {
+  const existing = tls;
+  const before = calls.length;
+  const directory = mkdtempSync(join(tmpdir(), 'github-box-uid-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-noenc', '-days', '1',
+    '-subj', '/CN=loopback', '-addext', 'subjectAltName=IP:127.0.0.1',
+    '-keyout', join(directory, 'key'), '-out', join(directory, 'cert')], { stdio: 'ignore' });
+  const otherCert = readFileSync(join(directory, 'cert'));
+  tls = createGithubTlsServer({ cert: otherCert, key: readFileSync(join(directory, 'key')) },
+    upstream.address().port, process.getuid() + 1);
+  await listen(tls);
+  try {
+    const response = await send('/graphql', { 'x-agent-uid': String(process.getuid() + 1) }, otherCert);
+    expect(response.status).toBe(403);
+    expect(response.body).toContain('local user refused');
+    expect(calls).toHaveLength(before);
+  } finally {
+    tls.closeAllConnections();
+    await new Promise(resolve => tls.close(resolve));
+    tls = existing;
+  }
+});
 it('keeps the separate TLS unit outside both passthrough updater replacement sets', () => {
   const setup = readFileSync(new URL('../../deploy/github-box/setup.sh', import.meta.url), 'utf8');
   expect(setup).toContain('gh config set api_host 127.0.0.2 --host github.com');
@@ -155,15 +183,25 @@ it('keeps the separate TLS unit outside both passthrough updater replacement set
   const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
   for (const text of ['setup.sh AGENT_UNIX_USER', 'Jin', 'ryan-artifact-jin', 'workflow', 'fine-grained PAT']) expect(doc).toContain(text);
 });
-it('documents the bounded minter without claiming ordinary-turn credential delivery', () => {
+it('documents the bounded minter and messenger-only ordinary-turn delivery', () => {
   const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
   for (const text of ['github-agent-token:v1', 'github_grant_revoked', 'github_consent_narrowed',
     'github_pin_mismatch', 'github_installation_read_only', '60 seconds before expiry',
-    'AgentGithubAuth', 'never rewrites a live consent', 'no private gh/git']) {
+    'AgentGithubAuth', 'never rewrites a live consent', 'messenger, never a principal',
+    'githubLocalChannel', '/proc/net/tcp', 'The kernel is the system of record',
+    'oauth_token: default', 'outcome']) {
     expect(doc).toContain(text);
   }
   expect(doc).not.toContain('export GH_TOKEN=');
   expect(doc).not.toContain('export GIT_CONFIG_VALUE_0=');
+});
+it('keeps the package runbook free of the retired GitHub environment delivery instructions', () => {
+  const readme = readFileSync(new URL('../../packages/openclaw-infer-passthrough/README.md', import.meta.url), 'utf8');
+  expect(readme).toContain('messenger, never a principal');
+  expect(readme).toContain('gh/git receive no JWT');
+  expect(readme).toContain('including unsolicited replies');
+  expect(readme).not.toContain('process-only header injection');
+  expect(readme).not.toContain('process memory/environment');
 });
 it('fails closed when the loopback passthrough is stopped', async () => {
   upstream.closeAllConnections();

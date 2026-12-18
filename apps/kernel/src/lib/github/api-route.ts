@@ -1,5 +1,4 @@
-import { db, attestations } from '@/src/db';
-import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
+import { githubProxyAudit } from './proxy-audit';
 import { gitAuthority } from './git-authority';
 import { proxyGithubApi } from './connector';
 import { gitError } from './git-http';
@@ -12,18 +11,11 @@ export async function githubApiRoute(request: Request): Promise<Response> {
   try {
     const authority = await gitAuthority(request);
     if (typeof authority === 'number') return gitError(authority);
-    return await proxyLayers(authority, request, (serving, attempt, fallback) => proxyGithubApi(serving, attempt, target, async metadata => {
-      const audit = await prepareMechanicalAttestation({
-        subjectDid: serving.ownerDid,
-        type: ['GET', 'HEAD', 'OPTIONS'].includes(attempt.method) ? 'github.read' : 'github.write',
-        contextId: metadata.repo, contextType: 'github',
-        payload: {
-          ...serving, fallback, repo: metadata.repo, operation: metadata.operation, phase: 'requested',
-          ...(metadata.requestHash ? { requestHash: metadata.requestHash } : {}),
-        },
-      });
-      await db.insert(attestations).values(audit);
-    }));
+    return await proxyLayers(authority, request, (serving, attempt, fallback) => {
+      const audit = githubProxyAudit(serving, target,
+        ['GET', 'HEAD', 'OPTIONS'].includes(attempt.method) ? 'github.read' : 'github.write', fallback, attempt);
+      return audit.result(() => proxyGithubApi(serving, attempt, target, audit.requested));
+    });
   } catch {
     return gitError(403);
   }
