@@ -38,6 +38,8 @@ function optionsHandler(request: NextRequest): Promise<NextResponse> {
 interface ManifestAsset { id: string }
 
 export interface ConnectorRouteOpts {
+  /** Override ownership for management-only surfaces, without changing invocation auth. */
+  resolveOwner?: typeof resolveConnectorOwnerDid;
   /** Explicit registry id; route pathname supplies it for existing wrappers. */
   provider?: string;
   /**
@@ -211,7 +213,7 @@ export function createConnectorScopeManifestRoute(
   function scoped(handler: (request: NextRequest, ownerDid: string) => Promise<NextResponse>): RouteHandler {
     return async (request) => {
       const cors = corsHeaders(request);
-      const auth = await resolveConnectorOwnerDid(request);
+      const auth = await (opts.resolveOwner ?? resolveConnectorOwnerDid)(request);
       if (!auth.ok) {
         return NextResponse.json({ error: auth.error }, { status: auth.status, headers: cors });
       }

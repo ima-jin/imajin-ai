@@ -673,7 +673,9 @@ describe('native connector revoke-all', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Disconnect Imajin MCP' }));
 
     await waitFor(() => {
-      expect(spy).toHaveBeenCalledWith('/mcp/api/disconnect', { method: 'POST' });
+      expect(spy).toHaveBeenCalledWith('/mcp/api/disconnect', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+      });
     });
   });
 

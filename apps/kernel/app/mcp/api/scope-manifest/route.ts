@@ -17,6 +17,7 @@
  * Gate 1 (the JWT `scope` claim) stays frozen at registration time forever.
  */
 import { createConnectorScopeManifestRoute } from '@/src/lib/kernel/scope-manifest-route';
+import { resolveNativeConnectorOwner } from '@/src/lib/kernel/native-connector-owner';
 import {
   publishMcpScopeManifest,
   readActiveMcpScopes,
@@ -26,6 +27,7 @@ import {
 } from '@/src/lib/mcp/scope-manifest';
 
 export const { GET, POST, OPTIONS } = createConnectorScopeManifestRoute({
+  resolveOwner: resolveNativeConnectorOwner,
   name: 'MCP',
   validScopes: VALID_MCP_SCOPES,
   findManifestAsset: findMcpManifestAsset,
