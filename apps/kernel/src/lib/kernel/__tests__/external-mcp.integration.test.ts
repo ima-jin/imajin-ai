@@ -314,6 +314,37 @@ describe('remote OAuth MCP: real sealed custody and live per-agent consent', () 
     expect((await call(REMOTE_CALL, 'POST', {})).status).toBe(401);
     expect(h.upstream).not.toHaveBeenCalled();
   });
+  it('refuses cross-origin lifecycle requests before changing custody', async () => {
+    const before = await permanentState();
+    expect((await manage({ action: 'start', url: fixtureResource, agentDid: agent() }, { origin: 'https://foreign.test' })).status).toBe(403);
+    expect(await permanentState()).toBe(before);
+    expect(h.upstream).not.toHaveBeenCalled();
+  });
+  it.each(['tampered', 'expired', 'other-owner', 'revoked'])('rejects %s callback state before code exchange', async boundary => {
+    const started = await manage({ action: 'start', url: fixtureResource, agentDid: agent() });
+    expect(started.status).toBe(200);
+    const authorize = new URL(started.body.authorizeUrl);
+    let state = authorize.searchParams.get('state')!;
+    const id = started.body.id;
+    if (boundary === 'tampered') {
+      const nonce = state.split('.')[1];
+      state = `${id}.${nonce.startsWith('a') ? 'b' : 'a'}${nonce.slice(1)}`;
+    }
+    if (boundary === 'other-owner') {
+      await database.update(identityMembers).set({ role: 'admin' }).where(eq(identityMembers.memberDid, member));
+      h.identity = { ...h.identity, actingAs: org, actingAsRole: 'admin' };
+    }
+    if (boundary === 'revoked') expect((await manage({ action: 'revoke', id })).status).toBe(200);
+    if (boundary === 'expired') {
+      const provider = `remote-mcp-${id}`;
+      const context = await authorizeExternalMcp({ memberDid: member }, { provider, scope: REMOTE_READ });
+      const bundle = JSON.parse(context.credential);
+      bundle.flow.expiresAt = 0;
+      await sealExternalMcpBundle(member, bundle, { provider, scope: REMOTE_READ }, { expectedField: context.sealedKeyField, loadedByDid: member });
+    }
+    expect((await manage({ action: 'callback', state, code: fixture.state.code })).status).toBe(403);
+    expect(fixture.state.tokenForms).toHaveLength(0);
+  });
 });
 async function memberStatus(query = `orgDid=${encodeURIComponent(org)}`, headers: Record<string, string> = {}) {
   const response = await READ_MEMBER_STATUS(new NextRequest(`https://kernel.test/connections/api/org-held/status?${query}`, { headers }));

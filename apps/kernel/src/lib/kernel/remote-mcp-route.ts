@@ -42,6 +42,10 @@ function callbackUri() {
   return `${origin.origin}/auth/connectors/remote`;
 }
 async function management(request: NextRequest) {
+  const origin = request.headers.get('origin');
+  if (request.method !== 'GET' && origin && origin !== new URL(process.env.APP_URL!).origin) {
+    throw new ExternalMcpError(403, 'Same-origin connector management required');
+  }
   const owner = await resolveNativeConnectorOwner(request);
   if (!owner.ok) throw new ExternalMcpError(owner.status, 'Direct connector owner session required');
   const auth = await requireAuth(request, { sessionOnly: true, service: 'connections' });
