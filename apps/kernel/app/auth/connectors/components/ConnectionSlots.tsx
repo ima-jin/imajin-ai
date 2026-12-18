@@ -38,7 +38,8 @@ function accountIdentity(connection: Connection, connectorId: string): string {
   if (connectorId !== 'github') return connection.accountEmail || 'Account connected';
   if (connection.credentialKind === 'installation') {
     if (!connection.accountLogin) return 'GitHub App installation';
-    return `@${connection.accountLogin}${connection.installationId ? ` · installation ${connection.installationId}` : ' · GitHub App installation'}`;
+    const installationLabel = connection.installationId ? `installation ${connection.installationId}` : 'GitHub App installation';
+    return `@${connection.accountLogin} · ${installationLabel}`;
   }
   return connection.accountLogin ? `@${connection.accountLogin}` : 'login unknown — reconnect to label';
 }
