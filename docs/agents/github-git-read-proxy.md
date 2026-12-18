@@ -270,6 +270,7 @@ configuration or making a direct request is outside this transport contract.
 
 ## Runtime credentials (Imajin only, never a GitHub token)
 
+Ordinary-turn credential production and delivery are not implemented; routing setup alone does not authenticate gh or git.
 The agent runtime supplies a fresh `IMAJIN_AGENT_TOKEN` securely. gh requires
 an auth value even behind a gateway: `GH_TOKEN` below contains **only the
 short-lived Imajin app+jwt**, never a PAT or GitHub OAuth credential. The
