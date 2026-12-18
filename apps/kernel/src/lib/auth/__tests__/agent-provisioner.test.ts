@@ -183,6 +183,9 @@ describe('explicit provision memory choice', () => {
       expect(document.memory.search.provider).toBe('imajin-memory');
       expect(document.plugins.entries.imajin.config.memoryEmbeddings.main).toEqual(memoryEmbeddings);
       expect(document.plugins.entries.imajin.config.agents.main.actAs).toBe(servingDid);
+      expect(document.mcp.servers.imajin).toEqual({
+        enabled: false, transport: 'streamable-http', url: 'https://mcp.imajin.ai/mcp',
+      });
   });
   it.each([null, { connector: 'openai', model: 'auto' }])('refuses an invalid choice before minting %#', async memoryEmbeddings => {
     await expect(createProvision({ servingDid: SERVING_DID, name: 'Memory', harness: 'openclaw',

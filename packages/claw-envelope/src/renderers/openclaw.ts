@@ -46,6 +46,8 @@ export interface RenderOpenClawOptions {
    * plugin's own documented example, `https://jin.imajin.ai`.
    */
   kernelBaseUrl?: string;
+  /** Canonical protected resource, independent of the kernel/login origin. */
+  mcpResourceUrl?: string;
   /**
    * Optional operator-supplied extra context files (RFC-31's
    * `memory/context/*.md` position). Keys are bare file names (e.g.
@@ -117,7 +119,7 @@ function keypairStoreName(envelope: ContextEnvelope): string {
 }
 
 /** Plugin map mode plus the non-secret legacy passthrough bootstrap fields. */
-function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, publicOrigin?: string): string {
+function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, mcpResourceUrl: string, publicOrigin?: string): string {
   const embeddings = envelope.config.memoryEmbeddings
     ? validateMemoryEmbeddings(envelope.config.memoryEmbeddings) : undefined;
   const wsNotifications = {
@@ -128,6 +130,16 @@ function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, publicOr
   };
   const config = {
     ...(embeddings ? { memory: { search: memorySearchConfig(embeddings) } } : {}),
+    // Declaration only: never enable a host transport without caller isolation.
+    mcp: {
+      servers: {
+        imajin: {
+          enabled: false,
+          transport: 'streamable-http',
+          url: mcpResourceUrl,
+        },
+      },
+    },
     gateway: publicOrigin ? controlGateway(publicOrigin) : { bind: 'loopback' },
     hooks: {
       enabled: true,
@@ -287,6 +299,36 @@ Do not remove the source file while the updater depends on it, and never
 commit it. If not using the passthrough, the top-level compatibility fields
 can be omitted; they do not replace sealing.
 
+### MCP registration and caller authentication
+
+Merge the generated top-level \`mcp.servers.imajin\` declaration too. It is
+intentionally \`enabled: false\`: a declaration is not authenticated tool
+readiness. It targets this bundle's kernel \`/mcp\` resource directly, not the
+inference endpoint. No credential or static header is rendered.
+
+The inference-only self-app grant cannot authenticate MCP. MCP requires
+Imajin agent consent binding subject \`${envelope.agentDid}\` to its assigned
+principal \`${envelope.ownerDid}\`, with only explicitly approved MCP scopes.
+An \`x-acting-as\` header is not a replacement for that consent.
+
+The org's Imajin MCP connector toggle is not an agent-authentication switch.
+Agent OAuth consent projects native MCP grants under the agent DID; native
+tool handlers check those grants as well as token scopes. The org's toggle
+does not substitute for either gate. A human owner/admin approves the agent's
+assigned identity and scopes through Imajin, not by loading an MCP secret.
+Org-mode native connector management has a separate context gap tracked in
+ima-jin/imajin-ai#3605; do not use a personal toggle as an org repair.
+
+Plugin status probes and the host's actual tool transport are separate.
+The current plugin cannot bind the host MCP transport to a trusted calling
+agent; the remaining work is tracked in ima-jin/openclaw-imajin-plugin#221.
+Keep the declaration disabled until that caller binding is supported and
+verified, or a separately verified isolated one-agent OAuth profile is used.
+Follow \`docs/ops/openclaw-mcp.md\` for Imajin consent and per-agent credential
+custody. Never paste a bearer into config, borrow an org/human identity, widen
+the automatic self grant, or use host-static mode. A successful
+\`imajin_status\` probe alone is not proof that actual MCP tools work.
+
 ## 4. Model provider (left to the operator)
 
 This renderer does not configure a model provider — OpenClaw's own
@@ -368,7 +410,7 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
       .map(([name, content]) => ({ relativePath: `envelope/${name}`, content })),
     ...Array.from(workspaceNames).filter(name => workspace[name] !== undefined)
       .map(name => ({ relativePath: `openclaw/${name}`, content: workspace[name] })),
-    { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.controlUi?.publicOrigin) },
+    { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.mcpResourceUrl ?? 'https://mcp.imajin.ai/mcp', opts.controlUi?.publicOrigin) },
     { relativePath: 'openclaw/gateway-with-wake.mjs', content: wakeGatewayLauncher(openClawWakeReference(envelope.agentDid)) },
     { relativePath: 'openclaw/SETUP.md', content: setupMd(envelope) + (opts.controlUi ? `
 ## Owner-box HTTPS Control UI
@@ -400,6 +442,7 @@ revocation, TLS, firewall and first-pairing checks before enabling ingress.
     `Seal the keypair JSON for ${envelope.agentDid} via stdin with openclaw secrets store set ${keypairStoreName(envelope)} (openclaw/SETUP.md step 3); never put key material in argv or rendered files.`,
     'Run openclaw imajin seal-wake --agent main as the gateway OS user/profile, then validate and supervise the gateway through gateway-with-wake.mjs so hooks.token and the plugin resolve the same sealed entry; confirm the gateway actually starts and a DM wakes the agent, not only config validate (openclaw/SETUP.md steps 3 and 5).',
     "For the passthrough installer/updater only, replace the top-level keypairPath placeholder with the existing 0600 keypair file's real absolute path and retain that file for updater signing (openclaw/SETUP.md step 3).",
+    "Merge mcp.servers.imajin but keep enabled=false until caller-bound MCP authentication and Imajin agent consent are verified; plugin host-transport follow-up: ima-jin/openclaw-imajin-plugin#221 (openclaw/SETUP.md MCP registration and caller authentication).",
     "Model provider is left to the operator — this renderer does not configure OpenClaw's own model/provider settings (openclaw/SETUP.md step 4).",
     envelope.config.model.via === 'direct'
       ? `Brain deviation: ${envelope.config.model.deviation ?? "brain.via: 'direct'"} — set the corresponding provider key on OpenClaw's own model config, not this plugin.`
