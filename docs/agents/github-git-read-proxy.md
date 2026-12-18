@@ -371,6 +371,22 @@ The future command bridge must bind private credentials to one authorized
 invocation without bypassing OpenClaw approval/sandbox behavior. Cache
 availability alone is not evidence of ordinary-turn command delivery.
 
+### Operator rollout after the private bridge
+
+After private command delivery is implemented and merged, Jin's host goes
+first, then `ryan-artifact-jin`. Verify ordinary-turn reads, isolated
+throwaway-repository writes, signed records and refusals with an empty gh
+credential store containing only non-secret routing. Only after that proof
+may the operator withdraw the native host login and repeat the checks.
+Neither the mint/cache nor TLS setup performs that withdrawal or proves
+command delivery. Never hand-supply a JWT as a substitute.
+
+The connector device-flow OAuth scope remains `repo`. Writes touching
+`.github/workflows`, or org/team reads needing `workflow` / `read:org`,
+require an appropriately permissioned fine-grained PAT sealed in the kernel
+and bound to the employee's grant. Do not widen OAuth scopes or put the PAT
+on the box as a workaround.
+
 ## Records and verification
 
 Every smart-HTTP request is signed before transfer. Every API method other

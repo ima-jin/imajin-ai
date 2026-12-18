@@ -155,6 +155,16 @@ it('keeps the separate TLS unit outside both passthrough updater replacement set
   const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
   for (const text of ['setup.sh AGENT_UNIX_USER', 'Jin', 'ryan-artifact-jin', 'workflow', 'fine-grained PAT']) expect(doc).toContain(text);
 });
+it('documents the bounded minter without claiming ordinary-turn credential delivery', () => {
+  const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
+  for (const text of ['github-agent-token:v1', 'github_grant_revoked', 'github_consent_narrowed',
+    'github_pin_mismatch', 'github_installation_read_only', '60 seconds before expiry',
+    'AgentGithubAuth', 'never rewrites a live consent', 'no private gh/git']) {
+    expect(doc).toContain(text);
+  }
+  expect(doc).not.toContain('export GH_TOKEN=');
+  expect(doc).not.toContain('export GIT_CONFIG_VALUE_0=');
+});
 it('fails closed when the loopback passthrough is stopped', async () => {
   upstream.closeAllConnections();
   await new Promise(resolve => upstream.close(resolve));
