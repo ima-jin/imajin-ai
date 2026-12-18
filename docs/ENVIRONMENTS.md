@@ -72,6 +72,23 @@ Do not persist the hook bearer in box configuration or shell startup files.
 See [first boot](agents/openclaw-first-boot.md#notification-wakes) for runtime
 setup; a workspace-only refresh does not install hooks.
 
+Keep `hooks.defaultSessionKey` and both notification targets at `agent:main:main`,
+with only that allowed prefix. Verify actual supervised startup as well as config
+validation. Generated `mcp.servers.imajin` is disabled and credential-free; no
+environment token or org toggle repairs the still-blocked runtime caller binding.
+See the [MCP runbook](ops/openclaw-mcp.md) for isolated-agent OAuth requirements.
+
+GitHub ordinary-command delivery uses the plugin's non-secret `githubLocalChannel`
+selection and root-owned `/etc/imajin/github-box/channel.json` (0640,
+`imajin-infer` group), outside updater replacement paths. The optional
+`INFER_PROXY_GITHUB_CHANNEL_CONFIG` points to a non-secret alternative file, never
+a token. Use actual numeric agent/plugin/service UIDs, the same Linux host network
+namespace and readable `/proc/net/tcp` evidence; separate OS users/services for
+untrusted agents. No JWT belongs in the gateway or command environment.
+The [GitHub runbook](agents/github-git-read-proxy.md#producers-and-the-private-local-channel)
+owns channel fields, UID gates, routing and rollout. Source support is not
+proof of installation on a host.
+
 ## Database isolation
 
 Org provisions store a nullable human employee binding with versioned acceptance.

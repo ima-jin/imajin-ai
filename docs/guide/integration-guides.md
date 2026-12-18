@@ -39,6 +39,15 @@ Follow [notification wakes](../agents/openclaw-first-boot.md#notification-wakes)
 for main-session routing, existing-provision preparation and live verification;
 workspace-only re-apply does not install runtime config.
 
+Keep `hooks.defaultSessionKey` equal to both `agent:main:main` notification
+targets and the singleton allowed prefix. Verify sustained gateway startup
+through the launcher and a real wake, not just config validation. Bundles also
+declare `mcp.servers.imajin` disabled and credential-free; trusted host caller
+binding is still blocked. Follow the [MCP runbook](../ops/openclaw-mcp.md) before
+enabling a separately verified isolated one-agent OAuth profile. The org's native
+MCP management card retains the selected human/org-admin context and is not an
+agent-login switch.
+
 ### What You Get
 
 For a business-owned box rather than a Local download, follow the
@@ -70,6 +79,14 @@ passthrough instead of static per-provider keys in gateway config — see
 for the local proxy shim and the step-by-step migration/rollback runbook
 (imajin-ai#1926, Phase 4 of the [#1922](https://github.com/ima-jin/imajin-ai/issues/1922)
 inference connectors epic).
+
+Stock gh/git uses a separate plugin-supplied GitHub credential channel. The
+passthrough is a messenger, never a principal: no token is injected into exec
+environment or config, and caller Authorization is ignored. Linux socket-UID
+checks bind one agent OS user to the trusted plugin/passthrough services; bound
+tokens never fall through to another credential. Follow the
+[GitHub runbook](../agents/github-git-read-proxy.md) for explicit grant/audience
+selection, non-secret routing and paired kernel HTTP-outcome records.
 
 ---
 
