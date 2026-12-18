@@ -134,6 +134,7 @@ async function renderAgentsPage(agents: AgentFixture[], overrides?: Parameters<t
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -410,6 +411,13 @@ describe('org delegator context (#2997)', () => {
 });
 
 describe('grants-view read surface (#1887)', () => {
+  it('opens the linked grant detail after the owner-scoped agent list loads', async () => {
+    window.history.replaceState(null, '', '/auth/agents#grant-grant_1');
+    await renderAgentsPage([agent()]);
+    expect(document.getElementById('grant-grant_1')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Hide detail' })).toBeDefined();
+    expect(screen.getByText(/Audience:/)).toBeDefined();
+  });
   it('renders capability chips, audience, and grant status for an agent', async () => {
     await renderAgentsPage([agent({ grants: [grant({ audience: { type: 'all' } })] })]);
 

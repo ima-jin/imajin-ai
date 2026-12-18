@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { getConnector } from '@/src/lib/kernel/connector-registry';
 import { GOOGLE_SETUP_STEPS, GOOGLE_SETUP_VERSION } from '@/src/lib/google/setup-content';
 import { ConnectorDetail } from '../ConnectorDetail';
-import { slotRoute } from '../ConnectionSlots';
+import { ConnectionSlots, slotRoute } from '../ConnectionSlots';
+import type { SlotGrantReference } from '@/src/lib/kernel/slot-grant-reference';
 
 const navigation = vi.hoisted(() => ({ query: '' }));
 vi.mock('next/navigation', () => ({
@@ -19,6 +20,7 @@ function setup(id = 'google', options: {
   connected?: boolean; configured?: boolean; failWrite?: boolean; failList?: boolean;
   flow?: string; deviceSuccess?: boolean; disconnectedWork?: boolean;
   sources?: Record<string, unknown>[]; failCorpus?: boolean; malformedCorpus?: boolean; failRemoval?: boolean; ownerDid?: string | null;
+  grants?: SlotGrantReference[]; failGrants?: boolean; wrongGrantOwner?: boolean;
 } = {}) {
   const entry = getConnector(id)!;
   const endpoint = `/connections/api/connectors/${id}/connections`;
@@ -50,6 +52,9 @@ function setup(id = 'google', options: {
   }
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.startsWith('/auth/api/grants/slot-references')) return Response.json({
+      ownerDid: options.wrongGrantOwner ? 'did:foreign' : 'did:imajin:owner', grants: options.grants ?? [],
+    }, { status: options.failGrants ? 503 : 200 });
     if (url === '/auth/corpus/api/status') return corpusStatusResponse();
     if (url.includes('remove=true')) return removalResponse();
     if (url.startsWith(endpoint)) {
@@ -101,7 +106,7 @@ describe('labelled OAuth connections', () => {
     vi.stubGlobal('confirm', confirm);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Company (work)' }));
     await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('"Company" (slot: work)')));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Other connections are not affected.'));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Other connections are not affected.')));
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(`/${id}/api/disconnect?slot=work&remove=true`, { method: 'POST' }));
     expect(await screen.findByRole('status')).toHaveProperty('textContent', expect.stringContaining('Connection removed: Company'));
     expect(screen.queryByRole('button', { name: 'Remove Company (work)' })).toBeNull();
@@ -269,7 +274,7 @@ describe('labelled OAuth connections', () => {
     const confirm = vi.fn(() => true);
     vi.stubGlobal('confirm', confirm);
     fireEvent.click(await screen.findByRole('button', { name: 'Disconnect Google Workspace' }));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Other connections are not affected.'));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Other connections are not affected.')));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Connection slot: work.'));
     expect(confirm).not.toHaveBeenCalledWith(expect.stringContaining('stops every google_* tool'));
     await waitFor(() => expect(fetch).toHaveBeenCalledWith('/google/api/disconnect?slot=work', { method: 'POST' }));
@@ -327,5 +332,70 @@ describe('labelled OAuth connections', () => {
   it('preserves existing query and hash when adding a slot', () => {
     expect(slotRoute('/google/api/connect?app=shared#auth', 'work')).toBe('/google/api/connect?app=shared&slot=work#auth');
     expect(slotRoute('/google/api/connect', 'primary')).toBe('/google/api/connect');
+  });
+
+  const reference: SlotGrantReference = {
+    grantId: 'grant_work', agentDid: 'did:agent:jin', agentName: 'Work Jin',
+    capabilities: ['github:read'], expiresAt: '2099-01-01T00:00:00.000Z',
+    audience: { type: 'dids', values: ['did:imajin:github-connection:work'] }, slots: ['work'],
+  };
+  it('lists grant details under only the matching slot and links to its agent grant card', async () => {
+    setup('github', { grants: [reference] });
+    const region = await screen.findByRole('region', { name: 'Live grants for work' });
+    await within(region).findByText('Work Jin');
+    expect(within(region).getByText('did:agent:jin')).toBeDefined();
+    expect(within(region).getByText('Capabilities: github:read')).toBeDefined();
+    expect(region.querySelector('time')?.dateTime).toBe(reference.expiresAt);
+    expect(within(region).getByRole('link', { name: 'Grant grant_work' }).getAttribute('href')).toBe('/auth/agents#grant-grant_work');
+    expect(within(region).getByText(/Audience: did:imajin:github-connection:work/)).toBeDefined();
+    expect(within(screen.getByRole('region', { name: 'Live grants for primary' })).queryByText('Work Jin')).toBeNull();
+  });
+  it.each(['remove', 'disconnect'])('freshly checks and names affected grants before %s, cancellation prevents mutation', async action => {
+    navigation.query = 'slot=work';
+    const { fetch } = setup('github', { grants: [reference] });
+    await screen.findByText('Work Jin');
+    const reads = fetch.mock.calls.filter(([url]) => String(url).startsWith('/auth/api/grants/slot-references')).length;
+    const confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm);
+    fireEvent.click(await screen.findByRole('button', { name: action === 'remove' ? 'Remove Company (work)' : 'Disconnect GitHub' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Work Jin (did:agent:jin) — grant_work')));
+    expect(fetch.mock.calls.filter(([url]) => String(url).startsWith('/auth/api/grants/slot-references'))).toHaveLength(reads + 1);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/disconnect'))).toBe(false);
+  });
+  it.each([{ failGrants: true }, { wrongGrantOwner: true }])('never disconnects or removes when grant dependencies cannot be read: %j', async options => {
+    navigation.query = 'slot=work';
+    const { fetch } = setup('github', options);
+    const confirm = vi.fn(() => true); vi.stubGlobal('confirm', confirm);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Company (work)' }));
+    await screen.findByRole('alert');
+    fireEvent.click(await screen.findByRole('button', { name: 'Disconnect GitHub' }));
+    await waitFor(() => expect(fetch.mock.calls.filter(([url]) => String(url).startsWith('/auth/api/grants/slot-references')).length).toBeGreaterThan(3));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/disconnect'))).toBe(false);
+  });
+  it('requires a meaningful label before creating a connection and rejects whitespace-only input', async () => {
+    const { fetch } = setup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }));
+    fireEvent.change(screen.getByLabelText('New connection slot'), { target: { value: 'second' } });
+    expect((screen.getByRole('button', { name: 'Create connection' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('New connection label'), { target: { value: '   ' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Add connection' }));
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Enter a connection label.');
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+  it.each([false, true])('prefills an unlabeled slot from its own account login in personal/org context, org=%s', async org => {
+    const ownerDid = org ? 'did:org' : 'did:human';
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => Response.json(
+      input.includes('slot-references') ? { ownerDid, grants: [] } : {
+        ownerDid, connections: [
+          { slot: 'primary', label: 'primary', accountLogin: 'this-account', connected: true },
+          { slot: 'work', label: 'Keep my label', accountLogin: 'other-account', connected: true },
+        ],
+      },
+    )));
+    render(<ConnectionSlots connectorId="github" actingDid={org ? ownerDid : undefined}>{() => null}</ConnectionSlots>);
+    const label = await screen.findByLabelText('Connection label') as HTMLInputElement;
+    expect(label.value).toBe('this-account');
+    fireEvent.change(screen.getByLabelText('Selected connection'), { target: { value: 'work' } });
+    expect(label.value).toBe('Keep my label');
   });
 });

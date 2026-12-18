@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { connectionSlot } from '@/src/lib/kernel/connection-slots';
 import { getConnector } from '@/src/lib/kernel/connector-registry';
+import { SlotConfirmationContext, SlotGrants, readSlotGrants, grantDependencyWarning } from './SlotGrants';
 
 const SlotContext = createContext('primary');
 export const useConnectionSlot = () => useContext(SlotContext);
@@ -54,6 +55,13 @@ function providerLabel(connectorId: string, connection?: Connection, actingDid?:
 }
 const inputClass = 'w-full min-w-0 rounded-lg border border-white/20 bg-black/30 px-3 py-2 text-sm text-white';
 const buttonClass = 'rounded-lg border border-white/20 px-3 py-2 text-sm text-gray-200 hover:bg-white/10 disabled:opacity-50';
+
+function editableLabel(connection?: Connection): string {
+  if (!connection) return '';
+  const defaultLabel = connection.label === connection.slot
+    || (connection.slot === 'primary' && connection.label === 'Primary');
+  return defaultLabel ? connection.accountLogin || connection.label : connection.label;
+}
 
 /** One owner-checked metadata projection for initial and background reads. */
 async function connectionListing(fetcher: (url: string) => Promise<Response>, endpoint: string, actingDid?: string) {
@@ -154,7 +162,12 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
   }, [endpoint, connectionFetch, actingDid]);
 
   const selected = connections.find((connection) => connection.slot === slot);
-  useEffect(() => { setRename(selected?.label ?? ''); }, [selected?.label, slot]);
+  const confirmSlot = useCallback(async (message: string, target = slot) => {
+    const grants = await readSlotGrants(connectorId, ownerDid, actingDid);
+    return window.confirm(message + grantDependencyWarning(grants, target));
+  }, [connectorId, ownerDid, actingDid, slot]);
+  const selectedLabel = editableLabel(selected);
+  useEffect(() => { setRename(selectedLabel); }, [selectedLabel, slot]);
 
   function select(next: string) {
     setSlot(next);
@@ -203,7 +216,7 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
     setError(null);
     try {
       const dependencies = await removalDependencies(connectorId, connection.slot, ownerDid, actingDid);
-      if (!window.confirm(`Remove "${connection.label}" (slot: ${connection.slot})? Its sealed credentials and grants will be destroyed. Consumers bound to it will show "Connection removed". Other connections are not affected.${dependencies}`)) return;
+      if (!await confirmSlot(`Remove "${connection.label}" (slot: ${connection.slot})? Access to its sealed credentials will be revoked. Consumers bound to it will show "Connection removed". Grant history is retained. Other connections are not affected.${dependencies}`, connection.slot)) return;
       const response = await connectionFetch(`/${encodeURIComponent(connectorId)}/api/disconnect?slot=${encodeURIComponent(connection.slot)}&remove=true`, { method: 'POST' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? 'Could not remove connection.');
@@ -256,6 +269,8 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
                     Remove
                   </button>
                   {connection.slot === 'primary' && <p className="mt-1 text-xs text-gray-400">Primary cannot be removed. Use Disconnect instead.</p>}
+                  <SlotGrants key={`${ownerDid}:${connectorId}:${connection.slot}`} provider={connectorId}
+                    ownerDid={ownerDid} actingDid={actingDid} slot={connection.slot} />
                 </li>
               ))}
             </ul>
@@ -296,7 +311,7 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
             </label>
             <p className="text-xs text-gray-400">Use a unique lowercase slot, such as work or personal. Slots cannot be renamed.</p>
             <label className="block text-sm text-gray-300">
-              <span className="block">Label</span>
+              <span className="block">Label — what is this connection for?</span>
               <input aria-label="New connection label" className={`${inputClass} mt-1`} placeholder="Work account"
                 value={label} onChange={(event) => setLabel(event.target.value)} required maxLength={80} />
             </label>
@@ -313,7 +328,9 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
       {!loading && selected && !invalidSlot && (
         <SlotContext.Provider value={slot}>
           <RefreshContext.Provider value={refresh}>
-            <div key={slot}>{children(slot)}</div>
+            <SlotConfirmationContext.Provider value={confirmSlot}>
+              <div key={`${actingDid ?? ''}:${slot}`}>{children(slot)}</div>
+            </SlotConfirmationContext.Provider>
           </RefreshContext.Provider>
         </SlotContext.Provider>
       )}

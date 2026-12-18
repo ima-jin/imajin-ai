@@ -120,6 +120,7 @@ describe('native MCP selected identity', () => {
     fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     if (operation === 'toggle') fireEvent.click(toggle());
     else fireEvent.click(screen.getByRole('button', { name: 'Disconnect Imajin MCP' }));
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
     await switchTo(to);
     await screen.findByText('media:read');
     const count = fetch.mock.calls.length;

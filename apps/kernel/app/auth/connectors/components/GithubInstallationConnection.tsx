@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectionSlots, slotRoute, useConnectionSlot, useRefreshConnections } from './ConnectionSlots';
 import { sectionHeaders } from './ConnectorMode';
 import type { VaultFieldStatus } from '@/src/lib/vault/field-status';
+import { useSlotConfirmation } from './SlotGrants';
 
 interface Status { ownerDid: string; slot: string; credentialStatus: VaultFieldStatus; activeScopes: string[]; canManage: boolean }
 const inputClass = 'mt-1 w-full rounded-lg border border-white/20 bg-black/30 px-3 py-2 text-sm text-white';
@@ -34,6 +35,7 @@ async function readStatus(orgDid: string, slot: string): Promise<Status> {
 function InstallationForm({ orgDid }: Readonly<{ orgDid: string }>) {
   const slot = useConnectionSlot();
   const refreshConnections = useRefreshConnections();
+  const confirmSlot = useSlotConfirmation();
   const form = useRef<HTMLFormElement>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [scopes, setScopes] = useState<string[]>([]);
@@ -92,9 +94,9 @@ function InstallationForm({ orgDid }: Readonly<{ orgDid: string }>) {
   }
 
   async function disconnect() {
-    if (!window.confirm(`Disconnect the GitHub installation for ${orgDid}, slot ${slot}? Its next call will be refused.`)) return;
     setBusy(true); setError(''); setNotice('');
     try {
+      if (!await confirmSlot(`Disconnect the GitHub installation for ${orgDid}, slot ${slot}? Its next call will be refused.`)) return;
       const response = await fetch(slotRoute('/github/api/disconnect', slot), { method: 'POST', headers: sectionHeaders(orgDid) });
       if (!response.ok) throw new Error('disconnect');
       await refresh();
