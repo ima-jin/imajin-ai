@@ -20,6 +20,9 @@ describe('notification bundle contract', () => {
       sessionPerWake: false, hookToken: openClawWakeReference(agentDid),
     });
     expect(document.hooks.token).toBe('${' + openClawWakeReference(agentDid).id + '}');
+    expect(document.hooks.defaultSessionKey).toBe('agent:main:main');
+    expect(document.hooks.defaultSessionKey).toBe(document.plugins.entries.imajin.config.wsNotifications.targetSession);
+    expect(document.hooks.allowedSessionKeyPrefixes).toEqual([document.hooks.defaultSessionKey]);
     expect(document.plugins.entries.imajin.config.agents.main.wsNotifications)
       .toEqual(document.plugins.entries.imajin.config.wsNotifications);
     expect(document.plugins.entries.imajin.config.agents.main.actAs).toBe(ownerDid);
@@ -34,6 +37,28 @@ describe('notification bundle contract', () => {
     expect(rendered.files.some(file => file.relativePath.includes('seal-wake-hook'))).toBe(false);
     expect(setup).toContain('/auth/api/agents/provision/{id}/bundle');
     expect(openClawWakeReference('did:imajin:other').id).not.toBe(openClawWakeReference(agentDid).id);
+  });
+
+  it.each([undefined, null, '', 'hook:', 'agent:other:main', 1])(
+    'rejects a missing or invalid default session %j with the main-only prefix list', defaultSessionKey => {
+      const rendered = tree();
+      const file = rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!;
+      const doc = JSON.parse(file.content);
+      doc.hooks.defaultSessionKey = defaultSessionKey;
+      file.content = JSON.stringify(doc);
+      expect(() => verifyOpenClawNotifications(rendered, agentDid))
+        .toThrow('OpenClaw notification configuration missing or invalid');
+    },
+  );
+
+  it('requires startup and a DM wake after sealing, not just config validation', () => {
+    const rendered = tree();
+    const setup = rendered.files.find(file => file.relativePath === 'openclaw/SETUP.md')!.content;
+    const startupCheck = 'After sealing, confirm the gateway actually starts and remains running';
+    expect(setup.indexOf(startupCheck)).toBeGreaterThan(setup.indexOf('openclaw imajin seal-wake --agent main'));
+    expect(setup).toContain('`config validate` alone is\nnot sufficient');
+    expect(setup).toContain('Once startup succeeds, send a DM to this agent and confirm it wakes in\n`agent:main:main`');
+    expect(rendered.manualSteps).toContainEqual(expect.stringContaining('confirm the gateway actually starts and a DM wakes the agent'));
   });
 
   it('rejects a missing config file and wrong agent reference', () => {

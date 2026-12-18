@@ -25,6 +25,7 @@ and the provisioner it informs ([#1933](https://github.com/ima-jin/imajin-ai/iss
    and a sealed-store keypair SecretRef. The generated SETUP seals the existing
    keypair JSON through stdin as the gateway OS user/profile, using the exact
    DID-derived store id, never raw key material in argv or rendered files.
+   After sealing, confirm the gateway starts; `config validate` alone is not sufficient.
    Top-level `did`, `actAs` and `keypairPath` are compatibility fields for the
    separate passthrough updater, not plugin authentication; retain the 0600
    source file while that updater needs it. No static provider
