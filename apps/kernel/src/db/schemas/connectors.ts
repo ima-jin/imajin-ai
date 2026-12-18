@@ -39,6 +39,10 @@ export const connectors = connectorsSchema.table('connectors', {
   /** Owner-facing metadata only; neither field grants credential access. */
   label: text('label'),
   accountEmail: text('account_email'),
+  /** Provider account handle, captured server-side; never a credential. */
+  accountLogin: text('account_login'),
+  /** Provider installation identifier, not an access token. */
+  installationId: text('installation_id'),
   /** Channel label used in `auth.channel_links.channel`. Conventionally equals `provider`. */
   channel: text('channel').notNull(),
   /** Connector app DID used in `auth.channel_links.app_did`. */

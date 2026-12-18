@@ -55,7 +55,10 @@ function setup(id = 'google', options: {
     if (url.startsWith(endpoint)) {
       if (init?.method && options.failWrite) return Response.json({ error: 'Label was rejected' }, { status: 400 });
       if (!init?.method && options.failList) return Response.json({ error: 'Connections unavailable' }, { status: 503 });
-      return Response.json({ ownerDid: options.ownerDid === undefined ? 'did:imajin:owner' : options.ownerDid, connections: [primary, work] });
+      const connections = id === 'github'
+        ? [{ ...primary, accountLogin: 'personal-login' }, { ...work, accountLogin: 'company-login' }]
+        : [primary, work];
+      return Response.json({ ownerDid: options.ownerDid === undefined ? 'did:imajin:owner' : options.ownerDid, connections });
     }
     if (url.includes('/device/start')) return deviceStart();
     if (url.includes('/device/poll')) return Response.json({ status: 'authorized' });
@@ -169,9 +172,9 @@ describe('labelled OAuth connections', () => {
     const { fetch, entry } = setup(id);
     const list = await screen.findByRole('list', { name: 'Connection accounts' });
     expect(within(list).getByText('Personal')).toBeDefined();
-    expect(within(list).getByText('me@example.com')).toBeDefined();
+    expect(within(list).getByText(id === 'github' ? '@personal-login' : 'me@example.com')).toBeDefined();
     expect(within(list).getByText('Company')).toBeDefined();
-    expect(within(list).getByText('work@example.com')).toBeDefined();
+    expect(within(list).getByText(id === 'github' ? '@company-login' : 'work@example.com')).toBeDefined();
     const primaryButton = within(list).getByRole('button', { name: /^Personal/ });
     const workButton = within(list).getByRole('button', { name: /^Company/ });
     expect(primaryButton.getAttribute('aria-pressed')).toBe('true');
@@ -186,8 +189,8 @@ describe('labelled OAuth connections', () => {
     const { fetch, entry } = setup(id);
     const selector = await screen.findByRole('combobox', { name: 'Selected connection' });
     expect((selector as HTMLSelectElement).value).toBe('primary');
-    expect(screen.getByRole('option', { name: /Personal.*me@example.com/ })).toBeDefined();
-    expect(screen.getByRole('option', { name: /Company.*work@example.com/ })).toBeDefined();
+    expect(screen.getByRole('option', { name: id === 'github' ? /Personal.*@personal-login/ : /Personal.*me@example.com/ })).toBeDefined();
+    expect(screen.getByRole('option', { name: id === 'github' ? /Company.*@company-login/ : /Company.*work@example.com/ })).toBeDefined();
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(entry.statusEndpoint));
   });
 

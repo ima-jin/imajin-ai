@@ -61,6 +61,8 @@ export interface ConnectorRegistration {
   slot?: string;
   label?: string;
   accountEmail?: string | null;
+  accountLogin?: string | null;
+  installationId?: string | null;
   /**
    * Vault field name of the sealed credential, e.g. `xai-api-key:did:…`.
    * Omitted for connectors that seal nothing (the native MCP connector).
@@ -116,6 +118,8 @@ export async function recordConnectorRegistration(reg: ConnectorRegistration, sl
         slot: selected,
         label: reg.label ?? selected,
         accountEmail: reg.accountEmail,
+        accountLogin: reg.accountLogin,
+        installationId: reg.installationId,
         channel: identity.channel,
         connectorDid: identity.connectorDid,
         sealedKeyField: reg.sealedKeyField ?? null,
@@ -133,6 +137,8 @@ export async function recordConnectorRegistration(reg: ConnectorRegistration, sl
           ...(reg.sealedKeyField === undefined ? {} : { sealedKeyField: reg.sealedKeyField }),
           ...(reg.label === undefined ? {} : { label: reg.label }),
           ...(reg.accountEmail === undefined ? {} : { accountEmail: reg.accountEmail }),
+          ...(reg.accountLogin === undefined ? {} : { accountLogin: reg.accountLogin }),
+          ...(reg.installationId === undefined ? {} : { installationId: reg.installationId }),
           status: 'active',
           updatedAt: now,
           revokedAt: null,

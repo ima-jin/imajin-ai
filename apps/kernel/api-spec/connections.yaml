@@ -237,7 +237,10 @@ components:
       properties:
         slot: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" }
         label: { type: string, description: "Editable display label; selectors use the stable slot identifier." }
-        accountEmail: { type: [string, "null"], description: "Connected account identity, when supplied by the provider." }
+        accountEmail: { type: [string, "null"], description: "Account email, when supplied by the provider; absence does not imply disconnected." }
+        accountLogin: { type: [string, "null"], description: "GitHub login captured server-side at connect time; legacy slots may require reconnecting." }
+        installationId: { type: [string, "null"], description: "Non-secret GitHub App installation ID, when known." }
+        credentialKind: { type: string, enum: [oauth, installation], description: "GitHub credential kind; never grants access." }
         connected: { type: boolean }
         configured: { type: boolean }
         scopes: { type: array, items: { type: string } }

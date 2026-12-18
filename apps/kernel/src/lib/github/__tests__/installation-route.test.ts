@@ -29,6 +29,7 @@ beforeEach(() => {
   m.auth.mockResolvedValue({ identity: human });
   m.admin.mockResolvedValue(true);
   m.parse.mockImplementation(value => value);
+  m.seal.mockResolvedValue({ accountLogin: 'artifactadsinc', installationId: '456' });
   m.sign.mockResolvedValue({ id: 'audit' });
   m.status.mockResolvedValue('ready');
   m.scopes.mockResolvedValue(['github:read']);
@@ -54,6 +55,10 @@ describe('org installation setup route', () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ slot: 'work', audienceDid: 'did:imajin:github-installation:work' });
     expect(m.seal).toHaveBeenCalledWith('org', 'work', expect.objectContaining(value));
+    expect(m.register).toHaveBeenCalledWith(expect.objectContaining({
+      ownerDid: 'org', slot: 'work', accountLogin: 'artifactadsinc', installationId: '456',
+    }));
+    expect(JSON.stringify(m.register.mock.calls)).not.toContain(value.privateKeyPem);
     expect(m.admin).toHaveBeenCalledWith('org', 'human', 'github');
     expect(m.sign).toHaveBeenCalledWith(expect.objectContaining({
       subjectDid: 'org', payload: expect.objectContaining({ actorDid: 'human', ownerDid: 'org' }),

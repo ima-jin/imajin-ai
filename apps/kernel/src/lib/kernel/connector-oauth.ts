@@ -323,6 +323,8 @@ export interface ConnectorOAuthOptions<
    * check `refreshToken` presence, etc.).
    */
   shouldRefresh(tokens: TTokens): boolean;
+  /** Server-only, optional display projection. Failure must not undo a successful seal. */
+  readAccountLogin?(tokens: TTokens): Promise<string | null>;
 }
 
 /** The object returned by `createConnectorOAuth`. */
@@ -464,7 +466,15 @@ export function createConnectorOAuth<
     await assertConnectionNotRemoved(ownerDid, opts.name, selected);
     const field = tokenField(ownerDid, selected);
     await sealAndStoreV2(field, JSON.stringify(tokens));
-    await recordConnectorRegistration({ ownerDid, provider: opts.name, slot: selected, sealedKeyField: field });
+    let accountIdentity = {};
+    if (opts.readAccountLogin) {
+      let accountLogin: string | null = null;
+      try { accountLogin = await opts.readAccountLogin(tokens); } catch { /* Display metadata is best-effort; never log provider errors. */ }
+      accountIdentity = { accountLogin, installationId: null };
+    }
+    await recordConnectorRegistration({
+      ownerDid, provider: opts.name, slot: selected, sealedKeyField: field, ...accountIdentity,
+    });
   }
 
   async function loadTokens(ownerDid: string, slot?: string): Promise<TTokens | undefined> {

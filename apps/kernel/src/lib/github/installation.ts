@@ -4,6 +4,7 @@ import { assertConnectionNotRemoved } from '@/src/lib/kernel/connector-connectio
 import { connectionVaultField } from '@/src/lib/kernel/connection-slots';
 import { readConnectorRegistration } from '@/src/lib/kernel/connector-registry-store';
 import { mintAppJwt, mintInstallationToken, type OrgAppCredential } from './org-provisioning';
+import { githubAccountLogin } from './account-identity';
 
 export const installationField = (ownerDid: string, slot: string) =>
   connectionVaultField('github-installation', ownerDid, slot);
@@ -23,7 +24,9 @@ export function installationCredential(value: unknown): OrgAppCredential | null 
 }
 
 /** Proves the submitted App controls this live organization installation before sealing. */
-export async function sealInstallation(ownerDid: string, slot: string, credential: OrgAppCredential): Promise<void> {
+export async function sealInstallation(
+  ownerDid: string, slot: string, credential: OrgAppCredential,
+): Promise<{ accountLogin: string | null; installationId: string }> {
   await assertConnectionNotRemoved(ownerDid, 'github', slot);
   const jwt = await mintAppJwt(credential);
   const response = await fetch(`https://api.github.com/app/installations/${credential.installationId}`, {
@@ -38,6 +41,7 @@ export async function sealInstallation(ownerDid: string, slot: string, credentia
     throw new Error('github_installation_unavailable');
   }
   await sealAndStoreV2(installationField(ownerDid, slot), JSON.stringify(credential));
+  return { accountLogin: githubAccountLogin(metadata.account?.login), installationId: credential.installationId };
 }
 
 // Cache only short-lived tokens. Vault custody is checked BEFORE consulting this cache.
