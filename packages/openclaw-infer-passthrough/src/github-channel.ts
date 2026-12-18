@@ -21,23 +21,30 @@ export function githubChannelConfig(value: unknown): GithubChannelConfig {
 
 function channelResponse(config: GithubChannelConfig): Promise<unknown> {
   return new Promise((resolve, reject) => {
+    let authenticated = false;
+    const verified = () => { authenticated = true; };
     const refuse = () => reject(new Error('GitHub plugin token unavailable'));
     const pending = request({
       host: '127.0.0.1', port: config.port, path: '/github-credential', method: 'POST',
       agent: false, headers: { 'Content-Length': '0', 'Cache-Control': 'no-store' },
-    }, response => { void readChannelResponse(response).then(resolve, refuse); });
+    }, response => {
+      if (!authenticated) { response.destroy(); refuse(); return; }
+      void readChannelResponse(response).then(resolve, refuse);
+    });
     // Absolute deadline, not a resettable inactivity timer.
     const timeout = setTimeout(() => { pending.destroy(); refuse(); }, 25_000);
     pending.on('close', () => clearTimeout(timeout));
     pending.on('error', refuse);
     pending.on('socket', socket => {
-      socket.once('connect', () => { void authenticatePlugin(socket, pending, config.pluginUid, refuse); });
+      socket.once('connect', () => { void authenticatePlugin(socket, pending, config.pluginUid, verified, refuse); });
     });
   });
 }
 
-async function authenticatePlugin(socket: Socket, pending: ClientRequest, uid: number, refuse: () => void): Promise<void> {
-  if (await hasLocalPeerUid(socket, [uid])) pending.end();
+async function authenticatePlugin(
+  socket: Socket, pending: ClientRequest, uid: number, verified: () => void, refuse: () => void,
+): Promise<void> {
+  if (await hasLocalPeerUid(socket, [uid])) { verified(); pending.end(); }
   else { pending.destroy(); refuse(); }
 }
 

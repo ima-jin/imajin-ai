@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createProxyServer } from '../src/server.js';
 import { loadConfig } from '../src/config.js';
 import { githubChannelConfig, loadGithubChannelFile, type GithubChannelConfig } from '../src/github-channel.js';
 import { hasLocalPeerUid, peerUidFromTable } from '../src/local-peer.mjs';
+import * as peerGate from '../src/local-peer.mjs';
 
 const { log } = vi.hoisted(() => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../src/logger.js', () => ({ createLogger: () => log }));
@@ -139,6 +141,33 @@ describe('plugin-only Github messenger', () => {
     expect(status).toBe('401');
     expect(pluginCalls).toBe(0);
     expect(upstream).not.toHaveBeenCalled();
+  });
+  it('refuses an unsolicited credential response that races the plugin UID check', async () => {
+    const actualGate = peerGate.hasLocalPeerUid;
+    const gate = vi.spyOn(peerGate, 'hasLocalPeerUid').mockImplementation(async (socket, allowed) => {
+      if (allowed.length === 1) {
+        await new Promise(resolve => setTimeout(resolve, 30));
+        return false;
+      }
+      return actualGate(socket, allowed);
+    });
+    const eager = createTcpServer(socket => {
+      const body = JSON.stringify({ token, expiresAt: Date.now() + 600_000 });
+      socket.on('error', () => undefined);
+      socket.end(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
+    });
+    await new Promise<void>(resolve => eager.listen(0, '127.0.0.1', resolve));
+    config.port = (eager.address() as AddressInfo).port;
+    try {
+      const response = await fetch(`${await proxy()}/api/v3/user`);
+      expect(response.status).toBe(401);
+      expect(await response.text()).not.toContain(token);
+      expect(upstream).not.toHaveBeenCalled();
+      expect(pluginCalls).toBe(0);
+    } finally {
+      gate.mockRestore();
+      await new Promise<void>(resolve => eager.close(() => resolve()));
+    }
   });
   it('loads only non-secret channel configuration and redacts parse/IO errors', () => {
     const directory = mkdtempSync(join(tmpdir(), 'github-channel-config-'));
