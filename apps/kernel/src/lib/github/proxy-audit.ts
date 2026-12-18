@@ -45,7 +45,9 @@ export function githubProxyAudit(
       }
       if (started) {
         try {
-          const outcome = response.status >= 500 ? 'unavailable' : response.ok ? 'succeeded' : 'refused';
+          let outcome: string;
+          if (response.status >= 500) outcome = 'unavailable';
+          else outcome = response.ok ? 'succeeded' : 'refused';
           await record('outcome', outcome, response.status);
         } catch {
           await response.body?.cancel().catch(() => undefined);
