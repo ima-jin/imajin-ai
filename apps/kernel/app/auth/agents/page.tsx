@@ -12,7 +12,7 @@ import AgentHandleField from './agent-handle-field';
 import AgentLifecycleControls from './agent-lifecycle-controls';
 import AgentKeyHandoff from './agent-key-handoff';
 import GrantScopePicker, { readGrantConnectionPins, type GrantConnectionChoice } from './grant-scope-picker';
-import FirstGrantForm from './first-grant-form';
+import FirstGrantForm, { type GrantAudience } from './first-grant-form';
 import AgentConnections, { type AgentConnectionsData } from './agent-connections';
 import GrantCapabilityConnection from './grant-capability-connection';
 import { MyAgentsPanel } from '@/app/jin/my-agents-panel';
@@ -349,6 +349,10 @@ function GrantCard({
 
       {canAct && <p className="text-xs text-gray-400">Renew until: <time dateTime={renewalExpiry}>{formatDateTime(renewalExpiry)}</time></p>}
       <p className="text-xs text-gray-500">Current expiry: <time dateTime={grant.expiresAt}>{formatDateTime(grant.expiresAt)}</time></p>
+      <p className="text-xs text-gray-400 break-all">Audience: {grant.audience.type === 'all' ? 'all' : grant.audience.values.join(', ')}</p>
+      {Object.entries(grant.connectionPins ?? {}).map(([provider, slot]) => (
+        <p key={provider} className="text-xs text-gray-400 break-all">Pinned {provider} slot: {slot}</p>
+      ))}
       {expiryWarning && <p role="alert" className="text-xs text-amber-400">{expiryWarning}</p>}
       <div className="flex flex-wrap gap-1.5">
         {grant.capabilities.map((cap) => (
@@ -408,12 +412,6 @@ function GrantCard({
       {expanded && (
         <div className="pt-2 border-t border-gray-900 space-y-2 text-xs text-gray-500 break-all">
           <p>Delegator: <span className="font-mono text-gray-300">{grant.delegatorDid}</span></p>
-          <p>
-            Audience:{' '}
-            <span className="text-gray-300">
-              {grant.audience.type === 'all' ? 'all' : grant.audience.values.join(', ')}
-            </span>
-          </p>
           <p>
             Issued: <span className="text-gray-300">{formatDateTime(grant.issuedAt)}</span>
           </p>
@@ -819,6 +817,7 @@ export default function AgentsPage() {
         setGrantConnections(choices.ownerDid === data.delegator?.did ? choices.connections ?? [] : []);
       } else {
         setAgents([]);
+        setGrantConnections([]);
         setAgentConnections(null);
         setDelegator(null);
         showStatus('error', 'Failed to load grant delegator. Check your auth service access.');
@@ -1049,7 +1048,8 @@ export default function AgentsPage() {
    * `agents` (the read-path fix), not because this call implies any
    * authority by itself.
    */
-  async function handleIssueFirstGrant(agentDid: string, capabilities: string[], connectionPins?: Record<string, string>) {
+  async function handleIssueFirstGrant(agentDid: string, capabilities: string[], connectionPins: Record<string, string> | undefined, audience: GrantAudience) {
+    if (!delegator) return;
     if (capabilities.length === 0) {
       showStatus('error', 'Enter at least one capability (e.g. messages:write).');
       return;
@@ -1062,7 +1062,7 @@ export default function AgentsPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ agentDid, capabilities, audience: { type: 'all' }, ...(connectionPins ? { connectionPins } : {}) }),
+        body: JSON.stringify({ agentDid, capabilities, audience, ...(connectionPins ? { connectionPins } : {}) }),
       });
       if (res.ok) {
         showStatus('success', 'Grant issued.');
@@ -1286,11 +1286,12 @@ export default function AgentsPage() {
           <FirstGrantForm
             key={grantAgentDid}
             agentLabel="agent DID"
+            grantor={delegator}
             connections={grantConnections}
             submitting={actionLoading === `issue-grant-${grantAgentDid}`}
             disabled={!delegator || !grantAgentDid.startsWith('did:')}
             submitLabel="+ Add capability to agent"
-            onIssue={(capabilities, pins) => handleIssueFirstGrant(grantAgentDid, capabilities, pins)}
+            onIssue={(capabilities, pins, audience) => handleIssueFirstGrant(grantAgentDid, capabilities, pins, audience)}
           />
         </section>
 
@@ -1582,9 +1583,10 @@ export default function AgentsPage() {
                       </p>
                       <FirstGrantForm
                         agentLabel={agentLabel(agent)}
+                        grantor={delegator}
                         submitting={actionLoading === `issue-grant-${agent.did}`}
                         connections={grantConnections}
-                        onIssue={(capabilities, pins) => handleIssueFirstGrant(agent.did, capabilities, pins)}
+                        onIssue={(capabilities, pins, audience) => handleIssueFirstGrant(agent.did, capabilities, pins, audience)}
                       />
                     </div>
                   ) : (

@@ -155,25 +155,29 @@ describe('provider connection picker', () => {
   it.each([false, true])('issues a provider-pinned first grant in org context = %s', async isOrganization => {
     const did = isOrganization ? 'did:imajin:artifact' : 'did:imajin:ryan';
     const spy = installFetch([agent({ grants: [] })], {
-      '/auth/api/grants/connections': async () => Response.json({ ownerDid: did, connections }),
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: did, connections: connections.map(choice => ({
+        ...choice, credentialKind: 'GitHub OAuth connection', audienceDid: `did:imajin:github-connection:${choice.slot}`,
+      })) }),
     }, { did, name: 'Owner', isOrganization, actorDid: 'did:imajin:ryan' });
     render(<AgentsPage />);
     const picker = await screen.findByLabelText('Capabilities to grant Jin') as HTMLSelectElement;
     expect(screen.queryByLabelText('github connection')).toBeNull();
     fireEvent.change(picker, { target: { value: 'github:read' } });
-    const connection = screen.getByLabelText('github connection') as HTMLSelectElement;
+    const connection = screen.getByLabelText('GitHub credential audience for Jin') as HTMLSelectElement;
     expect(Array.from(connection.options, option => option.text)).toEqual([
-      'Any connection (default primary)', 'Personal (primary)', 'Artifact only (artifact)',
+      'Select a credential (required)', 'Personal (primary) — GitHub OAuth connection', 'Artifact only (artifact) — GitHub OAuth connection',
     ]);
-    fireEvent.change(connection, { target: { value: 'artifact' } });
+    fireEvent.change(connection, { target: { value: 'did:imajin:github-connection:artifact' } });
     fireEvent.click(screen.getByRole('button', { name: 'Issue grant' }));
     await waitFor(() => expect(spy).toHaveBeenCalledWith('/auth/api/grants', expect.objectContaining({
-      body: JSON.stringify({ agentDid: LOCAL_AGENT, capabilities: ['github:read'], audience: { type: 'all' }, connectionPins: { github: 'artifact' } }),
+      body: JSON.stringify({ agentDid: LOCAL_AGENT, capabilities: ['github:read'], audience: { type: 'dids', values: ['did:imajin:github-connection:artifact'] }, connectionPins: { github: 'artifact' } }),
     })));
   });
   it('sends the pin when adding a capability and displays existing grant pins', async () => {
     const spy = await renderAgentsPage([agent()], {
-      '/auth/api/grants/connections': async () => Response.json({ ownerDid: 'did:imajin:ryan', connections }),
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: 'did:imajin:ryan', connections: connections.map(choice => ({
+        ...choice, credentialKind: 'GitHub OAuth connection', audienceDid: `did:imajin:github-connection:${choice.slot}`,
+      })) }),
     });
     fireEvent.change(screen.getByLabelText('Add capability to grant grant_1'), { target: { value: 'github:write' } });
     fireEvent.change(screen.getByLabelText('github connection'), { target: { value: 'artifact' } });
@@ -269,11 +273,13 @@ describe('provider connection picker', () => {
   });
   it('drops a pin from submission when its provider scope is deselected', async () => {
     const spy = await renderAgentsPage([agent({ grants: [] })], {
-      '/auth/api/grants/connections': async () => Response.json({ ownerDid: 'did:imajin:ryan', connections }),
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: 'did:imajin:ryan', connections: connections.map(choice => ({
+        ...choice, credentialKind: 'GitHub OAuth connection', audienceDid: `did:imajin:github-connection:${choice.slot}`,
+      })) }),
     });
     const scopes = screen.getByLabelText('Capabilities to grant Jin');
     fireEvent.change(scopes, { target: { value: 'github:read' } });
-    fireEvent.change(screen.getByLabelText('github connection'), { target: { value: 'artifact' } });
+    fireEvent.change(screen.getByLabelText('GitHub credential audience for Jin'), { target: { value: 'did:imajin:github-connection:artifact' } });
     fireEvent.change(scopes, { target: { value: 'messages:read' } });
     expect(screen.queryByLabelText('github connection')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Issue grant' }));
@@ -284,6 +290,43 @@ describe('provider connection picker', () => {
 });
 
 describe('org delegator context (#2997)', () => {
+  it.each([
+    { isOrganization: true, kind: 'github-installation', capability: 'github:read' },
+    { isOrganization: false, kind: 'github-connection', capability: 'github:write' },
+    { isOrganization: false, kind: 'github-pat', capability: 'github:write' },
+  ])('issues a credential-bound grant directly to an org agent DID: $kind', async ({ isOrganization, kind, capability }) => {
+    const owner = {
+      did: isOrganization ? 'did:imajin:artifact' : 'did:imajin:ryan',
+      name: isOrganization ? 'Artifact' : 'Ryan', isOrganization, actorDid: 'did:imajin:ryan',
+    };
+    const audienceDid = `did:imajin:${kind}:work`;
+    const spy = installFetch([], {
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: owner.did, connections: [
+        { provider: 'github', slot: 'work', label: 'Work', credentialKind: kind, audienceDid },
+      ] }),
+    }, owner);
+    render(<AgentsPage />);
+    await screen.findByRole('region', { name: 'Grant delegator' });
+    fireEvent.change(screen.getByLabelText('Agent DID'), { target: { value: EXTERNAL_AGENT } });
+    expect(screen.getByText(`Granting as ${owner.name} · ${owner.did}`)).toBeDefined();
+    fireEvent.change(screen.getByLabelText('Capabilities to grant agent DID'), { target: { value: capability } });
+    fireEvent.change(screen.getByLabelText('GitHub credential audience for agent DID'), { target: { value: audienceDid } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Add capability to agent' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('/auth/api/grants', expect.objectContaining({
+      method: 'POST', credentials: 'include',
+      body: JSON.stringify({ agentDid: EXTERNAL_AGENT, capabilities: [capability], audience: { type: 'dids', values: [audienceDid] }, connectionPins: { github: 'work' } }),
+    })));
+  });
+
+  it('shows the credential audience and pinned slot without expanding a grant card', async () => {
+    await renderAgentsPage([agent({ grants: [grant({
+      audience: { type: 'dids', values: ['did:imajin:github-installation:work'] },
+      connectionPins: { github: 'work' },
+    })] })]);
+    expect(screen.getByText('Audience: did:imajin:github-installation:work')).toBeDefined();
+    expect(screen.getByText('Pinned github slot: work')).toBeDefined();
+  });
+
   it('keeps explanatory copy and tooltips free of issue references', async () => {
     await renderAgentsPage([agent({ grants: [] })]);
     fireEvent.click(screen.getByRole('button', { name: '+ Provision Agent' }));
