@@ -64,9 +64,11 @@ describe('native MCP selected identity', () => {
     expect(grants.get(did ? null : ORG)).toEqual(did ? ['discovery:read'] : ['media:read', 'discovery:read']);
   });
 
-  it.each(['agent', 'presence', 'unavailable'])('does not read grants or expose controls for %s session context', async subtype => {
-    vi.stubGlobal('fetch', vi.fn(async () => subtype === 'unavailable'
-      ? Response.json({}, { status: 503 }) : Response.json({ scope: 'actor', subtype })));
+  it.each(['agent', 'presence', 'unavailable', 'network'])('does not read grants or expose controls for %s session context', async subtype => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      if (subtype === 'network') throw new TypeError('Session unavailable');
+      return subtype === 'unavailable' ? Response.json({}, { status: 503 }) : Response.json({ scope: 'actor', subtype });
+    }));
     render(<ActingConnectorDetail entry={entry} />);
     expect((await screen.findByRole('alert')).textContent).toContain('direct human org-admin');
     expect(screen.queryByRole('checkbox')).toBeNull();
@@ -105,7 +107,11 @@ describe('native MCP selected identity', () => {
     expect(document.body.textContent).not.toContain(ORG);
   });
 
-  it.each(['toggle', 'disconnect'])('never refreshes or leaks a late %s into the next identity', async operation => {
+  it.each([
+    ['toggle', ORG], ['disconnect', ORG], ['toggle', null], ['disconnect', null],
+  ])('never refreshes or leaks a late %s from %s into the next identity', async (operation, from) => {
+    state.acting = from;
+    const to = from ? null : ORG;
     let finish!: (response: Response) => void;
     const fetch = transport();
     vi.stubGlobal('fetch', fetch);
@@ -114,12 +120,12 @@ describe('native MCP selected identity', () => {
     fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     if (operation === 'toggle') fireEvent.click(toggle());
     else fireEvent.click(screen.getByRole('button', { name: 'Disconnect Imajin MCP' }));
-    await switchTo(null);
+    await switchTo(to);
     await screen.findByText('media:read');
     const count = fetch.mock.calls.length;
     await act(async () => finish(status(['media:read'])));
-    expect(toggle().checked).toBe(false);
+    expect(toggle().checked).toBe(to === ORG);
     expect(fetch).toHaveBeenCalledTimes(count);
-    expect(grants.get(null)).toEqual(['discovery:read']);
+    expect(grants.get(to)).toEqual(to ? ['media:read', 'discovery:read'] : ['discovery:read']);
   });
 });

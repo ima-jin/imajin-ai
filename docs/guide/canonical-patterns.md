@@ -81,6 +81,16 @@ for its current implementation. External apps use published SDKs and the
 or direct SQL against another service's tables.
 
 ## Connector lifecycle and app-facing invocation
+Native MCP connector management uses `resolveNativeConnectorOwner` in
+`apps/kernel/src/lib/kernel/native-connector-owner.ts` for both scope-manifest
+status/updates and revoke-all. It requires a direct human session and, when
+acting as an org, the shared live `connections` service gate plus owner/admin
+role. The native detail pins `X-Acting-As` to its selected identity; unavailable
+or denied org context never falls back to personal grants. This management
+surface is separate from agent OAuth consent: consent binds the agent subject
+to its assigned principal and projects the agent's own MCP channel grants,
+without requiring an org connector toggle.
+
 Delegation grants may constrain a provider to one connection with `connectionPins`
 (provider id → exact slot id). Validate through `validateConnectionPins` and resolve
 through `resolveGrantConnectionPin` in `apps/kernel/src/lib/kernel/grant-connection-pins.ts`
