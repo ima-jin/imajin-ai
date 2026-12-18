@@ -162,10 +162,10 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
   }, [endpoint, connectionFetch, actingDid]);
 
   const selected = connections.find((connection) => connection.slot === slot);
-  async function confirmSlot(message: string, target = slot) {
+  const confirmSlot = useCallback(async (message: string, target = slot) => {
     const grants = await readSlotGrants(connectorId, ownerDid, actingDid);
     return window.confirm(message + grantDependencyWarning(grants, target));
-  }
+  }, [connectorId, ownerDid, actingDid, slot]);
   const selectedLabel = editableLabel(selected);
   useEffect(() => { setRename(selectedLabel); }, [selectedLabel, slot]);
 

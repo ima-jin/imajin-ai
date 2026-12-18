@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import { slotGrantHref, type SlotGrantReference } from '@/src/lib/kernel/slot-grant-reference';
 
 export const SlotConfirmationContext = createContext<(message: string) => Promise<boolean>>(
-  async message => window.confirm(message),
+  message => Promise.resolve(window.confirm(message)),
 );
 export const useSlotConfirmation = () => useContext(SlotConfirmationContext);
 
