@@ -5,7 +5,8 @@ function endpoint(address, port) {
       !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
   const bytes = address.split('.').map(Number);
   if (bytes.some(byte => byte > 255)) return undefined;
-  return `${bytes.reverse().map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase()}:${port.toString(16).padStart(4, '0').toUpperCase()}`;
+  bytes.reverse();
+  return `${bytes.map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase()}:${port.toString(16).padStart(4, '0').toUpperCase()}`;
 }
 
 /** Linux kernel-owned table, exact established IPv4 loopback four-tuple; never trust a header. */

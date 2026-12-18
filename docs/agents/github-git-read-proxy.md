@@ -466,8 +466,9 @@ on the box as a workaround.
 
 **The kernel is the system of record.** Every authorized proxied attempt,
 API and git smart-HTTP, read and write, writes a node-signed `requested`
-attestation before upstream access and an immutable `outcome` attestation
-when the proxy obtains an HTTP response (or a value-free transport failure).
+attestation before forwarding the proxied operation and an immutable
+`outcome` attestation when the proxy obtains an HTTP response (or a
+value-free transport failure).
 Both name `actorDid` (agent), `ownerDid` (verified delegator), `grantId`,
 `repo`, `operation`, `requestId`, layer and fallback disposition.
 API reads use `github.read`, other API methods and git receive-pack use

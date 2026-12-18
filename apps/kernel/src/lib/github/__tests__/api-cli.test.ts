@@ -12,7 +12,7 @@ import { createProxyServer } from '../../../../../../packages/openclaw-infer-pas
 import { loadConfig } from '../../../../../../packages/openclaw-infer-passthrough/src/config.js';
 
 const state = vi.hoisted(() => ({
-  allowed: true, jwt: '', token: '', sign: vi.fn(), insert: vi.fn(), upstream: vi.fn(),
+  allowed: true, pluginAvailable: true, jwt: '', token: '', sign: vi.fn(), insert: vi.fn(), upstream: vi.fn(),
 }));
 vi.mock('../git-authority', () => ({
   gitAuthority: async (req: Request) => state.allowed && req.headers.get('authorization') === `Bearer ${state.jwt}`
@@ -37,6 +37,7 @@ import { githubApiRoute } from '../api-route';
 let directory: string;
 let kernel: Server;
 let proxy: Server;
+let plugin: Server;
 let base: string;
 const realFetch = globalThis.fetch;
 const hasGh = spawnSync('gh', ['--version']).status === 0;
@@ -50,7 +51,7 @@ function gh(args: string[], input?: string): Promise<string> {
       timeout: 15_000,
       env: {
         PATH: process.env.PATH, HOME: directory, GH_CONFIG_DIR: join(directory, 'gh'),
-        GH_HOST: '127.0.0.1', GH_ENTERPRISE_TOKEN: state.jwt, GH_PROMPT_DISABLED: '1',
+        GH_HOST: '127.0.0.1', GH_ENTERPRISE_TOKEN: 'default', GH_PROMPT_DISABLED: '1',
       },
     }, (error, stdout, stderr) => error ? reject(new Error(stderr)) : resolve(stdout));
     child.stdin?.end(input);
@@ -77,7 +78,14 @@ beforeAll(async () => {
     })().catch(() => res.destroy());
   });
   const kernelUrl = await listen(kernel);
-  proxy = createProxyServer(loadConfig({ KERNEL_BASE_URL: kernelUrl }));
+  plugin = createServer((_req, res) => {
+    res.writeHead(state.pluginAvailable ? 200 : 401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(state.pluginAvailable ? { token: state.jwt, expiresAt: Date.now() + 600_000 } : {}));
+  });
+  await listen(plugin);
+  const uid = process.getuid!();
+  proxy = createProxyServer({ ...loadConfig({ KERNEL_BASE_URL: kernelUrl }),
+    githubChannel: { port: (plugin.address() as AddressInfo).port, agentUid: uid, bridgeUid: uid, pluginUid: uid } });
   base = await listen(proxy);
   state.upstream.mockImplementation(async (url: string, init: RequestInit) => {
     expect(new Headers(init.headers).get('authorization')).toBe(`Bearer ${state.token}`);
@@ -93,7 +101,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   vi.unstubAllGlobals();
-  for (const server of [proxy, kernel]) {
+  for (const server of [proxy, kernel, plugin]) {
     server?.closeAllConnections();
     if (server) await new Promise<void>(resolve => server.close(() => resolve()));
   }
@@ -115,7 +123,7 @@ it('REST PR creation and comment carry a signed PAT-labelled record and no crede
     }));
   }
 });
-it.skipIf(!hasGh)('real gh opens a PR, comments and enqueues against protocol fixtures with only the Imajin JWT', async () => {
+it.skipIf(!hasGh)('real gh opens a PR, comments and enqueues against protocol fixtures with plugin-only JWT delivery', async () => {
   const created = await gh(['api', `${base}/api/v3/repos/ima-jin/imajin-ai/pulls`, '-X', 'POST', '-f', 'title=Fixture', '-f', 'head=fixture', '-f', 'base=main']);
   expect(JSON.parse(created).number).toBe(1);
   await gh(['api', `${base}/api/v3/repos/ima-jin/imajin-ai/issues/1/comments`, '-X', 'POST', '-f', 'body=Fixture']);
@@ -139,14 +147,14 @@ it('refuses a write before GitHub if its signature or durable audit fails', asyn
     expect(state.upstream).toHaveBeenCalledTimes(before);
   }
 });
-it.each(['did:imajin:owner', 'did:imajin:org'])('attests REST reads exactly once for the verified owner %s', async owner => {
+it.each(['did:imajin:owner', 'did:imajin:org'])('attests REST intent and outcome for the verified owner %s', async owner => {
   const before = state.insert.mock.calls.length;
   const response = await fetch(`${base}/api/v3/repos/ima-jin/imajin-ai/actions/runs`, {
     headers: { Authorization: `Bearer ${state.jwt}`, 'X-Acting-As': owner },
   });
   expect(response.status).toBe(201);
   await response.text();
-  expect(state.insert.mock.calls).toHaveLength(before + 1);
+  expect(state.insert.mock.calls).toHaveLength(before + 2);
   expect(state.insert).toHaveBeenLastCalledWith(expect.objectContaining({
     subjectDid: owner, type: 'github.read',
     payload: expect.objectContaining({ ownerDid: owner, repo: 'ima-jin/imajin-ai', operation: 'GET /repos/ima-jin/imajin-ai/actions/runs' }),
@@ -162,7 +170,9 @@ it('refuses a REST read when its durable attestation fails', async () => {
 });
 it('refuses missing and revoked grants before any GitHub call', async () => {
   const before = state.upstream.mock.calls.length;
+  state.pluginAvailable = false;
   expect((await fetch(`${base}/api/v3/repos/ima-jin/imajin-ai/pulls`, { method: 'POST', body: '{}' })).status).toBe(401);
+  state.pluginAvailable = true;
   state.allowed = false;
   expect((await fetch(`${base}/api/v3/repos/ima-jin/imajin-ai/pulls`, {
     method: 'POST', headers: { Authorization: `Bearer ${state.jwt}` }, body: '{}',
