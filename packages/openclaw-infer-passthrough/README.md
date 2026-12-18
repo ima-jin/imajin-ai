@@ -1,5 +1,5 @@
 # @imajin/openclaw-infer-passthrough
-**Default: per-calling-agent authentication.** Inference calls supply
+**Default: per-calling-agent authentication.** Every call must supply
 the agent's own `app+jwt` and its configured `x-acting-as` selector. Missing,
 invalid or shared-marker credentials return 401; there is no gateway-principal
 mint, re-mint, catalog cache or direct-key fallback for agent calls.
