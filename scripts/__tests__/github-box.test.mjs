@@ -195,6 +195,14 @@ it('documents the bounded minter and messenger-only ordinary-turn delivery', () 
   expect(doc).not.toContain('export GH_TOKEN=');
   expect(doc).not.toContain('export GIT_CONFIG_VALUE_0=');
 });
+it('keeps the package runbook free of the retired GitHub environment delivery instructions', () => {
+  const readme = readFileSync(new URL('../../packages/openclaw-infer-passthrough/README.md', import.meta.url), 'utf8');
+  expect(readme).toContain('messenger, never a principal');
+  expect(readme).toContain('gh/git receive no JWT');
+  expect(readme).toContain('including unsolicited replies');
+  expect(readme).not.toContain('process-only header injection');
+  expect(readme).not.toContain('process memory/environment');
+});
 it('fails closed when the loopback passthrough is stopped', async () => {
   upstream.closeAllConnections();
   await new Promise(resolve => upstream.close(resolve));

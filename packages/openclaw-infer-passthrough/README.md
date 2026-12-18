@@ -1,13 +1,13 @@
 # @imajin/openclaw-infer-passthrough
-**Default: per-calling-agent authentication.** Every call must supply
+**Default: per-calling-agent authentication.** Inference calls supply
 the agent's own `app+jwt` and its configured `x-acting-as` selector. Missing,
 invalid or shared-marker credentials return 401; there is no gateway-principal
 mint, re-mint, catalog cache or direct-key fallback for agent calls.
 The kernel alone verifies authority and resolves connector policy.
 See the canonical [headers, JWT and error contract](../../deploy/infer-passthrough/README.md#calling-agent-contract).
 
-That opening selector contract describes inference; git uses the distinct
-owner-selection and refusal contract under GitHub access below.
+That opening selector contract describes inference; GitHub obtains its agent
+credential privately from the plugin, using the distinct contract below.
 
 ## Purpose and protocol
 
@@ -83,33 +83,36 @@ not OpenClaw's remote-provider fallback, provides this degraded keyword recall.
 
 ### GitHub access
 
-In agent mode, the loopback `/github/git/` transport forwards a fresh calling-agent
-Bearer credential to the kernel for clone/fetch/push; `/api/v3` and `/api/graphql`
-serve API calls. Use the [GitHub runbook](../../docs/agents/github-git-read-proxy.md)
-for the non-secret URL rewrite and process-only header injection. Git has no `x-api-key` fallback.
-Do not copy the inference `x-acting-as` selector into git requests: agent git
-authority uses live `github:read` or `github:write` grants bound to a labelled
-PAT, an accepted employee's connection or the serving org's App installation.
-Without selectors the kernel tries the employee first, with org fallback only
-on absence or a safe denial; partial GraphQL success, mutations and ambiguous
-failures never replay. Bodies above 8 MiB remain employee-only with
-`X-Imajin-Fallback: skipped-size`. Use `X-Imajin-Grant-Id` to pin one grant without fallback
-and `X-Acting-For` to narrow the owner; neither overrides a consent-bound owner.
+The passthrough is a **messenger, never a principal**. For every GitHub API or
+smart-HTTP request it obtains the configured agent's current token from the
+plugin's existing `AgentGithubAuth` cache, then attaches it only to the
+kernel-bound Authorization header. Incoming credentials are ignored. No wrapper,
+exec parameter, environment injection, persistent token or proxy-side mint/cache
+is involved; any legacy `hosts.yml` `oauth_token: default` is an inert gh startup
+sentinel, never authority.
 
-GitHub enforces the selected credential's permissions and its 403 is preserved
-when no safe automatic org replay applies. Unbound grants never borrow unrelated credentials.
-Host-static does not serve this transport, and there is no
-proxy mint, credential helper, GitHub login or direct GitHub fallback. Only
-the kernel accesses the owner's GitHub credential. Signed records describe
-attempted operations, not completed transfers or writes. Revocation refuses the
-next call, not an already in-flight transfer. Stock gh 2.107.0 supports high-level
-commands through the separately installed `127.0.0.2:443` TLS bridge and non-secret
-`api_host` routing to the existing passthrough, without a GitHub login on the box.
-Only a short-lived Imajin JWT is supplied in process memory/environment; the bridge
-holds no GitHub credential and has one fixed loopback destination, never direct
-GitHub fallback. Legacy absolute-URL `gh api` HTTP remains available.
-Follow the runbook for setup and operator-owned rollout. Source support
-does not prove a private-repository checkout or write on a host.
+The private plugin channel, direct 8787 GitHub ingress and `127.0.0.2:443` TLS
+bridge use Linux kernel socket-UID evidence. Other local users are refused.
+The messenger verifies the plugin UID before sending a request and before
+accepting any response, including unsolicited replies. Missing/unreadable peer
+evidence or a missing, expired or refused plugin token fails closed with a
+value-free error: no unauthenticated forwarding, alternate credential or retry.
+The dedicated passthrough/TLS service UID is trusted transport, not a principal.
+
+Use the [GitHub runbook](../../docs/agents/github-git-read-proxy.md) for the
+non-secret plugin selection, root-owned channel configuration, OS-user boundary,
+stock gh 2.107.0 `api_host` and git `insteadOf` routing. gh/git receive no JWT.
+The plugin's explicit grant-bound token cannot silently select an org fallback.
+Do not copy inference's `x-acting-as` into this lane; owner/grant selectors only
+narrow kernel-verified authority.
+
+Only the kernel holds the actual GitHub credential and enforces live consent
+and grants. It is the system of record: signed requested and HTTP-outcome pairs
+name the agent, delegator, grant, repo, operation and request ID for API/git reads
+and writes. Local logs contain request ID/outcome only. HTTP success is not proof
+of full transfer consumption or per-ref success; audit failure never retries a
+write. Host-static mode does not serve this transport and there is no direct
+GitHub fallback. Live host proof belongs to the operator after merge.
 
 ## Personal and organization authority
 
@@ -130,10 +133,11 @@ disabling that connection refuses the next call with `connection_not_loaded`;
 it must never fall back to a personal, registrant, app or direct credential.
 Per-session conversation switching does not create principal authority.
 
-Org-held keys are write-only and stay in the kernel. No provider key, grant id
-or service credential belongs in OpenClaw config, a prompt, smoke output or a
-committed file. Use the kernel's existing connector controls, preserving the
-selected acting identity and the actual agent signer separately.
+Org-held keys are write-only and stay in the kernel. No provider key, inference
+grant id or service credential belongs in OpenClaw config, a prompt, smoke output
+or a committed file. The GitHub plugin channel's explicit non-secret grant
+selection is not a credential or authority. Use the kernel's existing connector
+controls, preserving the selected acting identity and actual agent signer separately.
 
 ## Configuration
 
@@ -148,6 +152,8 @@ Common non-secret controls:
   agree with the kernel's own MCP issuer configuration.
 - `INFER_PROXY_ROUTES_CONFIG`: optional non-secret route configuration. It never
   grants agent authority. Do not carry grant/attestation ids as routing config.
+- `INFER_PROXY_GITHUB_CHANNEL_CONFIG`: optional non-secret channel file override;
+  the default is `/etc/imajin/github-box/channel.json`. Never put a token in it.
 
 For a Local-placement OpenClaw provision bundle, use the
 [first-boot installer and timer updater](../../docs/agents/openclaw-first-boot.md).
@@ -162,8 +168,9 @@ Minting uses the agent DID as both app and principal. Release authorization
 matches its exact live self-authorization's delegator to the non-revoked
 provision's personal/org serving owner, with no owner/header fallback.
 Failures expose allowlisted reason codes, not arbitrary response bodies,
-exceptions or journal text. The passthrough runtime holds no credential. Candidate and live
-agent-mode health checks gate promotion, with rollback on failure. This is
+exceptions or journal text. The runtime holds no key or persistent credential;
+the GitHub messenger carries only the plugin's request-local token. Candidate and
+live agent-mode health checks gate promotion, with rollback on failure. This is
 separate from the operator-box runner updater below; never install both timers
 on one host. Kernel MCP registration remains pending, not a reason to use shared
 JWT headers or host-static mode.
