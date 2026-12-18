@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { resolveNativeConnectorOwner } from '@/src/lib/kernel/native-connector-owner';
+
+vi.mock('@/src/lib/kernel/native-connector-owner', () => ({ resolveNativeConnectorOwner: vi.fn() }));
 
 // ─── MCP scope-manifest route wiring test ─────────────────────────────────────
 //
@@ -54,6 +57,7 @@ beforeEach(() => {
 describe('MCP scope-manifest route wiring', () => {
   it('calls createConnectorScopeManifestRoute with name: MCP', () => {
     expect(capturedOpts.current?.name).toBe('MCP');
+    expect(capturedOpts.current?.resolveOwner).toBe(resolveNativeConnectorOwner);
   });
 
   it('passes VALID_MCP_SCOPES as validScopes', () => {

@@ -44,6 +44,7 @@ import { and, eq } from 'drizzle-orm';
 import { db, channelLinks } from '@/src/db';
 import { revokeVaultDelegationGrantsForConnector } from '@/src/lib/vault';
 import { corsHeaders, corsOptions } from '@/src/lib/kernel/cors';
+import type { resolveConnectorOwnerDid } from './connector-owner-did';
 
 const log = createLogger('kernel');
 
@@ -53,6 +54,8 @@ function optionsHandler(request: NextRequest): Promise<NextResponse> {
 }
 
 export interface NativeDisconnectOpts {
+  /** Management-only ownership policy, shared with the connector's scope route. */
+  resolveOwner?: typeof resolveConnectorOwnerDid;
   /** Channel label in `auth.channel_links`, e.g. `'mcp'`. */
   channel: string;
   /** Connector app DID in `auth.channel_links`, e.g. `'did:imajin:mcp-connector'`. */
@@ -105,11 +108,11 @@ export function createNativeDisconnectHandler(opts: NativeDisconnectOpts) {
   async function POST(request: NextRequest): Promise<NextResponse> {
     const cors = corsHeaders(request);
 
-    const auth = await requireAuth(request);
-    if ('error' in auth) {
+    const auth = opts.resolveOwner ? await opts.resolveOwner(request) : await defaultOwner(request);
+    if (!auth.ok) {
       return NextResponse.json({ error: auth.error }, { status: auth.status, headers: cors });
     }
-    const ownerDid = resolveActingDid(auth.identity);
+    const ownerDid = auth.ownerDid;
 
     // 1. Publish the cleared manifest. Fail-closed: if this throws, no grant has
     //    been touched, so the owner keeps exactly what they had.
@@ -210,4 +213,10 @@ export function createNativeDisconnectHandler(opts: NativeDisconnectOpts) {
   }
 
   return { POST, OPTIONS: optionsHandler };
+}
+
+async function defaultOwner(request: NextRequest) {
+  const auth = await requireAuth(request);
+  if ('error' in auth) return { ok: false as const, error: auth.error, status: auth.status };
+  return { ok: true as const, ownerDid: resolveActingDid(auth.identity) };
 }

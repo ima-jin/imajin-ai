@@ -206,7 +206,7 @@ export default function ConnectionsPage() {
       {/* Connector grid */}
       <div className="grid gap-4 sm:grid-cols-2">
         {CONNECTOR_REGISTRY.filter(entry => !actingDid || entry.backendPending || !['static-secret', 'token-paste'].includes(entry.ingestionPattern)).map((entry) => (
-          <ConnectorGridCard key={entry.id} entry={entry} />
+          <ConnectorGridCard key={`${actingDid ?? 'personal'}:${entry.id}`} entry={entry} />
         ))}
       </div>
     </div>

@@ -188,6 +188,38 @@ describe('acting identity context', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/org-held'))).toBe(false);
     expect(await screen.findByText('Billed to: @personal')).toBeDefined();
   });
+  it.each([null, orgDid])('isolates native grid status during a switch from %s and ignores its late response', async from => {
+    if (from) localStorage.setItem('imajin:acting-as', from);
+    const to = from ? null : orgDid;
+    const fetch = orgFetch('human');
+    const original = fetch.getMockImplementation()!;
+    const selected: (string | null)[] = [];
+    let finish!: (body: StatusBody) => void;
+    fetch.mockImplementation(async (input: RequestInfo | URL, options?: RequestInit) => {
+      if (String(input) !== '/mcp/api/scope-manifest') return original(input);
+      const did = new Headers(options?.headers).get('x-acting-as');
+      selected.push(did);
+      if (selected.length === 1) return jsonResponse(await new Promise<StatusBody>(resolve => { finish = resolve; }));
+      return jsonResponse({ activeScopes: did === from ? ['media:read'] : [] });
+    });
+    render(<ConnectionsPage />);
+    await pillFor('Imajin MCP', 'Checking…');
+    await act(async () => {
+      if (to) localStorage.setItem('imajin:acting-as', to);
+      else localStorage.removeItem('imajin:acting-as');
+      globalThis.dispatchEvent(new Event('imajin:acting-as-changed'));
+    });
+    await pillFor('Imajin MCP', '○ Not connected');
+    await act(async () => finish({ activeScopes: ['media:read'] }));
+    expect(await pillFor('Imajin MCP', '○ Not connected')).toBeDefined();
+    await act(async () => {
+      if (from) localStorage.setItem('imajin:acting-as', from);
+      else localStorage.removeItem('imajin:acting-as');
+      globalThis.dispatchEvent(new Event('imajin:acting-as-changed'));
+    });
+    expect(await pillFor('Imajin MCP', '● Connected')).toBeDefined();
+    expect(selected).toEqual([from, to, from]);
+  });
   it('uses the org name and DID with controls on provider cards, not personal key links', async () => {
     localStorage.setItem('imajin:acting-as', orgDid);
     const fetch = orgFetch();

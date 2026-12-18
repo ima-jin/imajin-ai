@@ -709,9 +709,16 @@ function useDisconnect(
   confirmMessage: string,
   onSuccess: () => void,
   method: 'POST' | 'DELETE' = 'POST',
+  requestOptions?: RequestInit,
 ) {
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
+
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   async function handleDisconnect() {
     if (!disconnectRoute) return;
@@ -719,12 +726,12 @@ function useDisconnect(
     setDisconnecting(true);
     setDisconnectError(null);
     try {
-      const r = await fetch(disconnectRoute, { method });
+      const r = await fetch(disconnectRoute, { ...requestOptions, method });
       if (!r.ok) {
         const data = await r.json().catch(() => ({})) as { error?: string };
         throw new Error(data.error ?? `${r.status} ${r.statusText}`);
       }
-      onSuccess();
+      if (mounted.current) onSuccess();
     } catch (err: unknown) {
       setDisconnectError(String(err));
     } finally {
@@ -2204,41 +2211,51 @@ const GoogleConnectorCard = createOAuthConnectorCard({
  * the same rail the toggles grant through.
  */
 function NativeConnectorCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {
+  const mode = useConnectorMode();
+  const orgDid = mode.kind === 'org' ? mode.orgDid : null;
+  const denied = mode.kind === 'org' && !mode.canManage;
   const [status, setStatus] = useState<NativeStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
 
-  const fetchStatus = useCallback(async () => {
+  const fetchStatus = useCallback(async (signal: AbortSignal) => {
+    if (denied) return;
     setStatusLoading(true);
     setStatusError(null);
     try {
-      const r = await fetch(entry.statusEndpoint!);
+      const r = await fetch(entry.statusEndpoint!, { headers: sectionHeaders(orgDid), cache: 'no-store', signal });
       if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
-      setStatus(await r.json() as NativeStatus);
+      const data = await r.json() as NativeStatus;
+      if (!signal.aborted) setStatus(data);
     } catch (err: unknown) {
-      setStatusError(String(err));
+      if (!signal.aborted) setStatusError(String(err));
     } finally {
-      setStatusLoading(false);
+      if (!signal.aborted) setStatusLoading(false);
     }
-  }, [entry.statusEndpoint]);
+  }, [entry.statusEndpoint, orgDid, denied]);
 
   // Background refresh — does not blank the card, so the just-cleared toggles
   // stay on screen while the manifest id catches up.
   const refreshStatus = useCallback(async () => {
     try {
-      const r = await fetch(entry.statusEndpoint!);
+      const r = await fetch(entry.statusEndpoint!, { headers: sectionHeaders(orgDid), cache: 'no-store' });
       if (!r.ok) return;
       setStatus(await r.json() as NativeStatus);
       setStatusError(null);
     } catch { /* non-fatal */ }
-  }, [entry.statusEndpoint]);
+  }, [entry.statusEndpoint, orgDid]);
 
-  useEffect(() => { fetchStatus(); }, [fetchStatus]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchStatus(controller.signal);
+    return () => controller.abort();
+  }, [fetchStatus]);
 
   const { grantingScope, grantError, setGrantError, handleToggleScope } = useScopeToggle(
     entry.statusEndpoint,
     () => status?.activeScopes ?? [],
     setStatus,
+    orgDid,
   );
 
   /**
@@ -2257,11 +2274,16 @@ function NativeConnectorCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {
       void refreshStatus();
     },
     disconnectMethod(entry),
+    { headers: sectionHeaders(orgDid) },
   );
 
   const activeSet = new Set(status?.activeScopes ?? []);
   // Ready = at least one scope is active (no credential threshold for native connectors).
   const hasAnyActive = activeSet.size > 0;
+
+  if (denied) return <p role="alert" className="text-red-400">
+    A direct human org-admin session is required to manage Imajin MCP.
+  </p>;
 
   return (
     <div className="bg-white/5 border border-white/10 rounded-xl p-4 sm:p-6">
@@ -2277,11 +2299,13 @@ function NativeConnectorCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {
         <ConnectorStatusBadge loading={statusLoading} error={!!statusError} ready={hasAnyActive} />
       </div>
 
+      {orgDid && <p className="text-sm text-gray-400 break-all">Managing Imajin MCP for {orgDid}, not your personal identity.
+        {' '}Agent OAuth consent and token scopes are managed separately.</p>}
       {statusLoading && <p className="text-gray-500 text-sm">Loading status…</p>}
       {statusError && <p className="text-red-400 text-sm">Could not load status: {statusError}</p>}
 
       {!statusLoading && !statusError && status && (
-        <div className="space-y-4">
+        <fieldset disabled={disconnecting || grantingScope !== null} className="space-y-4">
           {/*
            * Native connectors skip the configure + connect steps entirely.
            * Scope toggles are always available — no credential is required.
@@ -2316,7 +2340,7 @@ function NativeConnectorCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {
               onDisconnect={() => { void handleDisconnect(); }}
             />
           )}
-        </div>
+        </fieldset>
       )}
     </div>
   );
@@ -2377,7 +2401,8 @@ const OAUTH_CARDS: Record<string, (props: Readonly<{ entry: ConnectorEntry }>) =
  * which is the point: it can no longer fall through to "Coming soon" unnoticed.
  */
 export function ConnectorDetail({ entry, mode = { kind: 'personal' } }: Readonly<{ entry: ConnectorEntry; mode?: ConnectorMode }>) {
-  return <ConnectorModeContext.Provider value={mode}><ConnectorCard entry={entry} /></ConnectorModeContext.Provider>;
+  return <ConnectorModeContext.Provider value={mode}><ConnectorCard
+    key={mode.kind === 'org' ? mode.orgDid : 'personal'} entry={entry} /></ConnectorModeContext.Provider>;
 }
 
 function ConnectorCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {

@@ -23,9 +23,16 @@ const h = vi.hoisted(() => ({
   projectShouldThrow: false,
   membership: vi.fn(),
   upsert: vi.fn(),
+  approveBinding: vi.fn(),
+  validateScopes: vi.fn(),
   effectiveDid: 'did:imajin:business',
 }));
 
+vi.mock('@/src/lib/mcp/agent-binding', () => ({
+  approveAgentBinding: h.approveBinding,
+  validateAgentScopes: h.validateScopes,
+  AgentOAuthError: class extends Error {},
+}));
 vi.mock('@/src/lib/kernel/app-membership', () => ({ addConsentedApp: h.membership }));
 vi.mock('@/src/lib/auth/upsert-app-authorization', () => ({ upsertAppAuthorization: h.upsert }));
 
@@ -145,6 +152,10 @@ function consentBody(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   h.sessionDid = OWNER;
   h.upsert.mockReset().mockResolvedValue('att_shared');
+  h.approveBinding.mockReset().mockResolvedValue({
+    agentDid: 'did:imajin:org-agent', principalDid: 'did:imajin:artifact',
+  });
+  h.validateScopes.mockReset();
   h.existingAttestation = null;
   h.insertedCodes = [];
   h.projectCalls = [];
@@ -166,6 +177,23 @@ beforeEach(() => {
 });
 
 describe('POST /oauth/authorize — consent commit auto-publishes granted scopes (#1804)', () => {
+  it.each([OWNER, 'did:imajin:unrelated-org'])('projects the assigned agent grant without requiring the selected org toggle (%s)', async selected => {
+    h.effectiveDid = selected;
+    const result = await callPost(consentBody({
+      agent_did: 'did:imajin:org-agent', acting_for: 'did:imajin:artifact',
+    }));
+    expect(result.status).toBe(200);
+    expect(h.approveBinding).toHaveBeenCalledWith('did:imajin:org-agent', 'did:imajin:artifact', OWNER);
+    expect(h.validateScopes).toHaveBeenCalledWith([SCOPE_A, SCOPE_B]);
+    expect(h.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      ownerDid: 'did:imajin:org-agent',
+      agentBinding: { agentDid: 'did:imajin:org-agent', principalDid: 'did:imajin:artifact' },
+    }));
+    expect(projectConsentedScopes).toHaveBeenCalledWith({
+      ownerDid: 'did:imajin:org-agent', appDid: CLIENT_APP_DID, scopes: [SCOPE_A, SCOPE_B],
+    });
+    expect(h.insertedCodes[0]).toMatchObject({ userDid: 'did:imajin:org-agent', scope: `${SCOPE_A} ${SCOPE_B}` });
+  });
   it('calls projectConsentedScopes with the owner DID, the client app DID, and the granted scopes', async () => {
     const res = await callPost(consentBody());
     expect(res.status).toBe(200);

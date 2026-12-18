@@ -19,10 +19,12 @@
  * has and belongs with that work, not with this button.
  */
 import { createNativeDisconnectHandler } from '@/src/lib/kernel/connector-native-disconnect';
+import { resolveNativeConnectorOwner } from '@/src/lib/kernel/native-connector-owner';
 import { publishMcpScopeManifest, readActiveMcpScopes } from '@/src/lib/mcp/scope-manifest';
 import { MCP_CONNECTOR_DID, MCP_CHANNEL } from '@/src/lib/mcp/oauth-config';
 
 export const { POST, OPTIONS } = createNativeDisconnectHandler({
+  resolveOwner: resolveNativeConnectorOwner,
   channel: MCP_CHANNEL,
   connectorDid: MCP_CONNECTOR_DID,
   connectorName: 'mcp',
