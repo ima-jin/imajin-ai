@@ -34,12 +34,12 @@ function consentError(consent: Authorization, appDid: string, requested: string[
 
 function grantError(grant: typeof delegationGrants.$inferSelect | undefined, appDid: string, selection: GithubTokenBinding) {
   // Foreign agent grants are indistinguishable from missing grants.
-  if (!grant || grant.agentDid !== appDid) return 'github_grant_missing';
+  if (grant?.agentDid !== appDid) return 'github_grant_missing';
   if (grant.delegatorDid !== selection.ownerDid) return 'github_owner_mismatch';
   if (grant.status === 'revoked' || grant.revokedAt) return 'github_grant_revoked';
   if (grant.status !== 'active' || grant.expiresAt.getTime() <= Date.now()) return 'github_grant_expired';
   const binding = githubConnectionBinding(grant.audience);
-  if (!binding || binding.targetDid !== selection.audienceDid) return 'github_audience_mismatch';
+  if (binding?.targetDid !== selection.audienceDid) return 'github_audience_mismatch';
   if (grant.connectionPins?.github && grant.connectionPins.github !== binding.label) return 'github_pin_mismatch';
   return null;
 }

@@ -55,7 +55,10 @@ async function resolveAuthorization(appDid: string, selector: string, byPrincipa
     eq(attestations.type, 'app.authorized'),
   ));
   const now = Date.now();
-  return byPrincipal ? rows.find(row => isLiveAppAuthorization(row, now)) ?? (github ? rows[0] : undefined) : rows[0];
+  if (!byPrincipal) return rows[0];
+  const live = rows.find(row => isLiveAppAuthorization(row, now));
+  if (live) return live;
+  return github ? rows[0] : undefined;
 }
 
 function validateMintRequest(body: Record<string, unknown>) {
