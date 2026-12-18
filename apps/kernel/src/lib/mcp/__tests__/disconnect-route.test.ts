@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
+import { resolveNativeConnectorOwner } from '@/src/lib/kernel/native-connector-owner';
+
+vi.mock('@/src/lib/kernel/native-connector-owner', () => ({ resolveNativeConnectorOwner: vi.fn() }));
 
 // ─── MCP disconnect route wiring test (#1592) ─────────────────────────────────
 //
@@ -37,6 +40,7 @@ describe('MCP disconnect route wiring', () => {
     expect(capturedOpts.current?.channel).toBe(MCP_CHANNEL);
     expect(capturedOpts.current?.connectorDid).toBe(MCP_CONNECTOR_DID);
     expect(capturedOpts.current?.connectorName).toBe('mcp');
+    expect(capturedOpts.current?.resolveOwner).toBe(resolveNativeConnectorOwner);
   });
 
   it('revokes through the same publisher the scope toggles grant through', () => {
