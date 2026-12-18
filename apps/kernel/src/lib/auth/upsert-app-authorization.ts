@@ -16,7 +16,7 @@ async function lockPair(tx: Transaction, ownerDid: string, appDid: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${pair}, 0))`);
 }
 
-async function liveGrants(tx: Transaction, ownerDid: string, appDid: string) {
+async function liveGrants(tx: Transaction, ownerDid: string, appDid: string, includeHistory = false) {
   const rows = await tx.select({
     id: attestations.id, payload: attestations.payload,
     revokedAt: attestations.revokedAt, expiresAt: attestations.expiresAt,
@@ -24,10 +24,10 @@ async function liveGrants(tx: Transaction, ownerDid: string, appDid: string) {
     eq(attestations.issuerDid, ownerDid),
     eq(attestations.subjectDid, appDid),
     eq(attestations.type, 'app.authorized'),
-    isNull(attestations.revokedAt),
+    ...(includeHistory ? [] : [isNull(attestations.revokedAt)]),
   )).orderBy(desc(attestations.issuedAt), desc(attestations.id));
   const now = Date.now();
-  return rows.filter((row) => isLiveAppAuthorization(row, now));
+  return includeHistory ? rows : rows.filter((row) => isLiveAppAuthorization(row, now));
 }
 
 function grantScopes(payload: unknown): string[] {
@@ -51,7 +51,7 @@ interface Consent {
   agentBinding?: AgentOAuthBinding;
   /** Acting principal that requested this agent's self-context authorization. */
   delegatorDid?: string;
-  /** Backfills must not replace or normalize any existing live grant. */
+  /** Backfills must not replace, normalize or resurrect any recorded consent. */
   onlyIfMissing?: boolean;
 }
 
@@ -80,7 +80,7 @@ async function mintGrant(tx: Transaction, consent: Consent, scopes: string[]) {
 export function upsertAppAuthorization(consent: Consent, transaction?: Transaction): Promise<string> {
   const write = async (tx: Transaction) => {
     await lockPair(tx, consent.ownerDid, consent.appDid);
-    const grants = await liveGrants(tx, consent.ownerDid, consent.appDid);
+    const grants = await liveGrants(tx, consent.ownerDid, consent.appDid, consent.onlyIfMissing);
     if (consent.onlyIfMissing && grants.length > 0) return grants[0].id;
     const scopes = [...new Set(consent.scopes)];
     const newest = grants[0];
