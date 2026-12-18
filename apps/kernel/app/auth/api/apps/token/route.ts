@@ -38,6 +38,8 @@ import { isLiveAppAuthorization } from '@/src/lib/auth/live-app-authorization';
 import { recordAppAuthorizationUse } from '@/src/lib/auth/app-authorization-usage';
 import { consumeAppAuthorizationCode } from '@/src/lib/auth/app-authorization-code';
 import { databaseTimeoutResponse, isDatabaseTimeout } from '@/src/lib/auth/database-timeout';
+import { githubMintAuthority, githubMintChallenge, isGithubScope } from '@/src/lib/github/agent-token-mint';
+import { isGithubTokenBinding, type GithubTokenBinding } from '@/src/lib/github/connection-binding';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,14 +47,14 @@ const log = createLogger('kernel');
 
 const MAX_CLOCK_SKEW_MS = 60_000;
 
-async function resolveAuthorization(appDid: string, selector: string, byPrincipal: boolean) {
+async function resolveAuthorization(appDid: string, selector: string, byPrincipal: boolean, github = false) {
   const rows = await db.select().from(attestations).where(and(
     eq(byPrincipal ? attestations.issuerDid : attestations.id, selector),
     eq(attestations.subjectDid, appDid),
     eq(attestations.type, 'app.authorized'),
   ));
   const now = Date.now();
-  return byPrincipal ? rows.find(row => isLiveAppAuthorization(row, now)) : rows[0];
+  return byPrincipal ? rows.find(row => isLiveAppAuthorization(row, now)) ?? (github ? rows[0] : undefined) : rows[0];
 }
 
 function validateMintRequest(body: Record<string, unknown>) {
@@ -80,6 +82,13 @@ function validateMintRequest(body: Record<string, unknown>) {
   if ([scope, aud].some(value => value !== undefined && typeof value !== 'string')) {
     return { error: 'scope and aud must be strings', status: 400 };
   }
+  if (body?.github !== undefined && !isGithubTokenBinding(body.github)) {
+    return { error: 'github_selection_invalid', status: 400 };
+  }
+  const github = body?.github as GithubTokenBinding | undefined;
+  if (github && (principalDid !== appDid || !scope || !isGithubScope(scope) || code !== undefined)) {
+    return { error: 'github_request_invalid', status: 400 };
+  }
   if (code !== undefined && (!/^[a-f0-9]{64}$/.test(code) || typeof state !== 'string' || state.length < 32 || state.length > 256)) {
     return { error: 'Invalid code or state', status: 400 };
   }
@@ -94,7 +103,7 @@ function validateMintRequest(body: Record<string, unknown>) {
   }
   return {
     appDid: appDid!, selector: selector!, byPrincipal: principalDid !== undefined,
-    code, state, scope, aud, nonce: nonce!, timestamp: timestamp!, signature: signature!,
+    code, state, scope, aud, github, nonce: nonce!, timestamp: timestamp!, signature: signature!,
   };
 }
 
@@ -111,15 +120,17 @@ async function resolveMintAuthorization(mint: MintRequest, app: { name: string; 
     selector = exchange.authorization.attestationId;
     codeSubject = exchange.authorization.subjectDid;
   }
-  const att = await resolveAuthorization(mint.appDid, selector, mint.byPrincipal).catch((error: unknown) => {
+  const att = await resolveAuthorization(mint.appDid, selector, mint.byPrincipal, !!mint.github).catch((error: unknown) => {
     if (isDatabaseTimeout(error)) throw error;
     throw new Error('App authorization lookup unavailable');
   });
+  if (!att && mint.github) return { error: 'github_consent_missing', status: 403 };
   if (!att && mint.byPrincipal) {
     return { error: `Re-grant ${app.name} on /jin → Grants`, code: 'no_live_grant', status: 403 };
   }
   if (!att) return { error: 'Authorization not found', status: 404 };
-  if (att.revokedAt) return { error: 'Authorization has been revoked', status: 403 };
+  if (att.revokedAt) return { error: mint.github ? 'github_consent_revoked' : 'Authorization has been revoked', status: 403 };
+  if (mint.github && !isLiveAppAuthorization(att)) return { error: 'github_consent_expired', status: 403 };
   if (mint.code !== undefined && (!isLiveAppAuthorization(att) || att.issuerDid !== codeSubject)) {
     return { error: 'code_invalid', status: 400 };
   }
@@ -140,6 +151,12 @@ async function mintAppToken(request: NextRequest) {
     return NextResponse.json({ error: mint.error }, { status: mint.status, headers: cors });
   }
   const { appDid, selector, code, scope, aud, nonce, timestamp, signature } = mint;
+  if (mint.github && request.headers.has('x-acting-as')) {
+    return NextResponse.json({ error: 'github_acting_as_refused' }, { status: 403, headers: cors });
+  }
+  if (mint.github && aud !== undefined) {
+    return NextResponse.json({ error: 'github_token_audience_mismatch' }, { status: 403, headers: cors });
+  }
 
   // Proof of possession: app must sign with its own key. Resolve the public
   // key from registry.apps — the source of truth for developer app keys
@@ -176,7 +193,8 @@ async function mintAppToken(request: NextRequest) {
     return appNotRegisteredResponse(request);
   }
 
-  const challenge = `${appDid}:${selector}:${nonce}:${timestamp}`;
+  const challenge = mint.github ? githubMintChallenge({ ...mint, github: mint.github })
+    : `${appDid}:${selector}:${nonce}:${timestamp}`;
   const pop = await verifySignature(challenge, signature, app.publicKey);
   if (!pop) {
     return NextResponse.json({ error: 'Invalid proof-of-possession signature' }, { status: 401, headers: cors });
@@ -199,25 +217,36 @@ async function mintAppToken(request: NextRequest) {
 
   // If the app narrows to a single scope, it must be one of the granted ones.
   if (scope && !approvedScopes.includes(scope)) {
-    return NextResponse.json({ error: `Scope '${scope}' was not granted` }, { status: 403, headers: cors });
+    return NextResponse.json({ error: mint.github ? 'github_consent_narrowed' : `Scope '${scope}' was not granted` }, { status: 403, headers: cors });
   }
 
-  const grantedScopes = scope ? [scope] : approvedScopes;
+  // GitHub is opt-in per mint, never bundled into an inference/default token.
+  const grantedScopes = scope ? [scope] : approvedScopes.filter(value => !isGithubScope(value));
+  const github = grantedScopes.some(isGithubScope)
+    ? await githubMintAuthority({ appDid, scopes: grantedScopes.filter(isGithubScope),
+      github: mint.github, aud, authorization: att })
+    : { expiresIn: 600 };
+  if ('error' in github) {
+    return NextResponse.json({ error: github.error }, { status: github.status, headers: cors });
+  }
 
-  const token = await createAppToken({
+  const claims = {
     sub: att.issuerDid,
     azp: appDid,
     scope: grantedScopes.join(' '),
     aud,
     attestationId: att.id,
-  });
+    ...('githubGrant' in github ? { githubGrant: github.githubGrant } : {}),
+  };
+  const token = 'githubGrant' in github
+    ? await createAppToken(claims, github.expiresIn) : await createAppToken(claims);
 
   log.info({ appDid, userDid: att.issuerDid, scopes: grantedScopes }, 'minted app token');
   void recordAppAuthorizationUse(att.id);
 
   return NextResponse.json(
     {
-      token, expiresIn: 600, scopes: grantedScopes,
+      token, expiresIn: github.expiresIn, scopes: grantedScopes,
       ...(code !== undefined ? { subjectDid: att.issuerDid, attestationId: att.id } : {}),
     },
     { headers: cors }

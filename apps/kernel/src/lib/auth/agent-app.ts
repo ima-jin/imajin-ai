@@ -12,9 +12,9 @@ type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** Reserved .invalid domain: absolute URL accepted by registration, never routable. */
 export const AGENT_CALLBACK_URL = 'https://agent.invalid/callback';
-const inferenceScopes = new Set(['infer:completions', 'infer:usage-read']);
+const agentScopes = new Set(['infer:completions', 'infer:usage-read', 'github:read', 'github:write']);
 export const AGENT_APP_SCOPES = SCOPE_VOCABULARY.map(entry => entry.scope)
-  .filter(scope => inferenceScopes.has(scope));
+  .filter(scope => agentScopes.has(scope));
 
 interface AgentAppInput {
   agentDid: string;
@@ -96,17 +96,43 @@ async function backfillAgent(agent: typeof identities.$inferSelect, privateKey: 
     eq(attestations.issuerDid, agent.id), eq(attestations.subjectDid, agent.id),
     eq(attestations.type, 'app.authorized'),
   ));
-  if (existing && grants.some(grant => isLiveAppAuthorization(grant))) return 'already-registered';
   if (existing && existing.status !== 'active') return 'inactive-app';
   if (!/^[a-f0-9]{64}$/i.test(agent.publicKey) || didFromPublicKey(agent.publicKey) !== agent.id) return 'invalid-agent-key';
   if (existing && existing.publicKey !== agent.publicKey) return 'registry-key-mismatch';
   const ownerDid = existing?.ownerDid ?? await agentOwner(agent.id, tx);
   if (!ownerDid) return 'ambiguous-or-missing-owner';
+  if (existing) await backfillAgentAppScopes(existing, privateKey, tx);
+  if (existing && grants.some(grant => isLiveAppAuthorization(grant))) return 'already-registered';
+  // A backfill is not fresh consent, including after withdrawal or expiry.
+  if (grants.length > 0) return 'consent-history-preserved';
   await authorizeAgentApp({
     agentDid: agent.id, publicKey: agent.publicKey, ownerDid,
     name: agent.name ?? agent.handle ?? agent.id, privateKey,
   }, tx);
   return null;
+}
+
+/** Old consent has no reliable origin marker: widen declarations, never its consent. */
+async function backfillAgentAppScopes(app: typeof registryApps.$inferSelect, privateKey: string, tx: Transaction) {
+  if (app.callbackUrl !== AGENT_CALLBACK_URL || app.visibility !== 'internal') return;
+  const [registration] = await tx.select().from(attestations).where(and(
+    eq(attestations.subjectDid, app.appDid), eq(attestations.type, 'registry.app.registered'),
+    eq(attestations.contextId, app.id), isNull(attestations.revokedAt),
+  )).limit(1);
+  const payload = registration?.payload as { source?: unknown; ownerDid?: unknown } | undefined;
+  if (payload?.source !== 'agent-app' || payload.ownerDid !== app.ownerDid) return;
+  const requestedScopes = [...new Set([...(app.requestedScopes ?? []), ...AGENT_APP_SCOPES])];
+  if (requestedScopes.length === (app.requestedScopes ?? []).length) return;
+  const issuedAt = Date.now();
+  const update = { requestedScopes, source: 'agent-app', consentPreserved: true };
+  const proof = { subject_did: app.appDid, type: 'registry.app.updated',
+    context_id: app.id, context_type: 'registry_app', payload: update, issued_at: issuedAt };
+  await tx.update(registryApps).set({ requestedScopes }).where(eq(registryApps.id, app.id));
+  await tx.insert(attestations).values({
+    id: `att_${nanoid(16)}`, issuerDid: app.appDid, subjectDid: app.appDid,
+    type: proof.type, contextId: app.id, contextType: proof.context_type, payload: update,
+    issuedAt: new Date(issuedAt), signature: authCrypto.signSync(canonicalize(proof), privateKey),
+  });
 }
 
 /** Server-attested consent, like /api/auth/authorize; no agent private keys are loaded. */

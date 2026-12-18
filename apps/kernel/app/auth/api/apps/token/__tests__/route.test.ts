@@ -25,13 +25,15 @@ const mocks = vi.hoisted(() => {
   const verifySignatureMock = vi.fn();
   const recordUse = vi.fn();
   const consume = vi.fn();
+  const githubMint = vi.fn();
+  const githubChallenge = vi.fn(() => 'signed-github-selection');
   const createAppTokenMock = vi.fn().mockResolvedValue('signed.app.jwt');
   // Minting a token must be read-only w.r.t. the consent attestation (#1795):
   // these spies let tests assert the route never reaches for a mutation path.
   const insertMock = vi.fn();
   const updateMock = vi.fn();
   const resolveActiveAppByAudienceMock = vi.fn();
-  return { whereMock, selectMock, verifySignatureMock, createAppTokenMock, insertMock, updateMock, resolveActiveAppByAudienceMock, recordUse, consume };
+  return { whereMock, selectMock, verifySignatureMock, createAppTokenMock, insertMock, updateMock, resolveActiveAppByAudienceMock, recordUse, consume, githubMint, githubChallenge };
 });
 
 describe('kernel-verified single-use code exchange', () => {
@@ -166,6 +168,10 @@ vi.mock('@/src/lib/auth/crypto', () => ({ verifySignature: mocks.verifySignature
 vi.mock('@/src/lib/auth/jwt', () => ({ createAppToken: mocks.createAppTokenMock }));
 vi.mock('@/src/lib/auth/app-authorization-usage', () => ({ recordAppAuthorizationUse: mocks.recordUse }));
 vi.mock('@/src/lib/auth/app-authorization-code', () => ({ consumeAppAuthorizationCode: mocks.consume }));
+vi.mock('@/src/lib/github/agent-token-mint', () => ({
+  githubMintAuthority: mocks.githubMint, githubMintChallenge: mocks.githubChallenge,
+  isGithubScope: (scope: string) => ['github:read', 'github:write'].includes(scope),
+}));
 vi.mock('@/src/lib/kernel/app-registry', () => ({
   resolveActiveAppByAudience: mocks.resolveActiveAppByAudienceMock,
   appNotRegisteredResponse: () =>
@@ -211,6 +217,83 @@ const VALID_BODY = {
   timestamp: new Date().toISOString(),
   signature: 'sig'.repeat(20),
 };
+const githubSelection = {
+  grantId: 'github-grant', ownerDid: 'did:imajin:owner', audienceDid: 'did:imajin:github-connection:primary',
+};
+
+describe('GitHub agent mint opt-in', () => {
+  function githubBody(extra = {}) {
+    return { ...VALID_BODY, attestationId: undefined, principalDid: APP_DID,
+      github: githubSelection, scope: 'github:read', ...extra };
+  }
+  function githubRows(change = {}) {
+    nextSelect([REGISTRY_APP_ROW]);
+    nextSelect([{ ...ATTESTATION_ROW, issuerDid: APP_DID, payload: { scopes: ['github:read'] }, ...change }]);
+  }
+  it('uses the GitHub-bound proof and emits the validated TTL and binding', async () => {
+    githubRows();
+    const body = githubBody();
+    const response = await POST(makeRequest(body) as never);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toMatchObject({ expiresIn: 120, scopes: ['github:read'] });
+    expect(mocks.verifySignatureMock).toHaveBeenCalledWith('signed-github-selection', body.signature, REAL_PUBLIC_KEY);
+    expect(mocks.githubChallenge).toHaveBeenCalledWith(expect.objectContaining({ github: githubSelection, scope: 'github:read' }));
+    expect(mocks.githubMint).toHaveBeenCalledWith(expect.objectContaining({ appDid: APP_DID, github: githubSelection, scopes: ['github:read'] }));
+    expect(mocks.createAppTokenMock).toHaveBeenCalledWith(expect.objectContaining({ githubGrant: githubSelection, scope: 'github:read' }), 120);
+  });
+  it('never bundles GitHub consent into the default inference token', async () => {
+    nextSelect([REGISTRY_APP_ROW]);
+    nextSelect([{ ...ATTESTATION_ROW, payload: { scopes: ['infer:completions', 'github:read', 'github:write'] } }]);
+    const response = await POST(makeRequest(VALID_BODY) as never);
+    expect((await response.json()).scopes).toEqual(['infer:completions']);
+    expect(mocks.githubMint).not.toHaveBeenCalled();
+  });
+  it.each([
+    { github: null }, { github: {} }, { github: { ...githubSelection, grantId: '' } },
+    { principalDid: 'foreign' }, { principalDid: undefined, attestationId: ATTESTATION_ID },
+    { scope: undefined }, { scope: 'infer:completions' }, { scope: 'github:unknown' },
+  ])('refuses invalid GitHub input %# without signing', async change => {
+    const response = await POST(makeRequest(githubBody(change)) as never);
+    expect(response.status).toBe(400);
+    expect(mocks.createAppTokenMock).not.toHaveBeenCalled();
+  });
+  it('refuses request-selected token audiences', async () => {
+    const response = await POST(makeRequest(githubBody({ aud: 'foreign' })) as never);
+    expect(await response.json()).toEqual({ error: 'github_token_audience_mismatch' });
+    expect(mocks.createAppTokenMock).not.toHaveBeenCalled();
+  });
+  it('refuses an agent acting-as header', async () => {
+    const request = makeRequest(githubBody());
+    request.headers.set('x-acting-as', githubSelection.ownerDid);
+    expect(await (await POST(request as never)).json()).toEqual({ error: 'github_acting_as_refused' });
+    expect(mocks.createAppTokenMock).not.toHaveBeenCalled();
+  });
+  it.each([
+    [{ revokedAt: new Date() }, 'github_consent_revoked'],
+    [{ expiresAt: new Date(0) }, 'github_consent_expired'],
+    [{ payload: { scopes: ['infer:completions'] } }, 'github_consent_narrowed'],
+  ])('refuses changed consent with %s', async (change, error) => {
+    githubRows(change);
+    expect(await (await POST(makeRequest(githubBody()) as never)).json()).toEqual({ error });
+    expect(mocks.createAppTokenMock).not.toHaveBeenCalled();
+  });
+  it('refuses missing consent distinctly', async () => {
+    nextSelect([REGISTRY_APP_ROW]);
+    nextSelect([]);
+    expect(await (await POST(makeRequest(githubBody()) as never)).json()).toEqual({ error: 'github_consent_missing' });
+  });
+  it.each(['github_grant_missing', 'github_grant_revoked', 'github_grant_expired', 'github_owner_mismatch',
+    'github_audience_mismatch', 'github_pin_mismatch', 'github_capability_denied'])('preserves value-free %s without signing', async error => {
+    githubRows();
+    mocks.githubMint.mockResolvedValue({ error, status: 403 });
+    const response = await POST(makeRequest(githubBody()) as never);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error });
+    expect(mocks.createAppTokenMock).not.toHaveBeenCalled();
+    expect(mocks.recordUse).not.toHaveBeenCalled();
+  });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -219,6 +302,7 @@ beforeEach(() => {
   mocks.createAppTokenMock.mockResolvedValue('signed.app.jwt');
   mocks.recordUse.mockReset().mockResolvedValue(undefined);
   mocks.consume.mockReset();
+  mocks.githubMint.mockReset().mockResolvedValue({ expiresIn: 120, githubGrant: githubSelection });
   mocks.resolveActiveAppByAudienceMock.mockReset().mockResolvedValue({
     id: 'app_first_party_coffee',
     appDid: 'did:imajin:app-coffee',
