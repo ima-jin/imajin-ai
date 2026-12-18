@@ -56,6 +56,13 @@ function providerLabel(connectorId: string, connection?: Connection, actingDid?:
 const inputClass = 'w-full min-w-0 rounded-lg border border-white/20 bg-black/30 px-3 py-2 text-sm text-white';
 const buttonClass = 'rounded-lg border border-white/20 px-3 py-2 text-sm text-gray-200 hover:bg-white/10 disabled:opacity-50';
 
+function editableLabel(connection?: Connection): string {
+  if (!connection) return '';
+  const defaultLabel = connection.label === connection.slot
+    || (connection.slot === 'primary' && connection.label === 'Primary');
+  return defaultLabel ? connection.accountLogin || connection.label : connection.label;
+}
+
 /** One owner-checked metadata projection for initial and background reads. */
 async function connectionListing(fetcher: (url: string) => Promise<Response>, endpoint: string, actingDid?: string) {
   const response = await fetcher(endpoint);
@@ -159,7 +166,8 @@ export function ConnectionSlots({ connectorId, actingDid, children }: Readonly<{
     const grants = await readSlotGrants(connectorId, ownerDid, actingDid);
     return window.confirm(message + grantDependencyWarning(grants, target));
   }
-  useEffect(() => { setRename(selected?.label ?? ''); }, [selected?.label, slot]);
+  const selectedLabel = editableLabel(selected);
+  useEffect(() => { setRename(selectedLabel); }, [selectedLabel, slot]);
 
   function select(next: string) {
     setSlot(next);

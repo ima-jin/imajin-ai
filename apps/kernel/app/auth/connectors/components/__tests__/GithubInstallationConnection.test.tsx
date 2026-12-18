@@ -10,6 +10,7 @@ function setup(options: { denied?: boolean; failure?: boolean; pending?: boolean
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://kernel.test');
     const slot = url.searchParams.get('slot') ?? 'primary';
+    if (url.pathname === '/auth/corpus/api/status') return Response.json({ sources: [] });
     if (url.pathname === '/auth/api/grants/slot-references') return Response.json({
       ownerDid: org, grants: options.liveGrant ? [{
         grantId: 'grant_org', agentDid: 'did:org-agent', agentName: 'Org Jin', capabilities: ['github:read'],
@@ -158,4 +159,25 @@ it('blocks org installation disconnect when grants cannot be checked', async () 
   await screen.findByText('Installation could not be disconnected. Try again.');
   expect(confirm).not.toHaveBeenCalled();
   expect(fetch.mock.calls.some(([url]) => String(url).includes('/disconnect'))).toBe(false);
+});
+it('names org grant dependencies before removing an installation slot', async () => {
+  const fetch = setup({ liveGrant: true });
+  const confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm);
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove Artifact org (work)' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Org Jin (did:org-agent) — grant_org')));
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('remove=true'))).toBe(false);
+  for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get('X-Acting-As')).toBe(org);
+});
+it('asks for and saves the new connection label under the acting org before mounting its controls', async () => {
+  const fetch = setup();
+  fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }));
+  fireEvent.change(screen.getByLabelText('New connection slot'), { target: { value: 'second' } });
+  expect((screen.getByRole('button', { name: 'Create connection' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('New connection label'), { target: { value: 'Org automation' } });
+  fireEvent.submit(screen.getByRole('form', { name: 'Add connection' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/connections/api/connectors/github/connections', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ slot: 'second', label: 'Org automation' }),
+  })));
+  await screen.findByText(/Organization:.*Slot: second/);
+  for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get('X-Acting-As')).toBe(org);
 });

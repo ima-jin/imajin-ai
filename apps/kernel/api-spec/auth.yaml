@@ -6200,6 +6200,64 @@ paths:
             text/yaml:
               schema: { type: string }
 
+  /api/grants/slot-references:
+    get:
+      tags: [grants]
+      operationId: listSlotGrantReferences
+      summary: List live grants referencing a connector's slots
+      description: |
+        Direct grant-principal authentication with service auth; organization
+        reads require a verified owner/admin acting identity. Agent delegation
+        is refused. The owner is identity.actingAs ?? identity.id; caller-supplied
+        owner selectors cannot widen the read. Only active, unrevoked, unexpired
+        grants are returned. Explicit connectionPins and exact connection or
+        installation audience DIDs identify slots; there is no primary fallback.
+        Capabilities contain only active, unrevoked rows. No vault data is read.
+        Connector removal/disconnect UI re-reads this endpoint before confirming;
+        a failed read or owner mismatch prevents the destructive request.
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: provider
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Acting-As
+          schema: { type: string }
+      responses:
+        "200":
+          description: Owner-scoped live slot references; Cache-Control no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ownerDid, grants]
+                properties:
+                  ownerDid: { type: string }
+                  grants:
+                    type: array
+                    items:
+                      type: object
+                      required: [grantId, agentDid, agentName, capabilities, expiresAt, audience, slots]
+                      properties:
+                        grantId: { type: string }
+                        agentDid: { type: string }
+                        agentName: { type: string }
+                        capabilities: { type: array, items: { type: string } }
+                        expiresAt: { type: string, format: date-time }
+                        audience: { $ref: "#/components/schemas/DelegationAudience" }
+                        slots: { type: array, items: { type: string } }
+        "400":
+          description: Missing or unknown provider
+        "401":
+          description: Not authenticated
+        "403":
+          description: Grant-principal or auth-service access denied
+        "503":
+          description: Grant references unavailable; do not proceed with removal or disconnect
+
   /api/grants:
     post:
       tags: [grants]

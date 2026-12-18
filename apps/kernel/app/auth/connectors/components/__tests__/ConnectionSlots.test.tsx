@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { getConnector } from '@/src/lib/kernel/connector-registry';
 import { GOOGLE_SETUP_STEPS, GOOGLE_SETUP_VERSION } from '@/src/lib/google/setup-content';
 import { ConnectorDetail } from '../ConnectorDetail';
-import { slotRoute } from '../ConnectionSlots';
+import { ConnectionSlots, slotRoute } from '../ConnectionSlots';
 import type { SlotGrantReference } from '@/src/lib/kernel/slot-grant-reference';
 
 const navigation = vi.hoisted(() => ({ query: '' }));
@@ -381,5 +381,21 @@ describe('labelled OAuth connections', () => {
     fireEvent.submit(screen.getByRole('form', { name: 'Add connection' }));
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Enter a connection label.');
     expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+  it.each([false, true])('prefills an unlabeled slot from its own account login in personal/org context, org=%s', async org => {
+    const ownerDid = org ? 'did:org' : 'did:human';
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => Response.json(
+      input.includes('slot-references') ? { ownerDid, grants: [] } : {
+        ownerDid, connections: [
+          { slot: 'primary', label: 'primary', accountLogin: 'this-account', connected: true },
+          { slot: 'work', label: 'Keep my label', accountLogin: 'other-account', connected: true },
+        ],
+      },
+    )));
+    render(<ConnectionSlots connectorId="github" actingDid={org ? ownerDid : undefined}>{() => null}</ConnectionSlots>);
+    const label = await screen.findByLabelText('Connection label') as HTMLInputElement;
+    expect(label.value).toBe('this-account');
+    fireEvent.change(screen.getByLabelText('Selected connection'), { target: { value: 'work' } });
+    expect(label.value).toBe('Keep my label');
   });
 });

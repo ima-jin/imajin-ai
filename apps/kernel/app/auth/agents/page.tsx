@@ -273,6 +273,13 @@ function GrantCard({
 }>) {
   const [expanded, setExpanded] = useState(false);
   const [leaseChoice, setLeaseChoice] = useState('');
+  useEffect(() => {
+    const id = `grant-${grant.grantId}`;
+    if (window.location.hash === `#${encodeURIComponent(id)}`) {
+      setExpanded(true);
+      document.getElementById(id)?.scrollIntoView?.();
+    }
+  }, [grant.grantId]);
   const leaseMs = leaseChoice ? Number(leaseChoice) : previousGrantLeaseMs(grant);
   const renewalExpiry = new Date(Date.now() + leaseMs).toISOString();
   const status = grantStatusLabel(grant);
