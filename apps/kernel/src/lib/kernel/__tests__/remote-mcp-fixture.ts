@@ -15,38 +15,27 @@ export async function oauthMcpFixture() {
     omitHint: false, repeatTool: false, nextCursor: false, failRevoke: false,
     tokenWait: undefined as undefined | (() => Promise<void>),
   };
-  async function handle(request: IncomingMessage, response: ServerResponse) {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const text = Buffer.concat(chunks).toString();
-    const path = new URL(request.url!, fixtureOrigin).pathname;
-    const reply = (value: unknown, status = 200) => {
-      response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value));
-    };
-    state.calls.push(`${request.method} ${path}`);
-    if (path === '/mcp' && !request.headers.authorization) {
-      response.writeHead(401, { 'WWW-Authenticate': `Bearer resource_metadata="${fixtureOrigin}/resource"` }); response.end(); return;
-    }
-    if (path === '/resource') {
+  type Reply = (value: unknown, status?: number) => void;
+  function resource(response: ServerResponse, reply: Reply) {
       if (state.redirectMetadata) { response.writeHead(302, { Location: `${fixtureOrigin}/other` }); response.end(); return; }
-      reply({ resource: state.resourceOverride || fixtureResource, authorization_servers: [`${fixtureOrigin}/issuer`], scopes_supported: ['read', 'propose', 'act'] }); return;
-    }
-    if (path === '/.well-known/oauth-authorization-server/issuer') {
+      reply({ resource: state.resourceOverride || fixtureResource, authorization_servers: [`${fixtureOrigin}/issuer`], scopes_supported: ['read', 'propose', 'act'] });
+  }
+  function metadata(reply: Reply) {
       reply({
         issuer: state.issuerOverride || `${fixtureOrigin}/issuer`, authorization_endpoint: `${fixtureOrigin}/authorize`,
         token_endpoint: `${fixtureOrigin}/token`, registration_endpoint: `${fixtureOrigin}/register`,
         revocation_endpoint: `${fixtureOrigin}/revoke`, code_challenge_methods_supported: state.challengeMethods,
         response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'],
         token_endpoint_auth_methods_supported: state.authMethods,
-      }); return;
-    }
-    if (path === '/register') {
+      });
+  }
+  function register(text: string, reply: Reply) {
       const registration = JSON.parse(text);
       if (registration.token_endpoint_auth_method !== 'none' || registration.client_secret) { reply({}, 400); return; }
       state.redirect = registration.redirect_uris[0];
-      reply({ client_id: 'local-public-client', redirect_uris: [state.redirect], token_endpoint_auth_method: 'none' }, 201); return;
-    }
-    if (path === '/token') {
+      reply({ client_id: 'local-public-client', redirect_uris: [state.redirect], token_endpoint_auth_method: 'none' }, 201);
+  }
+  async function token(text: string, reply: Reply) {
       const form = new URLSearchParams(text); state.tokenForms.push(form);
       if (state.tokenWait) await state.tokenWait();
       if (form.get('resource') !== fixtureResource || form.has('client_secret') || form.get('client_id') !== 'local-public-client') {
@@ -60,12 +49,12 @@ export async function oauthMcpFixture() {
       } else if (form.get('refresh_token') !== state.refresh) { reply({}, 400); return; }
       state.access = opaque(); state.refresh = opaque();
       reply({ access_token: state.access, refresh_token: state.refresh, token_type: 'Bearer',
-        expires_in: state.expiresIn, scope: state.grantedScope ?? state.scopes }); return;
-    }
-    if (path === '/revoke') {
-      state.revoked++; reply({}, state.failRevoke ? 503 : 200); return;
-    }
-    if (path === '/mcp') {
+        expires_in: state.expiresIn, scope: state.grantedScope ?? state.scopes });
+  }
+  function mcp(request: IncomingMessage, response: ServerResponse, text: string, reply: Reply) {
+      if (!request.headers.authorization) {
+        response.writeHead(401, { 'WWW-Authenticate': `Bearer resource_metadata="${fixtureOrigin}/resource"` }); response.end(); return;
+      }
       if (request.headers.authorization !== `Bearer ${state.access}`) { reply({}, 401); return; }
       const rpc = JSON.parse(text);
       if (rpc.method === 'notifications/initialized') { response.writeHead(202); response.end(); return; }
@@ -77,9 +66,26 @@ export async function oauthMcpFixture() {
         ], ...(state.nextCursor ? { nextCursor: 'again' } : {}) };
       }
       if (rpc.method === 'tools/call') result = { content: [{ type: 'text', text: state.echo ? state.access : 'local result' }] };
-      reply({ jsonrpc: '2.0', id: rpc.id, result }); return;
+      reply({ jsonrpc: '2.0', id: rpc.id, result });
+  }
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const text = Buffer.concat(chunks).toString();
+    const path = new URL(request.url!, fixtureOrigin).pathname;
+    const reply: Reply = (value, status = 200) => {
+      response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value));
+    };
+    state.calls.push(`${request.method} ${path}`);
+    switch (path) {
+      case '/resource': resource(response, reply); break;
+      case '/.well-known/oauth-authorization-server/issuer': metadata(reply); break;
+      case '/register': register(text, reply); break;
+      case '/token': await token(text, reply); break;
+      case '/revoke': state.revoked++; reply({}, state.failRevoke ? 503 : 200); break;
+      case '/mcp': mcp(request, response, text, reply); break;
+      default: reply({}, 404);
     }
-    reply({}, 404);
   }
   const server = createServer((request, response) => { void handle(request, response).catch(() => { response.writeHead(500); response.end(); }); });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
