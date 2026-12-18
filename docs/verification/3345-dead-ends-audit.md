@@ -66,6 +66,8 @@ Filing check: read completed #2699, completed #3318 and every comment. #3318 mov
 
 ### F3 — connector shadow state remains live after 107 days
 
+Retirement preflight for #1929 requires zero live readers and evidence of production data migration before any old path is removed.
+
 [`schemas/connectors.ts:14–18`](https://github.com/ima-jin/imajin-ai/blob/bc5cb43de7e5d3994495431c31377dbaa1e0d418/apps/kernel/src/db/schemas/connectors.ts#L14-L18) says “Shadow, not replacement.”
 [`connector-registry-store.ts:16–22,245–246`](https://github.com/ima-jin/imajin-ai/blob/bc5cb43de7e5d3994495431c31377dbaa1e0d418/apps/kernel/src/lib/kernel/connector-registry-store.ts#L245-L246) documents fail-open projection writes and directs grant readers to `channel_links`; [`connector-token-paste.ts:299–315`](https://github.com/ima-jin/imajin-ai/blob/bc5cb43de7e5d3994495431c31377dbaa1e0d418/apps/kernel/src/lib/kernel/connector-token-paste.ts#L299-L315) still does so.
 Blame for both sampled markers is `3a5e43289e`, 2026-09-01: **107 days** before this audit, beyond N=90. The surrounding blocks reference old implementation issues; absence of a same-line reference is not absence of a retirement owner.
