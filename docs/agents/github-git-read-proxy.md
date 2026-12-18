@@ -1,6 +1,7 @@
 # Agent GitHub access through the kernel
 
 The box talks to its loopback passthrough; only the kernel talks to GitHub.
+The local passthrough is a messenger, never a principal.
 Agent GitHub tokens require both live app consent and a live credential-bound grant.
 GitHub's selected credential is the permission set: a labelled fine-grained PAT,
 an accepted employee's connection, or the serving org's App installation.
