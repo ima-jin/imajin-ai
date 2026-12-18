@@ -13,7 +13,9 @@ const installation = {
 };
 
 function setup(connections: Record<string, unknown>[], actingDid?: string, ownerDid = actingDid ?? 'did:human', connectorId = 'github') {
-  const fetcher = vi.fn().mockResolvedValue(Response.json({ ownerDid, connections }));
+  const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async url => Response.json(
+    url.startsWith('/auth/api/grants/slot-references') ? { ownerDid, grants: [] } : { ownerDid, connections },
+  ));
   vi.stubGlobal('fetch', fetcher);
   render(<ConnectionSlots connectorId={connectorId} actingDid={actingDid}>{slot => <p>Controls for {slot}</p>}</ConnectionSlots>);
   return fetcher;
@@ -30,8 +32,11 @@ describe('slot account and provider identity', () => {
     expect(screen.getByRole('option', { name: /@artifactadsinc · installation 456/ })).toBeDefined();
     const init = fetcher.mock.calls[0][1] as RequestInit | undefined;
     expect(new Headers(init?.headers).get('X-Acting-As')).toBe(actingDid ?? null);
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
     expect(fetcher.mock.calls[0][0]).toBe('/connections/api/connectors/github/connections');
+    expect(fetcher.mock.calls[1][0]).toBe('/auth/api/grants/slot-references?provider=github');
+    const grantInit = fetcher.mock.calls[1][1] as RequestInit | undefined;
+    expect(new Headers(grantInit?.headers).get('X-Acting-As')).toBe(actingDid ?? null);
   });
   it('uses the installation fallback when its login is unknown', async () => {
     setup([{ ...installation, accountLogin: null }]);
