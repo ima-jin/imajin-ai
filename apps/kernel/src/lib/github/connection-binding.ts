@@ -3,6 +3,19 @@ import { patBinding } from './pat-binding';
 
 export type GithubLayer = 'employee-connection' | 'org-installation';
 export type GithubCredential = 'pat' | 'oauth' | 'installation';
+export interface GithubTokenBinding {
+  grantId: string;
+  ownerDid: string;
+  audienceDid: string;
+}
+
+export function isGithubTokenBinding(value: unknown): value is GithubTokenBinding {
+  if (!value || typeof value !== 'object') return false;
+  const binding = value as Record<string, unknown>;
+  return Object.keys(binding).length === 3
+    && ['grantId', 'ownerDid', 'audienceDid'].every(key =>
+      typeof binding[key] === 'string' && binding[key].length > 0 && binding[key].length <= 256);
+}
 const PREFIXES = {
   oauth: 'did:imajin:github-connection:',
   installation: 'did:imajin:github-installation:',

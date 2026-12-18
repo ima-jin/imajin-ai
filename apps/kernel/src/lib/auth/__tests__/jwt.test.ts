@@ -21,6 +21,15 @@ const APP_DID = 'did:imajin:agrifortress-webhook';
 const HUMAN_DID = 'did:imajin:borrowed-human';
 
 describe('app-service token attribution (#1800)', () => {
+  it('round-trips the signed GitHub grant selection and bounded expiry', async () => {
+    const githubGrant = { grantId: 'grant', ownerDid: HUMAN_DID, audienceDid: 'did:imajin:github-connection:primary' };
+    const token = await createAppToken({
+      sub: APP_DID, azp: APP_DID, scope: 'github:read', attestationId: 'consent', githubGrant,
+    }, 30);
+    expect(await verifyAppToken(token)).toMatchObject({ githubGrant, scope: 'github:read' });
+    const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    expect(claims.exp - claims.iat).toBe(30);
+  });
   it('mints a service token attributed to the app DID, never a human DID', async () => {
     const token = await createAppServiceToken({ azp: APP_DID, scope: 'supply:read' });
     const payload = await verifyAppToken(token);

@@ -7,14 +7,14 @@ import { isLiveAppAuthorization } from '@/src/lib/auth/live-app-authorization';
 import { mcpOAuthContext } from '@/src/lib/mcp/agent-binding';
 import { getMcpResource } from '@/src/lib/mcp/oauth-config';
 import { mapWithConcurrency } from '@/src/lib/async/sequential';
-import { githubConnectionBinding, type GithubCredential, type GithubLayer } from './connection-binding';
+import { githubConnectionBinding, isGithubTokenBinding, type GithubTokenBinding, type GithubCredential, type GithubLayer } from './connection-binding';
 import { githubAgentLayers } from './agent-layers';
 
 export interface GitAuthority {
   actorDid: string; ownerDid: string; grantId?: string; patLabel?: string;
   credential?: GithubCredential; layer?: GithubLayer; fallback?: GitAuthority;
 }
-type Caller = { actorDid: string; ownerDid?: string; boundOwner?: string; scopes?: GitCapability[] };
+type Caller = { actorDid: string; ownerDid?: string; boundOwner?: string; scopes?: GitCapability[]; githubGrant?: GithubTokenBinding };
 export type GitCapability = 'github:read' | 'github:write';
 const GITHUB_SCOPES: GitCapability[] = ['github:read', 'github:write'];
 
@@ -61,6 +61,7 @@ async function bearerIdentity(request: Request, bearer: string): Promise<Caller 
     || ![APP_TOKEN_DEFAULT_AUDIENCE, getMcpResource()].includes(payload.aud ?? '')) return null;
   const scopes = await liveAuthorization(payload);
   if (scopes.length === 0 || request.headers.has('x-acting-as')) return null;
+  if (payload.githubGrant !== undefined && !isGithubTokenBinding(payload.githubGrant)) return null;
   // OAuth binds an agent subject to a client; legacy PoP tokens authenticate azp.
   // In neither case is a human resource-owner sub the caller of this operation.
   const actorDid = payload.actingFor ? payload.sub : payload.azp;
@@ -69,14 +70,28 @@ async function bearerIdentity(request: Request, bearer: string): Promise<Caller 
   )).limit(1);
   if (identity?.subtype !== 'agent') return null;
   if (payload.actingFor) await mcpOAuthContext(payload);
-  return { actorDid, boundOwner: payload.actingFor, scopes };
+  return { actorDid, boundOwner: payload.actingFor, scopes, githubGrant: payload.githubGrant };
 }
 
 type BoundGrant = { grantId: string; ownerDid: string; audience: unknown; connectionPins?: Record<string, string> | null };
 
+function matchesMintBinding(row: BoundGrant, binding?: GithubTokenBinding) {
+  return !binding || (row.ownerDid === binding.ownerDid && row.grantId === binding.grantId);
+}
+
+function conflictingSelection(binding: GithubTokenBinding | undefined, owner: string | null, grant: string | null) {
+  if (!binding) return false;
+  return (owner && owner !== binding.ownerDid) || (grant && grant !== binding.grantId);
+}
+
+function directAuthority(actorDid: string, ownerDid: string, selected: string | null): GitAuthority | number {
+  return selected && selected !== ownerDid ? 403 : { actorDid, ownerDid };
+}
+
 async function boundAuthority(caller: Caller, row: BoundGrant): Promise<GitAuthority | null> {
   const binding = githubConnectionBinding(row.audience);
   if (!binding) return null;
+  if (caller.githubGrant && binding.targetDid !== caller.githubGrant.audienceDid) return null;
   if (row.connectionPins?.github && row.connectionPins.github !== binding.label) return null;
   for (const capability of caller.scopes ?? []) {
     const grant = await introspectGrant({
@@ -97,10 +112,10 @@ export async function gitAuthority(request: Request): Promise<GitAuthority | num
   if (!caller) return 401;
   const selected = request.headers.get('x-acting-for');
   const grantId = request.headers.get('x-imajin-grant-id');
+  if (conflictingSelection(caller.githubGrant, selected, grantId)) return 403;
   if (request.headers.has('x-imajin-grant-id') && !grantId?.trim()) return 403;
   if (caller.ownerDid) {
-    if (selected && selected !== caller.ownerDid) return 403;
-    return { actorDid: caller.actorDid, ownerDid: caller.ownerDid };
+    return directAuthority(caller.actorDid, caller.ownerDid, selected);
   }
   const layers = await githubAgentLayers(caller.actorDid);
   if (layers === false) return 403;
@@ -115,6 +130,7 @@ export async function gitAuthority(request: Request): Promise<GitAuthority | num
       eq(delegationGrants.status, 'active'), gt(delegationGrants.expiresAt, new Date())));
   const candidates = rows.filter(row => (!selected || row.ownerDid === selected)
     && ownerPermitted(caller, row.ownerDid, layers)
+    && matchesMintBinding(row, caller.githubGrant)
     && (!grantId || row.grantId === grantId));
   const grants = await mapWithConcurrency(candidates, 4, row => boundAuthority(caller, row));
   const authorized = grants.filter((grant): grant is GitAuthority => grant !== null);

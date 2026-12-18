@@ -62,6 +62,7 @@ import { POST as verifyToken } from '@/app/auth/api/apps/token/verify/route';
 import { GET as usableModels } from '@/app/infer/v1/models/usable/route';
 import { verifyAppToken } from '../jwt';
 import { listRegisteredApps } from '@/src/lib/apps/registered-apps';
+import { gitAuthority } from '@/src/lib/github/git-authority';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -702,10 +703,14 @@ describe('real organization provisioning (#3001 ruling a)', () => {
   });
 });
 
-async function appToken(agent: { did: string; keypair: { privateKey: string } }, overrides = {}) {
+async function appToken(agent: { did: string; keypair: { privateKey: string } }, overrides: Record<string, unknown> = {}) {
   const nonce = crypto.generateKeypair().publicKey;
   const timestamp = new Date().toISOString();
-  const signature = crypto.signSync(`${agent.did}:${agent.did}:${nonce}:${timestamp}`, agent.keypair.privateKey);
+  const selected = overrides.github as { grantId: string; ownerDid: string; audienceDid: string } | undefined;
+  const challenge = selected ? JSON.stringify(['github-agent-token:v1', agent.did, agent.did, nonce, timestamp,
+    overrides.scope ?? null, overrides.aud ?? null, selected.grantId, selected.ownerDid, selected.audienceDid])
+    : `${agent.did}:${agent.did}:${nonce}:${timestamp}`;
+  const signature = crypto.signSync(challenge, agent.keypair.privateKey);
   // JWT uses PKCS#8; attestation signing uses the same node key's raw seed.
   vi.stubEnv('AUTH_PRIVATE_KEY', `302e020100300506032b657004220420${nodeKeys.privateKey}`);
   return mintToken(request('apps/token', { body: {
@@ -728,6 +733,54 @@ async function mintRegisteredAgent(org = false) {
 }
 
 describe('agent app registration and token mint (#3294)', () => {
+  it.each([false, true])('mints and uses a real credential-bound GitHub JWT, org installation=%s', async org => {
+    const agent = await mintRegisteredAgent(org);
+    if (org) await database.update(schema.agentProvisions).set({ employeeDid: HUMAN, bindingStatus: 'accepted' })
+      .where(eq(schema.agentProvisions.agentDid, agent.did));
+    const ownerDid = org ? ORG : HUMAN;
+    const audienceDid = org ? 'did:imajin:github-installation:work' : 'did:imajin:github-connection:primary';
+    const issued = await issueGrant({ delegatorDid: ownerDid, actorDid: HUMAN, agentDid: agent.did,
+      capabilities: ['github:read'], audience: { type: 'dids', values: [audienceDid] }, ttlMs: 180_000 });
+    expect(issued).toHaveProperty('grant');
+    if (!('grant' in issued)) throw new Error('fixture grant unavailable');
+    const github = { grantId: issued.grant.grantId, ownerDid, audienceDid };
+    const response = await appToken(agent, { scope: 'github:read', github });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.scopes).toEqual(['github:read']);
+    expect(body.expiresIn).toBeLessThanOrEqual(180);
+    expect(await verifyAppToken(body.token)).toMatchObject({
+      sub: agent.did, azp: agent.did, scope: 'github:read', githubGrant: github,
+    });
+    const proxyRequest = new Request('https://kernel.test/github/api/proxy/user', {
+      headers: { authorization: `Bearer ${body.token}` },
+    });
+    expect(await gitAuthority(proxyRequest)).toMatchObject({ ownerDid, grantId: github.grantId });
+    await revokeGrant({ grantId: github.grantId, requestedBy: ownerDid, actorDid: HUMAN });
+    expect(await gitAuthority(proxyRequest)).toBe(403);
+    const denied = await appToken(agent, { scope: 'github:read', github });
+    expect(await denied.json()).toEqual({ error: 'github_grant_revoked' });
+  });
+
+  it.each([false, true])('upgrades automatic declarations idempotently without changing explicit consent (org=%s)', async org => {
+    const agent = await mintRegisteredAgent(org);
+    await database.update(registrySchema.registryApps).set({ requestedScopes: ['infer:completions', 'infer:usage-read'] });
+    await database.update(schema.attestations).set({ payload: { scopes: ['infer:completions'], explicit: true } })
+      .where(eq(schema.attestations.type, 'app.authorized'));
+    const before = await database.select().from(schema.attestations).where(eq(schema.attestations.type, 'app.authorized'));
+    await backfillAgentApps(nodeKeys.privateKey);
+    await backfillAgentApps(nodeKeys.privateKey);
+    expect(await database.select().from(schema.attestations).where(eq(schema.attestations.type, 'app.authorized'))).toEqual(before);
+    const [app] = await database.select().from(registrySchema.registryApps);
+    expect(app.requestedScopes).toEqual(expect.arrayContaining(['github:read', 'github:write']));
+    const updates = await database.select().from(schema.attestations).where(eq(schema.attestations.type, 'registry.app.updated'));
+    expect(updates).toHaveLength(1);
+    expect(updates[0].subjectDid).toBe(agent.did);
+    expect(crypto.verifySync(updates[0].signature, canonicalize({
+      subject_did: updates[0].subjectDid, type: updates[0].type, context_id: updates[0].contextId,
+      context_type: updates[0].contextType, payload: updates[0].payload, issued_at: updates[0].issuedAt.getTime(),
+    }), nodeKeys.publicKey)).toBe(true);
+  });
   it.each([false, true])('mints a real scoped JWT immediately, with owner-correct provenance (org=%s)', async org => {
     const agent = await mintRegisteredAgent(org);
     const [app] = await database.select().from(registrySchema.registryApps);
@@ -750,7 +803,7 @@ describe('agent app registration and token mint (#3294)', () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(await verifyAppToken(body.token)).toMatchObject({
-      sub: agent.did, azp: agent.did, scope: AGENT_APP_SCOPES.join(' '), attestationId: grant.id,
+      sub: agent.did, azp: agent.did, scope: 'infer:completions infer:usage-read', attestationId: grant.id,
     });
     expect(body.scopes).toEqual(['infer:completions', 'infer:usage-read']);
     fixture.models.mockResolvedValue([{
@@ -843,7 +896,7 @@ describe('agent app registration and token mint (#3294)', () => {
     expect(before.apps[0].appDid).toBe(agent.did);
   });
 
-  it('fills a missing self-grant without rewriting any field of a hand-made registration', async () => {
+  it('does not resurrect withdrawn consent or rewrite a hand-made registration', async () => {
     const agent = await mintRegisteredAgent(true);
     await database.update(registrySchema.registryApps).set({
       name: 'Hand registration', callbackUrl: 'https://manual.invalid/callback',
@@ -855,14 +908,10 @@ describe('agent app registration and token mint (#3294)', () => {
     await backfillAgentApps(nodeKeys.privateKey);
     expect(await database.select().from(registrySchema.registryApps)).toEqual(before);
     const grants = await database.select().from(schema.attestations).where(eq(schema.attestations.type, 'app.authorized'));
-    expect(grants).toHaveLength(2);
-    expect(grants.find(grant => !grant.revokedAt)).toMatchObject({
-      issuerDid: agent.did, subjectDid: agent.did, delegatorDid: ORG,
-      payload: { scopes: ['infer:completions'] },
-    });
+    expect(grants).toHaveLength(1);
+    expect(grants.every(grant => !!grant.revokedAt)).toBe(true);
     const response = await appToken(agent);
-    expect(response.status).toBe(200);
-    expect((await response.json()).scopes).toEqual(['infer:completions']);
+    expect(response.status).toBe(403);
   });
 
   it('uses the recorded org adoption instead of inventing personal ownership', async () => {

@@ -62,6 +62,18 @@ describe('shared app consent behavioral seam (#3008)', () => {
     expect(h.project).not.toHaveBeenCalled();
     expect(h.sign).not.toHaveBeenCalled();
   });
+  it.each([{ revokedAt: new Date() }, { expiresAt: new Date(0) }])(
+    'backfill cannot resurrect consent withdrawn before the shared lock was acquired: %j', async state => {
+      h.rows = [grant('withdrawn', ['infer:completions'], state)];
+      expect(await upsertAppAuthorization({
+        ...consent, scopes: ['github:read', 'github:write'], onlyIfMissing: true,
+      })).toBe('withdrawn');
+      expect(h.values).not.toHaveBeenCalled();
+      expect(h.project).not.toHaveBeenCalled();
+      expect(h.revoke).not.toHaveBeenCalled();
+      expect(h.execute.mock.invocationCallOrder[0]).toBeLessThan(h.orderBy.mock.invocationCallOrder[0]);
+    },
+  );
 
   it('takes a pair-scoped transaction advisory lock before reading live grants', async () => {
     await upsertAppAuthorization(consent);

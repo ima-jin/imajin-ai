@@ -163,13 +163,15 @@ export interface AppTokenPayload {
   isServiceToken?: boolean; // true when typ='app-service+jwt' (no user delegation)
   /** Fixed MCP assigned principal, signed at consent; never a request selector. */
   actingFor?: string;
+  /** Immutable credential selection for GitHub agent tokens. */
+  githubGrant?: import('../github/connection-binding').GithubTokenBinding;
 }
 
 /**
  * Mint a short-lived app token. Caller MUST have already validated the
  * attestation and the app's proof-of-possession.
  */
-export async function createAppToken(payload: AppTokenPayload): Promise<string> {
+export async function createAppToken(payload: AppTokenPayload, expiresIn = APP_TOKEN_EXPIRY_SECONDS): Promise<string> {
   const { privateKey } = await getKeyPair();
 
   return new jose.SignJWT({
@@ -177,12 +179,13 @@ export async function createAppToken(payload: AppTokenPayload): Promise<string> 
     scope: payload.scope,
     attestationId: payload.attestationId,
     ...(payload.actingFor ? { acting_for: payload.actingFor } : {}),
+    ...(payload.githubGrant ? { github_grant: payload.githubGrant } : {}),
   })
     .setProtectedHeader({ alg: 'EdDSA', typ: 'app+jwt' })
     .setSubject(payload.sub)
     .setIssuer(JWT_ISSUER)
     .setIssuedAt()
-    .setExpirationTime(`${APP_TOKEN_EXPIRY_SECONDS}s`)
+    .setExpirationTime(`${expiresIn}s`)
     .setAudience(payload.aud ?? APP_TOKEN_DEFAULT_AUDIENCE)
     .sign(privateKey);
 }
@@ -235,6 +238,7 @@ export async function verifyAppToken(token: string): Promise<AppTokenPayload | n
       attestationId: (payload.attestationId as string) ?? '',
       isServiceToken,
       ...(typeof payload.acting_for === 'string' && payload.acting_for ? { actingFor: payload.acting_for } : {}),
+      ...(payload.github_grant !== undefined ? { githubGrant: payload.github_grant as AppTokenPayload['githubGrant'] } : {}),
     };
   } catch (error) {
     log.error({ err: String(error) }, 'App token verification failed');

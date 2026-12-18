@@ -56,6 +56,32 @@ beforeEach(() => {
 });
 
 describe('git owner authority', () => {
+  const githubGrant = { grantId: 'grant', ownerDid: owner, audienceDid: 'did:imajin:github-pat:writer' };
+  it('uses only the minted grant even when another live grant is available', async () => {
+    verify.mockResolvedValue({ ...payload(), githubGrant });
+    select.mockReturnValue([
+      { ownerDid: owner, grantId: 'grant', audience: { type: 'dids', values: [githubGrant.audienceDid] } },
+      { ownerDid: other, grantId: 'other-grant', audience: { type: 'dids', values: ['did:imajin:github-pat:reader'] } },
+    ]);
+    expect(await gitAuthority(req())).toMatchObject({ ownerDid: owner, grantId: 'grant' });
+    expect(introspect).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    { 'X-Acting-For': other }, { 'X-Imajin-Grant-Id': 'other-grant' },
+  ])('refuses overriding a minted selector %#', async headers => {
+    verify.mockResolvedValue({ ...payload(), githubGrant });
+    expect(await gitAuthority(req(headers))).toBe(403);
+    expect(introspect).not.toHaveBeenCalled();
+  });
+  it('refuses a credential changed since mint instead of falling through', async () => {
+    verify.mockResolvedValue({ ...payload(), githubGrant: { ...githubGrant, audienceDid: 'did:imajin:github-pat:reader' } });
+    expect(await gitAuthority(req())).toBe(403);
+    expect(introspect).not.toHaveBeenCalled();
+  });
+  it('refuses malformed signed grant claims', async () => {
+    verify.mockResolvedValue({ ...payload(), githubGrant: { grantId: 'grant' } });
+    expect(await gitAuthority(req())).toBe(401);
+  });
   const org = 'did:imajin:org';
   function layerRows(employee = true, organization = true, orgConsent = false) {
     layers.mockResolvedValue({ employeeDid: owner, orgDid: org });
