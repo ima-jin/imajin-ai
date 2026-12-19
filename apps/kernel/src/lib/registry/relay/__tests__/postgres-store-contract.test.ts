@@ -42,11 +42,13 @@ beforeAll(async () => {
     /^\s*(?:CREATE|ALTER)[^\n]*\brelay(?:\.|\s*$)/.test(statement));
   await database.exec(statements.join(';') + ';');
   await database.exec(migration);
+  await database.exec(readFileSync(resolve('migrations/0250_relay_index_v0.sql'), 'utf8'));
   store = new PostgresRelayStore(drizzle(database) as never);
 });
 afterAll(async () => { await database.close(); });
 beforeEach(async () => {
   await database.exec(`TRUNCATE ${tables.map((table) => `relay.${table}`).join(', ')}`);
+  await database.exec('TRUNCATE relay.relay_index_rows, relay.relay_index_memberships, relay.relay_index_cursor');
 });
 
 describe('relay 0.55 SQL store contract', () => {

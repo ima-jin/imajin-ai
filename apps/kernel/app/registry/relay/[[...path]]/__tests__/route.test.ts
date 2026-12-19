@@ -49,6 +49,8 @@ vi.mock('@/src/lib/registry/relay/create-relay', () => ({
   createCustomRelay: mockCreateCustomRelay,
 }));
 
+vi.mock('@/src/lib/registry/relay/index-worker', () => ({ startIndexWorker: vi.fn() }));
+
 vi.mock('drizzle-orm', () => ({ eq: (...args: unknown[]) => ({ eq: args }) }));
 
 vi.mock('@/src/db', () => ({

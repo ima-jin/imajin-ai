@@ -52,10 +52,15 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version: '1.26'
 
       - name: Clone DFOS repo
-        run: git clone --depth 1 https://github.com/metalabel/dfos.git
+        # v0.55.0, immutable release commit matching our installed relay.
+        run: |
+          git init dfos
+          git -C dfos remote add origin https://github.com/metalabel/dfos.git
+          git -C dfos fetch --depth 1 origin 0d09b39c3079b7c9f25f0845fd6c2a63db9a67cd
+          git -C dfos checkout --detach FETCH_HEAD
 
       - name: Run conformance tests
         # Conformance suite moved to its own Go module: packages/relay-conformance

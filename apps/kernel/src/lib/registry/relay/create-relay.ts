@@ -10,6 +10,7 @@ export async function createCustomRelay(options: {
 }): Promise<CreatedRelay> {
   return await createRelay({
     ...options,
+    indexProjection: 'external',
     authority: process.env.RELAY_AUTHORITY,
     // The Next proxy is the sole operation-write gate (#2132, #3307).
     // API-AUTH proofs cannot replace the ruled DFOS JWT + Imajin schemes.

@@ -32,6 +32,7 @@ import {
   relayPublicCredentials,
 } from '@/src/db/schemas/relay';
 import { mapWithConcurrency } from '@/src/lib/async/sequential';
+import { PostgresIndexStore } from './postgres-index-store';
 
 /** Max document blob reads in flight while assembling one `getDocuments` page. */
 const DOCUMENT_BLOB_READ_CONCURRENCY = 5;
@@ -113,8 +114,7 @@ function validateOperationCommit(batch: OperationCommit): void {
   }
 }
 
-export class PostgresRelayStore implements RelayStore, RelayWriteStore, RelayWriterState {
-  constructor(private readonly db: PostgresJsDatabase<Record<string, unknown>>) {}
+export class PostgresRelayStore extends PostgresIndexStore implements RelayStore, RelayWriteStore, RelayWriterState {
 
   async commit(batch: CommitBatch): Promise<CommitResult> {
     return await this.db.transaction(async (tx) => {
