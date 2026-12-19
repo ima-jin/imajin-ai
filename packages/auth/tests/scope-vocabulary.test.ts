@@ -18,11 +18,16 @@ import {
   scopesForConnector,
   scopesForSurface,
   allScopes,
+  canonicalScope,
+  scopeSpellings,
+  hasScope,
   type ConnectorId,
   type ConnectorScopeEntry,
   type Scope,
 } from '../src/scope-vocabulary';
 import { SCOPES, validateScopes } from '../src/scopes';
+import { allGrantScopes } from '../src/grant-scopes';
+import { validateProvidedScopes } from '../src/app-scopes';
 
 const CONNECTOR_IDS: readonly ConnectorId[] = ['mcp', 'github', 'discord', 'gemini', 'anthropic', 'xai', 'openai', 'moonshot', 'zai', 'local', 'openrouter', 'gcp', 'quickbooks', 'warp', 'stripe', 'google', 'typesafe'];
 
@@ -61,7 +66,7 @@ describe('SCOPE_VOCABULARY structure', () => {
    * way — this widens the shape, not the character set.
    */
   it('uses `surface:verb`-shaped scope strings, with an optional third segment', () => {
-    const malformed = SCOPE_VOCABULARY.map((e) => e.scope).filter((s) => !/^[a-z]+:[a-z-]+(:[a-z-]+)?$/.test(s));
+    const malformed = SCOPE_VOCABULARY.map((e) => e.scope).filter((s) => !/^[a-z-]+:[a-z-]+(:[a-z-]+)?$/.test(s));
     expect(malformed).toEqual([]);
   });
 
@@ -89,6 +94,69 @@ describe('SCOPE_VOCABULARY structure', () => {
     const empty = CONNECTOR_IDS.filter((id) => scopesForConnector(id).length === 0);
     expect(empty).toEqual([]);
   });
+});
+
+/** Distinct families must not be a root plus a suffix (infer / inference). */
+function confusablePrefixes(scopes: readonly string[]): string[][] {
+  const prefixes = [...new Set(scopes.map((scope) => scope.split(':')[0]))];
+  return prefixes.flatMap((root) => prefixes
+    .filter((prefix) => prefix !== root && prefix.startsWith(root))
+    .map((prefix) => [root, prefix]));
+}
+
+describe('#3321 — intent capture vocabulary', () => {
+  it.each(['inference', 'intent-capture'])('does not let an app claim the %s namespace as its own authority', (slug) => {
+    const scopes = [`${slug}:read`, `${slug}:write`, `${slug}:custom`];
+    expect(validateProvidedScopes(scopes, { slug })).toEqual({ valid: [], invalid: scopes });
+  });
+  it('has no scope-family prefixes differing only by a suffix of the same root', () => {
+    expect(confusablePrefixes([...allScopes(), ...allGrantScopes()])).toEqual([]);
+  });
+
+  it('detects the original collision and rejects even compound extensions of the infer root', () => {
+    expect(confusablePrefixes(['infer:chat', 'inference:read'])).toEqual([['infer', 'inference']]);
+    expect(confusablePrefixes(['infer:chat', 'inference-capture:read'])).toEqual([['infer', 'inference-capture']]);
+    expect(confusablePrefixes(['intent-capture:read', 'intent-capture:write', 'infer:chat'])).toEqual([]);
+  });
+
+  it.each([
+    ['read', 'Read intent-capture session results', 'Read intent-capture session status and attestations', 'silent'],
+    ['write', 'Capture intent and sign attestations', 'Run intent capture and sign attestations on your behalf', 'owner-only'],
+  ])('labels %s capture distinctly without changing ownership or release tier', (verb, label, manifestLabel, tier) => {
+    const scope = `intent-capture:${verb}`;
+    const entry = scopeEntry(scope) as ConnectorScopeEntry;
+    expect(entry).toMatchObject({ connector: 'mcp', verb, surface: 'inference', label });
+    expect(manifestLabelForScope(entry)).toBe(manifestLabel);
+    expect(uiLabelForScope(entry)).toBe(manifestLabel);
+    expect(deriveScopeReleaseTier(entry)).toBe(tier);
+    expect(isServiceEligibleScope(entry)).toBe(false);
+    expect(allScopes()).not.toContain(`inference:${verb}`);
+    expect(allGrantScopes()).toContain(scope);
+  });
+
+  it.each(['read', 'write'])('accepts the legacy %s spelling only as the same capability', (verb) => {
+    const old = `inference:${verb}`;
+    const canonical = `intent-capture:${verb}`;
+    expect(canonicalScope(old)).toBe(canonical);
+    expect(canonicalScope(canonical)).toBe(canonical);
+    expect(scopeSpellings(old)).toEqual([canonical, old]);
+    expect(scopeSpellings(canonical)).toEqual([canonical, old]);
+    expect(hasScope(new Set([old]), canonical)).toBe(true);
+    expect(hasScope([canonical], old)).toBe(true);
+    expect(scopeEntry(old)).toBe(scopeEntry(canonical));
+    expect(validateScopes([old])).toEqual({ valid: [canonical], invalid: [] });
+    expect(hasScope([old], `intent-capture:${verb === 'read' ? 'write' : 'read'}`)).toBe(false);
+  });
+
+  it.each(['infer:chat', 'infer:completions', 'infer:provide', 'infer:usage-read', 'inference:*', 'inference:destroy', 'inference:read:all', 'Inference:read', 'toString'])(
+    'does not alias %s or let it authorize capture', (scope) => {
+      expect(canonicalScope(scope)).toBe(scope);
+      expect(scopeSpellings(scope)).toEqual([scope]);
+      expect(hasScope([scope], 'intent-capture:read')).toBe(false);
+      expect(hasScope([scope], 'intent-capture:write')).toBe(false);
+      if (!scope.startsWith('infer:')) expect(validateScopes([scope]).invalid).toEqual([scope]);
+    },
+  );
 });
 
 // ── The #1196 2×2 ─────────────────────────────────────────────────────────────

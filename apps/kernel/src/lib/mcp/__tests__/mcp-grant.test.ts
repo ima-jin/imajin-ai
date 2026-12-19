@@ -58,6 +58,22 @@ function revokedRow(scopes: string[], appDid: string = MCP_DID): Row {
 }
 
 describe('resolveActiveMcpGrant', () => {
+  it.each([OWNER, 'did:imajin:org'])('keeps legacy capture grants bound to owner %s and client', async (did) => {
+    h.rows.splice(0, h.rows.length, { ...activeRow(['inference:read'], CLIENT_A), did });
+    expect(await resolveActiveMcpGrant(did, 'intent-capture:read', CLIENT_A)).toBe(true);
+    expect(await resolveActiveMcpGrant(did, 'intent-capture:write', CLIENT_A)).toBe(false);
+    expect(await resolveActiveMcpGrant(did, 'intent-capture:read', CLIENT_B)).toBe(false);
+    expect(await resolveActiveMcpGrant('did:imajin:other', 'intent-capture:read', CLIENT_A)).toBe(false);
+    h.rows[0].status = 'revoked';
+    expect(await resolveActiveMcpGrant(did, 'intent-capture:read', CLIENT_A)).toBe(false);
+  });
+
+  it('accepts the write alias without authorizing read or passthrough', async () => {
+    h.rows.splice(0, h.rows.length, activeRow(['inference:write']));
+    expect(await resolveActiveMcpGrant(OWNER, 'intent-capture:write')).toBe(true);
+    expect(await resolveActiveMcpGrant(OWNER, 'intent-capture:read')).toBe(false);
+    expect(await resolveActiveMcpGrant(OWNER, 'infer:chat')).toBe(false);
+  });
   it('returns true when an active row holds the requested scope', async () => {
     h.rows.splice(0, h.rows.length, activeRow(['media:read', 'media:write']));
     expect(await resolveActiveMcpGrant(OWNER, 'media:read')).toBe(true);

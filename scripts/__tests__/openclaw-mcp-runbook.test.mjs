@@ -19,7 +19,7 @@ describe('operator runbook acceptance contract', () => {
   });
   it('requests only actual MCP scopes and preserves direct identity and attestation flows', () => {
     expect(blocks[1].every(scope => MCP_SCOPE_SET.has(scope))).toBe(true);
-    expect(blocks[1]).toEqual(expect.arrayContaining(['media:read', 'discovery:read', 'warp:dispatch', 'inference:write']));
+    expect(blocks[1]).toEqual(expect.arrayContaining(['media:read', 'discovery:read', 'warp:dispatch', 'intent-capture:write']));
     expect(text).toContain('`identity:read` is a platform scope');
     expect(text).toContain('`attestations:write` is not an MCP scope');
     expect(text).toContain('inbound-message listener');

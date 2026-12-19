@@ -24,6 +24,7 @@ import { resolveConnectorOwnerDid } from '@/src/lib/kernel/connector-owner-did';
 import { connectionSlot } from './connection-slots';
 import { withConnectorConnection } from './connector-connection-context';
 import { ConnectionPinError, resolveGrantConnectionPin } from './grant-connection-pins';
+import { canonicalScope } from '@imajin/auth/scope-vocabulary';
 
 const log = createLogger('kernel');
 
@@ -178,7 +179,7 @@ export function createConnectorScopeManifestRoute(
       );
     }
 
-    const requestedScopes = body.scopes.filter((s): s is string => typeof s === 'string');
+    const requestedScopes = body.scopes.filter((s): s is string => typeof s === 'string').map((scope) => canonicalScope(scope));
     const unknownScopes = requestedScopes.filter((s) => !validScopeSet.has(s));
     if (unknownScopes.length > 0) {
       return NextResponse.json(

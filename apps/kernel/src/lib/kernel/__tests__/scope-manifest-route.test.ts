@@ -110,6 +110,32 @@ function makeRequest(opts: { body?: unknown; slot?: string } = {}) {
 
 const VALID_SCOPES = ['test:read', 'test:write'] as const;
 
+describe('#3321 — legacy capture manifest requests', () => {
+  beforeEach(() => { h.authResult = { identity: {} }; });
+
+  it.each(['did:imajin:owner', 'did:imajin:org'])('publishes only the canonical read capability for acting identity %s', async (ownerDid) => {
+    const stubs = makeStubs({ activeScopes: ['intent-capture:read'] });
+    const { POST } = createConnectorScopeManifestRoute({
+      name: 'MCP', validScopes: ['intent-capture:read', 'intent-capture:write'], ...stubs,
+      resolveOwner: vi.fn(async () => ({ ok: true as const, ownerDid })),
+    });
+    const res = await POST(makeRequest({ body: { scopes: ['inference:read'] } }));
+    expect(res.status).toBe(200);
+    expect(stubs.publish).toHaveBeenCalledWith(ownerDid, ['intent-capture:read']);
+    expect(stubs.readActiveScopes).toHaveBeenCalledWith(ownerDid);
+    expect((await res.json()).activeScopes).toEqual(['intent-capture:read']);
+  });
+
+  it.each(['infer:chat', 'inference:*', 'inference:read:all'])('rejects non-exact alias %s before publication', async (scope) => {
+    const stubs = makeStubs();
+    const { POST } = createConnectorScopeManifestRoute({
+      name: 'MCP', validScopes: ['intent-capture:read', 'intent-capture:write'], ...stubs,
+    });
+    expect((await POST(makeRequest({ body: { scopes: [scope] } }))).status).toBe(400);
+    expect(stubs.publish).not.toHaveBeenCalled();
+  });
+});
+
 describe('connection selectors', () => {
   beforeEach(() => { h.authResult = { identity: {} }; });
 

@@ -34,6 +34,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { db, channelLinks } from '@/src/db';
 import { MCP_CONNECTOR_DID, MCP_CHANNEL } from './oauth-config';
+import { hasScope } from '@imajin/auth/scope-vocabulary';
 
 /**
  * Return `true` iff an active `auth.channel_links` row exists for this DID +
@@ -80,7 +81,7 @@ export async function resolveActiveMcpGrant(
 
   return rows.some((row) => {
     const scopes = Array.isArray(row.scopes) ? (row.scopes as string[]) : [];
-    return scopes.includes(scope);
+    return hasScope(scopes, scope);
   });
 }
 

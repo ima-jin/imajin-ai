@@ -33,6 +33,26 @@ describe('unbound MCP OAuth human authority', () => {
   });
 });
 
+describe('#3321 — consent-bound legacy capture scopes', () => {
+  it.each(['did:imajin:human', 'did:imajin:org'])('matches exact alias consent while retaining principal %s', async (principalDid) => {
+    const binding = { agentDid: payload.sub, principalDid, consentedByDid: 'did:imajin:human' };
+    vi.mocked(listServiceOf).mockResolvedValue([principalDid]);
+    function setup() {
+      mocks.limit.mockReset().mockResolvedValueOnce([{
+        issuerDid: payload.sub, subjectDid: payload.azp, type: 'app.authorized', revokedAt: null,
+        payload: { scopes: ['inference:read'], agentBinding: binding },
+      }]).mockResolvedValueOnce([{ id: 'client' }]);
+    }
+    setup();
+    const bound = { ...payload, actingFor: principalDid, scope: 'intent-capture:read' };
+    expect(await mcpOAuthContext(bound)).toMatchObject({ did: payload.sub, actingFor: principalDid });
+    for (const scope of ['intent-capture:write', 'infer:chat']) {
+      setup();
+      await expect(mcpOAuthContext({ ...bound, scope })).rejects.toMatchObject({ code: 'agent_authorization_required' });
+    }
+  });
+});
+
 describe('consent-bound MCP agent authority (#3599)', () => {
   const binding = {
     agentDid: payload.sub, principalDid: 'did:imajin:artifact', consentedByDid: 'did:imajin:employee',

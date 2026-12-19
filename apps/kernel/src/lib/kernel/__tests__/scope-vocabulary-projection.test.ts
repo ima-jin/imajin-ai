@@ -119,8 +119,8 @@ describe('pinned scope sets (change these deliberately)', () => {
       // #1679 — re-homed from the Warp card, which could not grant it without a
       // sealed Agent key.
       'discovery:read',
-      'inference:read',
-      'inference:write',
+      'intent-capture:read',
+      'intent-capture:write',
       // #1730 — corpus proxy tools.
       'corpus:read',
       'corpus:write',
@@ -207,8 +207,8 @@ describe('pinned scope sets (change these deliberately)', () => {
       'google:search-console:read',
       'google:business-profile:read',
       'discovery:read',
-      'inference:read',
-      'inference:write',
+      'intent-capture:read',
+      'intent-capture:write',
       // #1730 — corpus proxy tools.
       'corpus:read',
       'corpus:write',
@@ -338,8 +338,8 @@ describe('derived descriptors match the pre-#1253 literals exactly', () => {
       // who had it on their Warp manifest re-toggle it here once.
       'discovery:read': { verb: 'read', surface: 'discovery', label: 'Read the node API specs, scope vocabulary, and your connector status', release: { discloses_others: false, sensitive: false } },
       // #1298 — new descriptors, not migrated literals.
-      'inference:read': { verb: 'read', surface: 'inference', label: 'Read inference session status and attestations', release: { discloses_others: false, sensitive: false } },
-      'inference:write': { verb: 'write', surface: 'inference', label: 'Trigger the inference pipeline and sign attestations on your behalf', release: { discloses_others: false, sensitive: true, viewer: MCP_DID } },
+      'intent-capture:read': { verb: 'read', surface: 'inference', label: 'Read intent-capture session status and attestations', release: { discloses_others: false, sensitive: false } },
+      'intent-capture:write': { verb: 'write', surface: 'inference', label: 'Run intent capture and sign attestations on your behalf', release: { discloses_others: false, sensitive: true, viewer: MCP_DID } },
       // #1730 — corpus proxy tools.
       'corpus:read': { verb: 'read', surface: 'corpus', label: 'Read and search your corpus', release: { discloses_others: false, sensitive: false } },
       'corpus:write': { verb: 'write', surface: 'corpus', label: 'Load and sync your corpus sources', release: { discloses_others: false, sensitive: false, release: 'on-consent', viewer: MCP_DID } },
@@ -608,8 +608,8 @@ describe('#1679 — discovery:read is not gated behind a credential', () => {
 
 // ── #1298 ─ the inference MCP surface has scopes of its own ───────────────────
 
-describe('#1298 — inference:* is grantable end-to-end and independent of media:*', () => {
-  it.each(['inference:read', 'inference:write'])('reaches every MCP projection for %s', (scope) => {
+describe('#1298 — intent-capture:* is grantable end-to-end and independent of media:*', () => {
+  it.each(['intent-capture:read', 'intent-capture:write'])('reaches every MCP projection for %s', (scope) => {
     expect(isKnownScope(scope)).toBe(true);
     expect(MCP_SCOPE_SET.has(scope)).toBe(true);
     expect(filterGrantedScopes(scope)).toEqual([scope]);
@@ -618,9 +618,9 @@ describe('#1298 — inference:* is grantable end-to-end and independent of media
     expect(getConnector('mcp')?.scopes.map((s) => s.name)).toContain(scope);
   });
 
-  it('leaves inference:read silent — reading your own session needs no consent row', () => {
-    expect(scopeReleaseClass('mcp', 'inference:read')).toBe('silent');
-    expect(requiresConsentRow('mcp', 'inference:read')).toBe(false);
+  it('leaves intent-capture:read silent — reading your own session needs no consent row', () => {
+    expect(scopeReleaseClass('mcp', 'intent-capture:read')).toBe('silent');
+    expect(requiresConsentRow('mcp', 'intent-capture:read')).toBe(false);
   });
 
   /**
@@ -628,10 +628,10 @@ describe('#1298 — inference:* is grantable end-to-end and independent of media
    * attestation signed on the owner's behalf, which is credential-grade. Stricter
    * than `media:write`, whose on-consent tier is an explicit override.
    */
-  it('derives owner-only for inference:write, so publishing it records consent', () => {
-    expect(scopeReleaseClass('mcp', 'inference:write')).toBe('owner-only');
-    expect(requiresConsentRow('mcp', 'inference:write')).toBe(true);
-    expect(connectorScopeDescriptors('mcp')['inference:write'].release.viewer).toBe(MCP_DID);
+  it('derives owner-only for intent-capture:write, so publishing it records consent', () => {
+    expect(scopeReleaseClass('mcp', 'intent-capture:write')).toBe('owner-only');
+    expect(requiresConsentRow('mcp', 'intent-capture:write')).toBe(true);
+    expect(connectorScopeDescriptors('mcp')['intent-capture:write'].release.viewer).toBe(MCP_DID);
   });
 
   /**
@@ -639,11 +639,11 @@ describe('#1298 — inference:* is grantable end-to-end and independent of media
    * survives filtering on its own and drags nothing else along.
    */
   it('does not travel with the media scopes in either direction', () => {
-    expect(filterGrantedScopes('media:read media:write')).not.toContain('inference:write');
-    expect(filterGrantedScopes('media:read media:write')).not.toContain('inference:read');
-    expect(filterGrantedScopes('inference:read inference:write')).toEqual([
-      'inference:read',
-      'inference:write',
+    expect(filterGrantedScopes('media:read media:write')).not.toContain('intent-capture:write');
+    expect(filterGrantedScopes('media:read media:write')).not.toContain('intent-capture:read');
+    expect(filterGrantedScopes('intent-capture:read intent-capture:write')).toEqual([
+      'intent-capture:read',
+      'intent-capture:write',
     ]);
   });
 });
@@ -686,8 +686,8 @@ describe('requiresConsentRow', () => {
     expect(requiresConsentRow('mcp', 'media:read')).toBe(false);
     expect(requiresConsentRow('mcp', 'media:write')).toBe(true);
     expect(requiresConsentRow('mcp', 'media:share')).toBe(true);
-    expect(requiresConsentRow('mcp', 'inference:read')).toBe(false);
-    expect(requiresConsentRow('mcp', 'inference:write')).toBe(true);
+    expect(requiresConsentRow('mcp', 'intent-capture:read')).toBe(false);
+    expect(requiresConsentRow('mcp', 'intent-capture:write')).toBe(true);
     expect(requiresConsentRow('gemini', 'gemini:infer')).toBe(true);
   });
 

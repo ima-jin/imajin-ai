@@ -81,8 +81,8 @@ Register and request this MCP scope set for the existing Jin surface:
   "connections:read",
   "discovery:read",
   "warp:dispatch",
-  "inference:read",
-  "inference:write"
+  "intent-capture:read",
+  "intent-capture:write"
 ]
 ```
 
@@ -93,7 +93,7 @@ Register and request this MCP scope set for the existing Jin surface:
   share-by-name uses `connections:read`. Data tools retain the agent subject's
   data namespace; selecting a payer does not silently transfer library ownership.
 - **Attest**: inference status/capture and their attestations use
-  `inference:read` / `inference:write`. General plugin attestation operations
+  `intent-capture:read` / `intent-capture:write`. General plugin attestation operations
   remain on the plugin path: `attestations:write` is not an MCP scope.
 - **Discover**: `discovery:read` enables `imajin_list_api_specs`,
   `imajin_get_api_spec`, `imajin_list_scopes`, and `imajin_get_scope_manifest`.
@@ -109,6 +109,11 @@ including retained direct paths, rather than claiming every verb became MCP.
 Scopes are bounded by client registration, the MCP vocabulary and explicit
 consent. Agent refresh can narrow scopes but cannot widen past that consent;
 new scopes or a different assignment require fresh consent.
+The former `inference:read` / `inference:write` spellings remain exact
+read-to-read / write-to-write aliases for one release; new registrations and
+consent screens use `intent-capture:*`. These scopes authorize the intention
+capture/status tools, never the `infer:*` completions passthrough. Existing signed
+grants remain intact, and refresh emits the canonical spelling.
 Agent-bound consent accepts MCP-native and Warp scopes only. Other connector
 adapters have not acquired fixed-assignment handling here; requesting their
 scopes returns `agent_scope_unsupported` rather than spending agent or gateway

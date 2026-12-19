@@ -572,7 +572,7 @@ export const SCOPE_VOCABULARY = [
     manifestLabel: 'Read the node API specs, scope vocabulary, and your connector status',
     uiLabel: 'Read API specs, scope vocabulary, and your connector status' },
 
-  // ── MCP inference surface (#1298) — decoupled from media:*
+  // ── MCP inference capture (#1298, #3321) — distinct from infer:* passthrough
   //
   // The inference MCP tools used to gate on `media:write` / `media:read`, so any
   // agent that could upload a file could also run the intention-inference
@@ -583,13 +583,13 @@ export const SCOPE_VOCABULARY = [
   //
   // Appended rather than slotted into the MCP block above so the externally
   // visible `scopes_supported` ordering only grows at the tail.
-  { scope: 'inference:read', connector: 'mcp', verb: 'read', surface: 'inference', classification: SELF_ONLY, surfaces: MCP_TOKENS,
-    label: 'Read inference session results', manifestLabel: 'Read inference session status and attestations' },
+  { scope: 'intent-capture:read', connector: 'mcp', verb: 'read', surface: 'inference', classification: SELF_ONLY, surfaces: MCP_TOKENS,
+    label: 'Read intent-capture session results', manifestLabel: 'Read intent-capture session status and attestations' },
   // Signs attestations on the owner's behalf — same quadrant as `gemini:infer`
   // (SELF_SENSITIVE), so the 2×2 derives `owner-only` and publishing it writes a
   // consent row. Deliberately stricter than `media:write`'s on-consent override.
-  { scope: 'inference:write', connector: 'mcp', verb: 'write', surface: 'inference', classification: SELF_SENSITIVE, surfaces: MCP_TOKENS,
-    label: 'Trigger inference and sign attestations', manifestLabel: 'Trigger the inference pipeline and sign attestations on your behalf' },
+  { scope: 'intent-capture:write', connector: 'mcp', verb: 'write', surface: 'inference', classification: SELF_SENSITIVE, surfaces: MCP_TOKENS,
+    label: 'Capture intent and sign attestations', manifestLabel: 'Run intent capture and sign attestations on your behalf' },
 
   // ── Corpus proxy tools (#1730)
   //
@@ -754,11 +754,36 @@ export function serviceEligibleScopes(): readonly string[] {
 
 // ── Lookups ───────────────────────────────────────────────────────────────────
 
+// One-release compatibility (#3321): retain through v0.9.5; remove in v0.9.6
+// (#3670, parent #1922). If landing shifts, remove in the following release.
+// Do not infer aliases from prefixes: infer:* is a separate passthrough family.
+const SCOPE_ALIASES: ReadonlyMap<string, string> = new Map([
+  ['inference:read', 'intent-capture:read'],
+  ['inference:write', 'intent-capture:write'],
+]);
+
+/** Canonical spelling only; does not validate or grant a scope. */
+export function canonicalScope(scope: string): string {
+  return SCOPE_ALIASES.get(scope) ?? scope;
+}
+
+/** Exact equivalent spellings for querying retained grants without rewriting history. */
+export function scopeSpellings(scope: string): string[] {
+  const canonical = canonicalScope(scope);
+  return [canonical, ...[...SCOPE_ALIASES].filter(([, value]) => value === canonical).map(([key]) => key)];
+}
+
+/** Read/write stay independent; unknown strings receive no alias treatment. */
+export function hasScope(scopes: Iterable<string>, required: string): boolean {
+  const canonical = canonicalScope(required);
+  return [...scopes].some((scope) => canonicalScope(scope) === canonical);
+}
+
 const BY_SCOPE = new Map<string, ScopeVocabularyEntry>(ENTRIES.map((e) => [e.scope, e]));
 
 /** Look up one entry, or undefined for an unknown scope string. */
 export function scopeEntry(scope: string): ScopeVocabularyEntry | undefined {
-  return BY_SCOPE.get(scope);
+  return BY_SCOPE.get(canonicalScope(scope));
 }
 
 /** True iff the scope exists in the vocabulary. */

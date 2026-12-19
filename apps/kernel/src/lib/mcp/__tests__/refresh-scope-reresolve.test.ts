@@ -26,6 +26,12 @@ const h = vi.hoisted(() => ({
   minted: [] as Record<string, unknown>[],
   /** Every `.set()` payload, tagged by table — used to assert revocations. */
   updates: [] as { table: string; values: Record<string, unknown> }[],
+  binding: undefined as { agentDid: string; principalDid: string; consentedByDid: string } | undefined,
+}));
+
+vi.mock('../agent-binding', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../agent-binding')>(),
+  oauthAgentBinding: vi.fn(async () => h.binding),
 }));
 
 vi.mock('next/server', () => ({
@@ -92,6 +98,27 @@ vi.mock('@/src/db', () => {
   };
 });
 
+describe('#3321 — legacy capture refresh consent', () => {
+  it.each(['did:imajin:human', 'did:imajin:org'])('keeps legacy read consent for principal %s without adding write', async (principalDid) => {
+    h.binding = { agentDid: 'did:imajin:agent', principalDid, consentedByDid: 'did:imajin:human' };
+    h.refreshRow = { ...h.refreshRow, userDid: h.binding.agentDid, scope: 'inference:read' };
+    h.clientRow = { ...h.clientRow, requestedScopes: ['intent-capture:read', 'intent-capture:write'] };
+    expect((await callRefresh()).status).toBe(200);
+    expect(mintedScope()).toBe('intent-capture:read');
+    expect(successorScope()).toBe('intent-capture:read');
+    expect(h.minted[0]).toMatchObject({ sub: h.binding.agentDid, actingFor: principalDid });
+  });
+
+  it('does not turn old read consent into a write-only registration', async () => {
+    h.binding = { agentDid: 'did:imajin:agent', principalDid: 'did:imajin:org', consentedByDid: 'did:imajin:human' };
+    h.refreshRow = { ...h.refreshRow, scope: 'inference:read' };
+    h.clientRow = { ...h.clientRow, requestedScopes: ['intent-capture:write'] };
+    expect(await (await callRefresh()).json()).toMatchObject({ error: 'invalid_scope' });
+    expect(h.minted).toEqual([]);
+    expect(h.updates).toEqual([]);
+  });
+});
+
 vi.mock('@/src/lib/auth/jwt', () => ({
   createAppToken: vi.fn(async (claims: Record<string, unknown>) => {
     h.minted.push(claims);
@@ -145,6 +172,7 @@ function successorScope(): string {
 }
 
 beforeEach(() => {
+  h.binding = undefined;
   h.inserted = [];
   h.minted = [];
   h.updates = [];

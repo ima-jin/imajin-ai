@@ -76,7 +76,7 @@ async function delegatedSpeaker(caller: ConnectionCaller): Promise<VerifiedTurnS
   const { introspectGrant } = await import('@/src/lib/auth/grants');
   const grant = await introspectGrant({
     agentDid: caller.actorDid, delegatorDid: caller.actingFor, targetDid: caller.actingFor,
-    capability: 'inference:write',
+    capability: 'intent-capture:write',
   });
   return grant.authorized && grant.grantId
     ? { speakerDid: caller.actingFor, speakerReferenceId: grant.grantId } : undefined;

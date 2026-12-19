@@ -120,7 +120,7 @@ describe('turn speaker references', () => {
     h.grant.mockResolvedValue({ authorized: true, grantId: 'grant_inference' });
     expect(await resolveTurnSpeaker(null, delegated, ORG)).toEqual({ speakerDid: HUMAN, speakerReferenceId: 'grant_inference' });
     expect(h.grant).toHaveBeenLastCalledWith({
-      agentDid: BOT, delegatorDid: HUMAN, targetDid: HUMAN, capability: 'inference:write',
+      agentDid: BOT, delegatorDid: HUMAN, targetDid: HUMAN, capability: 'intent-capture:write',
     });
     // A supplied bad event never downgrades to otherwise valid delegated evidence.
     expect(await resolveTurnSpeaker('msg_missing', delegated, ORG)).toBeUndefined();
