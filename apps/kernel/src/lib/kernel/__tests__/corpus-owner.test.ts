@@ -3,6 +3,8 @@ import { authorizeCorpusOwner, resolveCorpusDid } from '../corpus-owner';
 import { introspectGrant } from '../../auth/grants';
 
 vi.mock('../../auth/grants', () => ({ introspectGrant: vi.fn() }));
+vi.mock('../../auth/group-membership', () => ({ isActiveGroupMember: vi.fn(async () => false) }));
+vi.mock('@/src/db', () => ({ db: {} }));
 beforeEach(() => vi.clearAllMocks());
 describe('owner grant boundary', () => {
   it.each(['did:imajin:jin', 'did:imajin:ryan'])('requires an owner-issued, target-bound read grant for %s', async principalDid => {

@@ -41,11 +41,13 @@ async function handle(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: 'Unknown corpus argument' }, { status: 400 });
   }
   try {
-    // Coarse X-Acting-For assignment must never substitute for a corpus grant.
-    // Human org context still uses the verified acting DID, not the session DID.
+    // Keep acting identity defaults, but retain the signer for live role checks
+    // and audit. Coarse agent assignment never substitutes for a scoped grant.
     const did = resolveComposedBy(auth.identity) ?? resolveActingDid(auth.identity);
     const content = await tool.handler(input as Record<string, unknown>, {
       did, appDid: 'kernel:corpus-api', scopes: new Set(),
+      ...(auth.identity.actingFor ? { actingFor: auth.identity.actingFor } : {}),
+      ...(auth.identity.actingAs ? { connectionCaller: { actorDid: auth.identity.id } } : {}),
     });
     return NextResponse.json(JSON.parse(content[0].text), { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {

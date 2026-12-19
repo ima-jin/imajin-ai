@@ -32,19 +32,27 @@ const GROUP_SCOPES = ['business', 'community', 'family'] as const;
  */
 export async function isActiveGroupMember(
   ownerDid: string, requesterDid: string, database: Pick<typeof db, 'select'> = db,
+  options: { roles?: readonly string[]; service?: string; activeHuman?: boolean } = {},
 ): Promise<boolean> {
   const [owner] = await database
-    .select({ scope: identities.scope })
+    .select({ scope: identities.scope, suspendedAt: identities.suspendedAt })
     .from(identities)
     .where(eq(identities.id, ownerDid))
     .limit(1);
 
-  if (!owner || !(GROUP_SCOPES as readonly string[]).includes(owner.scope)) {
+  if (!owner || !(GROUP_SCOPES as readonly string[]).includes(owner.scope)
+    || (options.activeHuman && owner.suspendedAt)) {
     return false;
   }
 
+  if (options.activeHuman) {
+    const [requester] = await database.select({ subtype: identities.subtype, suspendedAt: identities.suspendedAt })
+      .from(identities).where(eq(identities.id, requesterDid)).limit(1);
+    if (requester?.subtype !== 'human' || requester.suspendedAt) return false;
+  }
+
   const [membership] = await database
-    .select({ memberDid: identityMembers.memberDid })
+    .select({ memberDid: identityMembers.memberDid, role: identityMembers.role, allowedServices: identityMembers.allowedServices })
     .from(identityMembers)
     .where(
       and(
@@ -55,5 +63,7 @@ export async function isActiveGroupMember(
     )
     .limit(1);
 
-  return Boolean(membership);
+  return Boolean(membership
+    && (!options.roles || options.roles.includes(membership.role))
+    && (!options.service || membership.allowedServices === null || membership.allowedServices?.includes(options.service)));
 }

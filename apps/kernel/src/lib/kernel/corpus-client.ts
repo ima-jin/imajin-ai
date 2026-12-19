@@ -16,6 +16,7 @@ import type { CorpusAccessScope } from './corpus-access-claim';
 import { corpusErrorMessage, corpusHttpRequest } from './corpus-http';
 import { forEachSequential } from '../async/sequential';
 import { ConnectionRemovedError } from './connection-slots';
+import type { CorpusCallContext } from './corpus-call-context';
 
 export interface CorpusSourceFreshness {
   source: string;
@@ -121,8 +122,9 @@ export async function corpusRequest(
   body?: unknown,
   targetDid?: string,
   tool?: string,
+  context?: CorpusCallContext,
 ): Promise<unknown> {
-  const result = await corpusHttpRequest(method, did, scope, path, body, targetDid, tool);
+  const result = await corpusHttpRequest(method, did, scope, path, body, targetDid, tool, context);
   if (!result.ok) {
     throw new CorpusServiceError(result.status, corpusErrorMessage(result));
   }
@@ -172,10 +174,10 @@ export async function fetchCorpusStatus(did: string): Promise<CorpusStatus> {
 export async function searchCorpus(
   did: string,
   params: CorpusSearchParams,
-  context: { targetDid?: string; tool?: string } = {},
+  context: CorpusCallContext & { targetDid?: string; tool?: string } = {},
 ): Promise<CorpusSearchResult> {
-  if (params.source || context.targetDid !== undefined) {
-    return corpusRequest('POST', did, 'corpus:read', '/search', params, context.targetDid, context.tool) as Promise<CorpusSearchResult>;
+  if (params.source || context.targetDid !== undefined || context.memberDid || context.actorDid) {
+    return corpusRequest('POST', did, 'corpus:read', '/search', params, context.targetDid, context.tool, context) as Promise<CorpusSearchResult>;
   }
   const responses = await readGrantedCorpora(did, ownerDid =>
     corpusRequest('POST', did, 'corpus:read', '/search', params, ownerDid, context.tool) as Promise<CorpusSearchResult>);
