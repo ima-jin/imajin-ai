@@ -1,4 +1,4 @@
-import { eq, and, gt, sql, inArray, isNull, desc } from 'drizzle-orm';
+import { eq, and, gt, sql, inArray, isNull, desc, getTableColumns } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type {
   RelayStore,
@@ -32,6 +32,7 @@ import {
   relayPublicCredentials,
 } from '@/src/db/schemas/relay';
 import { mapWithConcurrency } from '@/src/lib/async/sequential';
+import { PostgresIndexStore } from './postgres-index-store';
 
 /** Max document blob reads in flight while assembling one `getDocuments` page. */
 const DOCUMENT_BLOB_READ_CONCURRENCY = 5;
@@ -113,8 +114,7 @@ function validateOperationCommit(batch: OperationCommit): void {
   }
 }
 
-export class PostgresRelayStore implements RelayStore, RelayWriteStore, RelayWriterState {
-  constructor(private readonly db: PostgresJsDatabase<Record<string, unknown>>) {}
+export class PostgresRelayStore extends PostgresIndexStore implements RelayStore, RelayWriteStore, RelayWriterState {
 
   async commit(batch: CommitBatch): Promise<CommitResult> {
     return await this.db.transaction(async (tx) => {
@@ -368,7 +368,16 @@ export class PostgresRelayStore implements RelayStore, RelayWriteStore, RelayWri
     }
 
     const query = this.db
-      .select()
+      .select({
+        ...getTableColumns(relayOperationLog),
+        // Pre-0.55 log rows have no receipt-time field. Reuse the operation's
+        // original DB receipt, not projection time or a signed author clock:
+        // an empty timestamp would produce a next cursor upstream cannot read.
+        ingestedAt: sql<string>`coalesce(nullif(${relayOperationLog.ingestedAt}, ''), (
+          SELECT to_char(receipt.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+          FROM ${relayOperations} receipt WHERE receipt.cid = "relay_operation_log"."cid"
+        ), '')`,
+      })
       .from(relayOperationLog)
       .orderBy(relayOperationLog.seq)
       .limit(params.limit);

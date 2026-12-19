@@ -33,6 +33,7 @@ describe('createCustomRelay', () => {
     const options = createRelayMock.mock.calls[0][0];
     expect(options.authority).toBe(authority);
     expect(options.ingestion).toBe('open');
+    expect(options.indexProjection).toBe('external');
     expect(options.admissionPolicy(null)).toBe(true);
     expect(options.openapi.document.paths['/proof/v1/operations']).toBeDefined();
   });

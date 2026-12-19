@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConnectionSlots } from '../ConnectionSlots';
 
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
@@ -32,7 +32,7 @@ describe('slot account and provider identity', () => {
     expect(screen.getByRole('option', { name: /@artifactadsinc · installation 456/ })).toBeDefined();
     const init = fetcher.mock.calls[0][1] as RequestInit | undefined;
     expect(new Headers(init?.headers).get('X-Acting-As')).toBe(actingDid ?? null);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     expect(fetcher.mock.calls[0][0]).toBe('/connections/api/connectors/github/connections');
     expect(fetcher.mock.calls[1][0]).toBe('/auth/api/grants/slot-references?provider=github');
     const grantInit = fetcher.mock.calls[1][1] as RequestInit | undefined;
