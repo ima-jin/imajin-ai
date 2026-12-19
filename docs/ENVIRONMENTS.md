@@ -133,6 +133,21 @@ DBs adopt it through the [baseline procedure](../migrations/BASELINE.md).
 
 ## Configuration sources
 
+Public cumulative usage publication is off by default. The server-only
+`USAGE_COST_TO_DATE_ENABLED=true` flag is insufficient on its own: reviewed
+`apps/kernel/src/lib/usage/cost-coverage.json` must record a green coverage
+audit, its HTTPS evidence link, the exact public principal DID and an audit
+timestamp after all four recorded dependency merges. The committed report is
+blocked; the sandbox has no ledger database access and cannot certify coverage.
+Before changing it, rerun the operator's agent-cost coverage audit against the
+intended environment: Warp terminal-run coverage and joins, gateway loops and
+turn coverage (at least 95% joined), 24-hour warning absence, and provider-billed
+ingest/reconciliation. Link the evidence in the enabling PR. Do not infer green
+from merged code, emitter-health telemetry, a zero total or unit tests.
+After review and deployment, set the flag in protected runtime configuration.
+The endpoint remains 404 for every other DID regardless of session or acting-as.
+See the usage spec for the aggregate signature and offline verification command.
+
 Each running service owns an untracked `.env.local` and a checked-in
 `.env.example`. Example files contain variable names, safe defaults and policy,
 never credentials. Use environment-derived URLs, not hardcoded service hosts.

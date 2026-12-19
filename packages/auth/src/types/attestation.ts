@@ -168,6 +168,7 @@ export const ATTESTATION_TYPES = [
   // bilateral/human-signed claim.
   'usage.incurred',
   'usage.rollup',
+  'usage.cost-to-date',
 
   // Manual/backfill `usage.billed` line item (#2030, widening #1951 D4).
   // Minted by the platform node identity when POST /usage/api/billed writes
@@ -444,6 +445,7 @@ export const MECHANICAL_ATTESTATION_TYPES = [
   // #1147/#1148 attestationClass: 'system' facts — see ATTESTATION_TYPES above.
   'usage.incurred',
   'usage.rollup',
+  'usage.cost-to-date',
   // #2030 — see ATTESTATION_TYPES above.
   'usage.billed',
   // #306 — see ATTESTATION_TYPES above.

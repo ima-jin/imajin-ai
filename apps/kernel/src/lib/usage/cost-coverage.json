@@ -1,0 +1,13 @@
+{
+  "status": "blocked",
+  "principalDid": null,
+  "auditedAt": "2026-12-19T01:02:05Z",
+  "evidence": null,
+  "reason": "Coverage audit cannot run here: DATABASE_URL is not configured and the referenced operator audit is not in this checkout. Publication remains disabled.",
+  "dependencies": [
+    { "issue": 3133, "pr": 3144, "mergedAt": "2026-10-27T18:39:36Z" },
+    { "issue": 3134, "pr": 3143, "mergedAt": "2026-10-27T16:20:50Z" },
+    { "issue": 3135, "pr": 3546, "mergedAt": "2026-12-14T16:27:06Z" },
+    { "issue": 3136, "pr": 3145, "mergedAt": "2026-10-27T16:23:30Z" }
+  ]
+}
