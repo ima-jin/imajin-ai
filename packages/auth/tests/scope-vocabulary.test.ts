@@ -27,6 +27,7 @@ import {
 } from '../src/scope-vocabulary';
 import { SCOPES, validateScopes } from '../src/scopes';
 import { allGrantScopes } from '../src/grant-scopes';
+import { validateProvidedScopes } from '../src/app-scopes';
 
 const CONNECTOR_IDS: readonly ConnectorId[] = ['mcp', 'github', 'discord', 'gemini', 'anthropic', 'xai', 'openai', 'moonshot', 'zai', 'local', 'openrouter', 'gcp', 'quickbooks', 'warp', 'stripe', 'google', 'typesafe'];
 
@@ -104,6 +105,10 @@ function confusablePrefixes(scopes: readonly string[]): string[][] {
 }
 
 describe('#3321 — intent capture vocabulary', () => {
+  it.each(['inference', 'intent-capture'])('does not let an app claim the %s namespace as its own authority', (slug) => {
+    const scopes = [`${slug}:read`, `${slug}:write`, `${slug}:custom`];
+    expect(validateProvidedScopes(scopes, { slug })).toEqual({ valid: [], invalid: scopes });
+  });
   it('has no scope-family prefixes differing only by a suffix of the same root', () => {
     expect(confusablePrefixes([...allScopes(), ...allGrantScopes()])).toEqual([]);
   });

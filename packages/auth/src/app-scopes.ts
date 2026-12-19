@@ -18,7 +18,7 @@
  * Pure and dependency-free apart from the vocabulary, so the kernel routes
  * and their tests share one implementation.
  */
-import { SCOPE_VOCABULARY, isKnownScope } from './scope-vocabulary';
+import { SCOPE_VOCABULARY, isKnownScope, scopeSpellings } from './scope-vocabulary';
 
 /** `namespace:verb[:more]`, lowercase, no whitespace. */
 const APP_SCOPE_PATTERN = /^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)+$/;
@@ -28,7 +28,7 @@ const AUDIENCE_PATTERN = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/i;
 
 /** Namespaces (`media`, `wallet`, …) the platform vocabulary owns; apps may not claim them. */
 const RESERVED_NAMESPACES: ReadonlySet<string> = new Set(
-  SCOPE_VOCABULARY.map((entry) => entry.scope.split(':')[0]),
+  SCOPE_VOCABULARY.flatMap((entry) => scopeSpellings(entry.scope).map((scope) => scope.split(':')[0])),
 );
 
 /** One entry of an app's `dependsOn` list. */
