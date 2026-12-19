@@ -7,6 +7,7 @@ const { create } = vi.hoisted(() => ({
 vi.mock('postgres', () => ({ default: create }));
 afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for('imajin.db.client'));
+  Reflect.deleteProperty(globalThis, Symbol.for('imajin.db.client-url'));
   vi.unstubAllEnvs(); vi.resetModules(); create.mockClear();
 });
 it('shares the raw pool with every Drizzle schema handle', async () => {
@@ -15,6 +16,17 @@ it('shares the raw pool with every Drizzle schema handle', async () => {
   createDb({});
   createDb({});
   getClient();
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it('fails closed without exposing either URL if vault configuration changes after HMR', async () => {
+  vi.stubEnv('DB_POOL_MAX', '1');
+  const options = { url: 'postgres://localhost/vault_fixture', allocation: 1 };
+  (await import('../src/client')).getClient(options);
+  vi.resetModules();
+  const { getClient } = await import('../src/client');
+  expect(() => getClient({ ...options, url: 'postgres://localhost/other_fixture' }))
+    .toThrow('Database URL changed; restart the process before reinitializing');
   expect(create).toHaveBeenCalledOnce();
 });
 it('configures bounded singleton pools with a conservative default of one', async () => {
@@ -92,7 +104,7 @@ it.each(['', '0', '-1', '1.5', '6', 'abc', ' 1', '01'])(
 it.each(['2', '3', '4', '5'])('rejects a valid maximum %s above the extracted-app allocation', async value => {
   vi.stubEnv('DB_POOL_MAX', value);
   const { getClient } = await import('../src/client');
-  expect(() => getClient({ url: 'postgres://localhost/vault_fixture', allocation: 1 })).toThrow('allocation');
+  expect(() => getClient({ url: 'postgres://localhost/env_fixture', allocation: 1 })).toThrow('allocation');
   expect(create).not.toHaveBeenCalled();
 });
 
@@ -103,7 +115,7 @@ it('refuses to reuse a cached pool above the declared allocation after module re
   vi.stubEnv('DB_POOL_MAX', '1');
   vi.resetModules();
   const { getClient } = await import('../src/client');
-  expect(() => getClient({ url: 'postgres://localhost/vault_fixture', allocation: 1 })).toThrow('allocation');
+  expect(() => getClient({ url: 'postgres://localhost/env_fixture', allocation: 1 })).toThrow('allocation');
   expect(create).toHaveBeenCalledOnce();
 });
 it('reports the configured pool max before and after initialization without extra clients', async () => {

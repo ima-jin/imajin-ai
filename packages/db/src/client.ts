@@ -5,7 +5,11 @@ import { boundSql, getPoolHealth, timeoutSetting, type PoolHealth } from './boun
 import { poolMax } from './pool';
 
 const CLIENT = Symbol.for('imajin.db.client');
-const shared = globalThis as typeof globalThis & { [CLIENT]?: ReturnType<typeof postgres> };
+const CLIENT_URL = Symbol.for('imajin.db.client-url');
+const shared = globalThis as typeof globalThis & {
+  [CLIENT]?: ReturnType<typeof postgres>;
+  [CLIENT_URL]?: string;
+};
 
 export interface DatabaseOptions {
   /** Explicit vault-sourced URL. Supplying options never falls back to env. */
@@ -16,6 +20,9 @@ export interface DatabaseOptions {
 
 function getClient(options?: DatabaseOptions) {
   if (options && !options.url) throw new Error('DATABASE_URL is not configured');
+  if (options && shared[CLIENT] && shared[CLIENT_URL] !== options.url) {
+    throw new Error('Database URL changed; restart the process before reinitializing');
+  }
   const env = process.env;
   const max = poolMax(env);
   if (options?.allocation !== undefined && (
@@ -47,6 +54,7 @@ function getClient(options?: DatabaseOptions) {
       acquireMs,
       queryMs,
     });
+    shared[CLIENT_URL] = url;
   }
   return shared[CLIENT];
 }
