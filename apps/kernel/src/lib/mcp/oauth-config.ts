@@ -268,7 +268,7 @@ export const REFRESH_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 /** Space-delimited scope string → filtered list of scopes we actually support. */
 export function filterGrantedScopes(requested: string | null | undefined): string[] {
   if (!requested) return [];
-  return requested.split(/\s+/).map(canonicalScope).filter((s) => s.length > 0 && MCP_SCOPE_SET.has(s));
+  return requested.split(/\s+/).map((scope) => canonicalScope(scope)).filter((s) => s.length > 0 && MCP_SCOPE_SET.has(s));
 }
 
 /**
@@ -302,7 +302,7 @@ export function resolveGrantedScopes(
   if (!scopeParam || scopeParam.trim().length === 0) {
     return filterGrantedScopes(registered.join(' '));
   }
-  const allowed = new Set(registered.map(canonicalScope));
+  const allowed = new Set(registered.map((scope) => canonicalScope(scope)));
   return filterGrantedScopes(scopeParam).filter((s) => allowed.has(s));
 }
 

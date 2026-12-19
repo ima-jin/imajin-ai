@@ -54,7 +54,7 @@ export const VALID_MCP_SCOPES = validScopesForConnector(CONNECTOR);
 
 export function buildManifestContent(selectedScopes: readonly string[]): string {
   return buildConnectorManifestContent(
-    MCP_CONNECTOR_DID, MCP_CHANNEL, MCP_SCOPE_DESCRIPTORS, selectedScopes.map(canonicalScope),
+    MCP_CONNECTOR_DID, MCP_CHANNEL, MCP_SCOPE_DESCRIPTORS, selectedScopes.map((scope) => canonicalScope(scope)),
   );
 }
 
@@ -64,7 +64,7 @@ export function findMcpManifestAsset(ownerDid: string, slot?: string): Promise<A
 
 export async function readActiveMcpScopes(ownerDid: string, slot?: string): Promise<string[]> {
   const scopes = await readActiveConnectorScopes(ownerDid, MCP_CHANNEL, MCP_CONNECTOR_DID, ...(slot === undefined ? [] : [slot]));
-  return [...new Set(scopes.map(canonicalScope))];
+  return [...new Set(scopes.map((scope) => canonicalScope(scope)))];
 }
 
 export function syncConsentGrants(
@@ -74,7 +74,7 @@ export function syncConsentGrants(
   appDid?: string,
 ): Promise<void> {
   return syncConnectorConsentGrants(
-    ownerDid, MCP_CONNECTOR_DID, manifestAssetId, requestedScopes.map(canonicalScope),
+    ownerDid, MCP_CONNECTOR_DID, manifestAssetId, requestedScopes.map((scope) => canonicalScope(scope)),
     (s) => requiresConsentRow(CONNECTOR, s), appDid,
   );
 }
@@ -96,7 +96,7 @@ export function publishMcpScopeManifest(
   return publishConnectorScopeManifest({
     ownerDid, connectorDid: MCP_CONNECTOR_DID, channel: MCP_CHANNEL,
     filename: 'mcp-scope-manifest.md', scopeDescriptors: MCP_SCOPE_DESCRIPTORS,
-    scopes: scopes.map(canonicalScope), isOnConsent: (s) => requiresConsentRow(CONNECTOR, s), appDid, slot,
+    scopes: scopes.map((scope) => canonicalScope(scope)), isOnConsent: (s) => requiresConsentRow(CONNECTOR, s), appDid, slot,
   });
 }
 

@@ -179,7 +179,7 @@ export function createConnectorScopeManifestRoute(
       );
     }
 
-    const requestedScopes = body.scopes.filter((s): s is string => typeof s === 'string').map(canonicalScope);
+    const requestedScopes = body.scopes.filter((s): s is string => typeof s === 'string').map((scope) => canonicalScope(scope));
     const unknownScopes = requestedScopes.filter((s) => !validScopeSet.has(s));
     if (unknownScopes.length > 0) {
       return NextResponse.json(

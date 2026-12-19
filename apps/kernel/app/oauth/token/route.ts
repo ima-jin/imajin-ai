@@ -284,7 +284,7 @@ async function handleRefreshToken(form: FormData) {
   // Resolved BEFORE the rotation consume below so an unusable registration
   // fails without burning the presented refresh token.
   const registered = resolveRefreshScopes(client.requestedScopes);
-  const consented = new Set(record.scope.split(/\s+/).map(canonicalScope));
+  const consented = new Set(record.scope.split(/\s+/).map((scope) => canonicalScope(scope)));
   const granted = binding ? registered.filter(scope => consented.has(scope)) : registered;
   if (granted.length === 0) {
     log.warn(
