@@ -1,5 +1,10 @@
 # Postgres connection budget
 
+This is the core pool-policy/kernel foundation for #3358. Fleet rollout and
+supported Next-14/client-only package consumption belong to child #3598
+(v0.9.5), not this change. The fleet table below is a target allocation,
+not a statement that independently deployed apps already enforce it.
+
 The shared server has `max_connections = 100`, including 3 reserved slots:
 **97 usable**, with an application/operations ceiling of **77 connections**
 (floor of 80% × 97). Count connections across databases, machines and both
@@ -47,6 +52,9 @@ published external name (see [publishing](../npm-publishing.md)).
 `createDb` and `getClient` share one `Symbol.for('imajin.db.client')` client
 per process, including separately bundled copies and Next HMR. Drizzle handles,
 raw SQL helpers, bus and logger consumers do not get extra pools.
+The existing pool-health snapshot uses the same validated maximum before
+initialization (without creating a client) and the actual driver maximum
+afterward; its checkout-age and liveness behavior are otherwise unchanged.
 
 Each app process reads its own non-secret **`DB_POOL_MAX`**, default **1**.
 Only integer strings **1–5** are accepted; empty, zero, negative, fractional,

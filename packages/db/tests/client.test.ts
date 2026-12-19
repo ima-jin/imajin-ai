@@ -24,6 +24,7 @@ it('configures bounded singleton pools with a conservative default of one', asyn
   expect(getDatabasePoolHealth()).toEqual({ max: 1, inFlight: 0, oldestCheckoutMs: 0 });
   expect(create).not.toHaveBeenCalled();
   expect(getClient()).toBe(getClient());
+  expect(getDatabasePoolHealth()).toEqual({ max: 1, inFlight: 0, oldestCheckoutMs: 0 });
   expect(create).toHaveBeenCalledOnce();
   expect(getClient().options.connection).toMatchObject({
     statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000,
@@ -52,5 +53,26 @@ it('rejects missing connection configuration', async () => {
   vi.stubEnv('DATABASE_URL', '');
   const { getClient } = await import('../src/client');
   expect(() => getClient()).toThrow('DATABASE_URL');
+  expect(create).not.toHaveBeenCalled();
+});
+it('reports the configured pool max before and after initialization without extra clients', async () => {
+  vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
+  vi.stubEnv('DB_POOL_MAX', '5');
+  const { getClient, getDatabasePoolHealth } = await import('../src/client');
+  expect(getDatabasePoolHealth()).toEqual({ max: 5, inFlight: 0, oldestCheckoutMs: 0 });
+  expect(create).not.toHaveBeenCalled();
+  getClient();
+  expect(getDatabasePoolHealth()).toEqual({ max: 5, inFlight: 0, oldestCheckoutMs: 0 });
+  expect(create).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+    max: 5, idle_timeout: 20, connect_timeout: 10,
+  }));
+});
+it('rejects invalid pool configuration without creating a client', async () => {
+  vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
+  vi.stubEnv('DB_POOL_MAX', '0');
+  const { getClient, getDatabasePoolHealth } = await import('../src/client');
+  expect(() => getClient()).toThrow('DB_POOL_MAX');
+  expect(() => getDatabasePoolHealth()).toThrow('DB_POOL_MAX');
   expect(create).not.toHaveBeenCalled();
 });
