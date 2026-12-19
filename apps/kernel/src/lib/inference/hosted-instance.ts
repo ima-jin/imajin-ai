@@ -19,7 +19,9 @@ export async function hostedInferenceInstance(caller: ConnectionCaller) {
   ));
   if (rows.length === 0) return;
   if (rows.length !== 1) throw refused();
-  const { ownerDid, instanceId } = rows[0].payload as Record<string, unknown>;
+  const payload = rows[0].payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw refused();
+  const { ownerDid, instanceId } = payload as Record<string, unknown>;
   if (typeof ownerDid !== 'string' || typeof instanceId !== 'string') throw refused();
   try {
     const { instance } = await getInstance(ownerDid, instanceId);

@@ -46,7 +46,7 @@ describe('hosted inference registry admission', () => {
     h.rows.mockResolvedValue([{ payload: { ownerDid, instanceId } }, { payload: { ownerDid, instanceId } }]);
     await expect(hostedInferenceInstance({ actorDid })).rejects.toMatchObject({ status: 403 });
   });
-  it.each([{ ownerDid }, { instanceId }, { ownerDid: 42, instanceId }])('refuses malformed genesis %j', async payload => {
+  it.each([null, [], 'invalid', { ownerDid }, { instanceId }, { ownerDid: 42, instanceId }])('refuses malformed genesis %j', async payload => {
     h.rows.mockResolvedValue([{ payload }]);
     await expect(hostedInferenceInstance({ actorDid })).rejects.toMatchObject({ status: 403 });
   });

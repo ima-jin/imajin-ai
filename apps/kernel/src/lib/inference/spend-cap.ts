@@ -18,11 +18,12 @@
  * "refuses if exceeded" wording matches a based-on-current-spend check, not
  * a look-ahead one.
  *
- * Fails OPEN on a measurement error (DB read failure): a transient query
+ * Ordinary callers fail OPEN on a measurement error (DB read failure): a transient query
  * failure must not make every inference call fail closed just because the
  * spend total could not be computed. Fails CLOSED once a cap is
  * successfully read and the accumulated spend is at or over it — that
- * judgement is the feature.
+ * judgement is the feature. Hosted instances opt into failClosed: malformed
+ * configured caps and unavailable measurements refuse before custody access.
  */
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { createLogger } from '@imajin/logger';
@@ -56,11 +57,11 @@ export function parseSpendCap(raw: unknown): SpendCap | undefined {
   const period = value.period;
 
   if (typeof amountUsd !== 'number' || !Number.isFinite(amountUsd) || amountUsd <= 0) {
-    log.warn({ raw }, 'spend cap: malformed amountUsd — treating as no cap');
+    log.warn({}, 'spend cap: malformed amountUsd');
     return undefined;
   }
   if (typeof period !== 'string' || !VALID_PERIODS.has(period as SpendCapPeriod)) {
-    log.warn({ raw }, 'spend cap: malformed period — treating as no cap');
+    log.warn({}, 'spend cap: malformed period');
     return undefined;
   }
 
@@ -123,8 +124,8 @@ export async function checkSpendCap(
   try {
     const spent = await spentUsd(connectorId, cap, new Date(), executor);
     return { exceeded: spent >= cap.amountUsd, cap, spentUsd: spent };
-  } catch (err) {
-    log.warn({ err: String(err), connectorId }, 'spend cap: usage query failed — allowing the call through');
+  } catch {
+    log.warn({ connectorId }, 'spend cap: usage measurement unavailable');
     return undefined;
   }
 }
@@ -151,7 +152,8 @@ export class SpendCapExceededError extends Error {
 /**
  * Enforce a connector's spend cap, throwing {@link SpendCapExceededError}
  * when it has already been reached. A no-op when `rawSpendCap` is absent or
- * malformed (parsed to `undefined`) — no cap declared means no limit.
+ * malformed for ordinary callers. Hosted callers set failClosed to refuse
+ * malformed configured caps and unavailable measurements; no cap means no limit.
  */
 export async function enforceSpendCap(
   connectorId: string, rawSpendCap: unknown,

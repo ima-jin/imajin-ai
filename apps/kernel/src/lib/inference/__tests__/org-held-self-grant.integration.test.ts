@@ -47,7 +47,7 @@ vi.mock('@imajin/config', async original => ({
 }));
 
 import { generateKeypair } from '@imajin/auth';
-import { identities, identityMembers, delegationGrants, channelLinks } from '@/src/db/schemas/auth';
+import { identities, identityMembers, delegationGrants, channelLinks, attestations } from '@/src/db/schemas/auth';
 import { connectors, orgConnectionMemberGrants, orgConnectionSuspensions } from '@/src/db/schemas/connectors';
 import { vaultDelegationGrants, vaultOwnerEnvelopes } from '@/src/db/schemas/vault';
 import { sealAndStoreV2 } from '@/src/lib/vault';
@@ -58,7 +58,7 @@ import { GET as usableModels } from '@/app/infer/v1/models/usable/route';
 import { POST as infer } from '@/app/infer/v1/messages/route';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
-const tables = [identities, identityMembers, delegationGrants, channelLinks, connectors,
+const tables = [identities, identityMembers, delegationGrants, channelLinks, connectors, attestations,
   orgConnectionMemberGrants, orgConnectionSuspensions, vaultDelegationGrants, vaultOwnerEnvelopes];
 const keys = generateKeypair();
 let client: PGlite;
