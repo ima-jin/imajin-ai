@@ -1,0 +1,21 @@
+{
+  "name": "@imajin/usage-emitter-local-compute",
+  "version": "0.9.4",
+  "private": true,
+  "type": "module",
+  "description": "Host-identity local compute metering for vLLM, corpus, Whisper and Ollama.",
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@imajin/auth-client": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsup": "^8.0.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5"
+  }
+}

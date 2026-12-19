@@ -22,6 +22,8 @@ info:
     or openai:billing separately. Pending custody is not connected.
     The operator-only /jin Spend lane shows billed connection status for both
     providers, including not connected when no usable admin key is sealed.
+    PUT /usage/api/emitters refuses an existing source owned by another
+    effective DID with 403, atomically preserving its registration and history.
     GET /usage/api/emitters retains its owner-only registry response and adds
     health fields to each registration for the verified effective DID:
     lastRowAt (all-time latest ledger createdAt or null), rows24h, rows7d,
@@ -90,6 +92,17 @@ components:
           properties:
             total: { type: number, description: "USD" }
             byProvider: { type: object, additionalProperties: { type: number } }
+            quantities:
+              type: array
+              description: "Measured non-error quantities grouped by source, resource and unit within this principal/window; never summed across unlike units. Zero-dollar infra work is included."
+              items:
+                type: object
+                required: [source, resource, unit, quantity]
+                properties:
+                  source: { type: string }
+                  resource: { type: string }
+                  unit: { type: string }
+                  quantity: { type: number }
         billed:
           type: object
           properties:
@@ -390,6 +403,9 @@ paths:
         Auth: the caller must be the principal or a registered agent already
         delegated to it via `actingFor` — `did` defaults to the caller's own
         effective DID; supplying any other DID is Forbidden.
+        Personal and acting-org sessions use the existing usage service gate.
+        Registered app tokens require infer:usage-read; app-service tokens read
+        only their own app DID, never a human or another host's summary.
       security:
         - cookieAuth: []
         - bearerAuth: []

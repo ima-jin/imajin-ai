@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => {
   const state: { selectRows: unknown[]; returningRow: unknown } = { selectRows: [], returningRow: undefined };
   const insertValues: Record<string, unknown>[] = [];
   const conflictSets: Record<string, unknown>[] = [];
+  const conflictWhere: unknown[] = [];
   const predicates: unknown[] = [];
 
   function mockWhere(predicate: unknown) {
@@ -24,8 +25,9 @@ const mocks = vi.hoisted(() => {
     return [state.returningRow];
   }
 
-  function mockOnConflictDoUpdate({ set }: { set: Record<string, unknown> }) {
+  function mockOnConflictDoUpdate({ set, setWhere }: { set: Record<string, unknown>; setWhere?: unknown }) {
     conflictSets.push(set);
+    conflictWhere.push(setWhere);
     return { returning: mockReturning };
   }
 
@@ -36,7 +38,7 @@ const mocks = vi.hoisted(() => {
 
   const insertMock = vi.fn(() => ({ values: mockValues }));
 
-  return { state, insertValues, conflictSets, selectMock, insertMock, predicates };
+  return { state, insertValues, conflictSets, conflictWhere, selectMock, insertMock, predicates };
 });
 
 vi.mock('drizzle-orm', () => ({
@@ -65,6 +67,7 @@ beforeEach(() => {
   mocks.insertValues.length = 0;
   mocks.predicates.length = 0;
   mocks.conflictSets.length = 0;
+  mocks.conflictWhere.length = 0;
   mocks.selectMock.mockClear();
   mocks.insertMock.mockClear();
 });
@@ -124,6 +127,7 @@ describe('upsertEmitter', () => {
     await upsertEmitter({ source: 'adapter:claude-code', reader: 'push', issuerDid: ISSUER, status: 'revoked' });
 
     expect(mocks.conflictSets[0]).toMatchObject({ reader: 'push', issuerDid: ISSUER, status: 'revoked' });
+    expect(mocks.conflictWhere).toEqual([{ col: 'issuer_did', val: ISSUER }]);
   });
 
   it('returns the upserted row', async () => {

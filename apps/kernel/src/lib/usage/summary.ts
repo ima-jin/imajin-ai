@@ -23,10 +23,28 @@ export interface UsageSummaryQuery {
   costReport?: CostReportQuery;
 }
 
+/** Keep quantities separate by source/resource/unit, including zero-dollar work. */
+function sumQuantities(rows: IncurredRow[]): UsageQuantity[] {
+  const totals = new Map<string, UsageQuantity>();
+  for (const row of rows) {
+    if (!row.source || !row.resource || !row.unit || row.quantity == null) continue;
+    const quantity = Number(row.quantity);
+    if (!Number.isFinite(quantity) || quantity < 0) continue;
+    const key = JSON.stringify([row.source, row.resource, row.unit]);
+    const current = totals.get(key);
+    totals.set(key, {
+      source: row.source, resource: row.resource, unit: row.unit,
+      quantity: (current?.quantity ?? 0) + quantity,
+    });
+  }
+  return [...totals.values()].sort((a, b) =>
+    a.source.localeCompare(b.source) || a.resource.localeCompare(b.resource) || a.unit.localeCompare(b.unit));
+}
+
 export interface UsageSummaryResult {
   did: string;
   window: string;
-  incurred: { total: number; byProvider: Record<string, number>; bySpeaker: Record<string, number> };
+  incurred: { total: number; byProvider: Record<string, number>; bySpeaker: Record<string, number>; quantities: UsageQuantity[] };
   billed: { total: number; byVendor: Record<string, number>; bySource: Record<string, number> };
   drift: number;
   rollup: { attestationId: string; signedAt: string } | null;
@@ -39,10 +57,21 @@ function toNumber(value: string | number | null): number {
   return value === null || value === undefined ? 0 : Number(value);
 }
 
+export interface UsageQuantity {
+  source: string;
+  resource: string;
+  unit: string;
+  quantity: number;
+}
+
 interface IncurredRow {
   provider: string;
   costUsd: string | null;
   speakerDid?: string | null;
+  source?: string | null;
+  resource?: string | null;
+  unit?: string | null;
+  quantity?: string | null;
 }
 
 async function readIncurredByProvider(principalDid: string, from: Date, to: Date): Promise<IncurredRow[]> {
@@ -51,10 +80,14 @@ async function readIncurredByProvider(principalDid: string, from: Date, to: Date
       provider: usageIncurred.provider,
       speakerDid: usageIncurred.speakerDid,
       costUsd: sql<string | null>`SUM(${usageIncurred.costUsd})`,
+      source: usageIncurred.source,
+      resource: usageIncurred.resource,
+      unit: usageIncurred.unit,
+      quantity: sql<string | null>`SUM(CASE WHEN ${usageIncurred.status} = 'error' THEN NULL ELSE ${usageIncurred.quantity} END)`,
     })
     .from(usageIncurred)
     .where(and(eq(usageIncurred.principalDid, principalDid), gte(usageIncurred.createdAt, from), lt(usageIncurred.createdAt, to)))
-    .groupBy(usageIncurred.provider, usageIncurred.speakerDid);
+    .groupBy(usageIncurred.provider, usageIncurred.speakerDid, usageIncurred.source, usageIncurred.resource, usageIncurred.unit);
 }
 
 interface BilledRow {
@@ -158,7 +191,7 @@ export async function readUsageSummary(query: UsageSummaryQuery): Promise<UsageS
   return {
     did: principalDid,
     window: windowLabel,
-    incurred: { total: incurredTotal, byProvider, bySpeaker },
+    incurred: { total: incurredTotal, byProvider, bySpeaker, quantities: sumQuantities(incurredRows) },
     billed: { total: billedTotal, byVendor, bySource },
     drift,
     rollup,

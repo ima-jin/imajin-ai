@@ -38,7 +38,7 @@ function responseHeaders(request: NextRequest): Record<string, string> {
 export async function GET(request: NextRequest) {
   const headers = responseHeaders(request);
 
-  const auth = await resolveEffectiveDid(request, { scope: EMITTERS_SCOPE, service: 'usage' });
+  const auth = await resolveEffectiveDid(request, { scope: EMITTERS_SCOPE, service: 'usage', allowServiceIdentity: true });
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status, headers });
   }
@@ -67,10 +67,17 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
+function registrationResponse(emitter: Awaited<ReturnType<typeof upsertEmitter>>, headers: Record<string, string>) {
+  if (!emitter) {
+    return NextResponse.json({ error: 'Emitter source belongs to another issuer' }, { status: 403, headers });
+  }
+  return NextResponse.json({ emitter }, { headers });
+}
+
 export async function PUT(request: NextRequest) {
   const headers = responseHeaders(request);
 
-  const auth = await resolveEffectiveDid(request, { scope: EMITTERS_SCOPE, service: 'usage' });
+  const auth = await resolveEffectiveDid(request, { scope: EMITTERS_SCOPE, service: 'usage', allowServiceIdentity: true });
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status, headers });
   }
@@ -117,7 +124,7 @@ export async function PUT(request: NextRequest) {
       config: body.config as Record<string, unknown> | undefined,
       status: body.status as 'active' | 'revoked' | undefined,
     });
-    return NextResponse.json({ emitter }, { headers });
+    return registrationResponse(emitter, headers);
   } catch (err) {
     log.error({ err: String(err), issuerDid: auth.effectiveDid, source: body.source }, 'usage.emitters upsert failed');
     return NextResponse.json({ error: 'Emitter registration failed' }, { status: 500, headers });

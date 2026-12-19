@@ -69,6 +69,26 @@ function enqueue(incurred: unknown[], billed: unknown[], rollup: unknown[]) {
 }
 
 describe('readUsageSummary', () => {
+  it.each(['did:imajin:owner', 'did:imajin:business'])('shows non-zero daily quantities for both boxes under %s, without unit mixing', async (principalDid) => {
+    const base = { provider: 'local', costUsd: '0', source: 'infra:gx10:corpus', resource: 'infra:gx10/corpus', unit: 'requests' };
+    enqueue([
+      { ...base, quantity: '2' },
+      { ...base, speakerDid: 'did:imajin:caller', quantity: '3' },
+      { ...base, source: 'infra:imajin-ml:whisper', resource: 'infra:imajin-ml/whisper', unit: 'audio_seconds', quantity: '12.5' },
+      { ...base, unit: 'tokens', quantity: '900' },
+      { ...base, unit: 'invalid', quantity: 'NaN' },
+      { ...base, unit: 'negative', quantity: '-1' },
+      { ...base, quantity: null },
+    ], [], []);
+    const result = await readUsageSummary({ principalDid, from: FROM, to: TO, windowLabel: '2026-08-01..2026-08-01' });
+    expect(result.incurred.total).toBe(0);
+    expect(result.incurred.quantities).toEqual([
+      { source: base.source, resource: base.resource, unit: 'requests', quantity: 5 },
+      { source: base.source, resource: base.resource, unit: 'tokens', quantity: 900 },
+      { source: 'infra:imajin-ml:whisper', resource: 'infra:imajin-ml/whisper', unit: 'audio_seconds', quantity: 12.5 },
+    ]);
+  });
+
   it.each(['did:imajin:owner', 'did:imajin:business'])('includes gateway Anthropic and Kimi in the weekly incurred summary for %s', async (principalDid) => {
     enqueue([
       { provider: 'anthropic', costUsd: '0.00646500' },
@@ -93,7 +113,7 @@ describe('readUsageSummary', () => {
     ], [], []);
     const result = await readUsageSummary({ principalDid, from: FROM, to: TO, windowLabel: '2026-08' });
     expect(result.incurred).toEqual({
-      total: 9, byProvider: { anthropic: 6, openai: 3 }, bySpeaker: { 'did:imajin:speaker': 5 },
+      total: 9, byProvider: { anthropic: 6, openai: 3 }, bySpeaker: { 'did:imajin:speaker': 5 }, quantities: [],
     });
     expect(whereCalls[0]).toEqual({ and: [
       { eq: ['principal_did', principalDid] }, { gte: ['created_at', FROM] }, { lt: ['created_at', TO] },
@@ -164,7 +184,7 @@ describe('readUsageSummary', () => {
 
     const result = await readUsageSummary({ principalDid: PRINCIPAL_DID, from: FROM, to: TO, windowLabel: '2026-08' });
 
-    expect(result.incurred).toEqual({ total: 15.5, byProvider: { anthropic: 10, openai: 5.5 }, bySpeaker: {} });
+    expect(result.incurred).toEqual({ total: 15.5, byProvider: { anthropic: 10, openai: 5.5 }, bySpeaker: {}, quantities: [] });
   });
 
   it('counts an api-sourced day-granularity billed row but excludes its overlapping month bucket', async () => {
