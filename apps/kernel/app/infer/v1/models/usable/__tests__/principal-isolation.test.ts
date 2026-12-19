@@ -28,6 +28,7 @@ vi.mock('@/src/lib/kernel/cors', () => ({
 }));
 vi.mock('@/src/lib/kernel/app-registrant', () => ({ lookupAppRegistrantDid: registrant }));
 vi.mock('@/src/lib/inference/org-held-brain', () => ({ resolveOrgHeldBrain: orgBrain }));
+vi.mock('@/src/lib/inference/hosted-instance', () => ({ hostedInferenceInstance: async () => undefined }));
 vi.mock('@/src/lib/kernel/connection-principal', () => ({
   resolveConnectionPrincipal: async (caller: { actorDid: string; actingAs?: string }) => ({
     ownerDid: caller.actingAs ?? caller.actorDid, actorDid: caller.actorDid,
