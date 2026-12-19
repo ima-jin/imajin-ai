@@ -96,7 +96,7 @@ These links derive from checked-in service definitions and their spec handlers, 
 - [Vault API](https://jin.imajin.ai/vault/api/spec): Service-owned schemas, authentication and errors.
 - [Warp API](https://jin.imajin.ai/warp/api/spec): Read-only environment discovery; requires the acting principal's `warp:dispatch` grant and sealed key. Secret values are not disclosed.
 
-Corpus has a [service-owned runbook and private spec source](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md), with signed per-source sync intervals, vault-authenticated GitHub webhooks and decision-filtered evidence retrieval under live owner grants. Its public webhook enters through the kernel relay; the daemon and spec remain private.
+Corpus has a [service-owned runbook and private spec source](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md), with signed per-source sync intervals, vault-authenticated GitHub webhooks and decision-filtered evidence retrieval. The [auth spec](https://jin.imajin.ai/auth/api/spec) documents org-member reads without per-member grants, owner/admin writes, next-request membership revocation and scoped member-to-agent delegation. Explicit owner grants remain independent. Its public webhook enters through the kernel relay; the daemon and spec remain private.
 
 ## Further reading
 

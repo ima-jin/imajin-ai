@@ -80,7 +80,7 @@
  * payload's own `keyId` — no extra DB read.
  */
 import { and, desc, eq, exists, gte, inArray, ne, not, or, sql } from 'drizzle-orm';
-import { db, delegationGrants, identities, identityMembers, operatorApprovals, systemEvents } from '@/src/db';
+import { db, attestations, delegationGrants, identities, identityMembers, operatorApprovals, systemEvents } from '@/src/db';
 import { DECISION_APPROVAL_KIND } from '@/src/lib/decisions/view';
 import { resolveApprovalAddressee } from '@/src/lib/notify/approval-addressing';
 import { OPS_LIVENESS_ACTION } from './ops-liveness-contract';
@@ -261,6 +261,21 @@ function toRecordEventRow(row: RecordEventQueryRow, principalDid: string, canRea
 
 /** Historical attribution, not current authority: revocation never erases Record. */
 function organizationScope(principalDid: string) {
+  // Membership corpus access is not an org-issued delegation. Bind its
+  // projection to the stored mechanical witness, never just payload labels.
+  const corpusEvent = and(
+    eq(systemEvents.service, 'corpus'), eq(systemEvents.action, 'corpus.access'),
+    sql`${systemEvents.payload}->>'principal' = ${principalDid}`,
+    exists(db.select({ id: attestations.id }).from(attestations).where(and(
+      sql`${systemEvents.payload}->>'attestationId' = ${attestations.id}`,
+      sql`${systemEvents.id} = 'corpus_' || ${attestations.id}`,
+      eq(attestations.type, 'corpus.access'), eq(attestations.subjectDid, principalDid),
+      eq(attestations.contextId, principalDid), eq(attestations.contextType, 'corpus'),
+      sql`${attestations.payload}->>'actorDid' = ${systemEvents.did}`,
+      sql`${attestations.payload}->>'principal' = ${principalDid}`,
+      sql`${systemEvents.payload} - 'attestationId' = ${attestations.payload}`,
+    ))),
+  );
   const memberEvent = and(
     sql`${systemEvents.payload}->>'actingAs' = ${principalDid}`,
     exists(db.select({ did: identityMembers.memberDid }).from(identityMembers)
@@ -290,6 +305,7 @@ function organizationScope(principalDid: string) {
     eq(systemEvents.did, principalDid),
     memberEvent,
     agentEvent,
+    corpusEvent,
     and(eq(systemEvents.action, 'operator.approval.decided'), eq(operatorApprovals.operatorDid, principalDid)),
   );
 }

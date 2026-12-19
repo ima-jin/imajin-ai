@@ -24,7 +24,8 @@ describe('sync interval operator boundary', () => {
   it.each([undefined, 'did:imajin:org'])('uses the verified acting identity %s', async actingAs => {
     auth.mockResolvedValue({ identity: { id: 'did:imajin:personal', actingAs } });
     expect((await POST(req())).status).toBe(200);
-    expect(configure).toHaveBeenCalledWith(actingAs ?? 'did:imajin:personal', body);
+    expect(configure).toHaveBeenCalledWith(actingAs ?? 'did:imajin:personal', body,
+      ...(actingAs ? [{ actorDid: 'did:imajin:personal' }] : []));
   });
   it.each([401, 403])('stops authentication or denied org context with %s', async status => {
     auth.mockResolvedValue({ error: 'Denied', status });

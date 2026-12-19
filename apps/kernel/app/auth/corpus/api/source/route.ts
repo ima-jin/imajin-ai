@@ -9,6 +9,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { requireAuth, resolveActingDid } from '@imajin/auth';
 import { createLogger } from '@imajin/logger';
 import { deleteCorpusSource, CorpusServiceError } from '@/src/lib/kernel/corpus-client';
+import { corpusSessionContext } from '@/src/lib/kernel/corpus-call-context';
 import { enforceRoutePolicy } from '@imajin/auth/delegation-policy';
 
 const log = createLogger('kernel');
@@ -34,7 +35,7 @@ export async function DELETE(request: NextRequest) {
   }
 
   try {
-    const result = await deleteCorpusSource(did, { source: body.source });
+    const result = await deleteCorpusSource(did, { source: body.source }, ...corpusSessionContext(auth.identity));
     return NextResponse.json(result);
   } catch (err) {
     if (err instanceof CorpusServiceError) {

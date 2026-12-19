@@ -43,7 +43,13 @@ export async function authorizeCorpusOwner(principalDid: string, ownerDid: strin
   const grant = await introspectGrant({
     agentDid: principalDid, delegatorDid: ownerDid, targetDid: ownerDid, capability: scope,
   });
-  return grant.authorized;
+  if (grant.authorized) return true;
+  const { isActiveGroupMember } = await import('../auth/group-membership');
+  const { db } = await import('@/src/db');
+  return isActiveGroupMember(ownerDid, principalDid, db, {
+    roles: scope === 'corpus:write' ? ['owner', 'admin'] : ['owner', 'admin', 'maintainer', 'member'],
+    service: 'auth', activeHuman: true,
+  });
 }
 
 /** Discovery is not authorization: every returned owner is checked again on use. */

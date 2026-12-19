@@ -11,6 +11,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { requireAuth, resolveActingDid } from '@imajin/auth';
 import { createLogger } from '@imajin/logger';
 import { fetchCorpusStatus, CorpusServiceError } from '@/src/lib/kernel/corpus-client';
+import { corpusSessionContext } from '@/src/lib/kernel/corpus-call-context';
 
 const log = createLogger('kernel');
 
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
   const did = resolveActingDid(auth.identity);
 
   try {
-    const status = await fetchCorpusStatus(did);
+    const status = await fetchCorpusStatus(did, ...corpusSessionContext(auth.identity));
     return NextResponse.json(status, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     if (err instanceof CorpusServiceError) {

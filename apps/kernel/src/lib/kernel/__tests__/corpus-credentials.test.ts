@@ -8,6 +8,7 @@ const { resolveCredential, claim, resolveOwner, authorizeOwner } = vi.hoisted(()
   claim: vi.fn(async () => 'signed-claim-fixture'),
 }));
 vi.mock('../corpus-access-claim', () => ({ corpusAccessClaimHeader: claim }));
+vi.mock('../corpus-audit', () => ({ recordCorpusAccess: vi.fn() }));
 vi.mock('../../github/corpus-credential', () => ({ resolveCorpusGitHubCredential: resolveCredential }));
 vi.mock('../corpus-owner', () => ({ resolveCorpusDid: resolveOwner, authorizeCorpusOwner: authorizeOwner }));
 import { corpusHttpRequest } from '../corpus-http';
