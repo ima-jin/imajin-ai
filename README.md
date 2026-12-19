@@ -136,6 +136,7 @@ The external [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin
 | [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference and MCP transport; plugin-supplied GitHub messenger | Workspace-only (not on public npm) |
 | [`@imajin/openclaw-reflex-guard`](packages/openclaw-reflex-guard/package.json) | Deterministic outbound instruction checks and reflex scaffold | Workspace-only (not on public npm) |
 | [`@imajin/usage-emitter-claude-code`](packages/usage-emitter-claude-code/package.json) | External incurred-usage observations from local harness sessions | Workspace-only (not on public npm) |
+| [`@imajin/usage-emitter-local-compute`](packages/usage-emitter-local-compute/README.md) | Host-identity observations of direct local compute in native infrastructure units | Workspace-only (not on public npm) |
 
 ## Project status
 

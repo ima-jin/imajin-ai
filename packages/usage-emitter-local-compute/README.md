@@ -94,7 +94,11 @@ transcript, generated text, URL, or authentication header is written to the jour
   native prompt/completion counts, as `tokens`.
 - Ollama's final `done: true` response: `prompt_eval_count + eval_count`, as
   `tokens`. Streaming OpenAI clients must request usage to receive native tokens.
-- Whisper verbose JSON: `duration`, as `audio_seconds` (never GPU/wall time).
+- The owned Whisper service's `duration_seconds`, or OpenAI-compatible verbose
+  JSON's `duration`, as `audio_seconds` (never `processing_time_ms` or GPU/wall time).
+  The native contract is `TranscriptionResult` in
+  [`imajin-ml/services/whisper/service.py`](https://github.com/ima-jin/imajin-ml/blob/4bde329333e197078f674cf3f8e3e2204e2e3db6/services/whisper/service.py);
+  it returns faster-whisper's `info.duration`, not elapsed processing time.
 - Missing native accounting (including rerank/corpus): exactly one `requests`
   observation. This measures a completed request, not inferred tokens or seconds.
 

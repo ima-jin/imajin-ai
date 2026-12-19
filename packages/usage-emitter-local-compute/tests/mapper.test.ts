@@ -24,6 +24,8 @@ describe('local compute mapping', () => {
       .toEqual({ quantity: 20, unit: 'tokens' });
     expect(measuredQuantity('whisper', { duration: 12.345 })).toEqual({ quantity: 12.345, unit: 'audio_seconds' });
     expect(measuredQuantity('whisper', { duration: 0 })).toEqual({ quantity: 0, unit: 'audio_seconds' });
+    expect(measuredQuantity('whisper', { duration_seconds: 12.5, processing_time_ms: 999999 }))
+      .toEqual({ quantity: 12.5, unit: 'audio_seconds' });
   });
 
   it.each([undefined, null, [], {}, { usage: { total_tokens: -1 } }, { usage: { total_tokens: 1.5 } },
@@ -38,6 +40,8 @@ describe('local compute mapping', () => {
 
   it.each([-1, NaN, Infinity, '12', null])('does not invent audio seconds from invalid duration %j', (duration) => {
     expect(measuredQuantity('whisper', { duration })).toEqual({ quantity: 1, unit: 'requests' });
+    expect(measuredQuantity('whisper', { duration_seconds: duration, processing_time_ms: 999 }))
+      .toEqual({ quantity: 1, unit: 'requests' });
   });
 
   it('covers all box services and omits absent sessions rather than inventing joins', () => {
@@ -95,6 +99,8 @@ describe('bounded response observation', () => {
 
   it('reads pretty JSON Whisper duration, drops transcript and ignores invalid output', () => {
     expect(observe('{\n "text": "transcript",\n "duration": 2.5\n}', false)).toMatchObject({ duration: 2.5 });
+    expect(observe('{"text":"transcript","duration_seconds":12.5,"processing_time_ms":999}', false))
+      .toMatchObject({ duration_seconds: 12.5 });
     expect(observe('{"text":"only transcript"}', false)).toBeUndefined();
     expect(observe('not JSON', false)).toBeUndefined();
   });

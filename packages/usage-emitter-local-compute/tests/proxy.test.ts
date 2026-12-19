@@ -21,7 +21,7 @@ describe('host-local compute proxy', () => {
   it.each([
     { host: 'gx10', service: 'corpus', path: '/search', contentType: 'application/json', text: '{"results":[]}', quantity: 1, unit: 'requests' },
     { host: 'gx10', service: 'vllm', path: '/v1/chat/completions', contentType: 'text/event-stream', text: 'data: {"usage":{"total_tokens":13}}\n\ndata: [DONE]\n\n', quantity: 13, unit: 'tokens' },
-    { host: 'imajin-ml', service: 'whisper', path: '/api/stream2text/transcribe', contentType: 'application/json', text: '{"text":"transcript","duration":12.5}', quantity: 12.5, unit: 'audio_seconds' },
+    { host: 'imajin-ml', service: 'whisper', path: '/api/stream2text/transcribe', contentType: 'application/json', text: '{"text":"transcript","duration_seconds":12.5,"processing_time_ms":999}', quantity: 12.5, unit: 'audio_seconds' },
     { host: 'imajin-ml', service: 'ollama', path: '/api/generate', contentType: 'application/x-ndjson', text: '{"done":false,"response":"text"}\n{"done":true,"prompt_eval_count":3,"eval_count":4}\n', quantity: 7, unit: 'tokens' },
   ] as const)('passes $service bytes/auth through and captures exactly one observation', async (fixture) => {
     const received: unknown[] = [];

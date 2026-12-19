@@ -88,7 +88,7 @@ it('shows daily zero-cost corpus/Whisper quantities for each effective principal
   for (const principal of ['did:imajin:personal-compute', 'did:imajin:org-compute']) {
     const fixtures = [
       { host: 'gx10', service: 'corpus', payload: {}, requestId: `${principal}-corpus` },
-      { host: 'imajin-ml', service: 'whisper', payload: { duration: 12.5 }, requestId: `${principal}-whisper` },
+      { host: 'imajin-ml', service: 'whisper', payload: { duration_seconds: 12.5 }, requestId: `${principal}-whisper` },
     ] as const;
     for (const fixture of fixtures) {
       const row = mapObservation({ ...fixture, timestamp: '2026-12-18T12:00:00Z', sessionId: 'run-3139' }, fixture.payload);

@@ -73,6 +73,8 @@ function tokenSum(input: unknown, output: unknown): number | undefined {
 export function measuredQuantity(service: Service, payload: unknown): Pick<ComputeRow, 'quantity' | 'unit'> {
   const body = record(payload);
   if (service === 'whisper') {
+    // imajin-ml reports info.duration separately from processing_time_ms.
+    if (nonNegative(body.duration_seconds)) return { quantity: body.duration_seconds, unit: 'audio_seconds' };
     // Whisper verbose JSON's duration is audio duration, never elapsed wall/GPU time.
     if (nonNegative(body.duration)) return { quantity: body.duration, unit: 'audio_seconds' };
   } else {
@@ -150,13 +152,14 @@ export class ResponseMeter {
     try {
       const body = record(JSON.parse(line));
       // Do not retain transcripts, prompts, generated text, or error messages.
-      if (body.usage || body.done === true || nonNegative(body.duration)) {
+      if (body.usage || body.done === true || nonNegative(body.duration) || nonNegative(body.duration_seconds)) {
         this.last = {
           usage: body.usage,
           done: body.done,
           prompt_eval_count: body.prompt_eval_count,
           eval_count: body.eval_count,
           duration: body.duration,
+          duration_seconds: body.duration_seconds,
         };
       }
     } catch { /* SSE comments, [DONE], and non-JSON output are not accounting. */ }
