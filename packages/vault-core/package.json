@@ -1,6 +1,6 @@
 {
   "name": "@imajin/vault-core",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "private": true,
   "description": "identity and authority for AI agents. Vault models, integrity verification, sealing and delegation for Imajin (alpha).",
   "license": "MIT",
