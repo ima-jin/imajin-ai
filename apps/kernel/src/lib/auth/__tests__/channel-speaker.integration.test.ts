@@ -315,6 +315,18 @@ describe.each([['speaker', speaker], ['mint', mint]] as const)('%s caller bounda
 });
 
 describe('mint, existing human consent, then resolve/admit', () => {
+  it('retains the org form server-error redirect and leaves consent unconsumed', async () => {
+    const { linkToken } = await (await mint(request())).json();
+    const insert = vi.spyOn(database, 'insert').mockImplementationOnce(() => { throw new Error('synthetic store failure'); });
+    const response = await approveForm(new NextRequest(request().url, {
+      method: 'POST', body: new URLSearchParams({ token: linkToken, returnTo: '/auth/settings' }),
+    }));
+    expect(response.status).toBe(307);
+    expect(response.headers.get('location')).toBe('https://kernel.test/auth/settings?error=server+error');
+    expect(await database.select().from(channelLinks)).toEqual([]);
+    expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+    insert.mockRestore();
+  });
   it.each(['json', 'form'])('round-trips via %s approval without app registration', async transport => {
     await member();
     await result({ did: null, admitted: false, reason: 'unknown_sender' });
