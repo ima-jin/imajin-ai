@@ -1,0 +1,13 @@
+[Unit]
+Description=Report local Claude Code usage to the Imajin ledger
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/imajin/claude-code-usage.env
+ExecStart=%h/.local/libexec/imajin-claude-code-usage
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.claude

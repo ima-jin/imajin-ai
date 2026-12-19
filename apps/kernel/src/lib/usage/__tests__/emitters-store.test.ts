@@ -6,6 +6,11 @@ const mocks = vi.hoisted(() => {
   const conflictSets: Record<string, unknown>[] = [];
   const conflictWhere: unknown[] = [];
   const predicates: unknown[] = [];
+  const auditValues = vi.fn();
+  const prepareAudit = vi.fn();
+  const transaction = vi.fn(async fn => fn({
+    insert: table => table === 'attestations' ? { values: auditValues } : insertMock(),
+  }));
 
   function mockWhere(predicate: unknown) {
     predicates.push(predicate);
@@ -38,7 +43,7 @@ const mocks = vi.hoisted(() => {
 
   const insertMock = vi.fn(() => ({ values: mockValues }));
 
-  return { state, insertValues, conflictSets, conflictWhere, selectMock, insertMock, predicates };
+  return { state, insertValues, conflictSets, conflictWhere, selectMock, insertMock, predicates, auditValues, prepareAudit, transaction };
 });
 
 vi.mock('drizzle-orm', () => ({
@@ -46,8 +51,13 @@ vi.mock('drizzle-orm', () => ({
   or: (...conditions: unknown[]) => ({ or: conditions }),
 }));
 
+vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({
+  prepareMechanicalAttestation: mocks.prepareAudit,
+}));
+
 vi.mock('@/src/db', () => ({
-  db: { select: mocks.selectMock, insert: mocks.insertMock },
+  db: { select: mocks.selectMock, transaction: mocks.transaction },
+  attestations: 'attestations',
   usageEmitters: {
     source: 'source',
     issuerDid: 'issuer_did',
@@ -62,8 +72,11 @@ import { getEmitter, listEmittersForIssuer, listEmittersForPrincipal, upsertEmit
 const ISSUER = 'did:imajin:jin';
 
 beforeEach(() => {
+  mocks.prepareAudit.mockReset().mockResolvedValue({ id: 'audit' });
+  mocks.auditValues.mockReset();
+  mocks.transaction.mockClear();
   mocks.state.selectRows = [];
-  mocks.state.returningRow = undefined;
+  mocks.state.returningRow = { source: 'adapter:claude-code', issuerDid: ISSUER, status: 'active' };
   mocks.insertValues.length = 0;
   mocks.predicates.length = 0;
   mocks.conflictSets.length = 0;
@@ -104,6 +117,45 @@ describe('listEmittersForPrincipal', () => {
 });
 
 describe('upsertEmitter', () => {
+  it('returns an ownership refusal without recording a registration attestation', async () => {
+    mocks.state.returningRow = undefined;
+    await expect(upsertEmitter({
+      source: 'adapter:claude-code', reader: 'tail-jsonl', issuerDid: 'did:imajin:another-issuer', status: 'dormant',
+    })).resolves.toBeUndefined();
+    expect(mocks.conflictWhere).toEqual([{ col: 'issuer_did', val: 'did:imajin:another-issuer' }]);
+    expect(mocks.auditValues).not.toHaveBeenCalled();
+  });
+
+  it('signs a retained status snapshot and stores it in the registry transaction', async () => {
+    await upsertEmitter({ source: 'adapter:claude-code', reader: 'tail-jsonl', issuerDid: ISSUER, status: 'dormant' });
+    expect(mocks.prepareAudit).toHaveBeenCalledWith({
+      subjectDid: ISSUER, type: 'usage.emitter.registered',
+      contextId: 'adapter:claude-code', contextType: 'usage-emitter',
+      payload: { source: 'adapter:claude-code', reader: 'tail-jsonl', status: 'dormant', issuerDid: ISSUER, actingFor: null },
+    });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.auditValues).toHaveBeenCalledWith({ id: 'audit' });
+  });
+
+  it('writes nothing if signing is unavailable', async () => {
+    mocks.prepareAudit.mockRejectedValue(new Error('Signing unavailable'));
+    await expect(upsertEmitter({ source: 'adapter:claude-code', reader: 'tail-jsonl', issuerDid: ISSUER, status: 'dormant' }))
+      .rejects.toThrow('Signing unavailable');
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('propagates audit persistence failure so the transaction cannot commit', async () => {
+    mocks.auditValues.mockRejectedValue(new Error('Audit unavailable'));
+    await expect(upsertEmitter({ source: 'adapter:claude-code', reader: 'tail-jsonl', issuerDid: ISSUER, status: 'dormant' }))
+      .rejects.toThrow('Audit unavailable');
+  });
+
+  it('persists explicit dormancy on insert and update', async () => {
+    await upsertEmitter({ source: 'harness:nanoclaw', reader: 'tail-jsonl', issuerDid: ISSUER, status: 'dormant' });
+    expect(mocks.insertValues[0].status).toBe('dormant');
+    expect(mocks.conflictSets[0].status).toBe('dormant');
+  });
+
   it('inserts with defaults for optional fields', async () => {
     mocks.state.returningRow = { source: 'adapter:claude-code', issuerDid: ISSUER, status: 'active' };
 
@@ -154,6 +206,10 @@ describe('callerMatchesEmitter', () => {
 });
 
 describe('isActiveEmitter', () => {
+  it('is false for an explicitly dormant row', () => {
+    expect(isActiveEmitter({ status: 'dormant' })).toBe(false);
+  });
+
   it('is false for undefined', () => {
     expect(isActiveEmitter(undefined)).toBe(false);
   });

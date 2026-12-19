@@ -118,6 +118,8 @@ services:
       retries: 3
 
   usage-emitter:
+    # Explicitly dormant until hosted inference/token refresh is wired (#3118).
+    profiles: ["usage-emitter"]
     build:
       context: ../..
       dockerfile: deploy/nanoclaw/usage-emitter.Dockerfile
