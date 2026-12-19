@@ -57,6 +57,24 @@ function deferred<T>() {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('/jin Record lane (#3035)', () => {
+  it('shows the org principal for member and agent corpus calls, with the delegated member separately', async () => {
+    fixture([
+      row({ action: 'corpus.access', payload: { principal: 'did:imajin:org' } }),
+      row({ id: 'agent', kind: 'agent', who: agent, action: 'corpus.access',
+        payload: { principal: 'did:imajin:org', memberDid: person } }),
+      row({ id: 'unrelated', action: 'test.event', payload: { principal: 'unrelated' } }),
+      row({ id: 'invalid', action: 'corpus.access', payload: { principal: {}, memberDid: 1 } }),
+    ]);
+    render(<RecordPanel />);
+    const entries = await screen.findAllByTestId('record-row');
+    expect(within(entries[0]).getByText(person)).toBeDefined();
+    expect(within(entries[0]).getByText('Principal · did:imajin:org')).toBeDefined();
+    expect(within(entries[1]).getByText(agent)).toBeDefined();
+    expect(within(entries[1]).getByText('Principal · did:imajin:org')).toBeDefined();
+    expect(within(entries[1]).getByText(`Via member · ${person}`)).toBeDefined();
+    expect(within(entries[2]).queryByText(/Principal/)).toBeNull();
+    expect(within(entries[3]).queryByText(/Principal|Via member/)).toBeNull();
+  });
   it('mounts Record on /jin rather than leaving an unreachable component', async () => {
     fixture([row()]);
     render(<JinPage />);
