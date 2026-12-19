@@ -59,6 +59,18 @@ describe('OPTIONS /usage/api/emitters', () => {
 });
 
 describe('GET /usage/api/emitters', () => {
+  it.each([ISSUER, 'did:imajin:org'])('lists dormant inventory for the verified principal %s', async effectiveDid => {
+    mocks.resolveEffectiveDid.mockResolvedValue({ ok: true, effectiveDid });
+    const rows = ['adapter:claude-code', 'harness:nanoclaw'].map(source => ({
+      source, issuerDid: effectiveDid, status: 'dormant',
+    }));
+    mocks.listEmittersForIssuer.mockResolvedValue(rows);
+    const res = await GET(makeGetRequest());
+    expect(res.status).toBe(200);
+    expect(mocks.listEmittersForIssuer).toHaveBeenCalledWith(effectiveDid);
+    expect((await res.json()).emitters).toEqual(rows);
+  });
+
   it.each([ISSUER, 'did:imajin:org'])('adds health using verified effective identity %s', async effectiveDid => {
     mocks.resolveEffectiveDid.mockResolvedValue({ ok: true, effectiveDid });
     const rows = [{ source: 'adapter:warp', status: 'active' }];
@@ -109,6 +121,25 @@ describe('GET /usage/api/emitters', () => {
 });
 
 describe('PUT /usage/api/emitters', () => {
+  it.each([ISSUER, 'did:imajin:org'])('accepts dormant without substituting personal identity for %s', async effectiveDid => {
+    mocks.resolveEffectiveDid.mockResolvedValue({ ok: true, effectiveDid });
+    const res = await PUT(makePutRequest({
+      source: 'harness:nanoclaw', reader: 'tail-jsonl', status: 'dormant', issuerDid: 'did:imajin:spoof',
+    }));
+    expect(res.status).toBe(200);
+    expect(mocks.upsertEmitter).toHaveBeenCalledWith(expect.objectContaining({
+      issuerDid: effectiveDid, status: 'dormant',
+    }));
+  });
+
+  it('does not register a dormant source when acting-as or scope is denied', async () => {
+    mocks.resolveEffectiveDid.mockResolvedValue({ ok: false, status: 403, error: 'Forbidden' });
+    expect((await PUT(makePutRequest({
+      source: 'harness:nanoclaw', reader: 'tail-jsonl', status: 'dormant',
+    }))).status).toBe(403);
+    expect(mocks.upsertEmitter).not.toHaveBeenCalled();
+  });
+
   it('fails closed on missing or invalid auth', async () => {
     mocks.resolveEffectiveDid.mockResolvedValue({ ok: false, status: 401, error: 'Unauthorized' });
 

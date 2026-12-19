@@ -123,7 +123,7 @@ export const usageEmitters = usageSchema.table(
     keyField: text('key_field'),                     // vault FIELD NAME the reader needs, if any — a reference, never a credential
     cadence: text('cadence'),                        // free-text cadence hint for polling/batch readers
     config: jsonb('config').notNull().default(sql`'{}'::jsonb`),
-    status: text('status').notNull().default('active'), // 'active' | 'revoked'
+    status: text('status').notNull().default('active'), // 'active' | 'dormant' | 'revoked'
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

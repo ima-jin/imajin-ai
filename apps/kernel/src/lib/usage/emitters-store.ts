@@ -9,7 +9,8 @@
  * `connector-registry-store.ts` / route split used for `kernel.connectors`.
  */
 import { eq, or } from 'drizzle-orm';
-import { db, usageEmitters, type UsageEmitter } from '@/src/db';
+import { db, attestations, usageEmitters, type UsageEmitter } from '@/src/db';
+import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 
 /** Operator spend includes emitters registered on this principal's behalf. */
 export async function listEmittersForPrincipal(principalDid: string): Promise<UsageEmitter[]> {
@@ -27,7 +28,7 @@ export interface EmitterRegistration {
   keyField?: string | null;
   cadence?: string | null;
   config?: Record<string, unknown>;
-  status?: 'active' | 'revoked';
+  status?: 'active' | 'dormant' | 'revoked';
 }
 
 /** Look up one emitter by its `usage.incurred.source` value. */
@@ -60,23 +61,21 @@ export async function listEmittersForIssuer(issuerDid: string): Promise<UsageEmi
  */
 export async function upsertEmitter(reg: EmitterRegistration): Promise<UsageEmitter> {
   const now = new Date();
-  const [row] = await db
-    .insert(usageEmitters)
-    .values({
-      source: reg.source,
-      reader: reg.reader,
-      issuerDid: reg.issuerDid,
-      actingFor: reg.actingFor ?? null,
-      keyField: reg.keyField ?? null,
-      cadence: reg.cadence ?? null,
-      config: reg.config ?? {},
-      status: reg.status ?? 'active',
-      createdAt: now,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: usageEmitters.source,
-      set: {
+  const audit = await prepareMechanicalAttestation({
+    subjectDid: reg.issuerDid, type: 'usage.emitter.registered',
+    contextId: reg.source, contextType: 'usage-emitter',
+    payload: {
+      source: reg.source, reader: reg.reader, status: reg.status ?? 'active',
+      issuerDid: reg.issuerDid, actingFor: reg.actingFor ?? null,
+    },
+  });
+  // Retain a signed snapshot for every write; an audit failure rolls back the
+  // registry change rather than silently losing status history.
+  return db.transaction(async tx => {
+    const [row] = await tx
+      .insert(usageEmitters)
+      .values({
+        source: reg.source,
         reader: reg.reader,
         issuerDid: reg.issuerDid,
         actingFor: reg.actingFor ?? null,
@@ -84,11 +83,26 @@ export async function upsertEmitter(reg: EmitterRegistration): Promise<UsageEmit
         cadence: reg.cadence ?? null,
         config: reg.config ?? {},
         status: reg.status ?? 'active',
+        createdAt: now,
         updatedAt: now,
-      },
-    })
-    .returning();
-  return row;
+      })
+      .onConflictDoUpdate({
+        target: usageEmitters.source,
+        set: {
+          reader: reg.reader,
+          issuerDid: reg.issuerDid,
+          actingFor: reg.actingFor ?? null,
+          keyField: reg.keyField ?? null,
+          cadence: reg.cadence ?? null,
+          config: reg.config ?? {},
+          status: reg.status ?? 'active',
+          updatedAt: now,
+        },
+      })
+      .returning();
+    await tx.insert(attestations).values(audit);
+    return row;
+  });
 }
 
 /**

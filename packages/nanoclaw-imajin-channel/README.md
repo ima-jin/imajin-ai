@@ -65,6 +65,14 @@ the agent replies as itself, not on the owner's behalf.
 
 ## One-time setup: register the usage emitter
 
+`harness:nanoclaw` is explicitly **dormant** in the registry seed, with a
+`config.dormantReason` pointing to hosted runtime/inference work
+[#3113](https://github.com/ima-jin/imajin-ai/issues/3113) /
+[#3118](https://github.com/ima-jin/imajin-ai/issues/3118). The Compose sidecar
+is opt-in (`usage-emitter` profile), not a running meter by default.
+Dormant sources cannot ingest and do not count in the Spend health strip.
+Existing active/revoked installations are not changed by the seed.
+
 Like `packages/usage-emitter-claude-code`, emitter registration is an **owner**
 action (`usage:emitters-manage` is owner-only by construction), not something this
 package's identity bootstrap performs:
@@ -73,8 +81,24 @@ package's identity bootstrap performs:
 curl -X PUT "$KERNEL_URL/usage/api/emitters" \
   -H "Authorization: Bearer $OWNER_SESSION_OR_APP_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{ "source": "harness:nanoclaw", "reader": "tail-jsonl", "cadence": "periodic", "actingFor": "<owner-did>" }'
+  -d '{ "source": "harness:nanoclaw", "reader": "tail-jsonl", "cadence": "periodic", "status": "dormant", "config": { "dormantReason": "Hosted inference accounting is not installed" } }'
 ```
+
+Hosted provisioning must keep this dormant until the runtime has a
+fresh-token mechanism, the correct session mount/cursor permissions, and
+exactly-once per-instance accounting through the owning org's connectors
+(#3118). The current shared `source` primary key is not a per-instance
+registry: repeatedly PUTting it for different orgs would transfer ownership,
+not register every instance. Do not pretend that this loop is provisioning
+coverage. Per-instance registration belongs with #3113/#3118's runtime
+contract, including avoiding duplicate charges from the inference passthrough.
+
+After that contract is implemented, the owner activates the registration
+and the provisioner opts into Compose's `usage-emitter` profile. Use
+`X-Acting-As` for org registration; an ingesting app-service DID must match
+the registry issuer or `actingFor`. A static short-lived `USAGE_EMIT_TOKEN`
+in Compose is not an unattended refresh mechanism. Keep the current
+sidecar dormant rather than deploying it with an expiring token.
 
 ## Development
 

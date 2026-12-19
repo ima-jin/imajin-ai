@@ -47,6 +47,18 @@ beforeEach(() => {
 });
 
 describe('GET /jin/api/spend (#2725)', () => {
+  it('excludes dormant inventory from health coverage without hiding active or revoked registrations', async () => {
+    mockRequireAuth.mockResolvedValueOnce({ identity: { id: OPERATOR_DID } });
+    const active = { source: 'adapter:warp', status: 'active' };
+    const revoked = { source: 'retired', status: 'revoked' };
+    mockEmitters.mockResolvedValue([
+      active, revoked, { source: 'adapter:claude-code', status: 'dormant' },
+      { source: 'harness:nanoclaw', status: 'dormant' },
+    ]);
+    expect((await call()).status).toBe(200);
+    expect(mockHealth).toHaveBeenCalledWith(OPERATOR_DID, [active, revoked]);
+  });
+
   it('delegates OPTIONS to the shared CORS preflight', async () => {
     const res = await OPTIONS(makeReq() as Parameters<typeof OPTIONS>[0]);
     expect(res.status).toBe(204);
