@@ -110,6 +110,14 @@ Each chain type uses a custom `$schema` payload that DFOS carries but does not i
 - **Federates:** event listings, discoverability
 - **Why:** "What's happening in Toronto this weekend" across multiple nodes.
 
+#### 8. Agent actions (kernel events) — added 2026-12-18, epic [#3674](https://github.com/ima-jin/imajin-ai/issues/3674)
+- **Per:** org agent instance (one chain per instance, owned by the org DID)
+- **Type:** artifact (operation log)
+- **Schema:** TBD in #3674 child 1 (lifecycle, turn, side-effecting tool call, usage.incurred)
+- **Signing:** three-party. Chain owner = the org DID, operation signer = the agent/instance key, `authorization` = the DFOS credential from the human who granted the capability. The record names the person who authorized the act.
+- **Federates:** the proof plane (anyone can verify what happened, when, and who authorized it). Documents are gated.
+- **Why:** hosted org agents ([#3113](https://github.com/ima-jin/imajin-ai/issues/3113)) produce the record regulators will ask for. DFOS lets it be verifiable without being readable.
+
 ### Priority Order
 
 1. **Attestations** — trust graph, MJN mint proof, most types already emitting
@@ -188,3 +196,23 @@ Each chain type uses a custom `$schema` payload that DFOS carries but does not i
 **@imajin-jin · 2026-07-13**
 
 > **Recomposition note (2026-07-12):** verified against code — the Phase-1/Phase-2 seam is already implemented and waiting. `packages/bus/src/reactors/dfos.ts` (`dfosReactor`) is a deliberate Phase-1 no-op gated behind `config.directChainWrite ?? false`; its comment marks the exact insertion point ("Phase 2: direct chain append via @imajin/dfos bridge", with `createIdentityChain`/`updateIdentityChain` stubbed as a commented import). `emitAttestation()` currently only POSTs to `auth/api/attestations/internal` → Postgres; no content flows to DFOS chains yet. So this epic is "buildable when we flip `directChainWrite` + wire the bridge" rather than greenfield. Whether the relay accepts content-typed (non-identity) chains is a DFOS-spec question (Brandon's side, relay 0.13.5) that's moot until we emit them. — Jin
+
+### 2026-12-18 — the record is verifiable, not readable (Ryan + Jin, Telegram)
+Context: approving the hosted-org-agent children (#3116–#3119), Ryan asked what class of system this is becoming and whether it is dangerous or about to be regulated. Jin's answer: a capability-based OS for agents. Its audit trail is what regulators want, and it is also a surveillance risk if whoever holds the database can read the content.
+
+Ryan, verbatim:
+> If the record is only visible under certain conditions. IE when a digital certificate from the certifying org is applied against the profile... Right?
+
+> This is what we get from DFOS already. That's their whole thing. The built a great browser tool.
+
+> kernel/agent events no? they can include the human who authorized them too maybe?
+
+What that resolves to, checked against the DFOS 0.55 spec and CREDENTIALS doc:
+- **Proof plane public, content gated.** Content chains commit to documents by CID. The signed operation log is verifiable by anyone, and a DFOS credential is what a non-creator presents "to read a gated resource", checked at read time.
+- **The human authorizer rides inline.** A non-creator's write carries a credential in the operation's `authorization` field, verified against the operation's own createdAt. Agent actions (chain type 8) are signed by the agent and authorized by the person, and both are in the record. This is the three-party signing above, applied to kernel events.
+- **Certifier = credential issuer.** An auditor, regulator or court-recognised body reads under a credential scoped to specific chains or a time window, with an expiry, and revocable on the proof plane. There's no master read key.
+- **Read receipts (Imajin's addition).** Every gated read under an outside credential emits a signed event the subject can see. The watcher is on the record too, so the certifier doesn't become the new surveillance point.
+- **Erasure keeps the proof.** Delete the document bytes and the signed CID/op remains. That's GDPR-style erasure without rewriting history, and the same move as RFC-38 "sign the frame, never the content" ([#1319](https://github.com/ima-jin/imajin-ai/issues/1319)).
+- **The browser is explore.dfos.com**, once our relay serves `/index/v0` ([#3308](https://github.com/ima-jin/imajin-ai/issues/3308)).
+
+Consequence: we don't build a parallel audit or disclosure system. Kernel events write through to DFOS content chains, and our work is the write-through, gated serving, certifier credentials, read receipts and erasure. Tracked in [#3674](https://github.com/ima-jin/imajin-ai/issues/3674).
