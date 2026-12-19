@@ -29,6 +29,11 @@ own log/event format to the ingest body shape, POST it.
 
 ## One-time setup: register the emitter
 
+The registry seeds `adapter:claude-code` as **dormant**, with a
+`config.dormantReason`. This is inventory, not live cost coverage: dormant
+sources cannot ingest and are excluded from the Spend health strip. An
+existing registration is never overwritten by the seed.
+
 Before the first run, register `adapter:claude-code` in the emitter registry
 (owner-only; requires the `usage:emitters-manage` scope):
 
@@ -39,14 +44,68 @@ curl -X PUT "$KERNEL_URL/usage/api/emitters" \
   -d '{
     "source": "adapter:claude-code",
     "reader": "tail-jsonl",
-    "cadence": "periodic"
+    "cadence": "periodic",
+    "status": "active"
   }'
 ```
 
 `issuer_did` is forced server-side to your own authenticated DID — you
 cannot register an emitter claiming to be issued by someone else. Set
-`acting_for` in the body instead if this emitter reports spend on behalf of
+`actingFor` in the body instead if this emitter reports spend on behalf of
 a different DID (e.g. a shared/org adapter).
+
+Only activate once the reader and its fresh-token helper are installed on
+the host that actually runs Claude Code. Use the verified organization
+context (`X-Acting-As`) when managing an org-owned registration. Ingest
+authenticates the app-service DID, so that DID must match the registry's
+issuer or `actingFor`; a personal session token is not a background emitter
+credential. Keep the owner as issuer and set `actingFor` to the emitter's
+app DID when delegating ingestion to it.
+
+### Linux user-systemd install (on each Claude Code host)
+
+Requires Node 22 on the user service's PATH, pnpm, and an existing
+`~/.claude` directory. Build from the repo root:
+
+```bash
+pnpm --filter @imajin/usage-emitter-claude-code build
+install -d -m 700 ~/.config/imajin ~/.local/libexec ~/.config/systemd/user
+install -m 700 deploy/claude-code/run-usage-emitter.sh ~/.local/libexec/imajin-claude-code-usage
+install -m 644 deploy/claude-code/imajin-claude-code-usage.{service,timer} ~/.config/systemd/user/
+```
+
+Create `~/.config/imajin/claude-code-usage.env` (0600) containing only
+`KERNEL_URL` and `USAGE_EMITTER_CLI` (the absolute path to this package's
+`dist/index.js`). Paths containing spaces must use systemd environment-file
+quoting. Keep the checkout at that path.
+
+Install a host-owned executable at `~/.local/libexec/imajin-usage-token`
+(0700). It must use the host's sealed app identity to mint a **fresh**
+`usage:emit` app-service token through the
+[service-credential flow](../../docs/guide/service-credentials.md), print
+only the token on stdout, and fail nonzero if minting fails. It must never
+log credentials to stderr. No helper, key or token is shipped here: an
+unconfigured host fails closed and remains dormant, rather than repeatedly
+using an expired token from an EnvironmentFile.
+
+After installing the helper and explicitly registering the source as
+active with the correct issuer/`actingFor`, enable the timer:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now imajin-claude-code-usage.timer
+systemctl --user start imajin-claude-code-usage.service
+systemctl --user status imajin-claude-code-usage.timer imajin-claude-code-usage.service
+```
+
+The wrapper captures the token into an environment variable each sweep;
+it is never a command-line argument. The unit limits writable home paths
+to `~/.claude`, which contains the cursor. Do not change the cursor path
+without also updating `ReadWritePaths`. To retire an installation, stop
+and disable the timer, then PUT the registration with `status: "dormant"`
+and a `config.dormantReason`; retain the row and cursor, never delete them.
+User timers require the user manager to be running; unattended hosts need
+operator-managed lingering according to host policy.
 
 ## Running it
 

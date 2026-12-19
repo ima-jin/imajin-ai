@@ -88,8 +88,8 @@ export async function PUT(request: NextRequest) {
   if (!isNonEmptyString(body.reader)) {
     return NextResponse.json({ error: 'reader must be a non-empty string' }, { status: 400, headers });
   }
-  if (body.status !== undefined && body.status !== 'active' && body.status !== 'revoked') {
-    return NextResponse.json({ error: "status must be 'active' or 'revoked' when present" }, { status: 400, headers });
+  if (body.status !== undefined && body.status !== 'active' && body.status !== 'dormant' && body.status !== 'revoked') {
+    return NextResponse.json({ error: "status must be 'active', 'dormant' or 'revoked' when present" }, { status: 400, headers });
   }
   if (body.actingFor !== undefined && !isNonEmptyString(body.actingFor)) {
     return NextResponse.json({ error: 'actingFor must be a string when present' }, { status: 400, headers });
@@ -115,7 +115,7 @@ export async function PUT(request: NextRequest) {
       keyField: body.keyField as string | undefined,
       cadence: body.cadence as string | undefined,
       config: body.config as Record<string, unknown> | undefined,
-      status: body.status as 'active' | 'revoked' | undefined,
+      status: body.status as 'active' | 'dormant' | 'revoked' | undefined,
     });
     return NextResponse.json({ emitter }, { headers });
   } catch (err) {

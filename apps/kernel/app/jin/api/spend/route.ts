@@ -29,7 +29,8 @@ export async function GET(request: NextRequest) {
   try {
     const [lane, billingConnections, emitterHealth] = await Promise.all([
       readSpendLane(gate.operatorDid), readBillingConnections(gate.operatorDid),
-      listEmittersForPrincipal(gate.operatorDid).then(emitters => readEmitterHealth(gate.operatorDid, emitters)),
+      listEmittersForPrincipal(gate.operatorDid).then(emitters =>
+        readEmitterHealth(gate.operatorDid, emitters.filter(emitter => emitter.status !== 'dormant'))),
     ]);
     const spend = { ...lane, billingConnections, emitterHealth };
     return NextResponse.json({ isOperator: true, spend }, { headers: { ...cors, 'Cache-Control': 'no-store' } });

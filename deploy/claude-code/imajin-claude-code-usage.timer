@@ -1,0 +1,10 @@
+[Unit]
+Description=Report local Claude Code usage every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+Unit=imajin-claude-code-usage.service
+
+[Install]
+WantedBy=timers.target
