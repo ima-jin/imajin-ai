@@ -5461,6 +5461,11 @@ coverage:
         - emit-local-usage
         - register-emitter
       note: Implementation SDK; grade the linked actions, not the number of exports.
+    - path: packages/usage-emitter-local-compute/package.json
+      capabilities:
+        - account-spend
+        - register-emitter
+      note: Host-local native-unit compute emitter; implementation and tests do not establish host deployment or complete accounting.
     - path: packages/vault-core/package.json
       capabilities:
         - org-held-keys
