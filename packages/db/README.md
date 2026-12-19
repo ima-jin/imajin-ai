@@ -1,5 +1,8 @@
 # Database connection recovery
 
+Pool sizing, env defaults and the combined dev/prod capacity allocation live in
+[the Postgres connection budget](../../docs/ops/postgres-connection-budget.md).
+
 ## Pool checkout-age signal and caller deadlines
 Kernel's `/api/health` (including `?liveness=1`, the watchdog probe) reports
 `pool: { max, inFlight, oldestCheckoutMs }`, with numeric values only.
@@ -38,7 +41,8 @@ does not claim to reproduce PostgreSQL's `pg_stat_activity` state.
 call kernel HTTP or borrow the kernel's exhausted application pool. Each run
 uses one short-lived connection to that process's `DATABASE_URL`, with a
 10-second total deadline, a 5-second statement/connect timeout, and forced
-socket shutdown after one second on close. No pool-size policy changes.
+socket shutdown after one second on close. These recovery-only settings are
+unchanged by the shared application pool policy.
 
 The single exported `STUCK_BACKEND_PREDICATE` restricts termination to the
 current database AND current role, client backends only, excluding itself,
