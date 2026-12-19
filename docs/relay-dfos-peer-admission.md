@@ -162,6 +162,9 @@ with a bytewise ascending natural-key tie-break. Follow the response's opaque
 `next` as the next request's `after`, preserving filters and order. A full page
 can return `next` even at the tip; the following empty page terminates with
 `next: null`.
+For pre-0.55 log rows without `ingested_at`, reads reuse the operation's
+persisted database receipt time. Projection time is never substituted, and
+the original operation/log rows are not rewritten.
 
 To browse dev through [DFOS Explorer](https://explore.dfos.com/#/relays), add
 `https://dev-registry.imajin.ai/relay` to its relay set, remove the default

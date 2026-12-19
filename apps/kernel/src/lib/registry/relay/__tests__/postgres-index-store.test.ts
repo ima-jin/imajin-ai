@@ -198,6 +198,27 @@ describe('Postgres index/v0 contract against pinned upstream reference', () => {
     expect((await projectIndex(store, { budget: 1 })).projected).toBe(1);
   });
 
+  it('pages pre-upgrade operations using their persisted receipt clock without rewriting log history', async () => {
+    await database.exec('TRUNCATE relay.relay_index_rows, relay.relay_index_memberships');
+    const relay = await createCustomRelay({ store, content: true });
+    await database.exec(`UPDATE relay.relay_operation_log SET ingested_at = '';
+      UPDATE relay.relay_operations SET created_at = '${at}'`);
+    const source = (await database.query('SELECT cid, jws_token, ingested_at FROM relay.relay_operation_log ORDER BY seq')).rows;
+    expect((await store.readLog({ limit: 10 }))!.entries.every((entry) => entry.ingestedAt === at)).toBe(true);
+    expect((await projectIndex(store, { budget: 10 })).projected).toBe(2);
+    const first = await (await relay.app.request('/index/v0/operations?limit=1')).json();
+    expect(first.operations).toHaveLength(1);
+    expect(first.operations[0].ingestedAt).toBe(at);
+    const secondResponse = await relay.app.request(`/index/v0/operations?limit=1&after=${first.next}`);
+    expect(secondResponse.status).toBe(200);
+    const second = await secondResponse.json();
+    expect(second.operations).toHaveLength(1);
+    expect(second.operations[0].cid).not.toBe(first.operations[0].cid);
+    const last = await (await relay.app.request(`/index/v0/operations?limit=1&after=${second.next}`)).json();
+    expect(last).toMatchObject({ operations: [], next: null });
+    expect((await database.query('SELECT cid, jws_token, ingested_at FROM relay.relay_operation_log ORDER BY seq')).rows).toEqual(source);
+  });
+
   it('retries cursor persistence failure without skipping or duplicating signed operations', async () => {
     await createCustomRelay({ store, content: true });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
