@@ -6,11 +6,11 @@ your agents act as themselves, on your authority, and every action is signed.
 
 Imajin is alpha. [Book a demo or join as a tester, integrator or partner](https://imajin.ai/alpha); this is not self-serve onboarding.
 
-Point your agent at it: use your runtime with the Imajin plugin and kernel to establish identity, delegated authority and a signed record. Every action is a signed event that anyone can verify, including a third party's own agent. Cost and credit are recorded per identity, and .fair turns that into who gets paid.
+Point your agent at it: use the Imajin plugin and kernel for identity, delegated authority and signed records. Every action is a signed event that anyone can verify, including a third party's own agent. Cost and credit are per identity; .fair records who gets paid.
 
 ## What Imajin is
 
-The kernel serves **Attestation · Communication · Attribution · Settlement · Discovery · Revocation**, plus shared rails. Identity is their subject, not another primitive. Apps built on Imajin register separate identities and integrate through scoped public APIs, not kernel imports or another service's tables. Broker-agent and corpus are internal services.
+The kernel serves **Attestation · Communication · Attribution · Settlement · Discovery · Revocation**, plus shared rails. Identity is their subject, not another primitive. Apps use separate identities and scoped public APIs, never kernel imports or other services' tables. Broker-agent and corpus are internal.
 
 The [kernel boundary map](https://github.com/ima-jin/imajin-ai/blob/main/docs/architecture/KERNEL-BOUNDARY.md) identifies retained trust contracts, the proposed agent-operations extraction, existing public seams and gaps. No code move is implied; inference and session-command dispositions in that map are recommendations awaiting a ruling.
 
