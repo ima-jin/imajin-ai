@@ -166,8 +166,10 @@ can return `next` even at the tip; the following empty page terminates with
 To browse dev through [DFOS Explorer](https://explore.dfos.com/#/relays), add
 `https://dev-registry.imajin.ai/relay` to its relay set, remove the default
 relay for an isolated check, then open
-[identities](https://explore.dfos.com/#/identities) and search/paste a dev DFOS
-DID. Relay selection is stored in the explorer's local storage, not encoded
+[identities including bare chains](https://explore.dfos.com/#/identities?np=1)
+and paste a dev DFOS DID into the global search. The `np=1` option includes
+identities without a public profile; the default browse view hides them.
+Relay selection is stored in the explorer's local storage, not encoded
 in these links. A private profile does not publish its name through the index.
 These setup links are not evidence that a particular dev DID has been verified;
 capture the actual DID detail link after deployment.
