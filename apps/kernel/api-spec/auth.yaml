@@ -1157,8 +1157,21 @@ paths:
       summary: Read own instance and complete ordered signed history, including destroyed
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       description: |
-        Returns private no-store {instance,events,installEvents}. installEvents
+        Returns private no-store {instance,events,installEvents,runtimeEvents}. installEvents
         contains retained install request/step receipts (see /install/report).
+        runtimeEvents contains node-signed instance.runtime.succeeded/failed
+        attestation rows for imajin-ml execution attempts. Their payload binds
+        commandEventId, commandSequence, action (the desired lifecycle type),
+        instanceId, ownerDid, agentDid, target, template, harness and outcome;
+        failures carry only a fixed code (provisioning_unavailable or
+        runtime_action_failed), never transport exception text. Verify the row's
+        signature over canonical JSON {subject_did:subjectDid,type,
+        context_id:contextId,context_type:contextType,payload,
+        issued_at:milliseconds(issuedAt)} against the published current kernel
+        key and pin issuerDid to that key's node DID. These observations do not
+        advance the desired event sequence or change its event shape.
+        The production imajin-ml host transport is not configured: start, stop
+        and destroy record provisioning_unavailable, not deployment success.
         This read requires the owning business's owner context, not admin/member,
         personal or actingFor delegation. x-acting-as selects the verified
         business identity; the raw personal session DID never selects its history.

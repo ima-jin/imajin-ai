@@ -75,6 +75,41 @@ the complete bus envelope. They describe requested lifecycle state, not successf
 runtime deployment. Provisioners execute from the events; the registry never
 contacts a runtime. Same-state action retries replay the original signed event.
 The history endpoint retains replayable events if bus delivery is unavailable.
+The default bus chain also dispatches these events through the target-specific
+`registerInstanceRuntime` seam. The kernel registers only `imajin-ml`; an
+owner-box adapter may register independently without being called for container
+events. Commands are verified against the current kernel key and committed
+registry history before execution. A business-row lock serializes execution
+with desired transitions across processes. Delayed non-current commands are
+ignored; successful command IDs dedupe against verified retained outcomes.
+Failures can be retried by repeating the current lifecycle action, which
+republishes the same desired event. There is no automatic replay scheduler.
+
+The instance detail read includes `runtimeEvents`, node-signed mechanical
+`instance.runtime.succeeded` / `instance.runtime.failed` attestations linked to
+the desired event ID and sequence. They are observations, not new desired states;
+the `events` array and its signatures are unchanged. Failure codes are fixed
+public values, never raw Docker, vault or template-fetch exceptions. Signing is
+prepared before host side effects; failed record persistence is retried against
+the same deterministic container name. History is retained, never deleted.
+
+Container execution is currently **blocked** on the open imajin-ml isolation
+spike and its reviewed host provisioning path. No numeric production caps,
+nesting runtime, egress policy or credential-free host transport have been
+invented. The kernel's boot registration therefore has no host backend: creation
+is acknowledged without booting, and start/stop/destroy append a signed
+`provisioning_unavailable` outcome. This does not provision a working container.
+`@imajin/claw-provisioner` supplies the injectable adapter contract: resolve the
+exact signed template under its business owner, render with claw-envelope,
+reconcile one full-instance-ID-derived container, and remove/check absence on
+stop or destroy. Its tests use a fake host, not Docker.
+
+Before enabling that backend, supply the reviewed caps and enforced egress and
+nesting policy from the spike; reuse an authorized vault/provisioning connection
+to `192.168.1.234`; verify the image, rendered files, mounts and environment hold
+no credentials; and bind the connector bridge to the org/instance's live scopes.
+No host Docker socket mount, arbitrary SSH command or legacy compose stack is a
+fallback. Template install steps remain owned by the template, not copied here.
 Verification pins both issuer and signature key to the current key published by
 `GET /auth/.well-known/kernel-signing-key`, not to a key claimed by the event.
 The signed `context_type` must be `agent.instance` and `context_id` must equal
