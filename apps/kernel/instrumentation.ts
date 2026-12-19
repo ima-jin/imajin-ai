@@ -57,5 +57,8 @@ export async function register() {
 
     const { ensureBusChainObserverRegistered } = await import('@/src/lib/loops/bus-chain');
     ensureBusChainObserverRegistered();
+
+    const { registerImajinMlRuntime } = await import('@/src/lib/auth/instance-runtime');
+    registerImajinMlRuntime();
   }
 }
