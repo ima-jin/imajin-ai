@@ -76,6 +76,12 @@ proof of kernel metering. The usage emitter reports source `harness:nanoclaw`
 and uses external-id deduplication; do not turn that observation into a second
 charge or assume it always exists for each kernel-observed call.
 
+The registry seeds that source as `dormant`, not live coverage. The Compose
+`usage-emitter` profile is opt-in and must remain off until hosted runtime and
+inference work (#3113/#3118) provides fresh credentials, working mounts/cursor
+permissions and per-instance registration/attribution; see the
+[reader contract](../../packages/nanoclaw-imajin-channel/README.md#one-time-setup-register-the-usage-emitter).
+
 Pin the upstream NanoClaw commit used by the Docker build. Check its actual
 extension/config interfaces at that ref rather than assuming another harness's
 workspace filenames or provider hooks apply. Keep the channel adaptation in the

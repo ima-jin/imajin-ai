@@ -23,7 +23,8 @@ infrastructure**; the operator (Jin/Ryan) deploys using the runbook in
   routes config (one `"anthropic"` entry — NanoClaw needs no other route).
   Copy to `infer-proxy-routes.json` (untracked) and fill in the real
   `principalDid`/`attestationId`.
-- `docker-compose.yml` — wires the four containers together.
+- `docker-compose.yml` — wires the runtime and sidecars together; the dormant
+  usage emitter is excluded unless its `usage-emitter` profile is selected.
 - `.env.example` — variable **names** only.
 
 ## Brain path (imajin-ai#1959/#1961)
@@ -75,6 +76,13 @@ The same caveat applies to `mcp-proxy`'s `127.0.0.1`-based URL baked into the re
 
 Then `docker compose build && docker compose up -d`. Full runbook (identity bootstrap,
 verification, rollback) is in `docs/agents/nanoclaw-first-boot.md`.
+
+The usage reader is **not** started by that command: `harness:nanoclaw` is
+registered dormant until hosted provisioning/inference (#3113/#3118) supplies
+per-instance attribution, fresh-token handling and working session mounts/cursor
+permissions. Do not enable the profile with an expiring static token and call it
+coverage. See the [reader's registration contract](../../packages/nanoclaw-imajin-channel/README.md#one-time-setup-register-the-usage-emitter)
+before activating the registry row or selecting the profile.
 
 ## Provisioner runner (imajin-ai#1933)
 
