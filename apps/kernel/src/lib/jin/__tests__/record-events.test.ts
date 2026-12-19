@@ -26,6 +26,7 @@ vi.mock('@/src/db', async () => {
     identityMembers: authSchema.identityMembers,
     identities: authSchema.identities,
     delegationGrants: authSchema.delegationGrants,
+    attestations: authSchema.attestations,
   };
 });
 

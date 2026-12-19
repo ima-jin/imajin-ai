@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { crypto as authCrypto } from '@imajin/auth';
 vi.mock('../connector-connection-status', () => ({ assertConnectionNotRemoved: vi.fn() }));
+vi.mock('../corpus-audit', () => ({ recordCorpusAccess: vi.fn() }));
 import { assertConnectionNotRemoved } from '../connector-connection-status';
 import { ConnectionRemovedError } from '../connection-slots';
 

@@ -17,7 +17,8 @@
  * out-of-process service, in-band error return, ctx.did as the owner key).
  * Shared transport owns grant checks, claim minting and delegated access audit.
  */
-import type { McpTool } from '../types';
+import type { McpTool, McpToolContext } from '../types';
+import type { CorpusCallContext } from '../../kernel/corpus-call-context';
 import { str, num, json } from './utils';
 import type { CorpusAccessScope } from '../../kernel/corpus-access-claim';
 import { corpusRequest as requestCorpus, searchCorpus, CorpusServiceError, type CorpusSearchParams } from '../../kernel/corpus-client';
@@ -39,12 +40,12 @@ async function corpusRequest(
   scope: CorpusAccessScope,
   path: string,
   body?: unknown,
-  context?: { targetDid?: string; tool: string },
+  context?: CorpusCallContext & { targetDid?: string; tool: string },
 ): Promise<unknown> {
   try {
     return path === '/search'
       ? await searchCorpus(did, body as CorpusSearchParams, context)
-      : await requestCorpus(method, did, scope, path, body, context?.targetDid, context?.tool);
+      : await requestCorpus(method, did, scope, path, body, context?.targetDid, context);
   } catch (error) {
     if (error instanceof CorpusServiceError) {
       error.message = `corpus_service_error: ${error.status} ${error.message}`;
@@ -58,15 +59,19 @@ async function corpusRequest(
 const targetSchema = {
   type: 'string',
   pattern: String.raw`^did:[a-z0-9]+:[^\s]+$`,
-  description: 'Target principal or source-owner corpus DID. Requires its live owner-issued grant; omission preserves own-DID access.',
+  description: 'Target corpus DID. Active org members can read; owners/admins can write. Explicit owner grants also work. Agents need a live corpus-scoped delegation and cannot exceed their principal.',
 } as const;
 
-function operationContext(args: Record<string, unknown>, tool: string) {
+function operationContext(args: Record<string, unknown>, tool: string, ctx: McpToolContext) {
   const targetDid = args.onBehalfOf;
   if (targetDid !== undefined && (typeof targetDid !== 'string' || !/^did:[a-z0-9]+:[^\s]+$/.test(targetDid))) {
     throw new CorpusServiceError(400, 'onBehalfOf must be a DID');
   }
-  return { targetDid: targetDid as string | undefined, tool };
+  return {
+    targetDid: targetDid as string | undefined, tool,
+    ...(ctx.actingFor ? { memberDid: ctx.actingFor, actorDid: ctx.did } : {}),
+    ...(ctx.connectionCaller ? { actorDid: ctx.connectionCaller.actorDid } : {}),
+  };
 }
 
 /** A single string, or an array of strings — the shape `state`/`type` take. */
@@ -93,7 +98,7 @@ const searchTool: McpTool = {
   requiredScope: 'corpus:read',
   description:
     'Search your corpus for prior threads matching a query. Returns evidence (quotes ' +
-    '+ state + link), not conclusions. Requires an active corpus:read grant.',
+    '+ state + link), not conclusions. Requires corpus:read; org membership or an explicit owner grant authorizes the target.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -152,7 +157,7 @@ const searchTool: McpTool = {
       ...(limit === undefined ? {} : { limit }),
       ...(budget === undefined ? {} : { budget }),
       ...(ref === undefined ? {} : { ref }),
-    }, operationContext(args, 'corpus_search'));
+    }, operationContext(args, 'corpus_search', ctx));
 
     return json(result);
   },
@@ -185,7 +190,7 @@ const loadTool: McpTool = {
     const documents = args.documents;
     if (!Array.isArray(documents)) throw new CorpusServiceError(400, 'documents must be an array of ThreadDocument');
 
-    const result = await corpusRequest('POST', ctx.did, 'corpus:write', '/ingest', documents, operationContext(args, 'corpus_load'));
+    const result = await corpusRequest('POST', ctx.did, 'corpus:write', '/ingest', documents, operationContext(args, 'corpus_load', ctx));
     return json(result);
   },
 };
@@ -206,7 +211,7 @@ const syncTool: McpTool = {
   },
   async handler(args, ctx) {
     const source = str(args, 'source');
-    const result = await corpusRequest('POST', ctx.did, 'corpus:write', '/sync', source === undefined ? {} : { source }, operationContext(args, 'corpus_sync'));
+    const result = await corpusRequest('POST', ctx.did, 'corpus:write', '/sync', source === undefined ? {} : { source }, operationContext(args, 'corpus_sync', ctx));
     return json(result);
   },
 };
@@ -220,7 +225,7 @@ const statusTool: McpTool = {
     "Show what's indexed in your corpus — sources, thread counts, freshness. Requires an active corpus:read grant.",
   inputSchema: { type: 'object', properties: { onBehalfOf: targetSchema }, additionalProperties: false },
   async handler(args, ctx) {
-    const result = await corpusRequest('GET', ctx.did, 'corpus:read', '/status', undefined, operationContext(args, 'corpus_status'));
+    const result = await corpusRequest('GET', ctx.did, 'corpus:read', '/status', undefined, operationContext(args, 'corpus_status', ctx));
     return json(result);
   },
 };
@@ -231,7 +236,7 @@ const sourcesListTool: McpTool = {
   description: 'List corpus sources and freshness. Requires corpus:read on the target corpus.',
   inputSchema: statusTool.inputSchema,
   async handler(args, ctx) {
-    return json(await corpusRequest('GET', ctx.did, 'corpus:read', '/status', undefined, operationContext(args, 'corpus_sources_list')));
+    return json(await corpusRequest('GET', ctx.did, 'corpus:read', '/status', undefined, operationContext(args, 'corpus_sources_list', ctx)));
   },
 };
 
@@ -261,7 +266,7 @@ function sourceTool(remove: boolean): McpTool {
       return json(await corpusRequest(
         remove ? 'DELETE' : 'POST', ctx.did, 'corpus:write', remove ? '/source' : '/sources',
         { source, ...(!remove && credentialRef !== undefined ? { credentialRef } : {}) },
-        operationContext(args, name),
+        operationContext(args, name, ctx),
       ));
     },
   };

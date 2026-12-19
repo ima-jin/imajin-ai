@@ -59,7 +59,9 @@ describe('GET /auth/corpus/api/status', () => {
 
     await GET(makeReq());
 
-    expect(mockFetchCorpusStatus).toHaveBeenCalledWith('did:imajin:business');
+    expect(mockFetchCorpusStatus).toHaveBeenCalledWith('did:imajin:business', {
+      actorDid: DID, memberDid: 'did:imajin:business',
+    });
   });
 
   it('returns 401 without querying the corpus service when unauthenticated', async () => {

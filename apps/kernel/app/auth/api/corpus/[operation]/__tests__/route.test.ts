@@ -3,20 +3,22 @@ import { NextRequest } from 'next/server';
 import { requireAuth } from '@imajin/auth';
 import { authorizeCorpusOwner, resolveCorpusDid } from '@/src/lib/kernel/corpus-owner';
 import { corpusAccessClaimHeader } from '@/src/lib/kernel/corpus-access-claim';
-import { emitMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
+import { recordCorpusAccess as emitMechanicalAttestation } from '@/src/lib/kernel/corpus-audit';
+import { introspectGrant } from '@/src/lib/auth/grants';
 import { GET, POST, DELETE } from '../route';
 
 vi.mock('@imajin/auth', async importOriginal => ({
   ...await importOriginal<typeof import('@imajin/auth')>(), requireAuth: vi.fn(),
 }));
+vi.mock('@/src/lib/auth/grants', () => ({ introspectGrant: vi.fn() }));
 vi.mock('@/src/lib/kernel/corpus-owner', () => ({
   authorizeCorpusOwner: vi.fn(), resolveCorpusDid: vi.fn(), grantedCorpusOwners: vi.fn(async () => []),
 }));
 vi.mock('@/src/lib/kernel/corpus-access-claim', () => ({
   corpusAccessClaimHeader: vi.fn(async () => 'Imajin-Claim test-fixture'),
 }));
-vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({
-  emitMechanicalAttestation: vi.fn(async () => 'att_corpus'),
+vi.mock('@/src/lib/kernel/corpus-audit', () => ({
+  recordCorpusAccess: vi.fn(),
 }));
 
 const fetchMock = vi.fn();
@@ -37,7 +39,8 @@ beforeEach(() => {
   identity();
   vi.mocked(authorizeCorpusOwner).mockResolvedValue(true);
   vi.mocked(resolveCorpusDid).mockImplementation(async (source, did) => source.startsWith('github:') ? target : did);
-  vi.mocked(emitMechanicalAttestation).mockResolvedValue('att_corpus');
+  vi.mocked(emitMechanicalAttestation).mockResolvedValue();
+  vi.mocked(introspectGrant).mockResolvedValue({ authorized: false });
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockResolvedValue(new Response(JSON.stringify({ results: [{ url: 'https://github.com/ima-jin/imajin-ai/issues/1726' }] }), { status: 200 }));
 });
@@ -99,7 +102,7 @@ describe('kernel corpus routes', () => {
     expect(await response.json()).toMatchObject({ results: [{ url: 'https://github.com/ima-jin/imajin-ai/issues/1726' }] });
     expect(corpusAccessClaimHeader).toHaveBeenCalledWith(target, 'corpus:read', caller);
     expect(emitMechanicalAttestation).toHaveBeenCalledWith(expect.objectContaining({
-      subjectDid: target, payload: expect.objectContaining({ callerDid: caller, targetDid: target, tool: 'corpus_search' }),
+      callerDid: caller, targetDid: target, tool: 'corpus_search',
     }));
   });
 
@@ -115,7 +118,9 @@ describe('kernel corpus routes', () => {
     vi.mocked(authorizeCorpusOwner).mockResolvedValue(false);
     const response = await GET(request('GET', `status?onBehalfOf=${target}`), context('status'));
     expect(response.status).toBe(403);
-    expect(authorizeCorpusOwner).toHaveBeenCalledWith(caller, target, 'corpus:read');
+    expect(introspectGrant).toHaveBeenCalledWith({
+      agentDid: caller, delegatorDid: target, targetDid: target, capability: 'corpus:read',
+    });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

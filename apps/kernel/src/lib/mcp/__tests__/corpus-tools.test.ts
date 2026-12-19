@@ -14,8 +14,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { McpContent, McpToolContext } from '../types';
-vi.mock('../../auth/emit-mechanical-attestation', () => ({
-  emitMechanicalAttestation: vi.fn(async () => 'att_corpus'),
+vi.mock('../../kernel/corpus-audit', () => ({
+  recordCorpusAccess: vi.fn(),
 }));
 vi.mock('../../kernel/corpus-owner', () => ({
   resolveCorpusDid: vi.fn(async (_source: string, did: string) => did),
@@ -61,8 +61,7 @@ describe('target-DID delegation (#3086)', () => {
     expect(init.headers).not.toHaveProperty('X-App-Authorization');
     expect(JSON.stringify(init.body ?? '')).not.toContain('onBehalfOf');
     expect(emitMechanicalAttestation).toHaveBeenCalledWith({
-      subjectDid: target, type: 'corpus.access', contextId: target, contextType: 'corpus',
-      payload: { callerDid: caller, targetDid: target, tool: name, scope, outcome: 'authorized' },
+      callerDid: caller, targetDid: target, tool: name, scope,
     });
   });
 
@@ -132,7 +131,7 @@ describe('target-DID delegation (#3086)', () => {
   });
 
   it('refuses access if signed provenance cannot be persisted', async () => {
-    vi.mocked(emitMechanicalAttestation).mockResolvedValueOnce(null);
+    vi.mocked(emitMechanicalAttestation).mockRejectedValueOnce(new Error('Corpus access audit unavailable'));
     await expect(call('corpus_status', { onBehalfOf: target }, ctxFor(caller, ['corpus:read']))).rejects.toThrow('audit unavailable');
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -172,7 +171,7 @@ import { handleMcpRpc } from '../server';
 import { corpusTools } from '../tools/corpus';
 import { crypto as authCrypto } from '@imajin/auth';
 import { grantedCorpusOwners, authorizeCorpusOwner, resolveCorpusDid } from '../../kernel/corpus-owner';
-import { emitMechanicalAttestation } from '../../auth/emit-mechanical-attestation';
+import { recordCorpusAccess as emitMechanicalAttestation } from '../../kernel/corpus-audit';
 import { corpusAuthorizationStatus } from '../corpus-denial';
 
 const ORIGINAL_ENV = process.env.CORPUS_SERVICE_URL;
@@ -229,7 +228,7 @@ function jsonResponse(status: number, body: unknown) {
 
 beforeEach(() => {
   vi.mocked(authorizeCorpusOwner).mockResolvedValue(true);
-  vi.mocked(emitMechanicalAttestation).mockReset().mockResolvedValue('att_corpus');
+  vi.mocked(emitMechanicalAttestation).mockReset().mockResolvedValue();
   vi.mocked(resolveCorpusDid).mockImplementation(async (_source, did) => did);
   vi.mocked(grantedCorpusOwners).mockResolvedValue([]);
   mockResolveGrant.mockReset();

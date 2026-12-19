@@ -27,6 +27,7 @@ vi.mock('../../registry/identity-alias', () => ({ resolveOrMintIdentity: vi.fn()
 vi.mock('../../registry/identity-repo', () => ({ identityRepo: vi.fn(() => ({ fixture: true, findAlias: mocks.findAlias })) }));
 vi.mock('../../auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: vi.fn(async () => ({ id: 'att_fixture' })) }));
 vi.mock('../../auth/grants', () => ({ introspectGrant: vi.fn() }));
+vi.mock('../../auth/group-membership', () => ({ isActiveGroupMember: vi.fn(async () => false) }));
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(resolveOrMintIdentity).mockResolvedValue({ did: 'did:imajin:org', created: true, minted: true, metadata: {} });

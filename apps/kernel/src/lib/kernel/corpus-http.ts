@@ -12,17 +12,18 @@
 import { corpusAccessClaimHeader, type CorpusAccessScope } from './corpus-access-claim';
 import { authorizeCorpusOwner, resolveCorpusDid } from './corpus-owner';
 import { ConnectionRemovedError } from './connection-slots';
+import { corpusDelegationAllows, type CorpusCallContext } from './corpus-call-context';
 
 const GITHUB_OPERATIONS = new Set(['/ingest', '/sources', '/sync', '/crawl']);
 
-async function githubCredentialHeaders(principalDid: string, ownerDid: string, path: string, body: unknown): Promise<Record<string, string>> {
+async function githubCredentialHeaders(principalDid: string, ownerDid: string, path: string, body: unknown, context?: CorpusCallContext): Promise<Record<string, string>> {
   if (!GITHUB_OPERATIONS.has(path) || !body || typeof body !== 'object') return {};
   const input = body as { source?: unknown; credentialRef?: unknown };
   if (typeof input.source !== 'string' || !input.source.startsWith('github:')) return {};
   let ref = input.credentialRef;
   // Sync/crawl always use the persisted connector, never a caller's override.
   if (path === '/sync' || path === '/crawl' || ref === undefined) {
-    const status = await corpusHttpRequest('GET', principalDid, 'corpus:read', '/status', undefined, ownerDid);
+    const status = await corpusHttpRequest('GET', principalDid, 'corpus:read', '/status', undefined, ownerDid, context);
     const payload = status.payload as { sources?: { source: string; credentialRef?: string }[] } | null;
     if (!status.ok || !Array.isArray(payload?.sources)) return {};
     ref = payload?.sources?.find(source => source.source === input.source)?.credentialRef;
@@ -36,6 +37,16 @@ async function githubCredentialHeaders(principalDid: string, ownerDid: string, p
     if (err instanceof ConnectionRemovedError) throw err;
     // Corpus records a safe source error. Never forward vault/provider errors.
     return {};
+  }
+}
+
+function sourceOwnerError(sources: string[], owners: string[], principalDid: string, ownerDid: string, scope: CorpusAccessScope): CorpusHttpResult | undefined {
+  if (scope === 'corpus:write' && ownerDid !== principalDid && owners.every(owner => owner === principalDid)
+    && sources.some(source => source.startsWith('local:'))) {
+    return { ok: false, status: 403, statusText: 'Forbidden', payload: { error: 'Workspace sources belong to the principal corpus' } };
+  }
+  if (owners.some(owner => owner !== ownerDid)) {
+    return { ok: false, status: 400, statusText: 'Mixed corpus owners', payload: { error: 'A batch must have one corpus owner' } };
   }
 }
 
@@ -69,37 +80,34 @@ export async function corpusHttpRequest(
   path: string,
   body?: unknown,
   targetDid?: string,
-  tool?: string,
+  operation?: string | CorpusCallContext,
 ): Promise<CorpusHttpResult> {
+  const context = typeof operation === 'string' ? { tool: operation } : operation;
+  const principalDid = context?.memberDid ?? did;
+  const actorDid = context?.actorDid ?? did;
   const sources = corpusRequestSources(body);
-  const owners = await Promise.all(sources.map(source => resolveCorpusDid(source, did)));
-  const ownerDid = targetDid ?? owners[0] ?? did;
-  if (scope === 'corpus:write' && ownerDid !== did && owners.every(owner => owner === did)
-    && sources.some(source => source.startsWith('local:'))) {
-    return { ok: false, status: 403, statusText: 'Forbidden', payload: { error: 'Workspace sources belong to the principal corpus' } };
+  const owners = await Promise.all(sources.map(source => resolveCorpusDid(source, principalDid)));
+  const ownerDid = targetDid ?? owners[0] ?? principalDid;
+  const ownerError = sourceOwnerError(sources, owners, principalDid, ownerDid, scope);
+  if (ownerError) return ownerError;
+  if (!await corpusDelegationAllows(actorDid, context?.memberDid, ownerDid, scope)) {
+    return { ok: false, status: 403, statusText: 'Forbidden', payload: { error: `A live member delegation including ${scope} for this corpus is required` } };
   }
-  if (owners.some(owner => owner !== ownerDid)) {
-    return { ok: false, status: 400, statusText: 'Mixed corpus owners', payload: { error: 'A batch must have one corpus owner' } };
+  if (!await authorizeCorpusOwner(context?.memberDid ?? actorDid, ownerDid, scope)) {
+    return { ok: false, status: 403, statusText: 'Forbidden', payload: { error: `Active group membership with ${scope} or an owner-issued ${scope} grant is required` } };
   }
-  if (!await authorizeCorpusOwner(did, ownerDid, scope)) {
-    return { ok: false, status: 403, statusText: 'Forbidden', payload: { error: `An owner-issued ${scope} grant is required` } };
-  }
-  if (tool && (targetDid !== undefined || ownerDid !== did)) {
-    const { emitMechanicalAttestation } = await import('../auth/emit-mechanical-attestation');
-    const attestationId = await emitMechanicalAttestation({
-      subjectDid: ownerDid,
-      type: 'corpus.access',
-      contextId: ownerDid,
-      contextType: 'corpus',
-      payload: { callerDid: did, targetDid: ownerDid, tool, scope, outcome: 'authorized' },
+  if ((context?.tool && targetDid !== undefined) || ownerDid !== actorDid) {
+    const { recordCorpusAccess } = await import('./corpus-audit');
+    await recordCorpusAccess({
+      callerDid: actorDid, targetDid: ownerDid, tool: context?.tool ?? `${method} ${path}`, scope,
+      ...(context?.memberDid ? { memberDid: context.memberDid } : {}),
     });
-    if (!attestationId) throw new Error('Corpus access audit unavailable');
   }
   const url = `${corpusServiceUrl()}/corpus/${encodeURIComponent(ownerDid)}${path}`;
   let credentialHeaders: Record<string, string>;
   try {
     credentialHeaders = method === 'POST' && scope === 'corpus:write'
-      ? await githubCredentialHeaders(did, ownerDid, path, body)
+      ? await githubCredentialHeaders(did, ownerDid, path, body, context)
       : {};
   } catch (err) {
     if (!(err instanceof ConnectionRemovedError)) throw err;
@@ -109,7 +117,7 @@ export async function corpusHttpRequest(
     method,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: await corpusAccessClaimHeader(ownerDid, scope, did),
+      Authorization: await corpusAccessClaimHeader(ownerDid, scope, principalDid),
       ...credentialHeaders,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

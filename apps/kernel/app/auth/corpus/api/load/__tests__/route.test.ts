@@ -64,7 +64,7 @@ describe('POST /auth/corpus/api/load', () => {
     expect(mockLoadCorpusSource).toHaveBeenCalledWith('did:imajin:business', {
       sourceType: 'local',
       source: 'local:/tmp/notes',
-    });
+    }, { actorDid: DID, memberDid: 'did:imajin:business' });
   });
 
   it('returns 401 without loading when unauthenticated', async () => {

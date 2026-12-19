@@ -20,6 +20,12 @@ function RecordRow({ event }: Readonly<{ event: RecordEventRow }>) {
         <span className="min-w-0 break-all font-mono text-xs text-gray-200">{event.who}</span>
       </div>
       <p className="break-all text-sm text-gray-200">{event.action}</p>
+      {event.action === 'corpus.access' && typeof event.payload?.principal === 'string' && (
+        <p className="break-all text-xs text-gray-400">Principal · {event.payload.principal}</p>
+      )}
+      {event.action === 'corpus.access' && typeof event.payload?.memberDid === 'string' && (
+        <p className="break-all text-xs text-gray-400">Via member · {event.payload.memberDid}</p>
+      )}
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500">
         <span className="break-all">{event.service}</span>
         <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time>

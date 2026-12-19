@@ -26,7 +26,7 @@ import type { PgliteDatabase } from 'drizzle-orm/pglite';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { systemEvents } from '@/src/db/schemas/registry';
 import { operatorApprovals } from '@/src/db/schemas/operator-approvals';
-import { identities, identityMembers, delegationGrants } from '@/src/db/schemas/auth';
+import { attestations, identities, identityMembers, delegationGrants } from '@/src/db/schemas/auth';
 
 /**
  * `operator.approvals` DDL, column-for-column matching
@@ -127,6 +127,9 @@ export async function createRecordEventsHarness(): Promise<RecordEventsHarness> 
   const config = getTableConfig(identities);
   const columns = config.columns.map((column) => `"${column.name}" ${column.getSQLType()}`);
   await client.exec(`CREATE TABLE auth.identities (${columns.join(', ')});`);
+  const attestationConfig = getTableConfig(attestations);
+  const attestationColumns = attestationConfig.columns.map(column => `"${column.name}" ${column.getSQLType()}`);
+  await client.exec(`CREATE TABLE auth.attestations (${attestationColumns.join(', ')});`);
 
   const schema: RecordEventsSchema = { systemEvents, operatorApprovals, identityMembers, delegationGrants };
   const db = drizzle(client, { schema });
