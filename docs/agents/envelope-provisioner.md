@@ -251,6 +251,14 @@ OpenClaw's grant surface reuses `@imajin/auth`'s existing
 harness-agnostic (sourced from that same registry for `nanoclaw`), so no new
 scopes were needed.
 
+The generated canonical Streamable HTTP `mcp.servers.imajin` declaration is
+disabled and credential-free, not a runtime authentication repair. Inference
+self-tokens and the org's native MCP toggle do not replace agent OAuth consent
+or the agent DID's channel grants. Host trusted caller binding remains blocked;
+keep the entry disabled until verified, or use a separately verified isolated
+one-agent OAuth profile through the [MCP runbook](../ops/openclaw-mcp.md).
+Status probes and a tool catalogue alone do not prove actual authorized calls.
+
 ## Staff workspaces and semantic memory
 
 OpenClaw staff provisions record `workspace.source` (repository, path, full
@@ -295,6 +303,10 @@ on a particular box.
 OpenClaw runtime bundles also require matching `wsNotifications` blocks at
 plugin top level and `agents.main`, the main-session target, connection-request
 and chat-message inject scopes, and shared sealed hook references. Rendering
+requires `hooks.defaultSessionKey: "agent:main:main"` to match both notification
+targets and the singleton allowed prefix. Without the default, core generates a
+hook session that the narrow startup policy refuses. Configuration validation
+does not replace sustained supervised startup and a real DM-wake check. Rendering
 and the runner refuse missing or malformed configuration before materializing
 files. The kernel alone generates/seals the effective owner's wake credential
 and grants it to the agent DID; no credential value enters the bundle.

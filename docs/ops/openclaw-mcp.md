@@ -32,8 +32,13 @@ The plugin rollout (#150/#151 in ima-jin/openclaw-imajin-plugin) is independent.
 
 ## Gateway config (operator step after merge)
 
-This is the `mcp.servers.imajin` entry for **one isolated agent profile**, not a
-single gateway-wide credential for every agent. The service origin is
+Generated bundles declare `mcp.servers.imajin` disabled and credential-free.
+The host transport still lacks trusted calling-agent binding; a plugin status
+probe does not prove an actual tool call. Keep the declaration disabled until
+that seam is verified, or use a separately verified **one isolated agent profile**
+with its own OAuth store. Never enable a gateway-wide credential for every agent.
+The following enabled example is only for that verified isolated profile, not
+the generated bundle's disabled default. The service origin is
 `https://mcp.imajin.ai`; the Streamable HTTP resource is `/mcp`.
 
 ```json
@@ -56,6 +61,8 @@ the issuer's `/.well-known/oauth-authorization-server` and `/oauth/register`.
 OAuth is negotiated through discovery, not an invented `oauth: true` config flag.
 The registered callback must exactly match the callback used for consent and
 redemption. Verify the installed OpenClaw release's OAuth support before rollout.
+Enabling this entry is an operator step only after caller isolation and actual
+agent-subject tool authentication pass; rendering the entry is not runtime readiness.
 
 No `headers`, service keys, plugin keypair, or pasted bearer belongs in this
 snippet. In particular, never put Anthropic, Warp, or Imajin static keys in gateway
@@ -107,6 +114,15 @@ adapters have not acquired fixed-assignment handling here; requesting their
 scopes returns `agent_scope_unsupported` rather than spending agent or gateway
 keys. Keep those existing connector flows on the plugin path.
 
+The native **Imajin MCP** connector card manages only the verified selected
+personal/org identity. Its status, scope changes, revoke-all and refresh retain
+that context. A direct human session is required; org management additionally
+requires live owner/admin membership and connections-service access. Failures
+never fall back to personal state. This card is not an agent-login switch:
+OAuth consent projects the agent's native channel grants under the agent DID,
+independently of the browser's selected org. `tools/list` returns the catalogue,
+not a permission-filtered list; handlers enforce scopes and live grants.
+
 ## Agent consent walk
 
 1. Start OAuth separately from the chosen isolated agent profile. Register its
@@ -145,7 +161,8 @@ an error by forwarding an org header, using a gateway key, or borrowing a token.
 Dev issuer: `https://dev-mcp.imajin.ai`; discovery and DCR live on that origin.
 Kernel/login: `https://dev-jin.imajin.ai/auth/login`. Ryan signs in himself with
 his separate dev identity; secrets do not pass through chat or PR text.
-Dev main lacks this branch's new screen until a branch deploy.
+Source availability does not establish the deployed dev version; verify its
+reviewed deployment before testing consent.
 
 For local verification, initialize a disposable local Postgres using
 `node scripts/migrate.mjs`, which applies the canonical seed/baseline and later

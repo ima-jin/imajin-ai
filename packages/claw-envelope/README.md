@@ -26,6 +26,12 @@ and the provisioner it informs ([#1933](https://github.com/ima-jin/imajin-ai/iss
    keypair JSON through stdin as the gateway OS user/profile, using the exact
    DID-derived store id, never raw key material in argv or rendered files.
    After sealing, confirm the gateway starts; `config validate` alone is not sufficient.
+   The hooks default and both notification targets are `agent:main:main`, with
+   the same singleton allowed prefix; the shared verifier refuses other defaults.
+   The canonical `mcp.servers.imajin` declaration is disabled and credential-free.
+   Rendering does not repair the host's trusted calling-agent authentication seam:
+   keep it disabled until verified, or use a separately verified isolated one-agent
+   OAuth profile. The org MCP toggle is not agent consent or a shared login.
    Top-level `did`, `actAs` and `keypairPath` are compatibility fields for the
    separate passthrough updater, not plugin authentication; retain the 0600
    source file while that updater needs it. No static provider

@@ -172,7 +172,11 @@ exceptions or journal text. The runtime holds no key or persistent credential;
 the GitHub messenger carries only the plugin's request-local token. Candidate and
 live agent-mode health checks gate promotion, with rollback on failure. This is
 separate from the operator-box runner updater below; never install both timers
-on one host. Kernel MCP registration remains pending, not a reason to use shared
+on one host. Bundles declare the canonical MCP resource disabled and credential-free;
+runtime trusted caller binding remains blocked. Keep it disabled until verified,
+or use a separately verified isolated one-agent OAuth profile as described by the
+[MCP runbook](../../docs/ops/openclaw-mcp.md). An org toggle, inference token or
+successful status probe is not actual tool authentication; never borrow shared
 JWT headers or host-static mode.
 
 For the source-checkout operator runner, run through `node --import tsx packages/openclaw-infer-passthrough/src/server.ts`

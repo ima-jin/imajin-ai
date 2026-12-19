@@ -250,7 +250,25 @@ close them as the work lands. As of this writing:
   does not serve this transport; there is no proxy mint or direct GitHub fallback.
   Grants are rechecked per protocol request. Revocation denies the next call,
   not an already in-flight transfer, and cannot retract bytes already transferred.
-  Signed records describe attempted operations, not completed writes.
+  GitHub self-token minting requires agent proof and one explicit live
+  grant/owner/credential audience intersected with live self-consent. Tokens bind
+  that selection, expire within 600 seconds or the earlier grant/consent expiry,
+  and cannot fall through to another credential. Installation mints are read-only;
+  default and inference refresh tokens omit GitHub. Automatic declaration upgrades
+  never widen existing narrowed or withdrawn consent.
+  The plugin alone owns mint/cache/refresh. Its opt-in Linux socket-UID channel
+  supplies a request-local credential to the messenger-only passthrough, which
+  ignores caller Authorization and never mints, caches or persists the token.
+  TLS, direct passthrough and plugin channel ingress require exact kernel socket
+  evidence and fail closed when missing, ambiguous or unreadable. Root or control
+  of the trusted service UID is outside this boundary; mutually untrusted agents
+  need separate OS users/services in the shared Linux host network namespace.
+  No token enters command argv/env, tool transcripts or config. A legacy gh
+  `oauth_token: default` is inert preflight compatibility. Channel failure makes
+  no kernel request; kernel denial never triggers messenger credential retry.
+  Signed requested/HTTP-outcome pairs describe transport attempts, not completed
+  pack consumption or per-ref success. Outcome-audit failure refuses without retry
+  but cannot undo a write already accepted upstream.
   Signing/storage failure blocks the operation; GitHub's production environment
   reviewer remains the production gate. See the
   [GitHub contract](docs/agents/github-git-read-proxy.md).
@@ -262,6 +280,15 @@ close them as the work lands. As of this writing:
   its layer/fallback. Live withdrawal is checked before cached installation-token
   use. The stock-gh TLS bridge holds no GitHub credential and has a fixed
   loopback destination; routing is not a host firewall.
+- **Native MCP management is not agent runtime authority.** Personal/org status,
+  scope updates and revoke-all retain the selected verified owner. Only direct
+  human sessions manage it, with live owner/admin and connections-service checks
+  for org context; stale responses cannot change a new context and refusal never
+  selects personal state. Agent OAuth and agent-subject channel grants remain
+  separate from the org toggle. Generated OpenClaw MCP declarations are disabled:
+  trusted host caller binding is still blocked, and a status probe or catalogue
+  listing does not prove authorized runtime tools. See the
+  [MCP runbook](docs/ops/openclaw-mcp.md).
 - **Speaker attribution is not key authority or billing ownership.** Inference
   verifies recent human message/channel references or live audience-bound
   human delegation. Raw DIDs cannot select credentials; invalid references

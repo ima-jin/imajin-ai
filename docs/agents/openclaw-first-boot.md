@@ -54,7 +54,10 @@ Keep both rendered `plugins.entries.imajin.config.wsNotifications` and
 They select `connection:request-received` and `chat:message`, target
 `agent:main:main`, and set `sessionPerWake: false`. Merge the rendered top-level
 Gateway `hooks` block too; it permits only main-agent hooks with the main-session
-prefix. Plugin hook tokens remain `store` / `default` SecretRefs.
+prefix. Keep `hooks.defaultSessionKey: "agent:main:main"` equal to both notification
+targets and the singleton `allowedSessionKeyPrefixes`. Omitting it makes core
+choose `hook:<uuid>`, which the narrow policy rejects at gateway startup; do not
+widen the prefix policy to bypass this. Plugin hook tokens remain `store` / `default` SecretRefs.
 Core `hooks.token` is instead the whole `${NAME}` string, with NAME equal to
 that exact DID-derived store ID: OpenClaw 2026.12.1 rejects SecretRef objects
 at this field. The generated `gateway-with-wake.mjs` resolves the same entry
@@ -92,7 +95,10 @@ cannot transfer the wrapper's environment to an already installed service.
 Never run a second gateway on the same profile. Missing/empty sealed values
 fail before launch; ambient token values are not a fallback. Core withholds this
 whole-template variable from its host exec children, not all plugin subprocesses.
-Verify a real eligible connection-request notification
+Confirm that the supervised gateway actually starts and stays running through
+the launcher: config validation can pass a block that core refuses at startup.
+Then send a DM and verify a wake in `agent:main:main`, subject to the compatible
+chat consumer below. Verify a real eligible connection-request notification
 reaches the agent socket, durable injection and admitted Gateway turn.
 Provision verification establishes configuration, not live delivery.
 The chat-message scope is forward-compatible configuration; its consumer
@@ -141,7 +147,9 @@ It uses the agent's existing keypair **in place** to mint with
 Release authorization checks the exact live self-issued `app.authorized` source
 and matches its recorded delegator to the provision's serving owner, whether
 personal or org. It never substitutes the human controller or an owner header.
-Only the updater reads it; the passthrough holds no credential. JWTs remain in memory.
+Only the updater reads that file. Inference credentials are supplied by the
+calling agent; GitHub separately obtains a request-local plugin token through
+the private channel below. The passthrough never mints or persists that token.
 Revoked provisions cannot read the release or artifact, even with an unexpired
 JWT. Existing grant revocation still controls model calls.
 
@@ -150,11 +158,29 @@ Both `/healthz` and `/health` must report `ok: true`, `authMode: "agent"` and
 provider discovers models using its own refreshed credential. An unauthenticated
 model request must return 401; liveness alone does not prove model authorization.
 
-**Kernel MCP registration is pending, waiting on
-[ima-jin/openclaw-imajin-plugin#152](https://github.com/ima-jin/openclaw-imajin-plugin/issues/152).**
-Do not register a nonfunctional client, persist shared JWT headers, or switch
-to `host-static` to bypass this dependency. Google send/write must remain
-blocked by default when registration is added.
+The bundle declares `mcp.servers.imajin` with the canonical Streamable HTTP
+resource, `enabled: false` and no credentials. Keep it disabled until trusted
+calling-agent transport and Imajin agent OAuth consent are verified, or use a
+separately verified isolated one-agent OAuth profile. The plugin host caller-binding
+seam is still [blocked](https://github.com/ima-jin/openclaw-imajin-plugin/issues/221);
+an inference token, successful status probe or org MCP toggle cannot replace it.
+Native channel grants belong to the consented agent DID. Never paste shared JWT
+headers or switch to `host-static` to bypass the boundary. Follow the
+[MCP runbook](../ops/openclaw-mcp.md); Google send/write stays blocked by default.
+
+For stock gh/git, follow the [GitHub messenger setup](github-git-read-proxy.md#producers-and-the-private-local-channel).
+The plugin's opt-in `githubLocalChannel` binds one agent, scope and exact
+grant/owner/audience; root-owned `/etc/imajin/github-box/channel.json` binds its
+port and trusted numeric UIDs outside updater replacement paths. All participants
+share a Linux host network namespace and require readable kernel socket evidence.
+The passthrough ignores incoming credentials, obtains the plugin's current token
+per request and attaches it only to the kernel hop. Missing/failed peer proof or
+plugin availability refuses without an alternate mint or credential retry.
+No exec wrapper or JWT environment injection is needed; gh/git use non-secret
+routing only, with any legacy `oauth_token: default` treated as inert preflight
+compatibility. Separate OS users/service instances isolate untrusted agents.
+Both reviewed plugin and passthrough changes need deployment and real ordinary-turn
+verification; this setup guide does not establish a live rollout.
 
 ### Release checks, promotion and rollback
 

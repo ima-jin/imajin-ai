@@ -64,7 +64,7 @@ See [npm publishing](../npm-publishing.md#trusted-publishing-and-provenance).
 Both environment workflows follow this order:
 
 1. Fetch the intended source and synchronize the tracked ecosystem configuration to the environment's live config path.
-2. Install dependencies without lifecycle scripts, then explicitly rebuild the required native SQLite dependency.
+2. Install with `pnpm install --frozen-lockfile --ignore-scripts`, refusing manifest/lockfile drift without lifecycle scripts, then explicitly rebuild the required native SQLite dependency.
 3. Check that the vault path used for provisioning matches the kernel process's path.
 4. Build workspace packages needed by provisioning.
 5. Apply kernel-owned migrations before provisioning imports the current schema.

@@ -41,38 +41,19 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 
 ## What you can do
 
-- Run a kernel and compose identity, profile, connection, messaging and media services.
-- Connect an agent through the [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) and [local bundle setup](docs/agents/openclaw-first-boot.md), or build a registered app with the published SDK.
-- Create an agent using the acting owner's base handle and optional suffix, with explicit collision handling; personal creation and organization provisioning have separate authority checks. Fresh Local provisioning blocks completion until the separate one-time key download and saved-file acknowledgment.
-- Register a business-owned agent instance with signed desired lifecycle history; claim an owner box through its one-time console code and box-encrypted exchange, then install a pinned template without downloading its private key.
-- Inspect template-declared readiness and signed access observations on `/jin` → Owner-box provisioning; manage profile SSH public keys and owner-confirmed tailnet access through the [owner-box runbook](deploy/owner-box/README.md). Install success is not proof of owner ingress or live chat.
-- Put Imajin sign-in in front of an OpenClaw Control UI with live owner or scoped operator admission; keep gateway ports loopback-only and device pairing enabled.
-- Revoke an agent to release its handle through a retained-DID tombstone; permanent deletion is limited to zero-history bootstrap identities.
-- Act as an organization under live role and allowed-service checks, keeping the human controller and acting DID separate.
-- Assign an org provision to another active human employee for versioned acceptance in **My agents** on `/jin` or `/auth/agents`; until acceptance it stays suspended without grants, bundle or wake preparation. Query fresh controller authority, shared with box SSH key selection; acting-as or ordinary membership alone cannot command an agent.
-- Connect providers and curate each connector's offered models plus its default, with known context/output limits or null for unknowns; curation is discovery, not additional authority.
-- Inspect an agent's own sealed-key metadata and recent turn attribution in **Keys** on `/jin` and connector pages; current human controllers can seal or remove its own key without reading a value. Verified speaker context selects eligible credentials in a strict order; usage bills the credential owner, not automatically the speaker.
-- Issue first grants from the shared scope picker, set or change a provider's signed slot pin across its capabilities, and renew expired or expiring grants through `/auth/agents`; unavailable pins never borrow primary credentials.
-- Explicitly connect two agents you control, including presence identities, with owner-key proof; agents retain their tier and send as themselves, while disconnect preserves history.
-- Open canonical DMs with both members after direct acceptance; hash-only sends recover a recipient only from the effective sender's matching active personal pod, never guessed history.
-- Render staff workspaces from a full-SHA owner-authorized template and explicit manifest, refreshing template-owned skills while preserving staff continuity; enable semantic memory with an explicit existing connector/model and workspace-only keyword recall when embeddings are unavailable.
-- Configure sealed main-session notification wakes through the [first-boot guide](docs/agents/openclaw-first-boot.md#notification-wakes); rendered scopes do not prove live plugin delivery.
-- Manage org-held keys and member grants on `/auth/connectors`; owners/admins renew expiry from `/jin/vault/renew` through countersigned approval.
-- Discover an agent's own identity, models and read-only connector authority, including app-token grantor/slot diagnostics, through `GET /infer/v1/self`; operators see serving-agent cards on `/jin`.
-- Clone, fetch, push and use stock `gh` through the agent-mode loopback proxy with live credential-bound GitHub grants. Accepted employee connections precede authorized org installations only under the runbook's safe fallback rules; an explicit grant pin never falls through. GitHub enforces credential permissions; [setup and limits](docs/agents/github-git-read-proxy.md) apply.
-- Review an app's declared upstreams, including bounded positive-integer path parameters and separate operation/query consent, seal a personal key and disconnect from `/connections/upstreams`; signed intents bind concrete calls to the member or their serving agent.
-- Share media with DIDs or email recipients through sign-in or completed sign-up on the retained recipient DID, track disclosed first opens and revoke access; edit Markdown front matter without losing unknown keys.
-- Send mail as an org's verified custom domain through the node's Postal server, configured under Organization settings on `/jin` ([guide](docs/guide/domain-ownership.md#mail-domains)).
-- Inspect signed records, consent, grants and actionable approvals while retaining expired and revoked history; requesting signers can retire their own unapplied proposals without forging a human decision. Org session-reset decisions require an explicitly granted human controller and purpose-bound org signing custody.
-- Find newly created collecting documents in the creator's and each signer's lists, with separate personal and acting-org author views.
-- Restore a cleared app as the personal node operator through a revoke-bound proposal and mandatory countersignature; legacy unsigned revocations bind their recorded time and an explicit missing-record note, never a fabricated receipt. Manage declaration slots and separately approved values through `/jin` → App secrets.
-- Triage guarded public intake on `/jin` in personal-operator context: show suspected spam, mark it or delete selected Alpha requests while retaining signed audit history.
-- Inspect an agent's own delegation grants through the [kernel's metadata-only projection](apps/kernel/README.md#identity-and-app-integration).
+- Run a kernel and compose identity, profile, connection, messaging and media services through their public contracts.
+- Provision agents under the verified personal or organization owner, with separate employee acceptance, live controller authority and a blocking one-time Local key download. The [kernel identity guide](apps/kernel/README.md#identity-and-app-integration) explains retained-DID revocation, grants and DM membership.
+- Install full-SHA staff templates or claim business owner boxes with one-time encrypted key delivery; inspect template/access readiness without treating installation as proof of owner ingress. Follow the [provisioner guide](docs/agents/envelope-provisioner.md) and [owner-box runbook](deploy/owner-box/README.md).
+- Connect providers, curate offered models and inspect agent-own sealed-key metadata and recent speaker attribution. Billing follows the credential owner; discovery and labels confer no authority. See [connectors and inference](apps/kernel/README.md#connectors-and-inference).
+- Select an exact GitHub credential audience and matching slot when issuing grants; inspect slot account identity and live dependent grants before confirming removal. Personal and acting-org contexts remain separate.
+- Use stock gh and git through the plugin-supplied, UID-gated loopback GitHub messenger. Short-lived tokens bind one live grant and consent; no token goes into command environment or config. The [GitHub runbook](docs/agents/github-git-read-proxy.md) defines minting, HTTP-outcome records, setup and remaining live rollout.
+- Manage native Imajin MCP scopes in verified personal or human org-admin context without changing another identity's state. Agent consent is separate; generated OpenClaw MCP declarations remain disabled until caller-bound runtime authentication is verified. Follow the [MCP runbook](docs/ops/openclaw-mcp.md).
+- Configure sealed main-session notification wakes, explicit semantic memory and the production-evidence-gated passthrough updater through [first boot](docs/agents/openclaw-first-boot.md). Gateway startup and real wake delivery need separate proof.
+- Review app upstream consent, share media through authenticated recipient claims, inspect collecting documents and signed approvals, and attribute content or settle supported payments through the [integration guide](docs/developer-guide.md).
 - Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation, with scheduled sync, verified GitHub webhooks and decision-filtered evidence; source removal hides content while retaining signed history.
-- Attribute content and settle supported payment flows through the owning service's contract.
-- Register the companion OpenClaw gateway usage emitter, inspect silent/poorly joined emitter health, and reconcile incurred observations with independently authorized Warp/Kimi billed statements; [cost reporting](docs/DEVELOPER.md#incurred-only-cost-reports) explains eligibility and limits.
+- Reconcile signed incurred usage with independently authorized billed statements; [cost reporting](docs/DEVELOPER.md#incurred-only-cost-reports) explains emitter health, eligibility and limits.
 
-The [kernel guide](apps/kernel/README.md) explains current capabilities, limits and integration details. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md).
+The [kernel guide](apps/kernel/README.md) owns detailed capabilities and limits. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md). Source support is not deployment or live acceptance evidence.
 
 ## Kernel vs. apps
 
@@ -144,14 +125,14 @@ Rows are generated from workspace manifests, with source-grounded summaries wher
 
 ### Plugin and harness surface
 
-The external plugin, envelope, provisioner, channel, transport, reflex guard and usage emitter have distinct responsibilities. Calling-agent transport has no shared-credential fallback. Explicit non-agent host compatibility is a separate deployment mode.
+The external [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) owns agent signing and the GitHub credential cache. The envelope, provisioner, channel, transport, reflex guard and usage emitter have distinct responsibilities. Calling-agent transport has no shared-credential fallback; explicit non-agent host compatibility is a separate deployment mode.
 
 | Workspace package | What it provides | External availability |
 |---|---|---|
 | [`@imajin/claw-envelope`](packages/claw-envelope/package.json) | Harness-neutral context envelopes and agent identity bootstrap | Workspace-only (not on public npm) |
 | [`@imajin/claw-provisioner`](packages/claw-provisioner/package.json) | Operator-executed provision-record runner and owner-box Control UI proxy | Workspace-only (not on public npm) |
 | [`@imajin/nanoclaw-imajin-channel`](packages/nanoclaw-imajin-channel/package.json) | DID-addressed chat bridge and token/usage sidecars | Workspace-only (not on public npm) |
-| [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference, MCP and kernel-authorized GitHub transport; isolated non-agent host compatibility | Workspace-only (not on public npm) |
+| [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference and MCP transport; plugin-supplied GitHub messenger | Workspace-only (not on public npm) |
 | [`@imajin/openclaw-reflex-guard`](packages/openclaw-reflex-guard/package.json) | Deterministic outbound instruction checks and reflex scaffold | Workspace-only (not on public npm) |
 | [`@imajin/usage-emitter-claude-code`](packages/usage-emitter-claude-code/package.json) | External incurred-usage observations from local harness sessions | Workspace-only (not on public npm) |
 
@@ -162,9 +143,9 @@ Use the manifests above for source inventory and the [usage contract](https://ji
 ## Docs / RFCs / spec
 
 - [Integration guide](docs/developer-guide.md), [guide index](docs/guide/README.md) and [canonical positioning](docs/POSITIONING.md).
-- [llms.txt](apps/kernel/public/llms.txt) and [llms-full.txt](apps/kernel/public/llms-full.txt): concepts, integration flows and links to service specs. Specs are the route catalogue.
+- [llms.txt](apps/kernel/public/llms.txt) and [llms-full.txt](apps/kernel/public/llms-full.txt): concepts, integration flows and service-spec links. Specs are the route catalogue.
 - [Canonical patterns](docs/guide/canonical-patterns.md), [migration discipline](docs/MIGRATIONS.md) and [whitepaper](docs/mjn-whitepaper.md).
-- [RFC index](docs/canon/rfcs/INDEX.md): design records with their own status, not proof that proposals or conformance targets are implemented.
+- [RFC index](docs/canon/rfcs/INDEX.md): design records with their own status, not implementation evidence.
 - [Conformance and entity boundary](docs/canon/rfcs/RFC-21-imajin-conformance-suite.md): the proposed protocol-steward/reference-build split depends on a demonstrable suite, not an assertion that federation or that legal structure is complete.
 - [Build log](apps/kernel/content/build-log.md) and [process log](apps/kernel/content/process-log.md): historical records, separate from current guidance.
 
@@ -172,19 +153,9 @@ Use the manifests above for source inventory and the [usage contract](https://ji
 
 Read [AGENTS.md](AGENTS.md), [canonical patterns](docs/guide/canonical-patterns.md) and the [PR checklist](docs/PR-CHECKLIST.md). Work in an isolated worktree. Run affected tests while iterating and `pnpm --silent test:agent` once for final validation; use agent build/lint/typecheck commands.
 
-Only the reviewed Release workflow changes manifest versions. Its repository-scoped GitHub App installation token pushes the release branch and opens its PR; CI starts on the native `pull_request` event. Ryan provisions Contents and Pull requests read/write permissions on this repo only, the Actions variable `RELEASE_APP_ID` and secret `RELEASE_APP_PRIVATE_KEY`. Keep the Actions PR-creation setting OFF; no PAT, manual release PR, hand tag or bypass actor. See [release setup](docs/npm-publishing.md#cutting-a-release).
+Only the reviewed Release workflow changes manifest versions. Its repository-scoped GitHub App installation token opens the release PR; CI starts on the native `pull_request` event. Configure the Actions variable `RELEASE_APP_ID` and secret `RELEASE_APP_PRIVATE_KEY` with the repository-scoped App's Contents and Pull requests read/write permissions. Keep the Actions PR-creation setting OFF; no PAT, manual release PR, hand tag or bypass actor. Publication follows a successful production-gated deploy at its exact SHA, npm first then GitHub Packages; the publisher has its own production environment. See [publishing and release setup](docs/npm-publishing.md).
 
-After a successful production-gated deploy, all packages in `ALL_PACKAGES` publish to npm first and then mirror to GitHub Packages at the exact deployed SHA. The executing publish job also uses the production environment and may require another approval; tagging alone never publishes. A mirror failure fails the job, and GitHub package visibility is a separate operator setting. Real release/OIDC evidence remains a separate check in the [publishing guide](docs/npm-publishing.md#trusted-publishing-and-provenance).
-
-Full CI validates PRs into main and merge groups, not main pushes or release-target docs PRs. Dev deployment starts on the merged main push after verifying successful merge-group CI for that exact SHA; a separate main Sonar workflow reuses authenticated PR coverage. See [deploy posture](docs/ops/DEPLOY-POSTURE.md).
-
-### SonarCloud on fork PRs
-
-The ordinary SonarCloud CI job on forks is a compatibility skip marked **NOT SCANNED**: forks do not receive its token. A separate trusted follow-up runs from reviewed main after qualifying CI, authenticates the run and unique open PR by exact head, and treats Git blobs and validated coverage as untrusted data. It never checks out, installs or executes PR code.
-
-Trusted settings come from the main base outside the source tree. Fork-side scanner, workflow and ignore changes cannot widen authority or narrow the trusted scan. Malformed data, ambiguous PRs, failed/cancelled CI and stale heads fail closed. Main source analysis uses the separate push workflow; same-repo PR analyses use ordinary CI.
-
-Check **`sonarcloud/trusted` on the exact head SHA**, its submitted analysis revision and quality gate OK, plus zero OPEN/CONFIRMED issues. No checks or a compatibility skip is not a scan. Release-target documentation PRs defer CI/Sonar to the release PR into main; never start CI by hand. A privileged workflow change cannot prove its post-merge path before merge; verify it through an intended fork PR after review, never by exposing a token or pushing the fork branch to the org.
+Full CI validates PRs into main and merge groups, not main pushes or release-target docs PRs. Dev deployment verifies merge-group CI for the exact SHA. Fork PRs need the separate trusted follow-up, not the ordinary **NOT SCANNED** compatibility skip. Check the exact analyzed revision, quality gate OK and zero OPEN/CONFIRMED issues; no checks or a skip is not a scan. Release-target docs defer CI/Sonar to their release PR, never manual dispatch. See [deploy posture](docs/ops/DEPLOY-POSTURE.md).
 
 ## Security
 
