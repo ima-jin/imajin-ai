@@ -221,7 +221,7 @@ describe('remote OAuth MCP: real sealed custody and live per-agent consent', () 
     expect(row.ownerDid).toBe(orgContext ? org : member);
     await expect(loadAndUnseal(row.sealedKeyField!)).rejects.toThrow('in-process purpose grant');
     const current = await authorizeExternalMcp({ memberDid: connection.ownerDid }, { provider: row.provider, scope: REMOTE_READ });
-    expect(JSON.parse(current.credential).tokens.accessToken === fixture.state.access).toBe(true);
+    expect(credentialHash(JSON.parse(current.credential).tokens.accessToken)).toBe(credentialHash(fixture.state.access));
     expect((await invoke(connection)).status).toBe(200);
     const before = fixture.state.calls.length;
     expect((await invoke(connection, 'write_record')).status).toBe(403);

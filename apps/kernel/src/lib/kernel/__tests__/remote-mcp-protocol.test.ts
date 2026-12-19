@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { oauthMcpFixture, fixtureOrigin, fixtureResource } from './remote-mcp-fixture';
 
 const h = vi.hoisted(() => ({ fetch: vi.fn() }));
@@ -31,6 +31,14 @@ async function connected() {
   return { oauth, clientId, tokens, redirect, pkce };
 }
 describe('local OAuth MCP protocol', () => {
+  it.each([
+    'Basic realm="fixture"', 'Bearer realm="fixture"', 'Bearer resource_metadata=""',
+    'Bearer resource_metadata="unterminated', `NotBearer resource_metadata="${fixtureOrigin}/resource"`,
+  ])('refuses malformed OAuth challenge %s', async challenge => {
+    h.fetch.mockResolvedValueOnce(new Response(null, { status: 401, headers: { 'WWW-Authenticate': challenge } }));
+    await expect(discoverRemoteOAuth(fixtureResource)).rejects.toMatchObject({ status: 502 });
+    expect(h.fetch).toHaveBeenCalledTimes(1);
+  });
   it('discovers challenge/resource/issuer metadata, registers a public client, uses S256 and resource on code + refresh', async () => {
     const { oauth, clientId, tokens, redirect, pkce } = await connected();
     const state = randomBytes(32).toString('base64url');
@@ -47,7 +55,8 @@ describe('local OAuth MCP protocol', () => {
       { name: 'read_record', readOnlyHint: true }, { name: 'write_record', readOnlyHint: false },
     ]);
     const refreshed = await remoteTokenExchange(oauth, clientId, ['read'], { refreshToken: tokens.refreshToken! });
-    expect(refreshed.accessToken === tokens.accessToken).toBe(false);
+    expect(createHash('sha256').update(refreshed.accessToken).digest('hex'))
+      .not.toBe(createHash('sha256').update(tokens.accessToken).digest('hex'));
     expect(fixture.state.tokenForms.at(-1)?.get('grant_type')).toBe('refresh_token');
     await revokeRemoteTokens(oauth, clientId, refreshed);
     expect(fixture.state.revoked).toBe(2);

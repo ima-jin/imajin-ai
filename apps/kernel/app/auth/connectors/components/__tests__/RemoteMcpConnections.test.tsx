@@ -95,5 +95,6 @@ describe('remote MCP tool approval', () => {
     fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: connection.url } });
     fireEvent.click(screen.getByRole('button', { name: 'Discover OAuth scopes' }));
     await screen.findByText('OAuth discovery failed. Use a public HTTPS MCP server with a read scope.');
+    expect(screen.getByRole('alert').textContent).toContain('OAuth discovery failed.');
   });
 });

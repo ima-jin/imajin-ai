@@ -126,10 +126,10 @@ export default function RemoteMcpConnections() {
     <header><h1 className="text-2xl font-bold">Remote MCP connections</h1>
       <p className="text-gray-400 mt-2">Connect an outside OAuth MCP server for one agent. Credentials stay sealed in the kernel.</p></header>
     <div className="rounded-xl border border-white/10 p-5 space-y-4">
-      <label className="block">MCP server URL
+      <label className="block"><span>MCP server URL</span>
         <input className="block w-full mt-1 rounded bg-white/5 border border-white/20 p-2" type="url" value={url}
           onChange={event => { setUrl(event.target.value); setDiscovery(null); }} placeholder="https://server.example/mcp" /></label>
-      <label className="block">Agent DID
+      <label className="block"><span>Agent DID</span>
         <input className="block w-full mt-1 rounded bg-white/5 border border-white/20 p-2" value={agentDid}
           onChange={event => setAgentDid(event.target.value)} placeholder="did:imajin:…" /></label>
       <button type="button" className="rounded border border-white/20 px-4 py-2" disabled={busy || !url}
@@ -145,7 +145,7 @@ export default function RemoteMcpConnections() {
           onClick={() => void connect()}>Continue to OAuth</button>
       </fieldset>}
     </div>
-    {busy && <p role="status">Working…</p>}
+    {busy && <output className="block">Working…</output>}
     {error && <p role="alert" className="text-red-300">{error}</p>}
     {connections.map(connection => <ToolApproval key={`${generation.current}:${connection.id}:${connection.binding}:${connection.phase}`}
       connection={connection} onChange={() => void reload()} />)}

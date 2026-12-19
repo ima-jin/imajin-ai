@@ -91,9 +91,14 @@ export async function discoverRemoteOAuth(rawUrl: string): Promise<RemoteOAuth> 
     const challenge = await send(resource, { headers: { Accept: 'application/json, text/event-stream' } });
     const header = challenge.headers.get('www-authenticate') ?? '';
     await challenge.body?.cancel();
-    const match = /\bBearer\s+[^]*?\bresource_metadata="([^"]+)"/i.exec(header);
-    if (challenge.status !== 401 || !match) throw fail();
-    const metadata = resourceMetadata.parse(await json(await send(match[1])));
+    const lowerHeader = header.toLowerCase();
+    const bearer = lowerHeader.search(/\bbearer /);
+    const metadataKey = 'resource_metadata="';
+    const parameter = lowerHeader.indexOf(metadataKey, bearer + 7);
+    const start = parameter + metadataKey.length;
+    const end = header.indexOf('"', start);
+    if (challenge.status !== 401 || bearer < 0 || parameter < 0 || end <= start) throw fail();
+    const metadata = resourceMetadata.parse(await json(await send(header.slice(start, end))));
     if (metadata.resource !== resource) throw fail();
     const issuer = new URL(metadata.authorization_servers[0]);
     const metadataUrl = `${issuer.origin}/.well-known/oauth-authorization-server${issuer.pathname === '/' ? '' : issuer.pathname}`;
