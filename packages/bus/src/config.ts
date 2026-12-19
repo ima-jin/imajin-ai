@@ -92,10 +92,10 @@ function mjnEmission(attestationType: string): ReactorConfig {
 const DEFAULTS: Record<string, ReactorConfig[]> = {
   // Instance ceremony already commits signed history; consumers register reactors
   // on this rail, not runtime RPCs or a second attestation writer.
-  'instance.created': [{ type: 'emit', config: {}, enabled: true }],
-  'instance.started': [{ type: 'emit', config: {}, enabled: true }],
-  'instance.stopped': [{ type: 'emit', config: {}, enabled: true }],
-  'instance.destroyed': [{ type: 'emit', config: {}, enabled: true }],
+  'instance.created': [{ type: 'emit', config: {}, enabled: true }, { type: 'instance-runtime', config: {}, enabled: true }],
+  'instance.started': [{ type: 'emit', config: {}, enabled: true }, { type: 'instance-runtime', config: {}, enabled: true }],
+  'instance.stopped': [{ type: 'emit', config: {}, enabled: true }, { type: 'instance-runtime', config: {}, enabled: true }],
+  'instance.destroyed': [{ type: 'emit', config: {}, enabled: true }, { type: 'instance-runtime', config: {}, enabled: true }],
   // Reader provenance is signed and persisted; never includes provider results.
   'google.data.read': [
     { type: 'attestation', config: { attestationType: 'google.data.read' }, await: true, enabled: true },

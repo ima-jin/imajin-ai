@@ -15,6 +15,7 @@ import { brokerPredicateInvalidationReactor } from './reactors/broker-predicate-
 import { paymentRequestNotifyReactor } from './reactors/payment-request-notify';
 import { loopProjectionReactor } from './reactors/loop-projection';
 import { usageProjectionReactor } from './reactors/usage-projection';
+import { instanceRuntimeReactor } from './reactors/instance-runtime';
 
 // Auto-register built-in reactors on import
 registerReactor('attestation', attestationReactor);
@@ -33,6 +34,7 @@ registerReactor('broker-predicate-invalidation', brokerPredicateInvalidationReac
 registerReactor('payment-request-notify', paymentRequestNotifyReactor);
 registerReactor('loop-projection', loopProjectionReactor);
 registerReactor('usage-projection', usageProjectionReactor);
+registerReactor('instance-runtime', instanceRuntimeReactor);
 
 export { publish } from './publish';
 export { LoopOwnershipConflictError } from './reactors/loop-projection';
@@ -51,6 +53,8 @@ export { broker } from './broker';
 export { registerConsentNotificationPreparer } from './reactors/consent-request-notify';
 export type { ConsentNotification, PreparedConsentNotification } from './reactors/consent-request-notify';
 export { registerReactor, getReactor } from './registry';
+export { registerInstanceRuntime } from './reactors/instance-runtime';
+export type { InstanceRuntimeCommand, InstanceRuntimeExecutor } from './reactors/instance-runtime';
 export { registerSettleExecutor, getSettleExecutor } from './reactors/settle';
 export type { SettleExecutor, SettleExecutorParams, SettleExecutorResult } from './reactors/settle';
 export { registerKernelWebhookSigner, getKernelWebhookSigner } from './reactors/webhook';
