@@ -89,33 +89,33 @@ export async function POST(request: Request) {
     }
   } else {
 
-  // Write the binding. ON CONFLICT: re-activate a previously revoked link or update scopes.
-  await db
-    .insert(channelLinks)
-    .values({
-      id: linkId,
-      channel: linkToken.channel,
-      channelUid: linkToken.channelUid,
-      did,
-      appDid: linkToken.appDid,
-      scopes: approvedScopes,
-      status: 'active',
-    })
-    .onConflictDoUpdate({
-      target: [channelLinks.channel, channelLinks.channelUid, channelLinks.appDid],
-      set: {
+    // Write the binding. ON CONFLICT: re-activate a previously revoked link or update scopes.
+    await db
+      .insert(channelLinks)
+      .values({
+        id: linkId,
+        channel: linkToken.channel,
+        channelUid: linkToken.channelUid,
         did,
+        appDid: linkToken.appDid,
         scopes: approvedScopes,
         status: 'active',
-        revokedAt: null,
-      },
-    });
+      })
+      .onConflictDoUpdate({
+        target: [channelLinks.channel, channelLinks.channelUid, channelLinks.appDid],
+        set: {
+          did,
+          scopes: approvedScopes,
+          status: 'active',
+          revokedAt: null,
+        },
+      });
 
-  // Mark token consumed (single-use enforcement).
-  await db
-    .update(channelLinkTokens)
-    .set({ consumedAt: new Date(), consumedBy: did })
-    .where(eq(channelLinkTokens.id, linkToken.id));
+    // Mark token consumed (single-use enforcement).
+    await db
+      .update(channelLinkTokens)
+      .set({ consumedAt: new Date(), consumedBy: did })
+      .where(eq(channelLinkTokens.id, linkToken.id));
   }
 
   // Fire-and-forget bus event.
@@ -141,5 +141,5 @@ export async function POST(request: Request) {
     channelUid: linkToken.channelUid,
     appDid: linkToken.appDid,
     scopes: approvedScopes,
-  }, { status: 201 });
+  }, { status: 201, ...(linkToken.expectedOwnerDid ? { headers: CHANNEL_LINK_HEADERS } : {}) });
 }

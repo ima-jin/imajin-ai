@@ -45,19 +45,18 @@ export async function approvePersonalChannelLink(challengeId: string, identity: 
     if (scopes.length !== 1 || scopes[0] !== 'channel:speaker') {
       throw new ExternalMcpError(400, 'Personal owner links require channel:speaker');
     }
-    const linkId = generateId('cl');
     const did = challenge.expectedOwnerDid;
-    const proof = await ownerLinkAttestation('channel.link.created', challenge, linkId);
-    await tx.insert(channelLinks).values({
-      id: linkId, channel: challenge.channel, channelUid: challenge.channelUid,
+    const [link] = await tx.insert(channelLinks).values({
+      id: generateId('cl'), channel: challenge.channel, channelUid: challenge.channelUid,
       did, appDid: challenge.appDid, scopes, status: 'active',
     }).onConflictDoUpdate({
       target: [channelLinks.channel, channelLinks.channelUid, channelLinks.appDid],
       set: { did, scopes, status: 'active', revokedAt: null },
-    });
+    }).returning({ id: channelLinks.id });
+    const proof = await ownerLinkAttestation('channel.link.created', challenge, link.id);
     await tx.update(channelLinkTokens).set({ consumedAt: new Date(), consumedBy: did })
       .where(eq(channelLinkTokens.id, challenge.id));
     await tx.insert(attestations).values(proof);
-    return linkId;
+    return link.id;
   });
 }

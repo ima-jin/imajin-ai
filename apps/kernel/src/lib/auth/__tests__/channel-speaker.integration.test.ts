@@ -78,175 +78,6 @@ beforeAll(async () => {
   });
 });
 
-describe('personal-owner channel admission', () => {
-  const GUEST = 'did:imajin:guest';
-  const personalRequest = (body: unknown = INPUT) => request(body, { 'x-acting-as': HUMAN });
-  beforeEach(async () => {
-    await database.insert(identities).values({ id: GUEST, scope: 'actor', subtype: 'human', publicKey: 'guest-public' });
-    await database.insert(agentProvisions).values({
-      id: 'personal-provision', agentDid: BOT, servingDid: HUMAN, delegatorDid: HUMAN,
-      handle: 'personal-bot', harness: 'openclaw', placement: 'local', status: 'booted', bindingStatus: 'accepted',
-    });
-    await database.insert(identityMembers).values({
-      identityDid: HUMAN, memberDid: BOT, role: 'agent', allowedServices: ['infer'],
-    });
-  });
-  async function mintOwner() {
-    const response = await mint(personalRequest());
-    expect(response.status).toBe(201);
-    expect(response.headers.get('cache-control')).toBe('private, no-store');
-    return response.json() as Promise<{ linkToken: string; url: string; expiresAt: string }>;
-  }
-  async function check(expected: object, status = 200) {
-    const response = await speaker(personalRequest());
-    expect(response.status).toBe(status);
-    const body = await response.json();
-    expect(body).toMatchObject(expected);
-    return body;
-  }
-  async function submit(transport: string, linkToken: string, extra: object = {}) {
-    if (transport === 'json') return approve(personalRequest({ token: linkToken, ...extra }));
-    return approveForm(new NextRequest(request().url, {
-      method: 'POST', body: new URLSearchParams({ token: linkToken, returnTo: `/auth/channel-link/${linkToken}?approved=1`, ...extra }),
-    }));
-  }
-  it.each(['json', 'form'])('mints in the own bot namespace and admits only after %s human approval', async transport => {
-    await check({ did: null, admitted: false, reason: 'unknown_sender' });
-    const { linkToken, url } = await mintOwner();
-    expect(url).toBe(`https://kernel.test/auth/channel-link/${linkToken}`);
-    const [challenge] = await database.select().from(channelLinkTokens);
-    expect(challenge).toMatchObject({ appDid: BOT, expectedOwnerDid: HUMAN, requestedScopes: ['channel:speaker'] });
-    const props = { params: Promise.resolve({ token: linkToken }), searchParams: Promise.resolve({}) };
-    const html = renderToStaticMarkup(await Page(props));
-    expect(html).toContain('personal bot');
-    expect(html).not.toContain('check your org membership');
-    expect(html).not.toContain(INPUT.channelUid);
-    expect((await submit(transport, linkToken)).status).toBe(transport === 'json' ? 201 : 303);
-    expect((await database.select().from(channelLinkTokens))[0].consumedBy).toBe(HUMAN);
-    const body = await check({ did: HUMAN, admitted: true, reason: null, receiptId: expect.stringMatching(/^att_/) });
-    const [receipt] = await database.select().from(attestations).where(eq(attestations.id, body.receiptId));
-    expect(receipt.payload).toMatchObject({ botDid: BOT, orgDid: HUMAN });
-    expect(await resolveTurnSpeaker(body.receiptId, { actorDid: BOT, actingAs: HUMAN }))
-      .toEqual({ speakerDid: HUMAN, speakerReferenceId: body.receiptId });
-    const proofs = await database.select().from(attestations).where(eq(attestations.contextId, challenge.id));
-    expect(proofs.map(proof => proof.type).sort()).toEqual(['channel.link.created', 'channel.link.requested']);
-    expect(JSON.stringify(proofs)).not.toContain(linkToken);
-    expect(JSON.stringify(proofs)).not.toContain(INPUT.channelUid);
-    expect((await approve(personalRequest({ token: linkToken }))).status).toBe(400);
-    await database.update(channelLinks).set({ status: 'revoked', revokedAt: new Date() });
-    await check({ did: null, admitted: false, reason: 'unknown_sender' });
-    expect(await resolveTurnSpeaker(body.receiptId, { actorDid: BOT, actingAs: HUMAN })).toBeUndefined();
-  });
-  it.each(['json', 'form'])('refuses wrong human, agent, presence, acting-for and acting-org %s approvals without consuming the link', async transport => {
-    const { linkToken } = await mintOwner();
-    for (const identity of [
-      { id: GUEST, scope: 'actor', subtype: 'human' },
-      { id: HUMAN, scope: 'actor', subtype: 'agent' },
-      { id: HUMAN, scope: 'actor', subtype: 'presence' },
-      { id: HUMAN, scope: 'actor', subtype: 'human', actingFor: HUMAN },
-      { id: HUMAN, scope: 'actor', subtype: 'human', actingAs: ORG },
-    ]) {
-      h.session.mockResolvedValue({ identity });
-      const response = await submit(transport, linkToken);
-      expect(response.status).toBe(transport === 'json' ? 403 : 303);
-      if (transport === 'form') {
-        const location = new URL(response.headers.get('location')!);
-        expect(location.searchParams.has('error')).toBe(true);
-        expect(location.searchParams.has('approved')).toBe(false);
-      }
-      expect(await database.select().from(channelLinks)).toEqual([]);
-      expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
-    }
-    h.session.mockResolvedValue({ identity: { id: HUMAN, scope: 'actor', subtype: 'human', actingAs: ORG } });
-    expect((await submit(transport, linkToken, { bindAs: 'org' })).status).toBe(transport === 'json' ? 403 : 303);
-    expect(h.publish).not.toHaveBeenCalled();
-    const html = renderToStaticMarkup(await Page({
-      params: Promise.resolve({ token: linkToken }),
-      searchParams: Promise.resolve({ approved: '1', error: 'Approve as the personal owner of this bot' }),
-    }));
-    expect(html).not.toContain('Account linked');
-    expect(html).toContain('Approve as the personal owner');
-  });
-  it.each(['missing', 'revoked', 'other-bot', 'app', 'wrong-channel', 'wrong-uid'])('refuses %s personal links', async boundary => {
-    if (boundary === 'revoked') await link(BOT, HUMAN, 'revoked');
-    if (boundary === 'other-bot') await link(OTHER_BOT);
-    if (boundary === 'app') await link(APP);
-    if (boundary === 'wrong-channel') await link(BOT, HUMAN, 'active', 'signal');
-    if (boundary === 'wrong-uid') await link(BOT, HUMAN, 'active', 'telegram', 'another-uid');
-    await check({ did: null, admitted: false, reason: 'unknown_sender', receiptId: null });
-  });
-  it.each(['human', 'presence', 'agent'])('refuses a linked different %s even with membership or runtime grants', async subtype => {
-    await database.update(identities).set({ subtype }).where(eq(identities.id, GUEST));
-    await link(BOT, GUEST);
-    await member(GUEST, null, HUMAN);
-    await database.insert(delegationGrants).values({
-      id: 'operator-grant', agentDid: GUEST, delegatorDid: HUMAN, audience: { type: 'all' },
-      issuedAt: new Date(), expiresAt: new Date(Date.now() + 60_000), status: 'active',
-    });
-    await check({ did: GUEST, admitted: false, reason: subtype === 'human' ? 'not_owner' : `${subtype}_refused`, receiptId: null });
-  });
-  it.each(['revoked', 'owner-changed', 'pending', 'ambiguous', 'suspended-owner', 'suspended-bot', 'owner-presence', 'owner-agent', 'bot-presence', 'assignment-revoked', 'service-excluded'])(
-    'refuses %s ownership on mint, approval, and the next message', async boundary => {
-      const { linkToken } = await mintOwner();
-      await link();
-      await check({ admitted: true });
-      if (boundary === 'revoked') await database.update(agentProvisions).set({ revokedAt: new Date() });
-      if (boundary === 'owner-changed') await database.update(agentProvisions).set({ servingDid: GUEST });
-      if (boundary === 'pending') await database.update(agentProvisions).set({ bindingStatus: 'pending' });
-      if (boundary === 'ambiguous') await database.insert(agentProvisions).values({
-        id: 'duplicate', agentDid: BOT, servingDid: HUMAN, delegatorDid: HUMAN, handle: 'duplicate', harness: 'openclaw', placement: 'local',
-      });
-      if (boundary.startsWith('suspended-')) await database.update(identities).set({ suspendedAt: new Date() })
-        .where(eq(identities.id, boundary === 'suspended-owner' ? HUMAN : BOT));
-      if (boundary === 'owner-presence' || boundary === 'owner-agent') await database.update(identities)
-        .set({ subtype: boundary === 'owner-presence' ? 'presence' : 'agent' }).where(eq(identities.id, HUMAN));
-      if (boundary === 'bot-presence') await database.update(identities).set({ subtype: 'presence' }).where(eq(identities.id, BOT));
-      if (boundary === 'assignment-revoked') await database.update(identityMembers).set({ removedAt: new Date() });
-      if (boundary === 'service-excluded') await database.update(identityMembers).set({ allowedServices: [] });
-      expect((await mint(personalRequest())).status).toBe(403);
-      await check({ error: expect.any(String) }, 403);
-      expect((await approve(personalRequest({ token: linkToken }))).status).toBe(403);
-      expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
-    },
-  );
-  it('refuses an unbound agent even with a live assignment or delegation', async () => {
-    await database.update(agentProvisions).set({ agentDid: OTHER_BOT });
-    expect((await mint(personalRequest())).status).toBe(403);
-    expect((await speaker(personalRequest())).status).toBe(403);
-  });
-  it('keeps bot namespaces separate for personal targets', async () => {
-    await link();
-    credential = await token({ sub: OTHER_BOT, azp: OTHER_BOT });
-    expect((await mint(personalRequest())).status).toBe(403);
-    expect((await speaker(personalRequest())).status).toBe(403);
-  });
-  it.each(['json', 'form'])('rolls back %s approval when signing/history storage fails', async transport => {
-    const { linkToken } = await mintOwner();
-    const insert = vi.spyOn(database, 'transaction').mockRejectedValueOnce(new Error('private-store-diagnostic'));
-    const response = await submit(transport, linkToken);
-    expect(response.status).toBe(transport === 'json' ? 503 : 303);
-    expect(JSON.stringify(await (transport === 'json' ? response.json() : Promise.resolve(response.headers.get('location')))))
-      .not.toContain('private-store-diagnostic');
-    expect(await database.select().from(channelLinks)).toEqual([]);
-    expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
-    insert.mockRestore();
-  });
-  it('fails closed without caching when the ownership store becomes unavailable', async () => {
-    await link();
-    await check({ admitted: true });
-    const select = vi.spyOn(database, 'select').mockImplementationOnce(() => { throw new Error('private-store-diagnostic'); });
-    await check({ error: 'Channel link unavailable' }, 503);
-    select.mockRestore();
-    await check({ admitted: true });
-  });
-  it('applies the additive migration idempotently', async () => {
-    const migration = readFileSync('migrations/0259_personal_owner_channel_link.sql', 'utf8');
-    await client.exec(migration);
-    await client.exec(migration);
-    const columns = await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema='auth' AND table_name='channel_link_tokens' AND column_name='expected_owner_did'");
-    expect(columns.rows).toHaveLength(1);
-  });
-});
 afterAll(async () => { await client.close(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 beforeEach(async () => {
@@ -700,5 +531,222 @@ describe('unchanged app-auth contract and service documentation', () => {
     const redirect = paths['/api/channel-link/approve-redirect'].post;
     expect(redirect.requestBody.content['application/x-www-form-urlencoded'].schema.properties.bindAs.default).toBe('self');
     expect(redirect.responses['307'].description).toContain('400/403');
+  });
+});
+
+describe('personal-owner channel admission', () => {
+  const GUEST = 'did:imajin:guest';
+  const personalRequest = (body: unknown = INPUT) => request(body, { 'x-acting-as': HUMAN });
+  beforeEach(async () => {
+    await database.insert(identities).values({ id: GUEST, scope: 'actor', subtype: 'human', publicKey: 'guest-public' });
+    await database.insert(agentProvisions).values({
+      id: 'personal-provision', agentDid: BOT, servingDid: HUMAN, delegatorDid: HUMAN,
+      handle: 'personal-bot', harness: 'openclaw', placement: 'local', status: 'booted', bindingStatus: 'accepted',
+    });
+    await database.insert(identityMembers).values({
+      identityDid: HUMAN, memberDid: BOT, role: 'agent', allowedServices: ['infer'],
+    });
+  });
+  async function mintOwner() {
+    const response = await mint(personalRequest());
+    expect(response.status).toBe(201);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    return response.json() as Promise<{ linkToken: string; url: string; expiresAt: string }>;
+  }
+  async function check(expected: object, status = 200) {
+    const response = await speaker(personalRequest());
+    expect(response.status).toBe(status);
+    const body = await response.json();
+    expect(body).toMatchObject(expected);
+    return body;
+  }
+  async function submit(transport: string, linkToken: string, extra: object = {}) {
+    if (transport === 'json') return approve(personalRequest({ token: linkToken, ...extra }));
+    return approveForm(new NextRequest(request().url, {
+      method: 'POST', body: new URLSearchParams({ token: linkToken, returnTo: `/auth/channel-link/${linkToken}?approved=1`, ...extra }),
+    }));
+  }
+  it.each(['json', 'form'])('mints in the own bot namespace and admits only after %s human approval', async transport => {
+    await check({ did: null, admitted: false, reason: 'unknown_sender' });
+    const { linkToken, url } = await mintOwner();
+    expect(url).toBe(`https://kernel.test/auth/channel-link/${linkToken}`);
+    const [challenge] = await database.select().from(channelLinkTokens);
+    expect(challenge).toMatchObject({ appDid: BOT, expectedOwnerDid: HUMAN, requestedScopes: ['channel:speaker'] });
+    const props = { params: Promise.resolve({ token: linkToken }), searchParams: Promise.resolve({}) };
+    const html = renderToStaticMarkup(await Page(props));
+    expect(html).toContain('personal bot');
+    expect(html).not.toContain('check your org membership');
+    expect(html).not.toContain(INPUT.channelUid);
+    expect((await submit(transport, linkToken)).status).toBe(transport === 'json' ? 201 : 303);
+    expect((await database.select().from(channelLinkTokens))[0].consumedBy).toBe(HUMAN);
+    const body = await check({ did: HUMAN, admitted: true, reason: null, receiptId: expect.stringMatching(/^att_/) });
+    const [receipt] = await database.select().from(attestations).where(eq(attestations.id, body.receiptId));
+    expect(receipt.payload).toMatchObject({ botDid: BOT, orgDid: HUMAN });
+    expect(await resolveTurnSpeaker(body.receiptId, { actorDid: BOT, actingAs: HUMAN }))
+      .toEqual({ speakerDid: HUMAN, speakerReferenceId: body.receiptId });
+    const proofs = await database.select().from(attestations).where(eq(attestations.contextId, challenge.id));
+    expect(proofs.map(proof => proof.type).sort()).toEqual(['channel.link.created', 'channel.link.requested']);
+    expect(JSON.stringify(proofs)).not.toContain(linkToken);
+    expect(JSON.stringify(proofs)).not.toContain(INPUT.channelUid);
+    expect((await approve(personalRequest({ token: linkToken }))).status).toBe(400);
+    await database.update(channelLinks).set({ status: 'revoked', revokedAt: new Date() });
+    await check({ did: null, admitted: false, reason: 'unknown_sender' });
+    expect(await resolveTurnSpeaker(body.receiptId, { actorDid: BOT, actingAs: HUMAN })).toBeUndefined();
+  });
+  it.each(['json', 'form'])('refuses wrong human, agent, presence, acting-for and acting-org %s approvals without consuming the link', async transport => {
+    const { linkToken } = await mintOwner();
+    for (const identity of [
+      { id: GUEST, scope: 'actor', subtype: 'human' },
+      { id: HUMAN, scope: 'actor', subtype: 'agent' },
+      { id: HUMAN, scope: 'actor', subtype: 'presence' },
+      { id: HUMAN, scope: 'actor', subtype: 'human', actingFor: HUMAN },
+      { id: HUMAN, scope: 'actor', subtype: 'human', actingAs: ORG },
+    ]) {
+      h.session.mockResolvedValue({ identity });
+      const response = await submit(transport, linkToken);
+      expect(response.status).toBe(transport === 'json' ? 403 : 303);
+      if (transport === 'form') {
+        const location = new URL(response.headers.get('location')!);
+        expect(location.searchParams.has('error')).toBe(true);
+        expect(location.searchParams.has('approved')).toBe(false);
+      }
+      expect(await database.select().from(channelLinks)).toEqual([]);
+      expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+    }
+    h.session.mockResolvedValue({ identity: { id: HUMAN, scope: 'actor', subtype: 'human', actingAs: ORG } });
+    expect((await submit(transport, linkToken, { bindAs: 'org' })).status).toBe(transport === 'json' ? 403 : 303);
+    expect(h.publish).not.toHaveBeenCalled();
+    const html = renderToStaticMarkup(await Page({
+      params: Promise.resolve({ token: linkToken }),
+      searchParams: Promise.resolve({ approved: '1', error: 'Approve as the personal owner of this bot' }),
+    }));
+    expect(html).not.toContain('Account linked');
+    expect(html).toContain('Approve as the personal owner');
+  });
+  it.each(['missing', 'revoked', 'other-bot', 'app', 'wrong-channel', 'wrong-uid'])('refuses %s personal links', async boundary => {
+    if (boundary === 'revoked') await link(BOT, HUMAN, 'revoked');
+    if (boundary === 'other-bot') await link(OTHER_BOT);
+    if (boundary === 'app') await link(APP);
+    if (boundary === 'wrong-channel') await link(BOT, HUMAN, 'active', 'signal');
+    if (boundary === 'wrong-uid') await link(BOT, HUMAN, 'active', 'telegram', 'another-uid');
+    await check({ did: null, admitted: false, reason: 'unknown_sender', receiptId: null });
+  });
+  it.each(['human', 'presence', 'agent'])('refuses a linked different %s even with membership or runtime grants', async subtype => {
+    await database.update(identities).set({ subtype }).where(eq(identities.id, GUEST));
+    await link(BOT, GUEST);
+    await member(GUEST, null, HUMAN);
+    await database.insert(delegationGrants).values({
+      id: 'operator-grant', agentDid: GUEST, delegatorDid: HUMAN, audience: { type: 'all' },
+      issuedAt: new Date(), expiresAt: new Date(Date.now() + 60_000), status: 'active',
+    });
+    await check({ did: GUEST, admitted: false, reason: subtype === 'human' ? 'not_owner' : `${subtype}_refused`, receiptId: null });
+  });
+  it.each(['revoked', 'owner-changed', 'pending', 'ambiguous', 'suspended-owner', 'suspended-bot', 'owner-presence', 'owner-agent', 'bot-presence', 'assignment-revoked', 'service-excluded'])(
+    'refuses %s ownership on mint, approval, and the next message', async boundary => {
+      const { linkToken } = await mintOwner();
+      await link();
+      await check({ admitted: true });
+      if (boundary === 'revoked') await database.update(agentProvisions).set({ revokedAt: new Date() });
+      if (boundary === 'owner-changed') await database.update(agentProvisions).set({ servingDid: GUEST });
+      if (boundary === 'pending') await database.update(agentProvisions).set({ bindingStatus: 'pending' });
+      if (boundary === 'ambiguous') await database.insert(agentProvisions).values({
+        id: 'duplicate', agentDid: BOT, servingDid: HUMAN, delegatorDid: HUMAN, handle: 'duplicate', harness: 'openclaw', placement: 'local',
+      });
+      if (boundary.startsWith('suspended-')) await database.update(identities).set({ suspendedAt: new Date() })
+        .where(eq(identities.id, boundary === 'suspended-owner' ? HUMAN : BOT));
+      if (boundary === 'owner-presence' || boundary === 'owner-agent') await database.update(identities)
+        .set({ subtype: boundary === 'owner-presence' ? 'presence' : 'agent' }).where(eq(identities.id, HUMAN));
+      if (boundary === 'bot-presence') await database.update(identities).set({ subtype: 'presence' }).where(eq(identities.id, BOT));
+      if (boundary === 'assignment-revoked') await database.update(identityMembers).set({ removedAt: new Date() });
+      if (boundary === 'service-excluded') await database.update(identityMembers).set({ allowedServices: [] });
+      expect((await mint(personalRequest())).status).toBe(403);
+      await check({ error: expect.any(String) }, 403);
+      expect((await approve(personalRequest({ token: linkToken }))).status).toBe(403);
+      expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+    },
+  );
+  it('refuses an unbound agent even with a live assignment or delegation', async () => {
+    await database.update(agentProvisions).set({ agentDid: OTHER_BOT });
+    expect((await mint(personalRequest())).status).toBe(403);
+    expect((await speaker(personalRequest())).status).toBe(403);
+  });
+  it('keeps bot namespaces separate for personal targets', async () => {
+    await link();
+    credential = await token({ sub: OTHER_BOT, azp: OTHER_BOT });
+    expect((await mint(personalRequest())).status).toBe(403);
+    expect((await speaker(personalRequest())).status).toBe(403);
+  });
+  it.each(['json', 'form'])('rolls back %s approval when signing/history storage fails', async transport => {
+    const { linkToken } = await mintOwner();
+    const insert = vi.spyOn(database, 'transaction').mockRejectedValueOnce(new Error('private-store-diagnostic'));
+    const response = await submit(transport, linkToken);
+    expect(response.status).toBe(transport === 'json' ? 503 : 303);
+    expect(JSON.stringify(await (transport === 'json' ? response.json() : Promise.resolve(response.headers.get('location')))))
+      .not.toContain('private-store-diagnostic');
+    expect(await database.select().from(channelLinks)).toEqual([]);
+    expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+    insert.mockRestore();
+  });
+  it('fails closed without caching when the ownership store becomes unavailable', async () => {
+    await link();
+    await check({ admitted: true });
+    const select = vi.spyOn(database, 'select').mockImplementationOnce(() => { throw new Error('private-store-diagnostic'); });
+    await check({ error: 'Channel link unavailable' }, 503);
+    select.mockRestore();
+    await check({ admitted: true });
+  });
+  it('applies the additive migration idempotently', async () => {
+    const migration = readFileSync('migrations/0259_personal_owner_channel_link.sql', 'utf8');
+    await client.exec(migration);
+    await client.exec(migration);
+    const columns = await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema='auth' AND table_name='channel_link_tokens' AND column_name='expected_owner_did'");
+    expect(columns.rows).toHaveLength(1);
+  });
+  it('reactivates a retained revoked binding with its real linkId and fresh consent', async () => {
+    await link(BOT, HUMAN, 'revoked');
+    const [existing] = await database.select().from(channelLinks);
+    const { linkToken } = await mintOwner();
+    const response = await approve(personalRequest({ token: linkToken }));
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ linkId: existing.id });
+    const rows = await database.select().from(channelLinks);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: existing.id, status: 'active', revokedAt: null });
+    await check({ admitted: true });
+  });
+  it('consumes concurrent personal approval attempts only once', async () => {
+    const { linkToken } = await mintOwner();
+    const responses = await Promise.all([approve(personalRequest({ token: linkToken })), approve(personalRequest({ token: linkToken }))]);
+    expect(responses.map(response => response.status).sort()).toEqual([201, 400]);
+    expect(await database.select().from(channelLinks)).toHaveLength(1);
+  });
+  it('leaves an expired personal challenge unconsumed', async () => {
+    const { linkToken } = await mintOwner();
+    await database.update(channelLinkTokens).set({ expiresAt: new Date(0) });
+    expect((await approve(personalRequest({ token: linkToken }))).status).toBe(400);
+    expect(await database.select().from(channelLinks)).toEqual([]);
+    expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+  });
+  it('rolls back the written binding and consumption if attestation insertion fails', async () => {
+    const { linkToken } = await mintOwner();
+    const original = database.transaction.bind(database);
+    const transaction = vi.spyOn(database, 'transaction').mockImplementationOnce(callback => original(async tx => {
+      const insert = tx.insert.bind(tx);
+      vi.spyOn(tx, 'insert').mockImplementation(table => {
+        if (table === attestations) throw new Error('private-history-diagnostic');
+        return insert(table);
+      });
+      return callback(tx);
+    }));
+    expect((await approve(personalRequest({ token: linkToken }))).status).toBe(503);
+    expect(await database.select().from(channelLinks)).toEqual([]);
+    expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+    transaction.mockRestore();
+  });
+  it.each([{ scopes: [] }, { scopes: ['unrequested'] }, { scopes: ['channel:speaker', 'channel:speaker'] }])('refuses invalid personal scope approval %j', async ({ scopes }) => {
+    const { linkToken } = await mintOwner();
+    expect((await approve(personalRequest({ token: linkToken, scopes }))).status).toBe(400);
+    expect(await database.select().from(channelLinks)).toEqual([]);
+    expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
   });
 });
