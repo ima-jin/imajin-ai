@@ -381,6 +381,89 @@ components:
           items: { $ref: "#/components/schemas/AuditChainTurn" }
 
 paths:
+  /api/cost-to-date/{did}:
+    get:
+      tags: [usage]
+      operationId: getPublicCostToDate
+      summary: Public node-signed cumulative cost derived from daily rollups
+      security: []
+      description: |
+        Public, without cookies, bearer tokens or acting identity. Only the
+        principal named in reviewed green cost-coverage.json is publishable,
+        and only with USAGE_COST_TO_DATE_ENABLED=true. The audit must postdate
+        all four dependency merges (#3133–#3136). Disabled/unaudited principals
+        return 404 without ledger reads, even for authenticated callers.
+        No per-session, per-model or other-principal breakdown is disclosed.
+        Provider aggregates are included as requested by #3142; non-model
+        resources are grouped as other, never exposed verbatim.
+        incurred.total is the sum of stored daily totalCostEstimateUsd values,
+        never a live usage.incurred sum. Active node-issued daily contexts only;
+        duplicate contexts use the last issuedAt/id copy once. Missing rollup
+        days are not invented as zero. asOf is the last included windowEnd,
+        not a claim of current-day or historical emitter completeness.
+        billed.total is separate (null when absent): USD counterparty rows
+        ending by asOf, excluding overlapping API month-to-date buckets, using
+        the summary's day-only API rule. It is never added to incurred.total.
+        No writes occur. A fresh envelope is prepared by the existing
+        prepareMechanicalAttestation helper. Pin the public key from
+        /auth/.well-known/kernel-signing-key independently; canonicalize
+        {subject_did: subjectDid, type, context_id: contextId,
+        context_type: contextType, payload, issued_at: issuedAtMs} and verify
+        the hex Ed25519 signature. Offline verifier:
+        pnpm exec tsx scripts/verify-usage-cost.ts response.json PINNED_PUBLIC_KEY_HEX
+      parameters:
+        - name: did
+          in: path
+          required: true
+          schema: { type: string, pattern: '^did:imajin:[A-Za-z0-9_-]{1,128}$' }
+      responses:
+        "200":
+          description: Signed aggregate; Cache-Control no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [type, issuerDid, subjectDid, contextId, contextType, payload, issuedAtMs, signature]
+                properties:
+                  type: { type: string, const: usage.cost-to-date }
+                  issuerDid: { type: string }
+                  subjectDid: { type: string }
+                  contextId: { type: string }
+                  contextType: { type: string, const: usage.cost-to-date }
+                  issuedAtMs: { type: integer }
+                  signature: { type: string, description: Hex Ed25519 signature }
+                  payload:
+                    type: object
+                    additionalProperties: false
+                    required: [currency, basis, from, asOf, incurred, billed, rollupAttestationIds, attestationClass]
+                    properties:
+                      currency: { type: string, const: USD }
+                      basis: { type: string, const: daily-rollups }
+                      from: { type: string, format: date-time }
+                      asOf: { type: string, format: date-time }
+                      attestationClass: { type: string, const: system }
+                      incurred:
+                        type: object
+                        required: [total, byProvider]
+                        properties:
+                          total: { type: number, minimum: 0 }
+                          byProvider: { type: object, additionalProperties: { type: number } }
+                      billed:
+                        type: object
+                        required: [total]
+                        properties:
+                          total: { type: [number, "null"] }
+                      rollupAttestationIds:
+                        type: array
+                        items: { type: string }
+        "400":
+          description: Invalid DID
+        "404":
+          description: Publication disabled, principal not audited, or no daily rollups
+        "503":
+          description: Rollup validation, database or signing unavailable; never an unsigned 200
+
   /api/summary:
     get:
       tags: [usage]
