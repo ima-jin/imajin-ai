@@ -22,6 +22,13 @@ and `resolveBrain` for speaker-aware credential priority. `resolveTurnSpeaker`
 verifies kernel chat references or bot/org-bound channel receipts; a raw speaker
 DID is never authority. Usage bills `brain.credentialDid` and separately projects
 speaker/source/reference through `turnUsageAttribution`.
+Signed-registry hosted instances are the org-only exception to speaker priority:
+`hostedInferenceInstance` verifies the retained lifecycle fold and started state,
+then `resolveTurnBrain` rechecks the existing live inference assignment before
+resolving the owning org's sealed connector. Speaker, agent, app and registrant
+keys are never fallback candidates. The shared usage emitter bills the org,
+records the authenticated agent DID, and signs the registry `instanceId` in
+metadata alongside the existing session/turn correlation fields.
 
 | Concern | Canonical primitive | Location | Do NOT |
 |---------|--------------------|----------|--------|

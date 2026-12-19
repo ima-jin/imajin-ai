@@ -13,6 +13,7 @@ import type { ResolvedBrain } from './brain';
 import { missingConnection } from '@/src/lib/kernel/connection-principal';
 import { isOrgSealedAnthropicField } from '@/src/lib/kernel/org-held-connection-policy';
 import { isHeldBy } from '@/src/lib/kernel/connection-holding';
+import { enforceSpendCap } from './spend-cap';
 
 const unavailable = () => new ExternalMcpError(503, 'Organization inference credential unavailable', 'credential_unavailable');
 
@@ -28,6 +29,11 @@ export function resolveOrgHeldBrain(context: VerifiedInferenceOrgContext, modelI
     const grant = context.assignedAgentDid ? undefined : await requireOrgConnectionMemberGrant({
       memberDid, orgDid, actingDid: orgDid, provider: 'anthropic',
     }, tx);
+    // Hosted budgets are checked against the exact authorized slot, before
+    // unsealing. Preserve the typed budget refusal outside the custody catch.
+    if (context.instanceId && assignedConnection) {
+      await enforceSpendCap(assignedConnection.id, assignedConnection.spendCap, { failClosed: true, executor: tx });
+    }
     // Grant errors stay outside the custody catch: preserve their clear 403.
     try {
       const row = assignedConnection ?? (await tx.select().from(connectors).where(and(

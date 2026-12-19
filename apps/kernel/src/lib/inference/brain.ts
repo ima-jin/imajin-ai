@@ -76,6 +76,8 @@ export interface BrainCredentialContext {
  * not a brain. It must never be logged or returned to a caller.
  */
 export interface ResolvedBrain extends TurnAttribution {
+  /** Verified signed-registry instance, never a request selector. */
+  instanceId?: string;
   offeredModelIds?: string[];
   actorDid?: string;
   /** Allowlisted attribution only; no vault field or credential reference. */
@@ -645,6 +647,12 @@ async function resolveCredentialBrain(
   options?: ResolveBrainOptions,
 ): Promise<ResolvedBrain> {
   if (typeof context !== 'string' && context.caller) {
+    const { hostedInferenceInstance } = await import('./hosted-instance');
+    if (await hostedInferenceInstance(context.caller)) {
+      // Embeddings and token-count/model endpoints must not bypass the same
+      // org-only policy simply because they have no turn-speaker reference.
+      return resolveBrain({ ...context, turn: { reference: null } }, options);
+    }
     const principal = await callerPrincipal(context.caller);
     const brain = await resolveBrain({ ...principal, exclusive: true }, options);
     return { ...brain, actorDid: principal.actorDid };
