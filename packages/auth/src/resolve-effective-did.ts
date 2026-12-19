@@ -31,10 +31,12 @@ export type EffectiveDidResult =
  * authoritative (#1812).
  * `service` names the owning service, independently of the app-token scope,
  * so session act-as checks enforce the controller's allowed_services.
+ * `allowServiceIdentity` is an explicit route opt-in to an app acting as
+ * itself (appDid), never a human, after the same required-scope check.
  */
 export async function resolveEffectiveDid(
   request: Request,
-  opts: { scope: Scope; service: string }
+  opts: { scope: Scope; service: string; allowServiceIdentity?: boolean }
 ): Promise<EffectiveDidResult> {
   // Older JS callers must not bypass the required service option and
   // silently skip controller restrictions.
@@ -47,6 +49,9 @@ export async function resolveEffectiveDid(
   if (hasAppAuthCandidate) {
     const appResult = await requireAppAuth(request, { scope: opts.scope });
     if (!("error" in appResult)) {
+      if (appResult.appAuth.isServiceToken && opts.allowServiceIdentity) {
+        return { ok: true, effectiveDid: appResult.appAuth.appDid, via: "app", composedBy: null };
+      }
       return { ok: true, effectiveDid: appResult.appAuth.userDid, via: "app", composedBy: null };
     }
     if (!appResult.notAppToken) {

@@ -38,7 +38,7 @@ function responseHeaders(request: NextRequest): Record<string, string> {
 export async function GET(request: NextRequest) {
   const headers = responseHeaders(request);
 
-  const auth = await resolveEffectiveDid(request, { scope: EMITTERS_SCOPE, service: 'usage' });
+  const auth = await resolveEffectiveDid(request, { scope: EMITTERS_SCOPE, service: 'usage', allowServiceIdentity: true });
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status, headers });
   }

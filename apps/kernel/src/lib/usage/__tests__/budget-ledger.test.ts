@@ -83,6 +83,40 @@ beforeAll(async () => {
 });
 afterAll(async () => { await pg?.close(); });
 
+it('shows daily zero-cost corpus/Whisper quantities for each effective principal, excluding errors and out-of-window/foreign rows', async () => {
+  const { mapObservation } = await import('../../../../../../packages/usage-emitter-local-compute/src/mapper');
+  for (const principal of ['did:imajin:personal-compute', 'did:imajin:org-compute']) {
+    const fixtures = [
+      { host: 'gx10', service: 'corpus', payload: {}, requestId: `${principal}-corpus` },
+      { host: 'imajin-ml', service: 'whisper', payload: { duration: 12.5 }, requestId: `${principal}-whisper` },
+    ] as const;
+    for (const fixture of fixtures) {
+      const row = mapObservation({ ...fixture, timestamp: '2026-12-18T12:00:00Z', sessionId: 'run-3139' }, fixture.payload);
+      await pg.query(`INSERT INTO usage.incurred
+        (id, principal_did, source, resource, provider, model, quantity, unit, cost_usd, session_id, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [row.external_id, principal, row.source, row.resource, row.provider, row.model, row.quantity, row.unit, row.cost_usd, row.session_id, row.ts]);
+    }
+    await pg.query(`INSERT INTO usage.incurred
+      (id, principal_did, source, resource, provider, model, quantity, unit, cost_usd, status, created_at)
+      VALUES
+        ($1, $2, 'infra:gx10:corpus', 'infra:gx10/corpus', 'local', 'local', 999, 'requests', 0, 'error', '2026-12-18T12:00:00Z'),
+        ($3, $2, 'infra:gx10:corpus', 'infra:gx10/corpus', 'local', 'local', 999, 'requests', 0, NULL, '2026-12-19T00:00:00Z')`,
+    [`${principal}-failed`, principal, `${principal}-future`]);
+  }
+  for (const principalDid of ['did:imajin:personal-compute', 'did:imajin:org-compute']) {
+    const summary = await readUsageSummary({
+      principalDid, from: new Date('2026-12-18T00:00:00Z'), to: new Date('2026-12-19T00:00:00Z'),
+      windowLabel: '2026-12-18..2026-12-18',
+    });
+    expect(summary.incurred.total).toBe(0);
+    expect(summary.incurred.quantities).toEqual([
+      { source: 'infra:gx10:corpus', resource: 'infra:gx10/corpus', unit: 'requests', quantity: 1 },
+      { source: 'infra:imajin-ml:whisper', resource: 'infra:imajin-ml/whisper', unit: 'audio_seconds', quantity: 12.5 },
+    ]);
+  }
+});
+
 it('reads incurred-only estimates, unknown pricing and exact date bounds independently of legacy billed/drift and window', async () => {
   const query = {
     principalDid: OWNER, from: new Date('2026-10-01T00:00:00Z'), to: new Date('2026-11-01T00:00:00Z'),
