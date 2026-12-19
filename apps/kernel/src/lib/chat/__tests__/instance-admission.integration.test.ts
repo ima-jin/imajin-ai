@@ -222,6 +222,23 @@ describe('hosted admission bypass boundaries', () => {
     expect(result).toMatchObject({ ok: false, status: 400 });
     expect(h.publish).not.toHaveBeenCalled();
   });
+  it('never delivers if refusal evidence cannot be signed', async () => {
+    as(OUTSIDER);
+    const { instanceBindings } = await import('@/src/lib/auth/instance-bindings');
+    const binding = await instanceBindings({ agentDid: AGENT });
+    // Keep verified registry resolution available while the audit signer fails.
+    const registryModule = await import('@/src/lib/auth/instance-bindings');
+    vi.spyOn(registryModule, 'instanceBindings').mockResolvedValue(binding);
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    try {
+      expect((await send('did')).status).toBe(500);
+      expect(await database.select().from(messagesV2)).toHaveLength(0);
+      expect(h.publish).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
   it('also gates in-process MCP sends', async () => {
     const result = await sendTextMessageAsDid(OUTSIDER, AGENT, 'admission probe');
     expect(result).toMatchObject({ ok: false, status: 403, error: INSTANCE_MEMBERSHIP_REQUIRED });
@@ -229,7 +246,20 @@ describe('hosted admission bypass boundaries', () => {
     expect(await database.select().from(messagesV2)).toHaveLength(0);
     expect(h.publish).not.toHaveBeenCalled();
   });
-  it('fails closed if the registry proof is corrupt or refusal evidence cannot be signed', async () => {
+  it('recovers the counterparty from an active personal pod on an in-process bare-hash send', async () => {
+    const did = dmDid(OUTSIDER, AGENT);
+    await database.insert(connectionSchema.podsInConnections).values({
+      id: 'admission-pod', ownerDid: OUTSIDER, name: 'Existing DM', conversationDid: did,
+    });
+    await database.insert(connectionSchema.podMembersInConnections).values([
+      { podId: 'admission-pod', did: OUTSIDER }, { podId: 'admission-pod', did: AGENT },
+    ]);
+    const result = await sendTextMessageAsDid(OUTSIDER, did, 'admission probe');
+    expect(result).toMatchObject({ ok: false, status: 403, error: INSTANCE_MEMBERSHIP_REQUIRED });
+    expect(await records()).toHaveLength(1);
+    expect(await database.select().from(messagesV2)).toHaveLength(0);
+  });
+  it('fails closed if the registry proof is corrupt', async () => {
     await database.update(attestations).set({ payload: {} }).where(eq(attestations.type, 'instance.created'));
     expect((await send('did')).status).toBe(500);
     expect(await database.select().from(messagesV2)).toHaveLength(0);

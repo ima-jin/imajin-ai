@@ -60,9 +60,10 @@ describe('POST /chat/api/conversations/:id/messages', () => {
     const org = 'did:imajin:business';
     h.resolveEffectiveDid.mockResolvedValue({ ok: true, effectiveDid: org, via: 'session', composedBy: null });
     h.requireAuth.mockResolvedValue({ identity: { id: ALICE, tier: 'established', actingAs: org } });
+    h.lookupIdentity.mockResolvedValue({ handle: 'business' });
     await post({ content: { type: 'text', text: 'hi' }, memberDid: BOB });
     expect(h.sendConversationMessage).toHaveBeenCalledWith(expect.objectContaining({
-      senderDid: org, memberDid: ALICE,
+      senderDid: org, memberDid: ALICE, senderHandle: 'business',
     }));
   });
 
