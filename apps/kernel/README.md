@@ -158,9 +158,9 @@ The existing org-bot path still checks live membership and retains
 `not_member`, `removed`, `presence_refused`, `agent_refused` and unlink behavior.
 There is no token-free link-start page. The plugin must invoke this mint from
 its authenticated operator/trusted bot lane before ordinary Telegram
-admission; the kernel does not add a plugin command. Consumer PR
-`ima-jin/openclaw-imajin-plugin#238` already sends the correct speaker request
-and accepts successful admission unchanged. Its resolver should recognize
+admission; the kernel does not add a plugin command. The OpenClaw plugin's
+existing speaker request and successful admission response are unchanged.
+Its resolver should recognize
 the new `not_owner` refusal (older code still fails closed as invalid response),
 and it needs to expose the private mint/delivery flow above instead of a
 literal `/auth/channel-link/<token>` template. No plugin files change here.
