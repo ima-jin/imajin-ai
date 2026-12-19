@@ -47,7 +47,7 @@ export async function GET(
 /**
  * POST /api/conversations/:id/messages - Send a message
  */
-type SenderIdentity = { id: string; tier?: Identity['tier']; handle?: string | null };
+type SenderIdentity = { memberDid: string; tier?: Identity['tier']; handle?: string | null };
 
 /**
  * Hydrate the full sender identity (tier/handle) from a resolved auth result.
@@ -66,7 +66,7 @@ async function hydrateSenderIdentity(
     return {
       ok: true,
       identity: {
-        id: auth.effectiveDid,
+        memberDid: auth.effectiveDid,
         tier: (lookedUp?.tier as Identity['tier']) ?? 'preliminary',
         handle: lookedUp?.handle ?? null,
       },
@@ -77,7 +77,12 @@ async function hydrateSenderIdentity(
   if ('error' in authResult) {
     return { ok: false, status: authResult.status, error: authResult.error };
   }
-  return { ok: true, identity: authResult.identity };
+  const memberDid = authResult.identity.actingFor ?? authResult.identity.id;
+  const sender = auth.effectiveDid === authResult.identity.id
+    ? authResult.identity : await lookupIdentity(auth.effectiveDid);
+  return { ok: true, identity: {
+    memberDid, tier: authResult.identity.tier, handle: sender?.handle ?? null,
+  } };
 }
 
 export async function POST(
@@ -105,6 +110,7 @@ export async function POST(
 
     const result = await sendConversationMessage({
       senderDid: effectiveDid,
+      memberDid: identity.memberDid,
       senderTier: identity.tier,
       senderHandle: identity.handle,
       // Dual attribution (#1673): non-null only when an agent composed this

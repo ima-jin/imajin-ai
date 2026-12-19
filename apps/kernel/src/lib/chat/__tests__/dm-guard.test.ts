@@ -63,6 +63,7 @@ vi.mock('@/src/db', () => ({
 }));
 
 vi.mock('drizzle-orm', () => h.ops);
+vi.mock('../instance-admission', () => ({ admitInstanceMessage: vi.fn().mockResolvedValue({ ok: true }) }));
 
 import { dmDid } from '../conversation-did';
 import { resolveDmConversationTarget, canonicalDmConversationDid } from '../dm-guard';
