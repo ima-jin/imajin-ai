@@ -42,14 +42,16 @@ export function projectEmitterHealth(
   if (evidence.rows24h === 0 && (evidence.sourceActivity24h ?? 0) > 0) reasons.push('No rows in 24h despite source activity');
   if (joinRate7d !== null && joinRate7d < 0.9) reasons.push('Less than 90% joined to loops over 7 days');
   let health: EmitterHealth['health'] = 'unknown';
-  if (emitter.status !== 'active') health = 'revoked';
+  // Dormancy is intentional non-coverage, not a revocation or a failed meter.
+  if (emitter.status === 'dormant') health = 'idle';
+  else if (emitter.status !== 'active') health = 'revoked';
   else if (reasons.length > 0) health = 'red';
   else if (evidence.rows24h > 0) health = 'green';
   else if (evidence.sourceActivity24h === 0) health = 'idle';
   return {
     source: emitter.source, lastRowAt: evidence.lastRowAt, rows24h: evidence.rows24h,
     sourceActivity24h: evidence.sourceActivity24h, lastError: evidence.lastError,
-    rows7d, joinRate7d, health, reasons,
+    rows7d, joinRate7d, health, reasons: emitter.status === 'dormant' ? [] : reasons,
   };
 }
 

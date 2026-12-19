@@ -1,17 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
+import { getTableColumns } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { makeAgentRun } from '../../warp/__tests__/run-fixture';
 import { computeCostUsd } from '../../inference/pricing';
+import { attestations } from '../../../db/schemas/auth';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
-const { select, insert, getClient, publish } = vi.hoisted(() => ({ select: vi.fn(), insert: vi.fn(), getClient: vi.fn(), publish: vi.fn() }));
+const { select, insert, transaction, prepareAudit, getClient, publish } = vi.hoisted(() => ({
+  select: vi.fn(), insert: vi.fn(), transaction: vi.fn(), prepareAudit: vi.fn(), getClient: vi.fn(), publish: vi.fn(),
+}));
 vi.mock('@imajin/db', () => ({ getClient }));
 vi.mock('@/src/lib/inference/usage-ledger', () => ({ publishUsageIncurred: publish }));
+vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: prepareAudit }));
 vi.mock('@/src/db', async () => ({
-  db: { select, insert },
+  db: { select, insert, transaction },
   ...await import('../../../db/schemas/usage'),
   ...await import('../../../db/schemas/auth'),
 }));
@@ -46,20 +51,22 @@ beforeAll(async () => {
     '0122_usage_billed.sql', '0125_usage_billed_manual.sql', '0127_usage_billed_receipts.sql',
   ]) await pg.exec(readFileSync(resolve(migrations, file), 'utf8'));
   await pg.exec(readFileSync(resolve(__dirname, '../../../../../../migrations/0247_inference_turn_speaker.sql'), 'utf8'));
-  await pg.exec(`
-    CREATE SCHEMA auth;
-    CREATE TABLE auth.attestations (
-      id text PRIMARY KEY, type text NOT NULL, subject_did text NOT NULL,
-      issued_at timestamptz NOT NULL, revoked_at timestamptz
-    );
-  `);
+  const auditColumns = Object.values(getTableColumns(attestations))
+    .map(column => `"${column.name}" ${column.getSQLType()}${column.primary ? ' PRIMARY KEY' : ''}`);
+  await pg.exec(`CREATE SCHEMA auth; CREATE TABLE auth.attestations (${auditColumns.join(',')});`);
   const ledger = drizzle(pg);
   select.mockImplementation(fields => ledger.select(fields));
   insert.mockImplementation(table => ledger.insert(table));
+  transaction.mockImplementation(callback => ledger.transaction(callback));
+  let auditSequence = 0;
+  prepareAudit.mockImplementation(async params => ({
+    ...params, id: `registration-fixture-${++auditSequence}`, issuerDid: 'did:imajin:fixture-node',
+    signature: 'fixture-signature', cid: null, attestationStatus: null, issuedAt: new Date(),
+  }));
   getClient.mockReturnValue(Object.assign(taggedSql, { json: (value: unknown) => JSON.stringify(value) }));
   publish.mockResolvedValue(undefined);
   // Fixtures are real ledger rows; production SQL performs every filter,
-  // grouping and reconciliation. Only the database handle is redirected.
+  // grouping and reconciliation. Only the database and signing boundaries are redirected.
   await pg.query(`
     INSERT INTO usage.incurred
       (id, principal_did, resource, provider, model, cost_usd, created_at, status)
@@ -92,8 +99,12 @@ it('keeps a claimed host emitter bound to its box DID under personal/org/other-b
   for (const issuerDid of ['did:imajin:personal', 'did:imajin:org', 'did:imajin:other-box']) {
     expect(await upsertEmitter({ ...registration, issuerDid, reader: 'replacement' })).toBeUndefined();
     expect(await getEmitter(registration.source)).toMatchObject({ issuerDid: host, reader: registration.reader });
+    const audits = await pg.query(`SELECT subject_did FROM auth.attestations WHERE context_id = $1`, [registration.source]);
+    expect(audits.rows).toEqual([{ subject_did: host }]);
   }
   expect(await upsertEmitter({ ...registration, cadence: '30s' })).toMatchObject({ issuerDid: host, cadence: '30s' });
+  const audits = await pg.query(`SELECT subject_did FROM auth.attestations WHERE context_id = $1`, [registration.source]);
+  expect(audits.rows).toEqual([{ subject_did: host }, { subject_did: host }]);
 });
 
 it('shows daily zero-cost corpus/Whisper quantities for each effective principal, excluding errors and out-of-window/foreign rows', async () => {

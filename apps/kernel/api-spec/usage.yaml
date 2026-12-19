@@ -35,8 +35,19 @@ info:
     or the rolling 7d join rate is below 90%. Exactly 90% is not red.
     Warp activity uses principal-scoped dispatch/resume events. Sources without
     an independent reader report unknown activity, not invented inactivity.
+    Registry status is active, dormant or revoked. PUT /usage/api/emitters
+    accepts those statuses (active when omitted), forcing issuerDid to the
+    verified effective caller DID, including authorized organization context.
+    Each successful PUT atomically retains a node-signed usage.emitter.registered
+    attestation containing source, reader, status, issuerDid and actingFor;
+    signing or audit persistence failure prevents the registry write.
+    Dormant is explicit non-coverage: ingest refuses it, GET retains its status
+    with neutral idle health and no alarm reasons, and /jin omits it from the
+    health strip. The Claude Code and NanoClaw readers are seeded dormant with
+    config.dormantReason; existing registrations are never overwritten.
     Green means recent rows with no join alarm; idle means known zero activity
-    and no alarm; unknown and revoked are neutral. This is telemetry, not a gate.
+    and no alarm, or deliberate dormancy; unknown and revoked are neutral.
+    This is telemetry, not a gate.
     lastError reads persisted sweep/ingest warnings from the past 7d and returns
     only a fixed safe message and timestamp, never raw exception text. It is
     null if no matching persisted log exists (including disabled app logging).

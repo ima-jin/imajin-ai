@@ -120,6 +120,17 @@ describe('OPTIONS /usage/api/incurred', () => {
 });
 
 describe('POST /usage/api/incurred — rate limit + auth', () => {
+  it.each(['adapter:claude-code', 'harness:nanoclaw'])('refuses dormant %s even for its issuer', async source => {
+    mocks.getEmitter.mockResolvedValue({ source, issuerDid: APP_DID, actingFor: null, status: 'dormant' });
+    const result = await (await POST(makeRequest([goodRow({ source })]))).json();
+    expect(result).toEqual({
+      inserted: 0, skipped: 0,
+      rejected: [{ index: 0, reason: `unknown or inactive emitter source: ${source}` }],
+    });
+    expect(mocks.insertValues).toHaveLength(0);
+    expect(mocks.publishUsageIncurred).not.toHaveBeenCalled();
+  });
+
   it('fails closed when rate limited', async () => {
     mocks.rateLimit.mockReturnValue({ limited: true, retryAfter: 30 });
 

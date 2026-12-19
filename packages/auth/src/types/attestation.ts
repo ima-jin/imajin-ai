@@ -170,6 +170,7 @@ export const ATTESTATION_TYPES = [
   'usage.incurred',
   'usage.rollup',
   'usage.cost-to-date',
+  'usage.emitter.registered',
 
   // Manual/backfill `usage.billed` line item (#2030, widening #1951 D4).
   // Minted by the platform node identity when POST /usage/api/billed writes
@@ -448,6 +449,7 @@ export const MECHANICAL_ATTESTATION_TYPES = [
   'usage.incurred',
   'usage.rollup',
   'usage.cost-to-date',
+  'usage.emitter.registered',
   // #2030 — see ATTESTATION_TYPES above.
   'usage.billed',
   // #306 — see ATTESTATION_TYPES above.

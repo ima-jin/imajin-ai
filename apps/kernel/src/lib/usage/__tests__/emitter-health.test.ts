@@ -27,6 +27,12 @@ beforeAll(async () => {
 afterAll(async () => { await pg.close(); });
 
 describe('emitter health projection', () => {
+  it('keeps dormant coverage idle, not revoked or red, even with unmatched history and activity', () => {
+    expect(projectEmitterHealth({ ...emitter, status: 'dormant' }, {
+      ...empty, sessions: [{ sessionId: null, rows: 2 }], sourceActivity24h: 5,
+    }, new Set())).toMatchObject({ health: 'idle', reasons: [], rows7d: 2, joinRate7d: 0 });
+  });
+
   it('is idle, not red, for a source without activity or rows; unknown activity is not invented', () => {
     expect(projectEmitterHealth(emitter, empty, new Set()).health).toBe('idle');
     expect(projectEmitterHealth(emitter, { ...empty, sourceActivity24h: null }, new Set()).health).toBe('unknown');
