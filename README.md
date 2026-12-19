@@ -45,14 +45,16 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Provision agents under the verified personal or organization owner, with separate employee acceptance, live controller authority and a blocking one-time Local key download. The [kernel identity guide](apps/kernel/README.md#identity-and-app-integration) explains retained-DID revocation, grants and DM membership.
 - Install full-SHA staff templates or claim business owner boxes with one-time encrypted key delivery; inspect template/access readiness without treating installation as proof of owner ingress. Follow the [provisioner guide](docs/agents/envelope-provisioner.md) and [owner-box runbook](deploy/owner-box/README.md).
 - Connect providers, curate offered models and inspect agent-own sealed-key metadata and recent speaker attribution. Billing follows the credential owner; discovery and labels confer no authority. See [connectors and inference](apps/kernel/README.md#connectors-and-inference).
+- Connect a remote OAuth MCP server for one agent, then approve exact tools separately from OAuth and live delegation. The [remote MCP guide](docs/remote-mcp-connectors.md) explains read-only defaults, sealed custody and next-call revocation.
 - Select an exact GitHub credential audience and matching slot when issuing grants; inspect slot account identity and live dependent grants before confirming removal. Personal and acting-org contexts remain separate.
 - Use stock gh and git through the plugin-supplied, UID-gated loopback GitHub messenger. Short-lived tokens bind one live grant and consent; no token goes into command environment or config. The [GitHub runbook](docs/agents/github-git-read-proxy.md) defines minting, HTTP-outcome records, setup and remaining live rollout.
 - Manage native Imajin MCP scopes in verified personal or human org-admin context without changing another identity's state. Agent consent is separate; generated OpenClaw MCP declarations remain disabled until caller-bound runtime authentication is verified. Follow the [MCP runbook](docs/ops/openclaw-mcp.md).
+- Link a personal bot's verified Telegram sender through private owner approval; admission rechecks the stored owner and binding on every message. Hosted organization chat separately requires current owning-org membership. See the [kernel guide](apps/kernel/README.md#personal-owner-channel-linking).
 - Configure sealed main-session notification wakes, explicit semantic memory and the production-evidence-gated passthrough updater through [first boot](docs/agents/openclaw-first-boot.md). Gateway startup and real wake delivery need separate proof.
 - Review app upstream consent, share media through authenticated recipient claims, inspect collecting documents and signed approvals, and attribute content or settle supported payments through the [integration guide](docs/developer-guide.md).
-- Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation, with scheduled sync, verified GitHub webhooks and decision-filtered evidence; source removal hides content while retaining signed history.
-- Reconcile signed incurred usage with independently authorized billed statements; [cost reporting](docs/DEVELOPER.md#incurred-only-cost-reports) explains emitter health, eligibility and limits.
-  [Local compute metering](packages/usage-emitter-local-compute/README.md) records infrastructure units separately from dollar pricing.
+- Read an organization's [corpus](apps/corpus/README.md) through live human membership or explicit owner grants; delegated agents need scoped, target-bound authority. Owner/admin writes, scheduled sync, verified webhooks and decision-filtered evidence retain signed history when sources are removed.
+- Reconcile signed incurred usage with independently authorized billed statements; [cost reporting](docs/DEVELOPER.md#incurred-only-cost-reports) distinguishes active meters from dormant readers and the still-disabled public cost estimate.
+  [Local compute metering](packages/usage-emitter-local-compute/README.md) records host-identity infrastructure quantities, not dollar pricing or proof of live installation.
 
 The [kernel guide](apps/kernel/README.md) owns detailed capabilities and limits. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md). Source support is not deployment or live acceptance evidence.
 
@@ -91,6 +93,8 @@ npm install @ima-jin/auth-client
 
 External consumers use `@ima-jin/*`; workspace imports use `@imajin/*`. The [publish pipeline](docs/npm-publishing.md) rewrites scope and strips the private flag in the publish copy. That flag is not publication evidence. Registry links below are live metadata, not pinned compatibility promises.
 
+For database consumers, the [DB guide](packages/db/README.md) separates server and browser entries, explicit vault-sourced initialization and process allocation checks. Source support for patched Next 14 does not establish registry publication or fleet rollout.
+
 ## Packages (SDK)
 
 Rows are generated from workspace manifests, with source-grounded summaries where needed. Public availability is checked against anonymous npm metadata, never inferred from `private: true`.
@@ -126,7 +130,7 @@ Rows are generated from workspace manifests, with source-grounded summaries wher
 
 ### Plugin and harness surface
 
-The external [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) owns agent signing and the GitHub credential cache. The envelope, provisioner, channel, transport, reflex guard and usage emitter have distinct responsibilities. Calling-agent transport has no shared-credential fallback; explicit non-agent host compatibility is a separate deployment mode.
+The external [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) owns agent signing and the GitHub credential cache. The envelope, provisioner, channel, transport, reflex guard and usage emitters have distinct responsibilities. Calling-agent transport has no shared-credential fallback; explicit non-agent host compatibility is a separate deployment mode.
 
 | Workspace package | What it provides | External availability |
 |---|---|---|
@@ -136,17 +140,18 @@ The external [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin
 | [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference and MCP transport; plugin-supplied GitHub messenger | Workspace-only (not on public npm) |
 | [`@imajin/openclaw-reflex-guard`](packages/openclaw-reflex-guard/package.json) | Deterministic outbound instruction checks and reflex scaffold | Workspace-only (not on public npm) |
 | [`@imajin/usage-emitter-claude-code`](packages/usage-emitter-claude-code/package.json) | External incurred-usage observations from local harness sessions | Workspace-only (not on public npm) |
-| [`@imajin/usage-emitter-local-compute`](packages/usage-emitter-local-compute/README.md) | Host-identity observations of direct local compute in native infrastructure units | Workspace-only (not on public npm) |
+| [`@imajin/usage-emitter-local-compute`](packages/usage-emitter-local-compute/package.json) | Host-identity local compute metering for vLLM, corpus, Whisper and Ollama. | Workspace-only (not on public npm) |
 
 ## Project status
 
-Use the manifests above for source inventory and the [usage contract](https://jin.imajin.ai/usage/api/spec) for signed per-DID usage. No static identity count, unsigned inference-cost estimate or stale repository metric is asserted. Source and registry publication do not establish a production deployment.
+Use the manifests above for source inventory and the [usage contract](https://jin.imajin.ai/usage/api/spec) for signed per-DID usage. Public cumulative cost publication remains off pending a reviewed green coverage audit and explicit enablement; no static identity count, unsigned inference-cost estimate or stale repository metric is asserted. Source and registry publication do not establish a production deployment.
 
 ## Docs / RFCs / spec
 
 - [Integration guide](docs/developer-guide.md), [guide index](docs/guide/README.md) and [canonical positioning](docs/POSITIONING.md).
 - [llms.txt](apps/kernel/public/llms.txt) and [llms-full.txt](apps/kernel/public/llms-full.txt): concepts, integration flows and service-spec links. Specs are the route catalogue.
 - [Canonical patterns](docs/guide/canonical-patterns.md), [migration discipline](docs/MIGRATIONS.md) and [whitepaper](docs/mjn-whitepaper.md).
+- [Relay admission and public index](docs/relay-dfos-peer-admission.md): non-authoritative discovery hints, signed proof records and asynchronous projection catch-up.
 - [RFC index](docs/canon/rfcs/INDEX.md): design records with their own status, not implementation evidence.
 - [Conformance and entity boundary](docs/canon/rfcs/RFC-21-imajin-conformance-suite.md): the proposed protocol-steward/reference-build split depends on a demonstrable suite, not an assertion that federation or that legal structure is complete.
 - [Build log](apps/kernel/content/build-log.md) and [process log](apps/kernel/content/process-log.md): historical records, separate from current guidance.

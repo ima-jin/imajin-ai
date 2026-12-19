@@ -1,6 +1,6 @@
 {
   "name": "@imajin/usage-emitter-local-compute",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "private": true,
   "type": "module",
   "description": "Host-identity local compute metering for vLLM, corpus, Whisper and Ollama.",
