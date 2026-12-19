@@ -410,7 +410,7 @@ paths:
         {subject_did: subjectDid, type, context_id: contextId,
         context_type: contextType, payload, issued_at: issuedAtMs} and verify
         the hex Ed25519 signature. Offline verifier:
-        pnpm exec tsx scripts/verify-usage-cost.ts response.json PINNED_PUBLIC_KEY_HEX
+        pnpm exec tsx scripts/verify-usage-cost.ts PINNED_PUBLIC_KEY_HEX < response.json
       parameters:
         - name: did
           in: path

@@ -29,15 +29,21 @@ export function verifyUsageCost(envelope: CostEnvelope, publicKey: string): bool
   }
 }
 
+export function verifyUsageCostStdin(
+  publicKey: string | undefined,
+  readInput = () => readFileSync(0, 'utf8'),
+): boolean {
+  if (!publicKey) throw new Error('Missing public key');
+  return verifyUsageCost(JSON.parse(readInput()), publicKey);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const [, , filename, publicKey] = process.argv;
-    if (!filename || !publicKey) throw new Error('Missing input');
-    const valid = verifyUsageCost(JSON.parse(readFileSync(filename, 'utf8')), publicKey);
+    const valid = verifyUsageCostStdin(process.argv[2]);
     console.log(valid ? 'Signature verified' : 'Signature verification failed');
     process.exitCode = valid ? 0 : 1;
   } catch {
-    console.error('Usage: pnpm exec tsx scripts/verify-usage-cost.ts response.json PINNED_PUBLIC_KEY_HEX');
+    console.error('Usage: pnpm exec tsx scripts/verify-usage-cost.ts PINNED_PUBLIC_KEY_HEX < response.json');
     process.exitCode = 1;
   }
 }

@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalize, crypto as authCrypto, MECHANICAL_ATTESTATION_TYPES } from '@imajin/auth';
-import { verifyUsageCost } from '../../../../../../scripts/verify-usage-cost';
+import { verifyUsageCost, verifyUsageCostStdin } from '../../../../../../scripts/verify-usage-cost';
 
 const mocks = vi.hoisted(() => ({
   rows: vi.fn(), billed: vi.fn(), where: vi.fn(), select: vi.fn(), nodeDid: vi.fn(),
@@ -122,6 +122,12 @@ describe('daily cost projection', () => {
 });
 
 describe('node-signed cost response', () => {
+  it.each([undefined, ''])('refuses a missing public key before reading stdin: %s', key => {
+    const readInput = vi.fn();
+    expect(() => verifyUsageCostStdin(key, readInput)).toThrow('Missing public key');
+    expect(readInput).not.toHaveBeenCalled();
+  });
+
   it('uses the real shared signer and verifies offline with only a public key', async () => {
     const key = authCrypto.generateKeypair();
     vi.stubEnv('AUTH_PRIVATE_KEY', key.privateKey);
@@ -130,6 +136,9 @@ describe('node-signed cost response', () => {
     expect(result!.payload.incurred).toEqual({ total: 3.75, byProvider: { anthropic: 3.75 } });
     expect(result!.payload.billed).toEqual({ total: 8.75 });
     expect(verifyUsageCost(result!, key.publicKey)).toBe(true);
+    expect(verifyUsageCostStdin(key.publicKey, () => JSON.stringify(result))).toBe(true);
+    expect(verifyUsageCostStdin('invalid-key', () => JSON.stringify(result))).toBe(false);
+    expect(() => verifyUsageCostStdin(key.publicKey, () => 'not JSON')).toThrow();
     expect(verifyUsageCost(result!, authCrypto.generateKeypair().publicKey)).toBe(false);
     expect(verifyUsageCost({ ...result!, payload: { ...result!.payload, incurred: { total: 999 } } }, key.publicKey)).toBe(false);
     for (const field of ['type', 'contextId', 'contextType', 'subjectDid', 'signature'] as const) {
