@@ -6,11 +6,11 @@ vi.mock('@imajin/logger', () => ({
 import { getChainConfig } from '../src/config';
 
 it.each(['instance.created', 'instance.started', 'instance.stopped', 'instance.destroyed'])(
-  '%s emits the committed signed envelope without a second attestation or executor',
+  '%s emits the committed signed envelope and dispatches to the registered target adapter',
   async type => {
     expect(await getChainConfig(type, 'instance')).toMatchObject({
       eventType: type, source: 'defaults',
-      reactors: [{ type: 'emit', config: {}, enabled: true }],
+      reactors: [{ type: 'emit', config: {}, enabled: true }, { type: 'instance-runtime', config: {}, enabled: true }],
     });
   },
 );
