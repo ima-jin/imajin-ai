@@ -5,6 +5,7 @@
  */
 
 export const ATTESTATION_TYPES = [
+  'chat.instance.refused',
   'agent.employee.binding',
   'profile.ssh-key.added',
   'profile.ssh-key.removed',
@@ -367,6 +368,7 @@ export type AttestationType = typeof ATTESTATION_TYPES[number];
  * excluded from any "pending your countersignature" view or query.
  */
 export const MECHANICAL_ATTESTATION_TYPES = [
+  'chat.instance.refused',
   'connector.agent-key',
   'agent.employee.binding',
   'inference.channel-speaker',

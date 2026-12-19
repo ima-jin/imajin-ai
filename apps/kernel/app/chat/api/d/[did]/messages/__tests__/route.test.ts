@@ -252,6 +252,7 @@ describe('POST /chat/api/d/:did/messages — DM guard (#1649, #855)', () => {
     expect(h.resolveDmConversationTarget).toHaveBeenCalledWith({
       conversationDid: BOB,
       senderDid: ALICE,
+      memberDid: ALICE,
       recipientDid: BOB,
     });
   });
