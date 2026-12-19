@@ -59,8 +59,10 @@ the host that actually runs Claude Code. Use the verified organization
 context (`X-Acting-As`) when managing an org-owned registration. Ingest
 authenticates the app-service DID, so that DID must match the registry's
 issuer or `actingFor`; a personal session token is not a background emitter
-credential. Keep the owner as issuer and set `actingFor` to the emitter's
-app DID when delegating ingestion to it.
+credential. Do not use `actingFor` merely to admit an app DID: that field
+also becomes the default spend principal. Verify the reported principal
+before activation; leave the source dormant if the credential and
+attribution contract is not configured.
 
 ### Linux user-systemd install (on each Claude Code host)
 
