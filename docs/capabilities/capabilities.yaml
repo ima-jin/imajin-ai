@@ -4771,6 +4771,9 @@ coverage:
         - org-held-keys
         - connector-consent
         - account-spend
+    - path: apps/kernel/app/auth/connectors/remote/page.tsx
+      capabilities:
+        - connector-consent
     - path: apps/kernel/app/auth/corpus/page.tsx
       capabilities:
         - corpus-search

@@ -41,6 +41,7 @@ const KERNEL_EXTENSION_SCOPES = [
   'loops:publish',
   'evidence:publish',
   'cloudflare:read', 'cloudflare:dns', 'cloudflare:cache', 'cloudflare:ssl', 'cloudflare:custom-hostnames',
+  'remote-mcp:read', 'remote-mcp:write',
 ];
 
 describe('GRANT_SCOPE_REGISTRY structure', () => {

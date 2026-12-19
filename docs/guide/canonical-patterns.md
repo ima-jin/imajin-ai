@@ -86,6 +86,13 @@ for its current implementation. External apps use published SDKs and the
 or direct SQL against another service's tables.
 
 ## Connector lifecycle and app-facing invocation
+Generic remote OAuth MCP connections use `remote-mcp.ts` and
+`remote-mcp-protocol.ts` in `apps/kernel/src/lib/kernel/`, exposed on
+`/connections/api/upstreams/mcp`. Reuse native connector owner management,
+private external-MCP custody and live delegation introspection; never release
+the bearer to an agent or reuse read-only Postman allowlists for dynamic tools.
+See [remote MCP operators](../remote-mcp-connectors.md) for scope/tool consent.
+
 Native MCP connector management uses `resolveNativeConnectorOwner` in
 `apps/kernel/src/lib/kernel/native-connector-owner.ts` for both scope-manifest
 status/updates and revoke-all. It requires a direct human session and, when

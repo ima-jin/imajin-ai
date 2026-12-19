@@ -53,7 +53,18 @@ export async function externalMcpStatus(memberDid: string, target: MemberConnect
 export function connectExternalMcp(memberDid: string, raw: unknown, target: MemberConnectionTarget = POSTMAN_CONNECTION, appDid?: string) {
   const parsed = connectInput.safeParse(raw);
   if (!parsed.success) throw new ExternalMcpError(400, 'Invalid connection input');
-  const { secret, orgContextDid } = parsed.data;
+  return persistExternalMcp(memberDid, parsed.data, target, appDid);
+}
+/** Server-only bundle writer; no public route accepts this larger payload. */
+export function sealExternalMcpBundle(memberDid: string, bundle: object, target: MemberConnectionTarget,
+  options: { expectedField?: string; loadedByDid: string; permissions?: string[] }) {
+  const secret = JSON.stringify(bundle);
+  if (Buffer.byteLength(secret) > 262_144) throw new ExternalMcpError(400, 'Remote MCP bundle too large');
+  return persistExternalMcp(memberDid, { secret }, target, undefined, options);
+}
+function persistExternalMcp(memberDid: string, input: { secret: string; orgContextDid?: string }, target: MemberConnectionTarget,
+  appDid?: string, options?: { expectedField?: string; loadedByDid: string; permissions?: string[] }) {
+  const { secret, orgContextDid } = input;
   if (orgContextDid?.includes(secret)) throw new ExternalMcpError(400, 'Invalid organization context');
   if (JSON.stringify([memberDid, appDid, target]).includes(secret)) throw new ExternalMcpError(400, 'Invalid connection metadata');
   if (isVaultTier1()) throw new ExternalMcpError(409, 'External MCP requires kernel vault custody');
@@ -62,6 +73,9 @@ export function connectExternalMcp(memberDid: string, raw: unknown, target: Memb
     await checkStanding(tx, memberDid, orgContextDid ?? null);
     const previous = await connection(tx, memberDid, target);
     if (previous?.status === 'removed') throw unavailable();
+    if (options?.expectedField && (!previous || !live(previous) || previous.sealedKeyField !== options.expectedField)) {
+      throw new ExternalMcpError(409, 'Connection changed; restart the connection flow');
+    }
     const node = getNodeSigningIdentity();
     const field = `${EXTERNAL_MCP_NAMESPACE}:${generateId('mcp')}:${memberDid}`;
     const sealed = await sealAndGrantStaticSecret(field, secret, {
@@ -75,13 +89,16 @@ export function connectExternalMcp(memberDid: string, raw: unknown, target: Memb
       slot: target.binding ?? 'primary', channel: 'external-mcp',
       connectorDid: node.senderDid, sealedKeyField: field, orgContextDid: orgContextDid ?? null,
       upstreamBinding: target.binding ?? null, status: 'active',
+      ...(options ? { loadedByDid: options.loadedByDid, loadedAt: new Date() } : {}),
     }).onConflictDoUpdate({
       target: [connectors.ownerDid, connectors.provider, connectors.purpose, connectors.slot],
       set: { sealedKeyField: field, orgContextDid: orgContextDid ?? null, upstreamBinding: target.binding ?? null,
+        ...(options ? { loadedByDid: options.loadedByDid, loadedAt: new Date() } : {}),
         status: 'active', revokedAt: null, updatedAt: new Date() },
     });
     await auditMemberConnection(tx, memberDid, orgContextDid ?? null, 'connected', {
       appDid: appDid ?? null,
+      ...(options ? { actorDid: options.loadedByDid, permissions: options.permissions ?? [] } : {}),
       ...(target.upstreamId ? {
         upstreamId: target.upstreamId, connectionId, binding: target.binding,
         permissions: target.permissions ?? [],
@@ -137,7 +154,7 @@ export function authorizeExternalMcp(
     }
     const credential = await _applyDelegationGrant(entry, custody, getNodeXPrivateKey(), node.senderPubkey);
     if (!live(custody)) throw unavailable();
-    return { credential, ownerDid: row.ownerDid, orgContextDid: caller.caller?.actingAs ?? row.orgContextDid };
+    return { credential, sealedKeyField: row.sealedKeyField!, ownerDid: row.ownerDid, orgContextDid: caller.caller?.actingAs ?? row.orgContextDid };
   });
 }
 

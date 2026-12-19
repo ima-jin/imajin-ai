@@ -301,6 +301,133 @@ tags:
     description: imajin connections service
 
 paths:
+  /api/upstreams/mcp:
+    get:
+      tags: [connections]
+      operationId: listRemoteMcpConnections
+      summary: List the effective personal or organization owner's remote OAuth MCP approvals
+      description: >-
+        Direct human session only. Organization act-as requires live owner/admin
+        and connections-service authority. Returns non-secret id, url, agentDid,
+        phase, binding, scopes, availableScopes, readScope, approvedTools and tools
+        (name/readOnlyHint). No credential, state, verifier or client configuration.
+        Read-only hints absent upstream normalize to false.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: "connections array; private, no-store" }
+        "401": { description: Session required }
+        "403": { description: Direct human owner or live org admin required }
+        "503": { description: Store unavailable; no raw diagnostics }
+    post:
+      tags: [connections]
+      operationId: manageRemoteMcpConnection
+      summary: Discover, authorize, approve or revoke a remote OAuth MCP connection
+      description: >-
+        Same owner gate as GET; owner is never body-selected. Public HTTPS egress
+        with DNS pinning and no redirects on every hop. Discovery follows the 401
+        resource_metadata challenge and protected-resource/authorization-server
+        metadata. Public dynamic registration, PKCE S256 and resource-bound
+        code/refresh grants only. Default scope is read or a scope ending :read,
+        /read or .read. Other scopes require explicit selection. Callback state
+        is single-use, session-owner-bound and expires after ten minutes.
+        OAuth tokens are sealed in private kernel-only custody; tools are unusable
+        until a separate approval. Approval binding covers URL, agent, scopes and
+        the exact tools/flags snapshot. A write/unclassified tool requires an
+        explicitly requested additional scope and explicit tool selection.
+        Revoke commits local custody revocation and a signed tombstone first,
+        then best-effort provider revocation. No rows deleted. Already-admitted
+        exchanges may finish; new calls fail. Tier 0 only. Body limit 16 KiB.
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, url]
+                  properties:
+                    action: { const: discover }
+                    url: { type: string, maxLength: 2048 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, url, agentDid]
+                  properties:
+                    action: { const: start }
+                    url: { type: string, maxLength: 2048 }
+                    agentDid: { type: string }
+                    scopes: { type: array, minItems: 1, maxItems: 64, uniqueItems: true, items: { type: string } }
+                - type: object
+                  additionalProperties: false
+                  required: [action, state, code]
+                  properties:
+                    action: { const: callback }
+                    state: { type: string, writeOnly: true }
+                    code: { type: string, writeOnly: true, minLength: 1, maxLength: 4096 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, id, binding, tools]
+                  properties:
+                    action: { const: approve }
+                    id: { type: string, pattern: '^[a-f0-9]{48}$' }
+                    binding: { type: string, pattern: '^[a-f0-9]{64}$' }
+                    tools: { type: array, minItems: 1, maxItems: 256, uniqueItems: true, items: { type: string } }
+                - type: object
+                  additionalProperties: false
+                  required: [action, id]
+                  properties:
+                    action: { const: revoke }
+                    id: { type: string, pattern: '^[a-f0-9]{48}$' }
+      responses:
+        "200": { description: "Discovery scopes, start id/authorizeUrl/scopes, reviewed/approved connection, or disconnected=true; no-store" }
+        "400": { description: Invalid action, URL, scopes or tools }
+        "401": { description: Session required }
+        "403": { description: Owner, state or review approval refused }
+        "409": { description: Concurrent connection change or unsupported custody tier }
+        "413": { description: Body exceeds 16 KiB }
+        "429": { description: Admission rate limit }
+        "502": { description: Bounded OAuth/MCP exchange unavailable }
+        "503": { description: Capacity, signing, store or canonical origin unavailable }
+  /api/upstreams/mcp/call:
+    post:
+      tags: [connections]
+      operationId: invokeRemoteMcpTool
+      summary: Invoke an exact approved tool as the authenticated agent, without releasing tokens
+      description: >-
+        Authenticated agent or presence identity as itself, no acting selectors.
+        Checks the owner's live remote-mcp:read delegation grant and audience
+        every call; writes additionally require remote-mcp:write. Selected
+        agent must match the sealed approval. Owner/agent standing, custody and
+        current tool approval are live-checked, including after refresh.
+        Read-only approval refuses writes regardless of provider enforcement.
+        Private sealed tokens are refreshed server-side with compare-and-swap;
+        revocation during refresh cannot restore custody. Returns only bounded
+        MCP result, never provider headers, tokens or raw exceptions.
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ownerDid, id, name]
+              properties:
+                ownerDid: { type: string }
+                id: { type: string, pattern: '^[a-f0-9]{48}$' }
+                name: { type: string, minLength: 1, maxLength: 128 }
+                arguments: { type: object, default: {} }
+      responses:
+        "200": { description: Bounded MCP tool result only; private no-store }
+        "400": { description: Invalid call body }
+        "401": { description: Agent authentication required }
+        "403": { description: Live grant, audience, identity, approval or custody refused }
+        "409": { description: Concurrent refresh/revoke; retry only while approval remains live }
+        "413": { description: Body exceeds 16 KiB }
+        "429": { description: Shared per-member or per-agent rate limit }
+        "502": { description: Remote exchange failed or credential echo refused }
+        "503": { description: Capacity or kernel custody unavailable }
   /api/org-held/{provider}/{section}:
     parameters:
       - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, warp] } }
