@@ -610,6 +610,9 @@ jobs:
         run: node scripts/ci-guard-harness-boundary.mjs
       - name: Shared Postgres pool guard
         run: node scripts/ci-guard-db-pools.mjs
+      - name: Published DB Next 14 consumer contract
+        if: github.event_name != 'merge_group'
+        run: node scripts/verify-db-next14.mjs
 
       # Stripe SDK import scope guard (#2172 design amendment): the withdraw
       # rail adapter interface exists so the withdraw/reconciliation path

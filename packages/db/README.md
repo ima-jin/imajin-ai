@@ -3,6 +3,33 @@
 Pool sizing, env defaults and the combined dev/prod capacity allocation live in
 [the Postgres connection budget](../../docs/ops/postgres-connection-budget.md).
 
+## Published consumer entries
+The normal reviewed release publishes this workspace as `@ima-jin/db`.
+No feature-session publish or version bump is part of #3598.
+
+Use `@ima-jin/db/server` for `createDb`/`getClient`. This entry imports
+neither Next nor the Next-specific health handler. Next 14.2.35 and patched
+Next 15 releases are supported without disabling peer validation.
+Use `@ima-jin/db/client` for browser-safe pool constants, the pure `poolMax`
+parser, and erased database types. It does not import the driver, filesystem,
+Next, or runtime environment validation. The root entry preserves existing
+server APIs, including the Next health helpers; never import it in client code.
+
+After the existing vault boot gate, initialize with
+`createDb(schema, { url: config.DATABASE_URL, allocation: 1 })` or
+`getClient({ url: config.databaseUrl, allocation: 1 })`.
+An explicit empty URL fails rather than falling back to an environment secret.
+`allocation` asserts the documented process budget against `DB_POOL_MAX`
+(including a cached HMR client's maximum); it never increases the allocation.
+The same global singleton and bounded client serve every schema and raw helper.
+Existing kernel callers without options retain their environment URL behavior.
+Changing an explicit vault URL after initialization requires a process restart;
+the singleton refuses to silently keep using a different database.
+Run `node scripts/verify-db-next14.mjs` from the repository root to prepare and
+pack locally (never publish), perform a strict-peer locked Next 14.2.35 install,
+load ESM/CJS entries, build a client/server fixture, and reject server-policy
+markers in its production browser chunks. Required CI Guards runs this on PRs.
+
 ## Pool checkout-age signal and caller deadlines
 Kernel's `/api/health` (including `?liveness=1`, the watchdog probe) reports
 `pool: { max, inFlight, oldestCheckoutMs }`, with numeric values only.

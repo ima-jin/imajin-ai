@@ -14,6 +14,28 @@
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./client": {
+      "types": "./dist/browser.d.ts",
+      "import": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      },
+      "require": {
+        "types": "./dist/browser.d.cts",
+        "default": "./dist/browser.cjs"
+      }
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": {
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
+      },
+      "require": {
+        "types": "./dist/server.d.cts",
+        "default": "./dist/server.cjs"
+      }
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": {
@@ -40,7 +62,7 @@
     "postgres": "^3.4.5"
   },
   "peerDependencies": {
-    "next": ">=15.5.24"
+    "next": "^14.2.35 || >=15.5.24"
   },
   "devDependencies": {
     "typescript": "^5",

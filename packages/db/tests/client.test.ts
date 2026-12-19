@@ -7,6 +7,7 @@ const { create } = vi.hoisted(() => ({
 vi.mock('postgres', () => ({ default: create }));
 afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for('imajin.db.client'));
+  Reflect.deleteProperty(globalThis, Symbol.for('imajin.db.client-url'));
   vi.unstubAllEnvs(); vi.resetModules(); create.mockClear();
 });
 it('shares the raw pool with every Drizzle schema handle', async () => {
@@ -15,6 +16,17 @@ it('shares the raw pool with every Drizzle schema handle', async () => {
   createDb({});
   createDb({});
   getClient();
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it('fails closed without exposing either URL if vault configuration changes after HMR', async () => {
+  vi.stubEnv('DB_POOL_MAX', '1');
+  const options = { url: 'postgres://localhost/vault_fixture', allocation: 1 };
+  (await import('../src/client')).getClient(options);
+  vi.resetModules();
+  const { getClient } = await import('../src/client');
+  expect(() => getClient({ ...options, url: 'postgres://localhost/other_fixture' }))
+    .toThrow('Database URL changed; restart the process before reinitializing');
   expect(create).toHaveBeenCalledOnce();
 });
 it('configures bounded singleton pools with a conservative default of one', async () => {
@@ -54,6 +66,57 @@ it('rejects missing connection configuration', async () => {
   const { getClient } = await import('../src/client');
   expect(() => getClient()).toThrow('DATABASE_URL');
   expect(create).not.toHaveBeenCalled();
+});
+
+it('uses the explicit vault URL without requiring or changing environment credentials', async () => {
+  vi.stubEnv('DATABASE_URL', undefined);
+  vi.stubEnv('DB_POOL_MAX', '1');
+  const { createDb, getClient } = await import('../src/client');
+  const options = { url: 'postgres://localhost/vault_fixture', allocation: 1 };
+  createDb({}, options);
+  const client = getClient(options);
+  vi.resetModules();
+  expect((await import('../src/client')).getClient(options)).toBe(client);
+  expect(create).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledWith(options.url, expect.objectContaining({ max: 1 }));
+  expect(process.env.DATABASE_URL).toBeUndefined();
+});
+
+it('never substitutes an environment URL for an explicit empty vault URL, even after HMR', async () => {
+  vi.stubEnv('DATABASE_URL', 'postgres://localhost/env_fixture');
+  const { getClient } = await import('../src/client');
+  expect(() => getClient({ url: '', allocation: 1 })).toThrow('DATABASE_URL');
+  expect(create).not.toHaveBeenCalled();
+  getClient({ url: 'postgres://localhost/vault_fixture', allocation: 1 });
+  expect(() => getClient({ url: '', allocation: 1 })).toThrow('DATABASE_URL');
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it.each(['', '0', '-1', '1.5', '6', 'abc', ' 1', '01'])(
+  'rejects invalid DB_POOL_MAX=%j before constructing a vault client', async value => {
+    vi.stubEnv('DB_POOL_MAX', value);
+    const { getClient } = await import('../src/client');
+    expect(() => getClient({ url: 'postgres://localhost/vault_fixture', allocation: 1 })).toThrow('DB_POOL_MAX');
+    expect(create).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['2', '3', '4', '5'])('rejects a valid maximum %s above the extracted-app allocation', async value => {
+  vi.stubEnv('DB_POOL_MAX', value);
+  const { getClient } = await import('../src/client');
+  expect(() => getClient({ url: 'postgres://localhost/env_fixture', allocation: 1 })).toThrow('allocation');
+  expect(create).not.toHaveBeenCalled();
+});
+
+it('refuses to reuse a cached pool above the declared allocation after module reload', async () => {
+  vi.stubEnv('DATABASE_URL', 'postgres://localhost/env_fixture');
+  vi.stubEnv('DB_POOL_MAX', '5');
+  (await import('../src/client')).getClient();
+  vi.stubEnv('DB_POOL_MAX', '1');
+  vi.resetModules();
+  const { getClient } = await import('../src/client');
+  expect(() => getClient({ url: 'postgres://localhost/env_fixture', allocation: 1 })).toThrow('allocation');
+  expect(create).toHaveBeenCalledOnce();
 });
 it('reports the configured pool max before and after initialization without extra clients', async () => {
   vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');

@@ -5,16 +5,36 @@ import { boundSql, getPoolHealth, timeoutSetting, type PoolHealth } from './boun
 import { poolMax } from './pool';
 
 const CLIENT = Symbol.for('imajin.db.client');
-const shared = globalThis as typeof globalThis & { [CLIENT]?: ReturnType<typeof postgres> };
+const CLIENT_URL = Symbol.for('imajin.db.client-url');
+const shared = globalThis as typeof globalThis & {
+  [CLIENT]?: ReturnType<typeof postgres>;
+  [CLIENT_URL]?: string;
+};
 
-function getClient() {
+export interface DatabaseOptions {
+  /** Explicit vault-sourced URL. Supplying options never falls back to env. */
+  url: string;
+  /** Owning process's documented allocation, not a pool-size override. */
+  allocation?: number;
+}
+
+function getClient(options?: DatabaseOptions) {
+  if (options && !options.url) throw new Error('DATABASE_URL is not configured');
+  if (options && shared[CLIENT] && shared[CLIENT_URL] !== options.url) {
+    throw new Error('Database URL changed; restart the process before reinitializing');
+  }
+  const env = process.env;
+  const max = poolMax(env);
+  if (options?.allocation !== undefined && (
+    max !== options.allocation || (shared[CLIENT] && shared[CLIENT].options.max !== options.allocation)
+  )) {
+    throw new Error('DB_POOL_MAX does not match the process allocation');
+  }
   if (!shared[CLIENT]) {
-    const url = process.env.DATABASE_URL;
+    const url = options ? options.url : env.DATABASE_URL;
     if (!url) {
-      throw new Error('DATABASE_URL environment variable is not set');
+      throw new Error('DATABASE_URL is not configured');
     }
-    const env = process.env;
-    const max = poolMax(env);
     const acquireMs = timeoutSetting(env, 'DB_ACQUIRE_TIMEOUT_MS', 10_000);
     const queryMs = timeoutSetting(env, 'DB_QUERY_TIMEOUT_MS', 40_000);
     const connection = {
@@ -34,12 +54,13 @@ function getClient() {
       acquireMs,
       queryMs,
     });
+    shared[CLIENT_URL] = url;
   }
   return shared[CLIENT];
 }
 
-export function createDb<TSchema extends Record<string, unknown>>(schema: TSchema): PostgresJsDatabase<TSchema> {
-  return drizzle(getClient(), { schema });
+export function createDb<TSchema extends Record<string, unknown>>(schema: TSchema, options?: DatabaseOptions): PostgresJsDatabase<TSchema> {
+  return drizzle(getClient(options), { schema });
 }
 
 export { getClient };
