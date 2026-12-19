@@ -13,7 +13,7 @@ vi.mock('../src/outbox', () => ({
 vi.mock('../src/proxy', async (importOriginal) => ({
   ...await importOriginal<typeof import('../src/proxy')>(), createComputeProxy: mocks.proxy,
 }));
-import { main, readConfig, registerEmitters } from '../src/index';
+import { main, readConfig, registerEmitters, summaryPath } from '../src/index';
 
 const env = {
   COMPUTE_HOST: 'gx10', IMAJIN_APP_DID: 'did:imajin:gx10-compute',
@@ -28,6 +28,25 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('host identity and boot', () => {
+  it.each([['--summary'], ['--summary', '2026-02-30'], ['--summary', 'bad'], ['--other', '2026-12-18'], ['--summary', '2026-12-18', 'extra']])('rejects invalid summary arguments %j', (...args) => {
+    expect(() => summaryPath(args)).toThrow('Usage:');
+  });
+
+  it('prints the host-scoped daily summary without starting proxies or changing registrations', async () => {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    mocks.loadKey.mockResolvedValue({ appDid: env.IMAJIN_APP_DID, privateKey: randomUUID() });
+    mocks.tokenProvider.mockReturnValue(tokens);
+    const summary = { did: env.IMAJIN_APP_DID, incurred: { total: 0, quantities: [{ resource: 'infra:gx10/corpus', quantity: 1, unit: 'requests' }] } };
+    mocks.kernel.mockResolvedValueOnce(Response.json(summary));
+    const print = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(summaryPath(['--summary', '2026-12-18'])).toBe('/usage/api/summary?window=2026-12-18..2026-12-18');
+    await main(['--summary', '2026-12-18']);
+    expect(mocks.kernel).toHaveBeenCalledWith(env.IMAJIN_KERNEL_URL, tokens, '/usage/api/summary?window=2026-12-18..2026-12-18', 'GET', undefined);
+    expect(JSON.parse(print.mock.calls[0][0])).toEqual(summary);
+    expect(mocks.proxy).not.toHaveBeenCalled();
+    expect(mocks.outbox).not.toHaveBeenCalled();
+  });
+
   it('validates nonsecret configuration and accepts localhost development', () => {
     expect(readConfig(env)).toMatchObject({ host: 'gx10', appDid: env.IMAJIN_APP_DID });
     expect(readConfig({ ...env, COMPUTE_HOST: 'imajin-ml', IMAJIN_KERNEL_URL: 'http://localhost:3000' }).host).toBe('imajin-ml');

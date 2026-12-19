@@ -70,7 +70,7 @@ function isNonEmptyString(value: unknown): value is string {
 export async function PUT(request: NextRequest) {
   const headers = responseHeaders(request);
 
-  const auth = await resolveEffectiveDid(request, { scope: EMITTERS_SCOPE, service: 'usage' });
+  const auth = await resolveEffectiveDid(request, { scope: EMITTERS_SCOPE, service: 'usage', allowServiceIdentity: true });
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status, headers });
   }

@@ -31,13 +31,29 @@ export async function registerEmitters(host: Host, kernelUrl: string, tokens: To
   }
 }
 
-export async function main(): Promise<void> {
+export function summaryPath(args: string[]): string | undefined {
+  if (!args.length) return undefined;
+  const [flag, day] = args;
+  if (args.length !== 2 || flag !== '--summary' || !/^\d{4}-\d{2}-\d{2}$/.test(day ?? '')
+    || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) {
+    throw new Error('Usage: --summary YYYY-MM-DD (UTC)');
+  }
+  return `/usage/api/summary?window=${day}..${day}`;
+}
+
+export async function main(args: string[] = []): Promise<void> {
+  const summary = summaryPath(args);
   const config = readConfig(process.env);
   const key = await loadAppSigningKey({
     kernelUrl: config.kernelUrl, appDid: config.appDid, hostHint: config.host,
   });
   if (key.appDid !== config.appDid) throw new Error('Provisioned identity does not match this box service');
   const tokens = createAppServiceTokenProvider({ kernelUrl: config.kernelUrl, ...key });
+  if (summary) {
+    const response = await kernelRequest(config.kernelUrl, tokens, summary, 'GET', undefined);
+    console.log(JSON.stringify(await response.json(), null, 2));
+    return;
+  }
   await registerEmitters(config.host, config.kernelUrl, tokens);
   const outbox = new Outbox(config.stateDir);
   const warn = () => console.error('local-compute: observation/delivery failed; inspect emitter health and retained outbox');
@@ -67,7 +83,7 @@ export async function main(): Promise<void> {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    await main();
+    await main(process.argv.slice(2));
   } catch {
     console.error('local-compute: startup failed; check provisioning and non-secret configuration');
     process.exitCode = 1;

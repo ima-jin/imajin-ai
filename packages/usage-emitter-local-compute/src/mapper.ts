@@ -63,6 +63,12 @@ function tokenCount(value: unknown): value is number {
   return nonNegative(value) && Number.isSafeInteger(value);
 }
 
+function tokenSum(input: unknown, output: unknown): number | undefined {
+  if (!tokenCount(input) || !tokenCount(output)) return undefined;
+  const sum = input + output;
+  return Number.isSafeInteger(sum) ? sum : undefined;
+}
+
 /** Native counts only. Missing accounting means one observed request, not guessed tokens/time. */
 export function measuredQuantity(service: Service, payload: unknown): Pick<ComputeRow, 'quantity' | 'unit'> {
   const body = record(payload);
@@ -72,14 +78,11 @@ export function measuredQuantity(service: Service, payload: unknown): Pick<Compu
   } else {
     const usage = record(body.usage);
     if (tokenCount(usage.total_tokens)) return { quantity: usage.total_tokens, unit: 'tokens' };
-    if (tokenCount(usage.prompt_tokens) && tokenCount(usage.completion_tokens)) {
-      const quantity = usage.prompt_tokens + usage.completion_tokens;
-      if (Number.isSafeInteger(quantity)) return { quantity, unit: 'tokens' };
-    }
-    if (service === 'ollama' && body.done === true && tokenCount(body.prompt_eval_count) && tokenCount(body.eval_count)) {
-      const quantity = body.prompt_eval_count + body.eval_count;
-      if (Number.isSafeInteger(quantity)) return { quantity, unit: 'tokens' };
-    }
+    const openAiTotal = tokenSum(usage.prompt_tokens, usage.completion_tokens);
+    if (openAiTotal !== undefined) return { quantity: openAiTotal, unit: 'tokens' };
+    const ollamaTotal = service === 'ollama' && body.done === true
+      ? tokenSum(body.prompt_eval_count, body.eval_count) : undefined;
+    if (ollamaTotal !== undefined) return { quantity: ollamaTotal, unit: 'tokens' };
   }
   return { quantity: 1, unit: 'requests' };
 }

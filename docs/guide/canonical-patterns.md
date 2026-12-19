@@ -22,6 +22,10 @@ and `resolveBrain` for speaker-aware credential priority. `resolveTurnSpeaker`
 verifies kernel chat references or bot/org-bound channel receipts; a raw speaker
 DID is never authority. Usage bills `brain.credentialDid` and separately projects
 speaker/source/reference through `turnUsageAttribution`.
+Usage emitter registration and summary opt into `resolveEffectiveDid`'s
+`allowServiceIdentity: true` only where an app may act as its own subject. The
+normal required scope still gates the call; personal/org delegated subjects are
+unchanged. Do not infer a human from an app-service token's empty `userDid`.
 
 | Concern | Canonical primitive | Location | Do NOT |
 |---------|--------------------|----------|--------|

@@ -73,7 +73,7 @@ export async function kernelRequest(
     return fetch(`${kernelUrl}${path}`, {
       method,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await tokens.getToken()}` },
-      body: JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(30_000),
       redirect: 'error',
     });

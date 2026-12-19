@@ -76,6 +76,13 @@ describe('durable outbox', () => {
 });
 
 describe('host-authenticated kernel delivery', () => {
+  it('uses a body-free authenticated GET for daily summary', async () => {
+    const fetcher = vi.fn(async () => Response.json({ incurred: { quantities: [] } }));
+    vi.stubGlobal('fetch', fetcher);
+    await kernelRequest('https://kernel.test', tokens, '/usage/api/summary?window=2026-12-18..2026-12-18', 'GET', undefined);
+    expect(fetcher.mock.calls[0][1]).not.toHaveProperty('body');
+  });
+
   it('refreshes on 401 once, not on permission refusal', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValueOnce(new Response(null, { status: 202 }));
     vi.stubGlobal('fetch', fetcher);

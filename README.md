@@ -52,7 +52,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Review app upstream consent, share media through authenticated recipient claims, inspect collecting documents and signed approvals, and attribute content or settle supported payments through the [integration guide](docs/developer-guide.md).
 - Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation, with scheduled sync, verified GitHub webhooks and decision-filtered evidence; source removal hides content while retaining signed history.
 - Reconcile signed incurred usage with independently authorized billed statements; [cost reporting](docs/DEVELOPER.md#incurred-only-cost-reports) explains emitter health, eligibility and limits.
-  Local compute is measured in infrastructure units, separately from dollar pricing.
+  [Local compute metering](packages/usage-emitter-local-compute/README.md) records infrastructure units separately from dollar pricing.
 
 The [kernel guide](apps/kernel/README.md) owns detailed capabilities and limits. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md). Source support is not deployment or live acceptance evidence.
 

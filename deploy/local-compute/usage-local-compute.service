@@ -1,0 +1,25 @@
+[Unit]
+Description=Host-identity local compute usage emitter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=usage-compute
+Group=usage-compute
+WorkingDirectory=/opt/imajin-ai
+EnvironmentFile=/etc/imajin/local-compute.env
+ExecStart=/usr/bin/node /opt/imajin-ai/packages/usage-emitter-local-compute/dist/index.js
+Restart=on-failure
+RestartSec=15
+StateDirectory=imajin-local-compute
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/imajin-local-compute
+
+[Install]
+WantedBy=multi-user.target
