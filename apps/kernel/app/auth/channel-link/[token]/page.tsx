@@ -13,6 +13,7 @@ interface TokenDetails {
   requestedScopes: string[];
   expiresAt: Date;
   appName: string | null;
+  expectedOwnerDid: string | null;
 }
 
 async function getTokenDetails(token: string): Promise<TokenDetails | null> {
@@ -24,9 +25,10 @@ async function getTokenDetails(token: string): Promise<TokenDetails | null> {
     requested_scopes: string[];
     expires_at: Date;
     app_name: string | null;
+    expected_owner_did: string | null;
   }[]>`
     SELECT
-      t.id, t.channel, t.channel_uid, t.app_did, t.requested_scopes, t.expires_at,
+      t.id, t.channel, t.channel_uid, t.app_did, t.requested_scopes, t.expires_at, t.expected_owner_did,
       COALESCE(r.name, bot.name, bot.handle, t.app_did) AS app_name
     FROM auth.channel_link_tokens t
     LEFT JOIN registry.apps r ON r.app_did = t.app_did
@@ -46,6 +48,7 @@ async function getTokenDetails(token: string): Promise<TokenDetails | null> {
     requestedScopes: r.requested_scopes ?? [],
     expiresAt: r.expires_at,
     appName: r.app_name,
+    expectedOwnerDid: r.expected_owner_did,
   };
 }
 
@@ -80,7 +83,7 @@ export default async function ChannelLinkApprovalPage(
   const tokenDetails = await getTokenDetails(params.token);
 
   // Already approved flow.
-  if (searchParams.approved === '1') {
+  if (searchParams.approved === '1' && !searchParams.error) {
     return (
       <main style={{ maxWidth: 480, margin: '80px auto', padding: '0 24px', fontFamily: 'sans-serif' }}>
         <h1 style={{ fontSize: 22, fontWeight: 600 }}>✓ Account linked</h1>
@@ -120,7 +123,9 @@ export default async function ChannelLinkApprovalPage(
       <p style={{ color: '#555', marginTop: 8 }}>
         <strong>{appName}</strong> wants to link your{' '}
         {channelLabel(tokenDetails.channel)} account (<code>{maskUid(tokenDetails.channelUid)}</code>) to your
-        Imajin identity{tokenDetails.requestedScopes.includes('channel:speaker')
+        Imajin identity{tokenDetails.expectedOwnerDid
+          ? ' so your personal bot can verify that you are its owner on every message. Approve while acting as your personal identity, not an organization.'
+          : tokenDetails.requestedScopes.includes('channel:speaker')
           ? ' so the org bot can identify you and check your org membership.'
           : ' so it can act on your behalf.'}
       </p>

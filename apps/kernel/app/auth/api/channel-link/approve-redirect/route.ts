@@ -6,6 +6,8 @@ import { and, eq, isNull, gt } from 'drizzle-orm';
 import { generateId } from '@/src/lib/kernel/id';
 import { createLogger } from '@imajin/logger';
 import { resolveApprovalDid } from '@/src/lib/auth/channel-link-approval';
+import { approvePersonalChannelLink } from '@/src/lib/auth/personal-channel-link';
+import { channelLinkError } from '@/src/lib/auth/channel-speaker';
 
 const log = createLogger('kernel');
 
@@ -71,9 +73,12 @@ export async function POST(request: NextRequest) {
   }
 
   const requestedScopes = (linkToken.requestedScopes as string[]) ?? [];
-  const linkId = generateId('cl');
+  let linkId = generateId('cl');
 
   try {
+    if (linkToken.expectedOwnerDid) {
+      linkId = await approvePersonalChannelLink(linkToken.id, authResult.identity, requestedScopes);
+    } else {
     await db
       .insert(channelLinks)
       .values({
@@ -94,6 +99,7 @@ export async function POST(request: NextRequest) {
       .update(channelLinkTokens)
       .set({ consumedAt: new Date(), consumedBy: did })
       .where(eq(channelLinkTokens.id, linkToken.id));
+    }
 
     publish('channel.link.created', {
       issuer: did,
@@ -104,9 +110,17 @@ export async function POST(request: NextRequest) {
 
     log.info({ linkId, channel: linkToken.channel, did }, 'Channel link approved via form');
   } catch (err) {
+    if (linkToken.expectedOwnerDid) {
+      const target = new URL(`/auth/channel-link/${encodeURIComponent(tokenValue)}`, request.url);
+      target.searchParams.set('error', channelLinkError(err).error);
+      return NextResponse.redirect(target, 303);
+    }
     log.error({ err: String(err) }, 'Failed to approve channel link');
     return NextResponse.redirect(new URL(`${returnTo}?error=server+error`, request.url));
   }
 
+  if (linkToken.expectedOwnerDid) {
+    return NextResponse.redirect(new URL(`/auth/channel-link/${encodeURIComponent(tokenValue)}?approved=1`, request.url), 303);
+  }
   return NextResponse.redirect(new URL(returnTo, request.url));
 }

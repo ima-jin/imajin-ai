@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { db, agentProvisions, identities, identityMembers } from '@/src/db';
+import { db, identities, identityMembers } from '@/src/db';
 import { listGrantsForDelegator } from './grants';
-import { instanceBindings } from './instance-bindings';
+import { resolveStoredAgentOwner } from './agent-owner';
 import { isActiveOrgEmployee } from './agent-employee';
 
 export type ControllerVia = 'owner' | 'employee' | 'org_owner' | 'org_admin' | 'runtime_operate';
@@ -39,19 +39,6 @@ async function addRuntimeControllers(ownerDid: string, agentDid: string, control
   }
 }
 
-async function agentOwner(agentDid: string, reader: Reader) {
-  const provisions = await reader.select().from(agentProvisions).where(eq(agentProvisions.agentDid, agentDid));
-  // An existing provision, including a retirement or ambiguity, is authoritative.
-  if (provisions.length) {
-    const [provision] = provisions;
-    return provisions.length === 1 && !provision.revokedAt && provision.status !== 'revoked'
-      && (!provision.bindingStatus || provision.bindingStatus === 'accepted')
-      ? { ownerDid: provision.servingDid, employeeDid: provision.employeeDid } : null;
-  }
-  const bindings = await instanceBindings({ agentDid }, reader);
-  return bindings.length === 1 ? { ownerDid: bindings[0].ownerDid, employeeDid: null } : null;
-}
-
 /**
  * Fresh storage-only authority; no actAs, registry/config owner, or membership
  * fallback for an unbound agent. null means unknown/inactive agent.
@@ -65,7 +52,7 @@ export async function controllersOf(agentDid: string, reader: Reader = db) {
   )).limit(1);
   if (!agent) return null;
   const controllers = new Map<string, ControllerVia>();
-  const binding = await agentOwner(agentDid, reader);
+  const binding = await resolveStoredAgentOwner(agentDid, reader);
   if (!binding) return { ownerDid: null, controllers };
   const { ownerDid, employeeDid } = binding;
   const [owner] = await reader.select({ scope: identities.scope }).from(identities)

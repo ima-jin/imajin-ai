@@ -59,7 +59,9 @@ components:
         audience imajin:apps, scope infer:completions. x-api-key is an alternative
         only when Authorization is absent. No service tokens, session fallback,
         borrowed subject or acting-for selector. Live infer-service assignment
-        to the x-acting-as org is checked on every call.
+        to the x-acting-as principal is checked on every call. For a personal
+        principal, the active human must also be the agent's unique stored
+        provision/instance owner; operator grants and selectors alone never suffice.
     internalKeyAuth:
       type: apiKey
       in: header
@@ -1581,13 +1583,14 @@ paths:
   /api/channel-link/speaker:
     post:
       tags: [auth]
-      summary: Resolve one channel sender and check org membership as the org bot
+      summary: Resolve one channel sender under live org membership or personal ownership
       security: [{ orgBotAuth: [] }]
       parameters:
         - { name: x-acting-as, in: header, required: true, schema: { type: string } }
       description: |
         Private/no-store. The bot acts as a business/community/family
-        org, never as the sender. Reuses requireAgentAssignment (membership
+        org or its verified personal human owner, never as an arbitrary sender.
+        Reuses requireAgentAssignment (membership
         role=agent or live audience-matching delegation; infer restrictions apply).
         Only active channel_links with appDid equal to the credential's own bot
         DID count; another bot's or registry app's links never count.
@@ -1598,6 +1601,13 @@ paths:
         not_member. No role, scope or per-channel grant is required for senders.
         No membership cache outlives the request: removal/unlink flips the next
         call. No member list, roles or other member's data is returned.
+        Personal bots admit exactly their active human owner under the unique
+        non-revoked accepted provision (or absent any provision, live instance
+        binding). A linked different human returns not_owner; membership and
+        runtime:operate never substitute. Lost ownership/assignment or suspended
+        principals return 403; unavailable checks return 503, never admission.
+        The existing receipt payload field orgDid carries the acting principal
+        DID in both contexts; it is not an org-scope assertion.
         Admitted active human senders also receive receiptId: a node-signed
         inference.channel-speaker attestation id, bound to this bot and org.
         Pass it as X-Imajin-Speaker-Reference or turnSpeakerReference on an
@@ -1629,15 +1639,15 @@ paths:
                   receiptId: { type: [string, "null"], description: Bot/org-bound signed turn speaker reference, not an authorization bearer. }
                   reason:
                     type: [string, "null"]
-                    enum: [null, not_member, removed, unknown_sender, presence_refused, agent_refused]
+                    enum: [null, not_member, removed, unknown_sender, presence_refused, agent_refused, not_owner]
         "400": { description: "Invalid JSON object, channel, blank/non-string channelUid or extra fields" }
         "401": { description: "Missing, malformed, invalid or expired agent app token" }
-        "403": { description: "Not an assigned active agent-capable caller acting as an active org; wrong token subject/type/audience/scope, acting-for selector or excluded service" }
+        "403": { description: "Not an assigned active bot acting as an active org or its stored personal human owner; wrong token subject/type/audience/scope, acting-for selector or excluded service" }
         "503": { description: Channel link unavailable; no partial admission result }
   /api/channel-link/agent:
     post:
       tags: [auth]
-      summary: Mint a bot-scoped channel-link challenge using the org bot credential
+      summary: Mint a bot-scoped channel-link challenge using its own agent credential
       security: [{ orgBotAuth: [] }]
       parameters:
         - { name: x-acting-as, in: header, required: true, schema: { type: string } }
@@ -1651,6 +1661,22 @@ paths:
         With no registry app, the page displays
         the bot identity name, handle, then DID. The next speaker call sees the
         approved binding. Existing app-auth mint and resolve are unchanged.
+        For personal bots, X-Acting-As is the configured personal actAs owner,
+        checked against live stored ownership plus infer assignment. The token
+        retains expectedOwnerDid internally; no owner selector is accepted in
+        the body. Both approval handlers require a direct human whose verified
+        resolveActingDid equals that stored owner, still owning this bot.
+        Acting-as-org, acting-for, different humans, agents and presences refuse
+        without consuming the challenge. Approval and consumption are atomic
+        with signed history. Personal approval does not grant acting-for.
+        Owner-bot flow: from a trusted private Telegram update, the bot/operator
+        passes that update's verified sender id as channelUid using this bot's
+        own credential, sends the returned URL only to that sender in the same
+        private chat, and the owner approves on the existing page while acting
+        personally. Never accept a typed sender id, allowlist or senderIsOwner
+        as ownership proof. There is no token-free link-start page or alternate
+        bot namespace; use an authenticated operator surface to invoke this
+        supported mint before ordinary Telegram admission.
       requestBody:
         required: true
         content:
@@ -1670,7 +1696,7 @@ paths:
                   expiresAt: { type: string, format: date-time }
         "400": { description: "Invalid JSON object, channel, blank/non-string channelUid or extra fields" }
         "401": { description: "Missing, invalid or expired agent app token" }
-        "403": { description: Same assigned-org-bot caller and token boundaries as speaker }
+        "403": { description: Same assigned-bot ownership and token boundaries as speaker }
         "503": { description: Link token creation unavailable }
   /api/channel-link:
     post:
@@ -1743,12 +1769,18 @@ paths:
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       description: |
         requireAuth validates the existing acting-as authority before approval.
-        Absent bindAs or self always binds the authenticated user's own DID,
+        For legacy app and org challenges, absent bindAs or self binds the authenticated user's own DID,
         even with x-acting-as, for both app-keyed and agent-keyed tokens.
         Only explicit bindAs: org selects resolveActingDid(identity), requiring
         a verified acting-as org different from the user's own DID. An acting-for
         human is not an org binding. No silent fallback. Rejection writes no link
         and leaves the challenge unconsumed. The standard page sends no bindAs.
+        Personal-owner challenges instead require the verified effective human
+        DID to equal expectedOwnerDid and live stored ownership/assignment to
+        remain valid. Acting-as-org refuses even with bindAs self; bindAs org
+        cannot override the owner. Direct human only, no acting-for. Personal
+        approval is single-use under a row lock with signed history in the
+        same transaction. An unavailable check returns sanitized 503.
       requestBody:
         required: true
         content:
@@ -1780,7 +1812,8 @@ paths:
                   scopes: { type: array, items: { type: string } }
         "400": { description: "invalid bindAs, invalid JSON, missing/expired/used token or no valid approved scopes" }
         "401": { description: Authentication required }
-        "403": { description: "bindAs=org requires acting as an org; existing acting-as validation also applies" }
+        "403": { description: "Personal owner/effective identity refused, or bindAs=org requires acting as an org; existing acting-as validation also applies" }
+        "503": { description: "Personal ownership, signing or storage unavailable; no partial approval" }
   /api/channel-link/approve-redirect:
     post:
       tags: [auth]
@@ -1797,6 +1830,9 @@ paths:
         Missing org context (403-equivalent) redirects with the error
         bindAs=org requires acting as an org. Both leave links unchanged and
         tokens unconsumed; neither silently falls back to self.
+        Personal-owner challenges share the JSON API's effective-human and
+        live-owner checks. Failure uses 303 to the canonical approval page with
+        an error and no approved flag, never a success page or external returnTo.
       requestBody:
         required: true
         content:
@@ -1817,6 +1853,8 @@ paths:
           description: "Success redirects to returnTo; 400/403 validation failures redirect there with error, and authentication failures redirect to login"
           headers:
             Location: { schema: { type: string } }
+        "303":
+          description: Personal-owner success uses canonical approval page with approved=1; refused/unavailable uses error without approved. GET after POST, no external returnTo.
   /api/org-connections:
     get:
       summary: List org-tagged member connection state and suspension history

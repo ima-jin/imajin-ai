@@ -6,6 +6,8 @@ import { and, eq, isNull, gt } from 'drizzle-orm';
 import { generateId } from '@/src/lib/kernel/id';
 import { createLogger } from '@imajin/logger';
 import { resolveApprovalDid } from '@/src/lib/auth/channel-link-approval';
+import { approvePersonalChannelLink } from '@/src/lib/auth/personal-channel-link';
+import { channelLinkError, CHANNEL_LINK_HEADERS } from '@/src/lib/auth/channel-speaker';
 
 const log = createLogger('kernel');
 
@@ -77,7 +79,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'No valid scopes approved' }, { status: 400 });
   }
 
-  const linkId = generateId('cl');
+  let linkId = generateId('cl');
+  if (linkToken.expectedOwnerDid) {
+    try {
+      linkId = await approvePersonalChannelLink(linkToken.id, authResult.identity, approvedScopes);
+    } catch (error) {
+      const failure = channelLinkError(error);
+      return NextResponse.json({ error: failure.error }, { status: failure.status, headers: CHANNEL_LINK_HEADERS });
+    }
+  } else {
 
   // Write the binding. ON CONFLICT: re-activate a previously revoked link or update scopes.
   await db
@@ -106,6 +116,7 @@ export async function POST(request: Request) {
     .update(channelLinkTokens)
     .set({ consumedAt: new Date(), consumedBy: did })
     .where(eq(channelLinkTokens.id, linkToken.id));
+  }
 
   // Fire-and-forget bus event.
   publish('channel.link.created', {

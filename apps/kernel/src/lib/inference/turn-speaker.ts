@@ -96,7 +96,7 @@ export async function resolveTurnSpeaker(
     if (typeof reference !== 'string' || !/^(msg|att)_[a-zA-Z0-9_-]{1,150}$/.test(reference)) throw new Error('invalid-reference');
     const speakerDid = reference.startsWith('msg_')
       ? await chatSpeaker(reference, caller.actorDid)
-      : await channelSpeaker(reference, caller.actorDid, orgDid);
+      : await channelSpeaker(reference, caller.actorDid, orgDid ?? caller.actingAs);
     if (!speakerDid || (caller.actingFor && caller.actingFor !== orgDid && speakerDid !== delegated?.speakerDid)) throw new Error('unverified-reference');
     return { speakerDid, speakerReferenceId: reference };
   } catch {
