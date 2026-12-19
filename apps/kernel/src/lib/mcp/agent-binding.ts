@@ -7,7 +7,7 @@ import { resolveConnectionPrincipal } from '@/src/lib/kernel/connection-principa
 import type { AppTokenPayload } from '@/src/lib/auth/jwt';
 import type { McpToolContext } from './types';
 import type { ConnectionCaller } from '@/src/lib/kernel/connection-principal-policy';
-import { scopeEntry } from '@imajin/auth/scope-vocabulary';
+import { hasScope, scopeEntry } from '@imajin/auth/scope-vocabulary';
 
 /** Signed consent context, not a gateway identity or a per-request selector. */
 export interface AgentOAuthBinding {
@@ -120,7 +120,7 @@ export async function oauthAgentBinding(
   if (!new Set(await listServiceOf(agentDid)).has(binding.principalDid)) throw assignmentRequired();
   if (scope !== undefined) {
     const granted = (authorization.payload as { scopes?: unknown }).scopes;
-    if (!Array.isArray(granted) || scope.split(/\s+/).filter(Boolean).some(value => !granted.includes(value))) {
+    if (!Array.isArray(granted) || scope.split(/\s+/).filter(Boolean).some(value => !hasScope(granted, value))) {
       throw authorizationRequired();
     }
   }

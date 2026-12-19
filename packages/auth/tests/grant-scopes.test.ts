@@ -19,7 +19,7 @@ const MCP_PROMOTED_SCOPES = [
   'github:read', 'github:write', 'github:org', 'github:actions',
   'warp:dispatch',
   'discovery:read',
-  'inference:read', 'inference:write',
+  'intent-capture:read', 'intent-capture:write',
   'corpus:read', 'corpus:write',
 ];
 
@@ -101,6 +101,21 @@ describe('isKnownGrantScope / grantScopeEntry', () => {
 });
 
 describe('validateGrantCapabilities', () => {
+  it('canonicalizes and deduplicates old/new capture capabilities during the alias window', () => {
+    expect(validateGrantCapabilities(['inference:read', 'intent-capture:read', 'inference:write'])).toEqual({
+      valid: ['intent-capture:read', 'intent-capture:write'], invalid: [],
+    });
+    expect(allGrantScopes()).not.toContain('inference:read');
+    expect(allGrantScopes()).not.toContain('inference:write');
+    expect(grantScopeEntry('inference:read')).toBe(grantScopeEntry('intent-capture:read'));
+    expect(eventTypesForGrantScopes(['inference:read', 'inference:write'])).toEqual(['attestation.created']);
+  });
+
+  it('does not alias passthrough, wildcard or unknown inference grant capabilities', () => {
+    const invalid = ['infer:chat', 'inference:*', 'inference:destroy', 'inference:read:all'];
+    expect(validateGrantCapabilities(invalid)).toEqual({ valid: [], invalid });
+    expect(eventTypesForGrantScopes(invalid)).toEqual([]);
+  });
   it('splits known and unknown capabilities', () => {
     const { valid, invalid } = validateGrantCapabilities(['messages:write', 'intros:propose', 'bogus:scope']);
     expect(valid).toEqual(['messages:write', 'intros:propose']);
@@ -124,7 +139,7 @@ describe('eventTypesForGrantScopes', () => {
     expect(eventTypesForGrantScopes(['agent:reach'])).toEqual(['agent.reach.replied']);
   });
   it('unions and dedupes event types across capabilities', () => {
-    const eventTypes = eventTypesForGrantScopes(['inference:read', 'inference:write']);
+    const eventTypes = eventTypesForGrantScopes(['intent-capture:read', 'intent-capture:write']);
     expect(eventTypes).toEqual(['attestation.created']);
   });
 

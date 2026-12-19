@@ -4,7 +4,7 @@
  * `inference_capture` / `inference_status` used to ride `media:write` /
  * `media:read`, so any agent holding a media grant could drive the intention
  * inference pipeline and have a supply attestation signed on the owner's
- * behalf. They now hold `inference:write` / `inference:read`.
+ * behalf. They now hold `intent-capture:write` / `intent-capture:read`.
  *
  * These tests run the REAL tool descriptors through the REAL gate in server.ts —
  * `scope-gate.test.ts` covers the gate against stand-in tools, which cannot
@@ -83,9 +83,9 @@ describe('inference tool registration', () => {
     expect(inferenceTools.map((t) => t.name)).toEqual(['inference_capture', 'inference_status']);
   });
 
-  it('gates capture on inference:write and status on inference:read', () => {
-    expect(tool('inference_capture').requiredScope).toBe('inference:write');
-    expect(tool('inference_status').requiredScope).toBe('inference:read');
+  it('gates capture on intent-capture:write and status on intent-capture:read', () => {
+    expect(tool('inference_capture').requiredScope).toBe('intent-capture:write');
+    expect(tool('inference_status').requiredScope).toBe('intent-capture:read');
   });
 
   it('gates neither tool on a media scope', () => {
@@ -98,18 +98,38 @@ describe('inference tool registration', () => {
 // ─── The gate ──────────────────────────────────────────────────────────────
 
 describe('inference_capture requires its own write grant', () => {
+  it.each([
+    ['inference_capture', 'inference:write', 'Provide either text or assetId'],
+    ['inference_status', 'inference:read', 'sessionId is required'],
+  ])('keeps legacy %s grants usable for one release', async (name, scope, handlerError) => {
+    const res = await call(name, [scope]);
+    expect(res.result.content[0].text).not.toContain('insufficient_scope');
+    expect(res.result.content[0].text).toContain(handlerError);
+  });
+
+  it.each([
+    ['inference_capture', 'inference:read'],
+    ['inference_status', 'inference:write'],
+    ['inference_capture', 'infer:chat'],
+    ['inference_status', 'infer:usage-read'],
+    ['inference_capture', 'inference:*'],
+    ['inference_status', 'inference:read:all'],
+  ])('denies %s with unrelated or wrong-verb %s', async (name, scope) => {
+    const res = await call(name, [scope]);
+    expect(res.result.content[0].text).toContain('insufficient_scope');
+  });
   /** The whole point of #1298: media:write is no longer a licence to infer. */
-  it('denies a full media token that lacks inference:write', async () => {
+  it('denies a full media token that lacks intent-capture:write', async () => {
     const res = await call('inference_capture', ['media:read', 'media:write', 'media:share']);
     expect(res.result.isError).toBe(true);
     expect(res.result.content[0].text).toContain('insufficient_scope');
-    expect(res.result.content[0].text).toContain('inference:write');
+    expect(res.result.content[0].text).toContain('intent-capture:write');
   });
 
   it('denies a read-only inference token', async () => {
-    const res = await call('inference_capture', ['inference:read']);
+    const res = await call('inference_capture', ['intent-capture:read']);
     expect(res.result.isError).toBe(true);
-    expect(res.result.content[0].text).toContain('inference:write');
+    expect(res.result.content[0].text).toContain('intent-capture:write');
   });
 
   /**
@@ -117,8 +137,8 @@ describe('inference_capture requires its own write grant', () => {
    * ("Provide either text or assetId"). That failure IS the evidence the scope
    * check let the call through — it is raised after the gate, not by it.
    */
-  it('lets an inference:write token past the gate and into the handler', async () => {
-    const res = await call('inference_capture', ['inference:write']);
+  it('lets an intent-capture:write token past the gate and into the handler', async () => {
+    const res = await call('inference_capture', ['intent-capture:write']);
     expect(res.result.isError).toBe(true);
     expect(res.result.content[0].text).not.toContain('insufficient_scope');
     expect(res.result.content[0].text).toContain('Provide either text or assetId');
@@ -126,21 +146,21 @@ describe('inference_capture requires its own write grant', () => {
 });
 
 describe('inference_status requires its own read grant', () => {
-  it('denies a media:read token that lacks inference:read', async () => {
+  it('denies a media:read token that lacks intent-capture:read', async () => {
     const res = await call('inference_status', ['media:read']);
     expect(res.result.isError).toBe(true);
     expect(res.result.content[0].text).toContain('insufficient_scope');
-    expect(res.result.content[0].text).toContain('inference:read');
+    expect(res.result.content[0].text).toContain('intent-capture:read');
   });
 
   it('denies a write-only inference token', async () => {
-    const res = await call('inference_status', ['inference:write']);
+    const res = await call('inference_status', ['intent-capture:write']);
     expect(res.result.isError).toBe(true);
-    expect(res.result.content[0].text).toContain('inference:read');
+    expect(res.result.content[0].text).toContain('intent-capture:read');
   });
 
-  it('lets an inference:read token past the gate and into the handler', async () => {
-    const res = await call('inference_status', ['inference:read']);
+  it('lets an intent-capture:read token past the gate and into the handler', async () => {
+    const res = await call('inference_status', ['intent-capture:read']);
     expect(res.result.isError).toBe(true);
     expect(res.result.content[0].text).not.toContain('insufficient_scope');
     expect(res.result.content[0].text).toContain('sessionId is required');

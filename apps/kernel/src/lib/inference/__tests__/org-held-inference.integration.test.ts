@@ -418,7 +418,7 @@ async function inferenceGrant() {
     issuedAt: new Date(), expiresAt: new Date(Date.now() + 60_000), status: 'active',
   });
   await database.insert(delegationGrantCapabilities).values({
-    id: 'speaker-inference-capability', grantId: 'speaker-inference', capability: 'inference:write', status: 'active',
+    id: 'speaker-inference-capability', grantId: 'speaker-inference', capability: 'intent-capture:write', status: 'active',
   });
 }
 

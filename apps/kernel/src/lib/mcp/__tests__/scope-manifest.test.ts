@@ -10,7 +10,7 @@ import { describe, it, expect, vi } from 'vitest';
 const { mockBuild, mockFind, mockReadActive, mockSync, mockPublish } = vi.hoisted(() => ({
   mockBuild: vi.fn(() => 'yaml-content'),
   mockFind: vi.fn(async () => null),
-  mockReadActive: vi.fn(async () => []),
+  mockReadActive: vi.fn(async (): Promise<string[]> => []),
   mockSync: vi.fn(async () => undefined),
   mockPublish: vi.fn(async () => 'asset_xxx'),
 }));
@@ -60,7 +60,7 @@ describe('MCP_SCOPE_DESCRIPTORS', () => {
         // #1679 — re-homed from the Warp connector, which could not publish it
         // without a sealed Agent key.
         'discovery:read',
-        'inference:read', 'inference:write',
+        'intent-capture:read', 'intent-capture:write',
         // #1730 — corpus proxy tools (kernel auth-gates, apps/corpus indexes/searches).
         'corpus:read', 'corpus:write',
         // #2297 — loops_list/loops_get, thin per-principal readers over the
@@ -86,7 +86,7 @@ describe('MCP_SCOPE_DESCRIPTORS', () => {
     expect(r.viewer).toBeUndefined();
   });
 
-  it.each(['media:read', 'connections:read', 'messages:read', 'inference:read', 'corpus:read', 'loops:read'] as const)(
+  it.each(['media:read', 'connections:read', 'messages:read', 'intent-capture:read', 'corpus:read', 'loops:read'] as const)(
     '%s is silent (no release override, discloses_others: false)',
     (scope) => {
       const r = MCP_SCOPE_DESCRIPTORS[scope].release;
@@ -115,8 +115,8 @@ describe('MCP_SCOPE_DESCRIPTORS', () => {
   });
 
   // #1298 — the inference surface stopped riding the media scopes.
-  it('inference:write is owner-only (derived from sensitive: true, signs attestations)', () => {
-    const r = MCP_SCOPE_DESCRIPTORS['inference:write'].release;
+  it('intent-capture:write is owner-only (derived from sensitive: true, signs attestations)', () => {
+    const r = MCP_SCOPE_DESCRIPTORS['intent-capture:write'].release;
     expect(r.discloses_others).toBe(false);
     expect(r.sensitive).toBe(true);
     // No explicit override — the 2×2 derives owner-only on its own.
@@ -126,7 +126,7 @@ describe('MCP_SCOPE_DESCRIPTORS', () => {
 
   // #2316 — starting a cycle stands up a whole automation loop tied to the
   // caller's own authority, even though today's phase runner is a stub.
-  it('cycle:run is owner-only (derived from sensitive: true, same quadrant as inference:write)', () => {
+  it('cycle:run is owner-only (derived from sensitive: true, same quadrant as intent-capture:write)', () => {
     const r = MCP_SCOPE_DESCRIPTORS['cycle:run'].release;
     expect(r.discloses_others).toBe(false);
     expect(r.sensitive).toBe(true);
@@ -141,6 +141,10 @@ describe('MCP_SCOPE_DESCRIPTORS', () => {
 // ── Delegation tests ──────────────────────────────────────────────────────────
 
 describe('buildManifestContent', () => {
+  it('writes canonical descriptors for legacy capture input', () => {
+    buildManifestContent(['inference:read']);
+    expect(mockBuild).toHaveBeenLastCalledWith(MCP_DID, 'mcp', MCP_SCOPE_DESCRIPTORS, ['intent-capture:read']);
+  });
   it('calls buildConnectorManifestContent with MCP DID, channel, descriptors', () => {
     buildManifestContent(['media:read']);
     expect(mockBuild).toHaveBeenCalledWith(
@@ -157,6 +161,12 @@ describe('findMcpManifestAsset', () => {
 });
 
 describe('readActiveMcpScopes', () => {
+  it('shows old stored grants as canonical toggles without altering stored scopes', async () => {
+    const stored = ['inference:read', 'intent-capture:read', 'inference:write'];
+    mockReadActive.mockResolvedValueOnce(stored);
+    expect(await readActiveMcpScopes('did:owner')).toEqual(['intent-capture:read', 'intent-capture:write']);
+    expect(stored).toEqual(['inference:read', 'intent-capture:read', 'inference:write']);
+  });
   it('calls readActiveConnectorScopes with mcp channel and MCP DID', async () => {
     await readActiveMcpScopes('did:owner');
     expect(mockReadActive).toHaveBeenCalledWith('did:owner', 'mcp', MCP_DID);
@@ -173,11 +183,11 @@ describe('syncConsentGrants', () => {
     expect(isOnConsent('media:write')).toBe(true);
     expect(isOnConsent('media:share')).toBe(true);
     // owner-only scopes still record a consent row (#1298)
-    expect(isOnConsent('inference:write')).toBe(true);
+    expect(isOnConsent('intent-capture:write')).toBe(true);
     // silent scopes
     expect(isOnConsent('media:read')).toBe(false);
     expect(isOnConsent('connections:read')).toBe(false);
-    expect(isOnConsent('inference:read')).toBe(false);
+    expect(isOnConsent('intent-capture:read')).toBe(false);
     expect(isOnConsent('discovery:read')).toBe(false);
     // unknown scope → never tier
     expect(isOnConsent('unknown:scope')).toBe(false);
@@ -185,6 +195,13 @@ describe('syncConsentGrants', () => {
 });
 
 describe('publishMcpScopeManifest', () => {
+  it('publishes legacy capture requests through the canonical signed lifecycle', async () => {
+    await publishMcpScopeManifest('did:org', ['inference:write'], 'did:client');
+    expect(mockPublish).toHaveBeenLastCalledWith(expect.objectContaining({
+      ownerDid: 'did:org', appDid: 'did:client', scopes: ['intent-capture:write'],
+    }));
+    mockPublish.mockClear();
+  });
   it('calls publishConnectorScopeManifest with correct MCP opts', async () => {
     await publishMcpScopeManifest('did:owner', ['media:read', 'connections:read']);
     expect(mockPublish).toHaveBeenCalledOnce();

@@ -58,8 +58,8 @@ vi.mock('@/src/lib/mcp/oauth-config', () => ({
     'github:actions',
     'warp:dispatch',
     'discovery:read',
-    'inference:read',
-    'inference:write',
+    'intent-capture:read',
+    'intent-capture:write',
   ]),
 }));
 
@@ -140,6 +140,13 @@ describe('POST /mcp surface scope gate (#1337)', () => {
     }
   });
 
+  it.each(['infer:chat', 'inference:*', 'inference:read:all'])('rejects non-MCP or non-exact alias %s', async (scope) => {
+    h.tokenPayload = validPayload({ scope });
+    const res = await POST(makeRequest({ auth: 'Bearer token', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } }));
+    expect(res.status).toBe(403);
+    expect(handleMcpRpc).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     for (const key of ENV_KEYS) {
       if (originalEnv[key] === undefined) delete process.env[key];
@@ -210,10 +217,10 @@ describe('POST /mcp surface scope gate (#1337)', () => {
 
   /**
    * #1298: an agent granted only the inference surface holds no media scope, so
-   * `inference:*` has to clear the surface gate on its own — otherwise the split
+   * `intent-capture:*` has to clear the surface gate on its own — otherwise the split
    * from `media:*` makes the tools unreachable.
    */
-  it.each(['inference:read', 'inference:write'])('allows a %s-only token through the surface gate', async (scope) => {
+  it.each(['intent-capture:read', 'intent-capture:write', 'inference:read', 'inference:write'])('allows a %s-only token through the surface gate', async (scope) => {
     h.tokenPayload = validPayload({ scope });
     const res = await POST(makeRequest({ auth: 'Bearer token', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } }));
     expect(res.status).toBe(200);

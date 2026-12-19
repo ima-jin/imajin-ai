@@ -7,6 +7,7 @@ import { createLogger } from '@imajin/logger';
 import { rateLimit, getClientIP } from '@imajin/config';
 import { canConsentToApp, PRIVATE_APP_CONSENT_ERROR } from '@/src/lib/kernel/app-consent';
 import { AgentOAuthError, oauthAgentBinding, type AgentOAuthBinding } from '@/src/lib/mcp/agent-binding';
+import { canonicalScope } from '@imajin/auth/scope-vocabulary';
 import {
   getMcpResource,
   ACCESS_TOKEN_TTL_SECONDS,
@@ -283,7 +284,7 @@ async function handleRefreshToken(form: FormData) {
   // Resolved BEFORE the rotation consume below so an unusable registration
   // fails without burning the presented refresh token.
   const registered = resolveRefreshScopes(client.requestedScopes);
-  const consented = new Set(record.scope.split(/\s+/));
+  const consented = new Set(record.scope.split(/\s+/).map((scope) => canonicalScope(scope)));
   const granted = binding ? registered.filter(scope => consented.has(scope)) : registered;
   if (granted.length === 0) {
     log.warn(

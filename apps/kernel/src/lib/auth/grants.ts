@@ -40,6 +40,7 @@ import type { DbExecutor } from '@/src/lib/vault/index';
 import { isCloudflareZoneAudience } from '@/src/lib/cloudflare/contract';
 import { previousGrantLeaseMs, grantStatusLabel, type GrantStatusLabel } from './grant-lease';
 import { ConnectionPinError, validateConnectionPins, type ConnectionPins } from '../kernel/grant-connection-pins';
+import { scopeSpellings } from '@imajin/auth/scope-vocabulary';
 
 export { grantStatusLabel, type GrantStatusLabel } from './grant-lease';
 
@@ -365,7 +366,7 @@ export async function revokeGrantCapability(params: {
       .where(
         and(
           eq(delegationGrantCapabilities.grantId, params.grantId),
-          eq(delegationGrantCapabilities.capability, params.capability),
+          inArray(delegationGrantCapabilities.capability, scopeSpellings(params.capability)),
           eq(delegationGrantCapabilities.status, 'active'),
         ),
       )
@@ -445,7 +446,7 @@ export function addGrantCapability(params: {
     const [existing] = await tx
       .select({ id: delegationGrantCapabilities.id, status: delegationGrantCapabilities.status })
       .from(delegationGrantCapabilities)
-      .where(and(eq(delegationGrantCapabilities.grantId, params.grantId), eq(delegationGrantCapabilities.capability, capability)))
+      .where(and(eq(delegationGrantCapabilities.grantId, params.grantId), inArray(delegationGrantCapabilities.capability, scopeSpellings(capability))))
       .limit(1);
 
     const added = existing?.status !== 'active';
@@ -601,7 +602,7 @@ export async function introspectGrant(params: {
     .where(
       and(
         inArray(delegationGrantCapabilities.grantId, grantIds),
-        eq(delegationGrantCapabilities.capability, capability),
+        inArray(delegationGrantCapabilities.capability, scopeSpellings(capability)),
         eq(delegationGrantCapabilities.status, 'active'),
       ),
     );

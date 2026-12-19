@@ -8,6 +8,7 @@
  * `eventTypes` is data for the delegated event-subscription work in #1884.
  */
 export { GRANT_DEFAULT_TTL, GRANT_MAX_TTL } from './constants';
+import { canonicalScope } from './scope-vocabulary';
 
 export const GRANT_SCOPE_REGISTRY = [
   { scope: 'media:read', origin: 'mcp', eventTypes: [] },
@@ -28,8 +29,8 @@ export const GRANT_SCOPE_REGISTRY = [
   // never observed: the resume event existed on the bus but nowhere durable.
   { scope: 'warp:dispatch', origin: 'mcp', eventTypes: ['warp.agent.dispatched', 'warp.run.progress', 'warp.run.completed', 'warp.run.failed', 'warp.run.blocked', 'warp.run.timeout', 'warp.run.resumed', 'warp.run.still_running'] },
   { scope: 'discovery:read', origin: 'mcp', eventTypes: [] },
-  { scope: 'inference:read', origin: 'mcp', eventTypes: ['attestation.created'] },
-  { scope: 'inference:write', origin: 'mcp', eventTypes: ['attestation.created'] },
+  { scope: 'intent-capture:read', origin: 'mcp', eventTypes: ['attestation.created'] },
+  { scope: 'intent-capture:write', origin: 'mcp', eventTypes: ['attestation.created'] },
   { scope: 'corpus:read', origin: 'mcp', eventTypes: [] },
   { scope: 'corpus:write', origin: 'mcp', eventTypes: [] },
   { scope: 'intros:propose', origin: 'kernel', eventTypes: ['availability.match.surfaced'] },
@@ -105,7 +106,7 @@ export function isKnownGrantScope(scope: string): scope is GrantScope {
 }
 
 export function grantScopeEntry(scope: string) {
-  return BY_SCOPE.get(scope);
+  return BY_SCOPE.get(canonicalScope(scope));
 }
 
 export function allGrantScopes(): readonly GrantScope[] {
@@ -119,7 +120,10 @@ export function validateGrantCapabilities(capabilities: readonly string[]): {
   const valid: GrantScope[] = [];
   const invalid: string[] = [];
   for (const capability of capabilities) {
-    if (isKnownGrantScope(capability)) valid.push(capability);
+    const canonical = canonicalScope(capability);
+    if (isKnownGrantScope(canonical)) {
+      if (!valid.includes(canonical)) valid.push(canonical);
+    }
     else invalid.push(capability);
   }
   return { valid, invalid };

@@ -4,8 +4,8 @@
  * inference_capture ΓÇö trigger the inference pipeline from an asset or text.
  * inference_status  ΓÇö read session status + attestation for the agent.
  *
- * inference_capture requires 'inference:write'; inference_status requires
- * 'inference:read'. Decoupled from the media scopes in #1298 ΓÇö holding
+ * inference_capture requires 'intent-capture:write'; inference_status requires
+ * 'intent-capture:read'. Decoupled from the media scopes in #1298 ΓÇö holding
  * media:write no longer implies the ability to drive the pipeline or have an
  * attestation signed on the owner's behalf.
  */
@@ -29,7 +29,7 @@ import { createAsset } from '@/src/lib/media/create-asset';
 
 const inferenceCaptureTool: McpTool = {
   name: 'inference_capture',
-  requiredScope: 'inference:write',
+  requiredScope: 'intent-capture:write',
   description:
     'Trigger the intention inference pipeline from text input or an existing asset ID. ' +
     'Returns the session ID, inferred candidate intents, and status. ' +
@@ -145,7 +145,7 @@ const inferenceCaptureTool: McpTool = {
 
 const inferenceStatusTool: McpTool = {
   name: 'inference_status',
-  requiredScope: 'inference:read',
+  requiredScope: 'intent-capture:read',
   description: 'Read the status and attestation of an inference session by ID.',
   inputSchema: {
     type: 'object',

@@ -33,6 +33,7 @@ import { ALL_TOOLS, toolByName } from './tools';
 import type { McpTool, McpToolContext } from './types';
 import { corpusDenial, corpusErrorDenial } from './corpus-denial';
 import { RecipientPermissionError } from '../media/grant-recipients';
+import { hasScope } from '@imajin/auth/scope-vocabulary';
 
 /** Explicit registries cannot fall back to the owner's tools. */
 export interface McpSurface {
@@ -96,7 +97,7 @@ async function callTool(msg: JsonRpcMessage, ctx: McpToolContext, surface?: McpS
   // scope is present; the authoritative read-vs-write decision is here. A
   // read-only token cannot reach a write tool, and vice versa. Returned
   // in-band (isError) per MCP convention so the model sees why it was denied.
-  if (tool.requiredScope && !ctx.scopes.has(tool.requiredScope)) {
+  if (tool.requiredScope && !hasScope(ctx.scopes, tool.requiredScope)) {
     return denyForMissingScope(msg.id, tool.name, tool.requiredScope, ctx.did, ctx.appDid);
   }
   try {

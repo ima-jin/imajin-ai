@@ -11,7 +11,7 @@
  * Key order follows vocabulary order, which is what the consent screens
  * (/auth/authorize, /auth/apps) and the app-registration forms render in.
  */
-import { SCOPES, type Scope } from './scope-vocabulary';
+import { canonicalScope, SCOPES, type Scope } from './scope-vocabulary';
 
 export type { Scope };
 export { SCOPES };
@@ -20,7 +20,8 @@ export function validateScopes(scopes: string[]): { valid: Scope[]; invalid: str
   const valid: Scope[] = [];
   const invalid: string[] = [];
   for (const s of scopes) {
-    if (s in SCOPES) valid.push(s as Scope);
+    const canonical = canonicalScope(s);
+    if (Object.hasOwn(SCOPES, canonical)) valid.push(canonical as Scope);
     else invalid.push(s);
   }
   return { valid, invalid };

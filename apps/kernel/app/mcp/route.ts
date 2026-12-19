@@ -7,6 +7,7 @@ import { agentCardUrl } from '@/src/lib/http/node-url';
 import { resolveDelegateGrantBearer } from '@/src/lib/access/delegate-grant';
 import { AgentOAuthError, mcpOAuthContext } from '@/src/lib/mcp/agent-binding';
 import type { McpToolContext } from '@/src/lib/mcp/types';
+import { canonicalScope } from '@imajin/auth/scope-vocabulary';
 import {
   headerMismatchError,
   httpStatusForModernResponse,
@@ -186,7 +187,7 @@ export async function POST(request: NextRequest) {
   // handleMcpRpc (each McpTool.requiredScope), so a write-only token can reach the
   // write tools and a read-only token cannot call them (#1170).
   const tokenScopes = Array.from(scopes);
-  const hasRecognizedScope = tokenScopes.some((s) => MCP_SCOPE_SET.has(s));
+  const hasRecognizedScope = tokenScopes.some((s) => MCP_SCOPE_SET.has(canonicalScope(s)));
   if (!hasRecognizedScope) {
     return insufficientScope();
   }
