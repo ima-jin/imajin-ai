@@ -76,6 +76,8 @@ export interface BrainCredentialContext {
  * not a brain. It must never be logged or returned to a caller.
  */
 export interface ResolvedBrain extends TurnAttribution {
+  /** Verified signed-registry instance, never a request selector. */
+  instanceId?: string;
   offeredModelIds?: string[];
   actorDid?: string;
   /** Allowlisted attribution only; no vault field or credential reference. */
