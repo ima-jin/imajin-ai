@@ -11,6 +11,18 @@ import { channelLinkError, CHANNEL_LINK_HEADERS } from '@/src/lib/auth/channel-s
 
 const log = createLogger('kernel');
 
+function approvalFailureRedirect(
+  request: NextRequest, returnTo: string, token: string, personal: boolean, error: unknown,
+) {
+  if (personal) {
+    const target = new URL(`/auth/channel-link/${encodeURIComponent(token)}`, request.url);
+    target.searchParams.set('error', channelLinkError(error).error);
+    return NextResponse.redirect(target, { status: 303, headers: CHANNEL_LINK_HEADERS });
+  }
+  log.error({ err: String(error) }, 'Failed to approve channel link');
+  return NextResponse.redirect(new URL(`${returnTo}?error=server+error`, request.url));
+}
+
 /**
  * POST /auth/api/channel-link/approve-redirect
  *
@@ -110,13 +122,7 @@ export async function POST(request: NextRequest) {
 
     log.info({ linkId, channel: linkToken.channel, did }, 'Channel link approved via form');
   } catch (err) {
-    if (linkToken.expectedOwnerDid) {
-      const target = new URL(`/auth/channel-link/${encodeURIComponent(tokenValue)}`, request.url);
-      target.searchParams.set('error', channelLinkError(err).error);
-      return NextResponse.redirect(target, { status: 303, headers: CHANNEL_LINK_HEADERS });
-    }
-    log.error({ err: String(err) }, 'Failed to approve channel link');
-    return NextResponse.redirect(new URL(`${returnTo}?error=server+error`, request.url));
+    return approvalFailureRedirect(request, returnTo, tokenValue, Boolean(linkToken.expectedOwnerDid), err);
   }
 
   if (linkToken.expectedOwnerDid) {

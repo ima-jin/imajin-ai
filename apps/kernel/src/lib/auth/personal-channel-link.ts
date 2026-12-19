@@ -30,7 +30,7 @@ export async function mintPersonalChannelChallenge(challenge: typeof channelLink
 }
 
 /** Both approval transports share the same effective-identity and live-owner gate. */
-export async function approvePersonalChannelLink(challengeId: string, identity: Identity, scopes: string[]) {
+export function approvePersonalChannelLink(challengeId: string, identity: Identity, scopes: string[]) {
   return db.transaction(async tx => {
     const [challenge] = await tx.select().from(channelLinkTokens).where(and(
       eq(channelLinkTokens.id, challengeId), isNull(channelLinkTokens.consumedAt),
