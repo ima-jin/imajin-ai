@@ -23,6 +23,10 @@ An explicit empty URL fails rather than falling back to an environment secret.
 (including a cached HMR client's maximum); it never increases the allocation.
 The same global singleton and bounded client serve every schema and raw helper.
 Existing kernel callers without options retain their environment URL behavior.
+Run `node scripts/verify-db-next14.mjs` from the repository root to prepare and
+pack locally (never publish), perform a strict-peer locked Next 14.2.35 install,
+load ESM/CJS entries, build a client/server fixture, and reject server-policy
+markers in its production browser chunks. Required CI Guards runs this on PRs.
 
 ## Pool checkout-age signal and caller deadlines
 Kernel's `/api/health` (including `?liveness=1`, the watchdog probe) reports

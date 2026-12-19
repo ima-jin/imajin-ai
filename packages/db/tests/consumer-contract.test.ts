@@ -41,9 +41,17 @@ it('exposes a genuinely browser-only entry with no server or driver runtime grap
 
 it('publishes separate server/client paths and a supported Next 14 peer without a version bump', () => {
   const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
-  expect(manifest.exports['./client'].import).toBe('./dist/browser.js');
-  expect(manifest.exports['./server'].import).toBe('./dist/server.js');
+  expect(manifest.exports['./client'].import.default).toBe('./dist/browser.js');
+  expect(manifest.exports['./server'].import.default).toBe('./dist/server.js');
+  expect(manifest.exports['./client'].require.types).toBe('./dist/browser.d.cts');
+  expect(manifest.exports['./server'].require.types).toBe('./dist/server.d.cts');
   expect(manifest.peerDependencies.next).toBe('^14.2.35 || >=15.5.24');
   const server = readFileSync(resolve(root, 'src/server.ts'), 'utf8');
   expect(server).not.toMatch(/from ['"](?:next|\.\/health-route)/);
+});
+
+it('runs the strict packed consumer production-build proof in required PR CI', () => {
+  const workflow = readFileSync(resolve(root, '../../.github/workflows/ci.yml'), 'utf8');
+  expect(workflow).toContain('      - name: Published DB Next 14 consumer contract');
+  expect(workflow).toContain('        run: node scripts/verify-db-next14.mjs');
 });
