@@ -10,6 +10,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { requireAuth, resolveActingDid } from '@imajin/auth';
 import { createLogger } from '@imajin/logger';
 import { syncCorpusSource, CorpusServiceError } from '@/src/lib/kernel/corpus-client';
+import { corpusSessionContext } from '@/src/lib/kernel/corpus-call-context';
 
 const log = createLogger('kernel');
 
@@ -28,7 +29,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await syncCorpusSource(did, body);
+    const result = await syncCorpusSource(did, body, ...corpusSessionContext(auth.identity));
     return NextResponse.json(result);
   } catch (err) {
     if (err instanceof CorpusServiceError) {

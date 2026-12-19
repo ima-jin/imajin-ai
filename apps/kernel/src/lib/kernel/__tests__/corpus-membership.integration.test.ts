@@ -38,6 +38,11 @@ import { POST as addMember } from '@/app/auth/api/groups/[groupDid]/controllers/
 import { DELETE as removeMember } from '@/app/auth/api/groups/[groupDid]/controllers/[controllerDid]/route';
 import { POST as corpusPost, GET as corpusGet } from '@/app/auth/api/corpus/[operation]/route';
 import { listRecordEventsForPrincipal } from '../../jin/record-events';
+import { POST as dashboardLoad } from '@/app/auth/corpus/api/load/route';
+import { POST as dashboardSync } from '@/app/auth/corpus/api/sync/route';
+import { POST as dashboardSyncConfig } from '@/app/auth/corpus/api/sync-config/route';
+import { DELETE as dashboardRemove } from '@/app/auth/corpus/api/source/route';
+import { GET as dashboardStatus } from '@/app/auth/corpus/api/status/route';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 const ORG = 'did:imajin:org';
@@ -263,6 +268,32 @@ describe('live org corpus membership through real routes and MCP', () => {
     expect((await corpusGet(request('GET', url), context)).status).toBe(403);
     await grant();
     expect((await corpusGet(request('GET', url), context)).status).toBe(200);
+  });
+  it.each([
+    ['load', dashboardLoad, { source: 'github:example/repo' }],
+    ['sync', dashboardSync, { source: 'github:example/repo' }],
+    ['sync-config', dashboardSyncConfig, { source: 'github:example/repo', syncIntervalMinutes: 60 }],
+    ['source', dashboardRemove, { source: 'github:example/repo' }],
+  ] as const)('dashboard %s does not bypass the member write boundary through acting-as', async (path, handler, body) => {
+    await add();
+    signedIn(MEMBER, { actingAs: ORG });
+    const response = await handler(request(path === 'source' ? 'DELETE' : 'POST', `/auth/corpus/api/${path}`, body));
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain('corpus:write');
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    signedIn(OWNER, { actingAs: ORG });
+    expect((await handler(request(path === 'source' ? 'DELETE' : 'POST', `/auth/corpus/api/${path}`, body))).status)
+      .toBe(path === 'load' ? 201 : 200);
+  });
+  it('dashboard status checks live membership and preserves source owner in acting-as context', async () => {
+    await add();
+    signedIn(MEMBER, { actingAs: ORG });
+    const response = await dashboardStatus(request('GET', '/auth/corpus/api/status'));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ threadCount: 1 });
+    await remove();
+    signedIn(MEMBER, { actingAs: ORG });
+    expect((await dashboardStatus(request('GET', '/auth/corpus/api/status'))).status).toBe(403);
   });
   it('org Record exposes both actors and principal after removal, never to personal/other-org views', async () => {
     await add();

@@ -45,7 +45,7 @@ async function corpusRequest(
   try {
     return path === '/search'
       ? await searchCorpus(did, body as CorpusSearchParams, context)
-      : await requestCorpus(method, did, scope, path, body, context?.targetDid, context?.tool, context);
+      : await requestCorpus(method, did, scope, path, body, context?.targetDid, context);
   } catch (error) {
     if (error instanceof CorpusServiceError) {
       error.message = `corpus_service_error: ${error.status} ${error.message}`;

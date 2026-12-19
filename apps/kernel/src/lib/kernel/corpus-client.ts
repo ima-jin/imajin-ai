@@ -121,10 +121,9 @@ export async function corpusRequest(
   path: string,
   body?: unknown,
   targetDid?: string,
-  tool?: string,
-  context?: CorpusCallContext,
+  operation?: string | CorpusCallContext,
 ): Promise<unknown> {
-  const result = await corpusHttpRequest(method, did, scope, path, body, targetDid, tool, context);
+  const result = await corpusHttpRequest(method, did, scope, path, body, targetDid, operation);
   if (!result.ok) {
     throw new CorpusServiceError(result.status, corpusErrorMessage(result));
   }
@@ -143,9 +142,13 @@ async function readGrantedCorpora<T>(did: string, read: (ownerDid: string) => Pr
   return values;
 }
 
-export async function fetchCorpusStatus(did: string): Promise<CorpusStatus> {
-  const statuses = await readGrantedCorpora(did, ownerDid =>
-    corpusRequest('GET', did, 'corpus:read', '/status', undefined, ownerDid) as Promise<CorpusStatus>);
+export async function fetchCorpusStatus(did: string, context?: CorpusCallContext): Promise<CorpusStatus> {
+  const statuses = context
+    ? [{ ownerDid: context.memberDid ?? did, value: await corpusRequest(
+      'GET', did, 'corpus:read', '/status', undefined, undefined, { ...context, tool: 'corpus_status' },
+    ) as CorpusStatus }]
+    : await readGrantedCorpora(did, ownerDid =>
+      corpusRequest('GET', did, 'corpus:read', '/status', undefined, ownerDid) as Promise<CorpusStatus>);
   const sources = await Promise.all(statuses.flatMap(({ value, ownerDid }) => value.sources.map(async source => {
     const bound = { ...source, ownerDid };
     if (!source.source.startsWith('github:') || !source.credentialRef?.startsWith('github:')) return bound;
@@ -177,7 +180,7 @@ export async function searchCorpus(
   context: CorpusCallContext & { targetDid?: string; tool?: string } = {},
 ): Promise<CorpusSearchResult> {
   if (params.source || context.targetDid !== undefined || context.memberDid || context.actorDid) {
-    return corpusRequest('POST', did, 'corpus:read', '/search', params, context.targetDid, context.tool, context) as Promise<CorpusSearchResult>;
+    return corpusRequest('POST', did, 'corpus:read', '/search', params, context.targetDid, context) as Promise<CorpusSearchResult>;
   }
   const responses = await readGrantedCorpora(did, ownerDid =>
     corpusRequest('POST', did, 'corpus:read', '/search', params, ownerDid, context.tool) as Promise<CorpusSearchResult>);
@@ -211,20 +214,20 @@ function mergeSearchResults(responses: CorpusSearchResult[], params: CorpusSearc
 }
 
 /** `POST /corpus/:did/ingest` — load a new source into the corpus. */
-export function loadCorpusSource(did: string, body: unknown): Promise<unknown> {
-  return corpusRequest('POST', did, 'corpus:write', '/ingest', body);
+export function loadCorpusSource(did: string, body: unknown, context?: CorpusCallContext): Promise<unknown> {
+  return corpusRequest('POST', did, 'corpus:write', '/ingest', body, undefined, { ...context, tool: 'corpus_load' });
 }
 
 /** `POST /corpus/:did/sync` — trigger an incremental refresh of a source. */
-export function syncCorpusSource(did: string, body: unknown): Promise<unknown> {
-  return corpusRequest('POST', did, 'corpus:write', '/sync', body);
+export function syncCorpusSource(did: string, body: unknown, context?: CorpusCallContext): Promise<unknown> {
+  return corpusRequest('POST', did, 'corpus:write', '/sync', body, undefined, { ...context, tool: 'corpus_sync' });
 }
 
-export function configureCorpusSync(did: string, body: unknown): Promise<unknown> {
-  return corpusRequest('POST', did, 'corpus:write', '/sync-config', body);
+export function configureCorpusSync(did: string, body: unknown, context?: CorpusCallContext): Promise<unknown> {
+  return corpusRequest('POST', did, 'corpus:write', '/sync-config', body, undefined, { ...context, tool: 'corpus_sync_config' });
 }
 
 /** `DELETE /corpus/:did/source` — remove a source from the corpus. */
-export function deleteCorpusSource(did: string, body: unknown): Promise<unknown> {
-  return corpusRequest('DELETE', did, 'corpus:write', '/source', body);
+export function deleteCorpusSource(did: string, body: unknown, context?: CorpusCallContext): Promise<unknown> {
+  return corpusRequest('DELETE', did, 'corpus:write', '/source', body, undefined, { ...context, tool: 'corpus_source_remove' });
 }
