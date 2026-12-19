@@ -10,6 +10,19 @@ import { GET } from '@/app/connections/api/spec/route';
 const kernelRoot = resolve('apps/kernel');
 
 afterEach(() => vi.restoreAllMocks());
+it('publishes the remote OAuth MCP owner lifecycle and live per-agent tool contract', async () => {
+  vi.spyOn(process, 'cwd').mockReturnValue(kernelRoot);
+  const spec = parse(await (await GET()).text());
+  const manage = spec.paths['/api/upstreams/mcp'];
+  expect(manage.get.security).toEqual([{ cookieAuth: [] }]);
+  expect(manage.post.security).toEqual([{ cookieAuth: [] }]);
+  const actions = manage.post.requestBody.content['application/json'].schema.oneOf;
+  expect(actions.map((action: { properties: { action: { const: string } } }) => action.properties.action.const))
+    .toEqual(['discover', 'start', 'callback', 'approve', 'revoke']);
+  expect(actions[2].properties.code.writeOnly).toBe(true);
+  expect(manage.post.description).toContain('PKCE S256');
+  expect(spec.paths['/api/upstreams/mcp/call'].post.description).toContain('remote-mcp:write');
+});
 it('documents org provider sections with cookie-only admin authority and write-only billing input', async () => {
   vi.spyOn(process, 'cwd').mockReturnValue(kernelRoot);
   const spec = parse(await (await GET()).text());

@@ -87,6 +87,8 @@ export const GRANT_SCOPE_REGISTRY = [
   { scope: 'cloudflare:cache', origin: 'kernel', eventTypes: [] },
   { scope: 'cloudflare:ssl', origin: 'kernel', eventTypes: [] },
   { scope: 'cloudflare:custom-hostnames', origin: 'kernel', eventTypes: [] },
+  { scope: 'remote-mcp:read', origin: 'kernel', eventTypes: [] },
+  { scope: 'remote-mcp:write', origin: 'kernel', eventTypes: [] },
 ] as const satisfies readonly {
   scope: string;
   origin: 'mcp' | 'kernel';

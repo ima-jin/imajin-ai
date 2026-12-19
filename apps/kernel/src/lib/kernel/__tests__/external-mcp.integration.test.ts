@@ -120,6 +120,11 @@ import { GET as PROVIDER_GET, POST as PROVIDER_POST, PUT as PROVIDER_PUT, DELETE
 import { GET as PERSONAL_MODELS } from '@/app/anthropic/api/models/route';
 import { POST as PERSONAL_BILLING } from '@/app/anthropic/api/billing-key/route';
 import { loadOrgPickerCredentials } from '../org-provider-management';
+import { oauthMcpFixture, fixtureResource } from './remote-mcp-fixture';
+import { GET as REMOTE_GET, POST as REMOTE_MANAGE } from '@/app/connections/api/upstreams/mcp/route';
+import { POST as REMOTE_CALL } from '@/app/connections/api/upstreams/mcp/call/route';
+import { REMOTE_READ, REMOTE_WRITE } from '../remote-mcp';
+import { sealExternalMcpBundle } from '../external-mcp';
 
 const tables = [identities, identityMembers, delegationGrants, delegationGrantCapabilities, attestations, channelLinks, agentProvisions, registryApps, connectors, orgConnectionSuspensions, orgConnectionEvents,
   vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests, orgConnectionMemberGrants];
@@ -144,6 +149,203 @@ function tableSql(table: PgTable) {
   });
   return `CREATE TABLE "${config.schema}"."${config.name}" (${fields.join(',')})`;
 }
+
+describe('remote OAuth MCP: real sealed custody and live per-agent consent', () => {
+  let fixture: Awaited<ReturnType<typeof oauthMcpFixture>>;
+  const agent = () => `did:imajin:remoteagent${sequence}`;
+  const owner = () => h.identity.actingAs ?? member;
+  beforeEach(async () => {
+    fixture = await oauthMcpFixture();
+    vi.stubEnv('APP_URL', 'https://kernel.test');
+    await database.update(identities).set({ subtype: 'human' }).where(eq(identities.id, member));
+    await database.insert(identities).values({ id: agent(), publicKey: keys.publicKey, scope: 'actor', subtype: 'agent' });
+    h.upstream.mockImplementation((url, init) => {
+      expect(h.openTransactions).toBe(0);
+      return fixture.fetch(url, init);
+    });
+  });
+  afterEach(async () => {
+    h.secrets.push(fixture.state.access, fixture.state.refresh);
+    await fixture.close();
+  });
+  async function manage(input?: unknown, headers: Record<string, string> = {}) {
+    return call(input ? REMOTE_MANAGE : REMOTE_GET, input ? 'POST' : 'GET', input, headers);
+  }
+  async function grant(ownerDid: string, write = false) {
+    const id = `remotegrant${sequence}`;
+    await database.insert(delegationGrants).values({
+      id, agentDid: agent(), delegatorDid: ownerDid, audience: { type: 'all' },
+      issuedAt: new Date(), expiresAt: new Date(Date.now() + 3600_000), status: 'active', onBehalfOf: [],
+    });
+    await database.insert(delegationGrantCapabilities).values([
+      { id: `${id}read`, grantId: id, capability: REMOTE_READ, status: 'active' },
+      ...(write ? [{ id: `${id}write`, grantId: id, capability: REMOTE_WRITE, status: 'active' }] : []),
+    ]);
+  }
+  async function review(scopes?: string[]) {
+    const started = await manage({ action: 'start', url: fixtureResource, agentDid: agent(), ...(scopes ? { scopes } : {}) });
+    expect(started.status).toBe(200);
+    const authorize = new URL(started.body.authorizeUrl);
+    fixture.state.challenge = authorize.searchParams.get('code_challenge')!;
+    fixture.state.scopes = authorize.searchParams.get('scope')!;
+    const state = authorize.searchParams.get('state')!;
+    const reviewed = await manage({ action: 'callback', state, code: fixture.state.code });
+    expect(reviewed.status).toBe(200);
+    h.secrets.push(fixture.state.access, fixture.state.refresh);
+    return { ...reviewed.body, state };
+  }
+  async function approved(write = false) {
+    const ownerDid = owner();
+    const reviewed = await review(write ? ['read', 'act'] : undefined);
+    const result = await manage({ action: 'approve', id: reviewed.id, binding: reviewed.binding,
+      tools: write ? ['read_record', 'write_record'] : ['read_record'] });
+    expect(result.status).toBe(200);
+    await grant(ownerDid, write);
+    return { ...reviewed, ownerDid };
+  }
+  async function invoke(connection: { id: string; ownerDid: string }, name = 'read_record') {
+    h.identity = { id: agent(), scope: 'actor', subtype: 'agent' };
+    return call(REMOTE_CALL, 'POST', { ownerDid: connection.ownerDid, id: connection.id, name, arguments: {} });
+  }
+  it.each([false, true])('connects and approves for the verified personal/org owner (org=%s), never exposing tokens', async orgContext => {
+    if (orgContext) {
+      await database.update(identityMembers).set({ role: 'admin' }).where(eq(identityMembers.memberDid, member));
+      h.identity = { ...h.identity, actingAs: org, actingAsRole: 'admin' };
+    }
+    const connection = await approved();
+    const status = await manage();
+    expect(status.body.connections).toHaveLength(1);
+    expect(status.headers.get('cache-control')).toBe('private, no-store');
+    const [row] = await database.select().from(connectors).where(eq(connectors.ownerDid, connection.ownerDid));
+    expect(row.loadedByDid).toBe(member);
+    expect(row.ownerDid).toBe(orgContext ? org : member);
+    await expect(loadAndUnseal(row.sealedKeyField!)).rejects.toThrow('in-process purpose grant');
+    const current = await authorizeExternalMcp({ memberDid: connection.ownerDid }, { provider: row.provider, scope: REMOTE_READ });
+    expect(credentialHash(JSON.parse(current.credential).tokens.accessToken)).toBe(credentialHash(fixture.state.access));
+    expect((await invoke(connection)).status).toBe(200);
+    const before = fixture.state.calls.length;
+    expect((await invoke(connection, 'write_record')).status).toBe(403);
+    expect(fixture.state.calls).toHaveLength(before);
+    expect((await invoke(connection, 'unknown')).status).toBe(403);
+  });
+  it('requires explicit write scopes, selected tools and a separate live write grant', async () => {
+    const reviewed = await review();
+    expect((await manage({ action: 'approve', id: reviewed.id, binding: reviewed.binding, tools: ['write_record'] })).status).toBe(400);
+    expect((await manage({ action: 'approve', id: reviewed.id, binding: '0'.repeat(64), tools: ['read_record'] })).status).toBe(403);
+    const connection = await approved(true);
+    expect((await invoke(connection, 'write_record')).status).toBe(200);
+    await database.update(delegationGrantCapabilities).set({ status: 'revoked' })
+      .where(eq(delegationGrantCapabilities.id, `remotegrant${sequence}write`));
+    const before = fixture.state.calls.length;
+    expect((await invoke(connection, 'write_record')).status).toBe(403);
+    expect(fixture.state.calls).toHaveLength(before);
+  });
+  it.each(['grant', 'capability', 'expiry', 'audience', 'identity', 'custody', 'approval', 'other-agent'])(
+    'checks live %s on every call', async boundary => {
+      const connection = await approved();
+      expect((await invoke(connection)).status).toBe(200);
+      if (boundary === 'grant') await database.update(delegationGrants).set({ status: 'revoked' }).where(eq(delegationGrants.agentDid, agent()));
+      if (boundary === 'capability') await database.update(delegationGrantCapabilities).set({ status: 'revoked' }).where(eq(delegationGrantCapabilities.grantId, `remotegrant${sequence}`));
+      if (boundary === 'expiry') await database.update(delegationGrants).set({ expiresAt: new Date(0) }).where(eq(delegationGrants.agentDid, agent()));
+      if (boundary === 'audience') await database.update(delegationGrants).set({ audience: { type: 'dids', values: [org] } }).where(eq(delegationGrants.agentDid, agent()));
+      if (boundary === 'identity') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, member));
+      if (boundary === 'custody') await database.update(vaultDelegationGrants).set({ status: 'revoked' }).where(eq(vaultDelegationGrants.subject, member));
+      if (boundary === 'approval') {
+        h.identity = { id: member, scope: 'actor', subtype: 'human' };
+        expect((await manage({ action: 'revoke', id: connection.id })).status).toBe(200);
+      }
+      if (boundary === 'other-agent') connection.ownerDid = org;
+      const before = fixture.state.calls.length;
+      expect((await invoke(connection)).status).toBe(403);
+      expect(fixture.state.calls).toHaveLength(before);
+    });
+  it('refreshes only in sealed custody and a revoked approval cannot be resurrected by a late refresh', async () => {
+    const connection = await approved();
+    const [row] = await database.select().from(connectors).where(eq(connectors.ownerDid, member));
+    const target = { provider: row.provider, scope: REMOTE_READ };
+    const context = await authorizeExternalMcp({ memberDid: member }, target);
+    const bundle = JSON.parse(context.credential);
+    bundle.tokens.expiresAt = 0;
+    await sealExternalMcpBundle(member, bundle, target, { expectedField: context.sealedKeyField, loadedByDid: member });
+    expect((await invoke(connection)).status).toBe(200);
+    expect(fixture.state.tokenForms.at(-1)?.get('grant_type')).toBe('refresh_token');
+    const refreshed = await authorizeExternalMcp({ memberDid: member }, target);
+    const updated = JSON.parse(refreshed.credential);
+    updated.tokens.expiresAt = 0;
+    await sealExternalMcpBundle(member, updated, target, { expectedField: refreshed.sealedKeyField, loadedByDid: member });
+    let resume!: () => void; let arrived!: () => void;
+    const waiting = new Promise<void>(resolve => { arrived = resolve; });
+    fixture.state.tokenWait = () => { arrived(); return new Promise<void>(resolve => { resume = resolve; }); };
+    const pending = invoke(connection);
+    await waiting;
+    h.identity = { id: member, scope: 'actor', subtype: 'human' };
+    expect((await manage({ action: 'revoke', id: connection.id })).status).toBe(200);
+    resume();
+    expect((await pending).status).toBe(409);
+    expect((await invoke(connection)).status).toBe(403);
+    const [retained] = await database.select().from(connectors).where(eq(connectors.id, row.id));
+    expect(retained.status).toBe('revoked');
+  });
+  it('rejects callback tamper/replay, unapproved calls, invalid tools and malformed input', async () => {
+    const reviewed = await review();
+    await grant(member);
+    const connection = { id: reviewed.id, ownerDid: member };
+    expect((await invoke(connection)).status).toBe(403);
+    h.identity = { id: member, scope: 'actor', subtype: 'human' };
+    expect((await manage({ action: 'callback', state: reviewed.state, code: fixture.state.code })).status).toBe(403);
+    for (const tools of [[], ['unknown'], ['read_record', 'read_record']]) {
+      expect((await manage({ action: 'approve', id: reviewed.id, binding: reviewed.binding, tools })).status).toBe(400);
+    }
+    for (const body of [{ action: 'wat' }, { action: 'start', url: fixtureResource, agentDid: 'bad' }, { action: 'revoke', id: 'bad' }]) {
+      expect((await manage(body)).status).toBe(400);
+    }
+  });
+  it('refuses non-admin org, disallowed org service, agent management and unauthenticated callers without fallback', async () => {
+    h.identity = { ...h.identity, actingAs: org, actingAsRole: 'admin' };
+    expect((await manage()).status).toBe(403);
+    await database.update(identityMembers).set({ role: 'admin', allowedServices: ['pay'] }).where(eq(identityMembers.memberDid, member));
+    expect((await manage()).status).toBe(403);
+    h.identity = { id: agent(), scope: 'actor', subtype: 'agent' };
+    expect((await manage()).status).toBe(403);
+    h.identity = { id: member, scope: 'actor', subtype: 'human' };
+    expect((await call(REMOTE_CALL, 'POST', {})).status).toBe(403);
+    h.authError = true;
+    expect((await manage()).status).toBe(401);
+    expect((await call(REMOTE_CALL, 'POST', {})).status).toBe(401);
+    expect(h.upstream).not.toHaveBeenCalled();
+  });
+  it('refuses cross-origin lifecycle requests before changing custody', async () => {
+    const before = await permanentState();
+    expect((await manage({ action: 'start', url: fixtureResource, agentDid: agent() }, { origin: 'https://foreign.test' })).status).toBe(403);
+    expect(await permanentState()).toBe(before);
+    expect(h.upstream).not.toHaveBeenCalled();
+  });
+  it.each(['tampered', 'expired', 'other-owner', 'revoked'])('rejects %s callback state before code exchange', async boundary => {
+    const started = await manage({ action: 'start', url: fixtureResource, agentDid: agent() });
+    expect(started.status).toBe(200);
+    const authorize = new URL(started.body.authorizeUrl);
+    let state = authorize.searchParams.get('state')!;
+    const id = started.body.id;
+    if (boundary === 'tampered') {
+      const nonce = state.split('.')[1];
+      state = `${id}.${nonce.startsWith('a') ? 'b' : 'a'}${nonce.slice(1)}`;
+    }
+    if (boundary === 'other-owner') {
+      await database.update(identityMembers).set({ role: 'admin' }).where(eq(identityMembers.memberDid, member));
+      h.identity = { ...h.identity, actingAs: org, actingAsRole: 'admin' };
+    }
+    if (boundary === 'revoked') expect((await manage({ action: 'revoke', id })).status).toBe(200);
+    if (boundary === 'expired') {
+      const provider = `remote-mcp-${id}`;
+      const context = await authorizeExternalMcp({ memberDid: member }, { provider, scope: REMOTE_READ });
+      const bundle = JSON.parse(context.credential);
+      bundle.flow.expiresAt = 0;
+      await sealExternalMcpBundle(member, bundle, { provider, scope: REMOTE_READ }, { expectedField: context.sealedKeyField, loadedByDid: member });
+    }
+    expect((await manage({ action: 'callback', state, code: fixture.state.code })).status).toBe(403);
+    expect(fixture.state.tokenForms).toHaveLength(0);
+  });
+});
 async function memberStatus(query = `orgDid=${encodeURIComponent(org)}`, headers: Record<string, string> = {}) {
   const response = await READ_MEMBER_STATUS(new NextRequest(`https://kernel.test/connections/api/org-held/status?${query}`, { headers }));
   const body = await response.json();
