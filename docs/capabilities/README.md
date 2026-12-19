@@ -16,8 +16,8 @@ Snapshot: **2026-11-09**, source commit
 `d905c286816f975d3ef5ed79564d5c274c4b91bd`. The authoritative records are in
 [`capabilities.yaml`](capabilities.yaml): 77 actions, all three current apps
 (`kernel`, `corpus`, `broker-agent`), all 102 `page.tsx` files, all served specs,
-and all 30 shared packages. A capability is an action someone can take; several
-routes often implement one action. The coverage index includes aliases,
+and all shared packages in the coverage index. A capability is an action someone
+can take; several routes often implement one action. The coverage index includes aliases,
 redirects and dev-only previews without pretending they are additional products.
 
 Entry points are representative UI paths and main API operations, not an

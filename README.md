@@ -52,6 +52,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 - Review app upstream consent, share media through authenticated recipient claims, inspect collecting documents and signed approvals, and attribute content or settle supported payments through the [integration guide](docs/developer-guide.md).
 - Search or manage a [corpus](apps/corpus/README.md) under live owner-issued delegation, with scheduled sync, verified GitHub webhooks and decision-filtered evidence; source removal hides content while retaining signed history.
 - Reconcile signed incurred usage with independently authorized billed statements; [cost reporting](docs/DEVELOPER.md#incurred-only-cost-reports) explains emitter health, eligibility and limits.
+  [Local compute metering](packages/usage-emitter-local-compute/README.md) records infrastructure units separately from dollar pricing.
 
 The [kernel guide](apps/kernel/README.md) owns detailed capabilities and limits. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md). Source support is not deployment or live acceptance evidence.
 
@@ -135,6 +136,7 @@ The external [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin
 | [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference and MCP transport; plugin-supplied GitHub messenger | Workspace-only (not on public npm) |
 | [`@imajin/openclaw-reflex-guard`](packages/openclaw-reflex-guard/package.json) | Deterministic outbound instruction checks and reflex scaffold | Workspace-only (not on public npm) |
 | [`@imajin/usage-emitter-claude-code`](packages/usage-emitter-claude-code/package.json) | External incurred-usage observations from local harness sessions | Workspace-only (not on public npm) |
+| [`@imajin/usage-emitter-local-compute`](packages/usage-emitter-local-compute/README.md) | Host-identity observations of direct local compute in native infrastructure units | Workspace-only (not on public npm) |
 
 ## Project status
 

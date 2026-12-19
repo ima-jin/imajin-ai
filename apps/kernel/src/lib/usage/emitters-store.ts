@@ -52,13 +52,15 @@ export async function listEmittersForIssuer(issuerDid: string): Promise<UsageEmi
 /**
  * Register or update an emitter. Upserts on `source` (the primary key), so
  * re-registering the same source refreshes its row rather than erroring.
+ * A different issuer cannot take over an existing source: the conflict
+ * predicate enforces ownership atomically, returning undefined on refusal.
  *
  * Callers (the `PUT /usage/api/emitters` route) are responsible for forcing
  * `issuerDid` to the authenticated caller's own effective DID before calling
- * this — this module does not itself enforce ownership, matching the
- * `connector-registry-store.ts` precedent of keeping auth in the route.
+ * this — request authentication stays in the route; this module preserves
+ * the existing source-to-issuer binding inside the database write.
  */
-export async function upsertEmitter(reg: EmitterRegistration): Promise<UsageEmitter> {
+export async function upsertEmitter(reg: EmitterRegistration): Promise<UsageEmitter | undefined> {
   const now = new Date();
   const [row] = await db
     .insert(usageEmitters)
@@ -76,6 +78,7 @@ export async function upsertEmitter(reg: EmitterRegistration): Promise<UsageEmit
     })
     .onConflictDoUpdate({
       target: usageEmitters.source,
+      setWhere: eq(usageEmitters.issuerDid, reg.issuerDid),
       set: {
         reader: reg.reader,
         issuerDid: reg.issuerDid,

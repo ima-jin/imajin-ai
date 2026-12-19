@@ -6,17 +6,16 @@
  * between them (`lib/usage/reconciliation.ts`), and the most recent
  * `usage.rollup` attestation signed inside the window.
  *
- * Auth: `requireAuth` + `resolveActingDid` — same "owner, or a registered
- * agent already delegated via `actingFor`" rule `usage/api/rollups/route.ts`
- * uses. `did` defaults to the caller's own effective DID; supplying a
- * different one is Forbidden.
+ * Auth: `resolveEffectiveDid` preserves personal/acting-org sessions and
+ * delegated principals. Scoped app-service callers may read their own DID.
+ * `did` defaults to that effective DID; any different DID is Forbidden.
  *
  * `window` (optional): `YYYY-MM` (a calendar month) or
  * `YYYY-MM-DD..YYYY-MM-DD` (an inclusive date range), both UTC. Defaults to
  * the current UTC month.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, resolveActingDid } from '@imajin/auth';
+import { resolveEffectiveDid } from '@imajin/auth';
 import { corsHeaders, corsOptions } from '@/src/lib/kernel/cors';
 import { createLogger } from '@imajin/logger';
 import { readUsageSummary } from '@/src/lib/usage/summary';
@@ -34,11 +33,13 @@ export function OPTIONS(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const cors = corsHeaders(request);
 
-  const authResult = await requireAuth(request);
-  if ('error' in authResult) {
+  const authResult = await resolveEffectiveDid(request, {
+    scope: 'infer:usage-read', service: 'usage', allowServiceIdentity: true,
+  });
+  if (!authResult.ok) {
     return NextResponse.json({ error: authResult.error }, { status: authResult.status, headers: cors });
   }
-  const effectiveDid = resolveActingDid(authResult.identity);
+  const effectiveDid = authResult.effectiveDid;
 
   const { searchParams } = new URL(request.url);
   const did = searchParams.get('did') ?? effectiveDid;

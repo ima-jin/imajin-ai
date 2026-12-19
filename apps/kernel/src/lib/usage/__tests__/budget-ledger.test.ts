@@ -7,11 +7,11 @@ import { makeAgentRun } from '../../warp/__tests__/run-fixture';
 import { computeCostUsd } from '../../inference/pricing';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
-const { select, getClient, publish } = vi.hoisted(() => ({ select: vi.fn(), getClient: vi.fn(), publish: vi.fn() }));
+const { select, insert, getClient, publish } = vi.hoisted(() => ({ select: vi.fn(), insert: vi.fn(), getClient: vi.fn(), publish: vi.fn() }));
 vi.mock('@imajin/db', () => ({ getClient }));
 vi.mock('@/src/lib/inference/usage-ledger', () => ({ publishUsageIncurred: publish }));
 vi.mock('@/src/db', async () => ({
-  db: { select },
+  db: { select, insert },
   ...await import('../../../db/schemas/usage'),
   ...await import('../../../db/schemas/auth'),
 }));
@@ -55,6 +55,7 @@ beforeAll(async () => {
   `);
   const ledger = drizzle(pg);
   select.mockImplementation(fields => ledger.select(fields));
+  insert.mockImplementation(table => ledger.insert(table));
   getClient.mockReturnValue(Object.assign(taggedSql, { json: (value: unknown) => JSON.stringify(value) }));
   publish.mockResolvedValue(undefined);
   // Fixtures are real ledger rows; production SQL performs every filter,
@@ -82,6 +83,52 @@ beforeAll(async () => {
   `, [OWNER, SINCE.toISOString(), NOW.toISOString()]);
 });
 afterAll(async () => { await pg?.close(); });
+
+it('keeps a claimed host emitter bound to its box DID under personal/org/other-box re-registration attempts', async () => {
+  const { upsertEmitter, getEmitter } = await import('../emitters-store');
+  const host = 'did:imajin:gx10-compute';
+  const registration = { source: 'infra:gx10:corpus', reader: 'local-compute-response', issuerDid: host };
+  expect(await upsertEmitter(registration)).toMatchObject({ issuerDid: host });
+  for (const issuerDid of ['did:imajin:personal', 'did:imajin:org', 'did:imajin:other-box']) {
+    expect(await upsertEmitter({ ...registration, issuerDid, reader: 'replacement' })).toBeUndefined();
+    expect(await getEmitter(registration.source)).toMatchObject({ issuerDid: host, reader: registration.reader });
+  }
+  expect(await upsertEmitter({ ...registration, cadence: '30s' })).toMatchObject({ issuerDid: host, cadence: '30s' });
+});
+
+it('shows daily zero-cost corpus/Whisper quantities for each effective principal, excluding errors and out-of-window/foreign rows', async () => {
+  const { mapObservation } = await import('../../../../../../packages/usage-emitter-local-compute/src/mapper');
+  for (const principal of ['did:imajin:personal-compute', 'did:imajin:org-compute']) {
+    const fixtures = [
+      { host: 'gx10', service: 'corpus', payload: {}, requestId: `${principal}-corpus` },
+      { host: 'imajin-ml', service: 'whisper', payload: { duration_seconds: 12.5 }, requestId: `${principal}-whisper` },
+    ] as const;
+    for (const fixture of fixtures) {
+      const row = mapObservation({ ...fixture, timestamp: '2026-12-18T12:00:00Z', sessionId: 'run-3139' }, fixture.payload);
+      await pg.query(`INSERT INTO usage.incurred
+        (id, principal_did, source, resource, provider, model, quantity, unit, cost_usd, session_id, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [row.external_id, principal, row.source, row.resource, row.provider, row.model, row.quantity, row.unit, row.cost_usd, row.session_id, row.ts]);
+    }
+    await pg.query(`INSERT INTO usage.incurred
+      (id, principal_did, source, resource, provider, model, quantity, unit, cost_usd, status, created_at)
+      VALUES
+        ($1, $2, 'infra:gx10:corpus', 'infra:gx10/corpus', 'local', 'local', 999, 'requests', 0, 'error', '2026-12-18T12:00:00Z'),
+        ($3, $2, 'infra:gx10:corpus', 'infra:gx10/corpus', 'local', 'local', 999, 'requests', 0, NULL, '2026-12-19T00:00:00Z')`,
+    [`${principal}-failed`, principal, `${principal}-future`]);
+  }
+  for (const principalDid of ['did:imajin:personal-compute', 'did:imajin:org-compute']) {
+    const summary = await readUsageSummary({
+      principalDid, from: new Date('2026-12-18T00:00:00Z'), to: new Date('2026-12-19T00:00:00Z'),
+      windowLabel: '2026-12-18..2026-12-18',
+    });
+    expect(summary.incurred.total).toBe(0);
+    expect(summary.incurred.quantities).toEqual([
+      { source: 'infra:gx10:corpus', resource: 'infra:gx10/corpus', unit: 'requests', quantity: 1 },
+      { source: 'infra:imajin-ml:whisper', resource: 'infra:imajin-ml/whisper', unit: 'audio_seconds', quantity: 12.5 },
+    ]);
+  }
+});
 
 it('reads incurred-only estimates, unknown pricing and exact date bounds independently of legacy billed/drift and window', async () => {
   const query = {

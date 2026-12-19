@@ -47,6 +47,37 @@ beforeEach(() => {
 });
 
 describe('resolveEffectiveDid — bearer-only app token (#1812)', () => {
+  it('uses the scoped app-service DID only when the owning route explicitly opts in', async () => {
+    const service = { appAuth: { appDid: APP_DID, userDid: '', scopes: ['usage:emitters-manage'], isServiceToken: true } };
+    mockRequireAppAuth.mockResolvedValue(service);
+    mockRequireAuth.mockResolvedValueOnce({ error: 'Unauthorized', status: 401 });
+    expect(await resolveEffectiveDid(makeRequest(), { scope: 'usage:emitters-manage', service: 'usage' })).toMatchObject({ ok: false });
+    const request = makeRequest({ authorization: 'Bearer service-token' });
+    expect(await resolveEffectiveDid(request, { scope: 'usage:emitters-manage', service: 'usage', allowServiceIdentity: true }))
+      .toEqual({ ok: true, effectiveDid: APP_DID, via: 'app', composedBy: null });
+    expect(mockRequireAppAuth).toHaveBeenCalledWith(request, { scope: 'usage:emitters-manage' });
+  });
+
+  it('keeps user-delegated personal/org subjects rather than the app DID when opted in', async () => {
+    for (const userDid of [SESSION_DID, 'did:imajin:org']) {
+      mockRequireAppAuth.mockResolvedValueOnce(appAuthSuccess(userDid));
+      expect(await resolveEffectiveDid(makeRequest({ authorization: 'Bearer app-token' }), {
+        scope: 'infer:usage-read', service: 'usage', allowServiceIdentity: true,
+      })).toMatchObject({ ok: true, effectiveDid: userDid });
+    }
+  });
+
+  it('does not bypass a service scope or act-as refusal', async () => {
+    mockRequireAppAuth.mockResolvedValueOnce({ error: 'Scope refused', status: 403 });
+    expect(await resolveEffectiveDid(makeRequest({ authorization: 'Bearer service-token' }), {
+      scope: 'infer:usage-read', service: 'usage', allowServiceIdentity: true,
+    })).toEqual({ ok: false, status: 403, error: 'Scope refused' });
+    mockRequireAuth.mockResolvedValueOnce({ error: 'Act-as refused', status: 403 });
+    expect(await resolveEffectiveDid(makeRequest({ 'x-acting-as': 'did:imajin:org' }), {
+      scope: 'infer:usage-read', service: 'usage', allowServiceIdentity: true,
+    })).toEqual({ ok: false, status: 403, error: 'Act-as refused' });
+  });
+
   it('AgriFortress shape: a bearer app token with the granted scope resolves the app branch without any legacy header', async () => {
     mockRequireAppAuth.mockResolvedValueOnce(appAuthSuccess());
 

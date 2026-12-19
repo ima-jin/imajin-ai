@@ -2,14 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  requireAuth: vi.fn(),
+  resolveEffectiveDid: vi.fn(),
   readUsageSummary: vi.fn(),
   logError: vi.fn(),
 }));
 
 vi.mock('@imajin/auth', () => ({
-  requireAuth: mocks.requireAuth,
-  resolveActingDid: (identity: { actingFor?: string; id: string }) => identity.actingFor ?? identity.id,
+  resolveEffectiveDid: mocks.resolveEffectiveDid,
 }));
 
 vi.mock('@imajin/logger', () => ({ createLogger: () => ({ error: mocks.logError, info: vi.fn(), warn: vi.fn() }) }));
@@ -32,7 +31,7 @@ function makeReq(url: string): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.requireAuth.mockResolvedValue({ identity: { id: OWNER_DID } });
+  mocks.resolveEffectiveDid.mockResolvedValue({ ok: true, effectiveDid: OWNER_DID, via: 'session' });
   mocks.readUsageSummary.mockResolvedValue({
     did: OWNER_DID,
     window: '2026-08',
@@ -46,6 +45,29 @@ beforeEach(() => {
 });
 
 describe('GET /usage/api/summary', () => {
+  it.each(['did:imajin:business', 'did:imajin:gx10-compute'])('reads quantities only for effective org/service identity %s', async (effectiveDid) => {
+    mocks.resolveEffectiveDid.mockResolvedValueOnce({ ok: true, effectiveDid });
+    const response = await GET(makeReq('https://kernel.test/usage/api/summary?window=2026-12-18..2026-12-18'));
+    expect(response.status).toBe(200);
+    expect(mocks.resolveEffectiveDid).toHaveBeenCalledWith(expect.anything(), {
+      scope: 'infer:usage-read', service: 'usage', allowServiceIdentity: true,
+    });
+    expect(mocks.readUsageSummary).toHaveBeenCalledWith(expect.objectContaining({ principalDid: effectiveDid }));
+  });
+
+  it('does not allow an acting org to select the raw personal DID', async () => {
+    mocks.resolveEffectiveDid.mockResolvedValueOnce({ ok: true, effectiveDid: 'did:imajin:business' });
+    const response = await GET(makeReq(`https://kernel.test/usage/api/summary?did=${OWNER_DID}`));
+    expect(response.status).toBe(403);
+    expect(mocks.readUsageSummary).not.toHaveBeenCalled();
+  });
+
+  it('returns a permission refusal without querying quantities', async () => {
+    mocks.resolveEffectiveDid.mockResolvedValueOnce({ ok: false, error: 'Forbidden', status: 403 });
+    expect((await GET(makeReq('https://kernel.test/usage/api/summary'))).status).toBe(403);
+    expect(mocks.readUsageSummary).not.toHaveBeenCalled();
+  });
+
   it.each([
     { failure: new TypeError('synthetic-private-marker'), errorType: 'TypeError' },
     { failure: 'synthetic-private-marker', errorType: 'string' },
@@ -111,7 +133,7 @@ describe('GET /usage/api/summary', () => {
     expect(mocks.readUsageSummary).not.toHaveBeenCalled();
   });
   it('fails closed on auth failure', async () => {
-    mocks.requireAuth.mockResolvedValueOnce({ error: 'Unauthorized', status: 401 });
+    mocks.resolveEffectiveDid.mockResolvedValueOnce({ ok: false, error: 'Unauthorized', status: 401 });
 
     const res = await GET(makeReq('https://kernel.test/usage/api/summary'));
 
@@ -126,7 +148,7 @@ describe('GET /usage/api/summary', () => {
   });
 
   it('allows a registered agent (actingFor) to read its principal\'s summary', async () => {
-    mocks.requireAuth.mockResolvedValueOnce({ identity: { id: AGENT_DID, actingFor: OWNER_DID } });
+    mocks.resolveEffectiveDid.mockResolvedValueOnce({ ok: true, effectiveDid: OWNER_DID, composedBy: AGENT_DID, via: 'session' });
 
     const res = await GET(makeReq(`https://kernel.test/usage/api/summary?did=${OWNER_DID}`));
 
