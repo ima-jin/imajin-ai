@@ -5,6 +5,7 @@
  * authorize minting it.
  */
 export function ceremonyAttestationRejection(type: string): string | null {
+  if (type === 'chat.instance.refused') return `Attestation type "${type}" requires chat admission`;
   if (type === 'inference.channel-speaker') return `Attestation type "${type}" requires channel speaker admission`;
   if (type.startsWith('profile.ssh-key.')) return `Attestation type "${type}" requires the profile SSH key ceremony`;
   if (type.startsWith('instance.')) return `Attestation type "${type}" requires the agent instance ceremony`;

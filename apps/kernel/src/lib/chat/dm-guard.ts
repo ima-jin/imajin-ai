@@ -22,11 +22,14 @@ import { eq } from 'drizzle-orm';
 import { db, conversationsV2, identities } from '@/src/db';
 import { dmDid, parseConversationDid } from './conversation-did';
 import { canInitiateDm, DM_CONNECTION_REQUIRED } from './connection-check';
+import { admitInstanceMessage } from './instance-admission';
 
 export interface DmTargetInput {
   /** The conversation DID as supplied by the caller (may be non-canonical). */
   conversationDid: string;
   senderDid: string;
+  /** Verified session member when sending in an organization context. */
+  memberDid?: string;
   /** The other party, when the caller knows it. */
   recipientDid?: string | null;
 }
@@ -132,6 +135,10 @@ export async function canonicalDmConversationDid(
  */
 export async function resolveDmConversationTarget(input: DmTargetInput): Promise<DmTargetResult> {
   const resolved = await resolveDm(input);
+  const admission = await admitInstanceMessage({
+    ...input, requestedDid: input.conversationDid, conversationDid: resolved.conversationDid,
+  });
+  if (!admission.ok) return admission;
 
   if (resolved.exists || !resolved.counterparty) {
     return { ok: true, conversationDid: resolved.conversationDid, exists: resolved.exists };

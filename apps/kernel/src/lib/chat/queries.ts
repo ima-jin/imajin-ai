@@ -234,6 +234,8 @@ export async function readConversationMessages(
 
 export interface SendMessageParams {
   senderDid: string;
+  /** Authenticated session member, distinct from the acting organization. */
+  memberDid?: string;
   senderTier?: string | null;
   senderHandle?: string | null;
   /**
@@ -301,6 +303,7 @@ export async function sendConversationMessage(params: SendMessageParams): Promis
   const target = await resolveDmConversationTarget({
     conversationDid: params.conversationDid,
     senderDid,
+    ...(params.memberDid ? { memberDid: params.memberDid } : {}),
     recipientDid: params.recipientDid ?? null,
   });
   if (!target.ok) {

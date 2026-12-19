@@ -56,6 +56,16 @@ beforeEach(() => {
 });
 
 describe('POST /chat/api/conversations/:id/messages', () => {
+  it('keeps the acting organization and authenticated member distinct, ignoring body selectors', async () => {
+    const org = 'did:imajin:business';
+    h.resolveEffectiveDid.mockResolvedValue({ ok: true, effectiveDid: org, via: 'session', composedBy: null });
+    h.requireAuth.mockResolvedValue({ identity: { id: ALICE, tier: 'established', actingAs: org } });
+    await post({ content: { type: 'text', text: 'hi' }, memberDid: BOB });
+    expect(h.sendConversationMessage).toHaveBeenCalledWith(expect.objectContaining({
+      senderDid: org, memberDid: ALICE,
+    }));
+  });
+
   it('forwards recipientDid so the guard can resolve the canonical thread', async () => {
     const res = await post({ content: { type: 'text', text: 'hi' }, recipientDid: BOB });
 

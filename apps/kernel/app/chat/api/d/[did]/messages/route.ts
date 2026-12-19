@@ -198,6 +198,7 @@ export async function POST(
     const target = await resolveDmConversationTarget({
       conversationDid: requestedDid,
       senderDid: effectiveDid,
+      memberDid: identity.actingFor ?? identity.id,
       recipientDid: recipientDid ?? null,
     });
     if (!target.ok) {

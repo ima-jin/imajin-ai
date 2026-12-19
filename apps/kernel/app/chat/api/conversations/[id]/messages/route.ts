@@ -47,7 +47,7 @@ export async function GET(
 /**
  * POST /api/conversations/:id/messages - Send a message
  */
-type SenderIdentity = { id: string; tier?: Identity['tier']; handle?: string | null };
+type SenderIdentity = { id: string; tier?: Identity['tier']; handle?: string | null; actingFor?: string };
 
 /**
  * Hydrate the full sender identity (tier/handle) from a resolved auth result.
@@ -105,6 +105,7 @@ export async function POST(
 
     const result = await sendConversationMessage({
       senderDid: effectiveDid,
+      memberDid: identity.actingFor ?? identity.id,
       senderTier: identity.tier,
       senderHandle: identity.handle,
       // Dual attribution (#1673): non-null only when an agent composed this
