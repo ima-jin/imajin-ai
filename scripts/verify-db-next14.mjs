@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,14 +8,27 @@ import assert from 'node:assert/strict';
 // Local packing only. Never publishes, changes a version, or touches an app's
 // manifest/lockfile. Run from the kernel checkout after installing dependencies.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+function installedTool(name) {
+  const candidates = [
+    join(dirname(process.execPath), name),
+    `/usr/local/bin/${name}`,
+    `/usr/bin/${name}`,
+    `/opt/pnpm/${name}`,
+  ];
+  const executable = candidates.find(candidate => existsSync(candidate));
+  if (!executable) throw new Error(`Required verification tool is not installed: ${name}`);
+  return executable;
+}
+const npm = installedTool('npm');
+const pnpm = installedTool('pnpm');
 const fixture = mkdtempSync(join(tmpdir(), 'db-next14-'));
 const prepared = join(fixture, 'package');
 const app = join(fixture, 'app-fixture');
 mkdirSync(join(app, 'app', 'api', 'pool'), { recursive: true });
 const run = (command, args, cwd = root) => execFileSync(command, args, { cwd, stdio: 'inherit' });
-run('pnpm', ['--filter', '@imajin/db', 'build']);
-run('node', ['scripts/prepare-npm-publish.mjs', 'packages/db', prepared]);
-const packed = JSON.parse(execFileSync('npm', [
+run(pnpm, ['--filter', '@imajin/db', 'build']);
+run(process.execPath, ['scripts/prepare-npm-publish.mjs', 'packages/db', prepared]);
+const packed = JSON.parse(execFileSync(npm, [
   'pack', prepared, '--ignore-scripts', '--pack-destination', fixture, '--json',
 ], { cwd: root, encoding: 'utf8' }));
 writeFileSync(join(app, 'package.json'), JSON.stringify({
@@ -42,9 +55,9 @@ writeFileSync(join(app, 'app', 'api', 'pool', 'route.js'), `
 import { getDatabasePoolHealth } from '@ima-jin/db/server';
 export function GET() { return Response.json(getDatabasePoolHealth()); }
 `);
-run('npm', ['install', '--package-lock-only', '--strict-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund'], app);
-run('npm', ['ci', '--strict-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund'], app);
-run('node', ['--input-type=module', '-e', `
+run(npm, ['install', '--package-lock-only', '--strict-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund'], app);
+run(npm, ['ci', '--strict-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund'], app);
+run(process.execPath, ['--input-type=module', '-e', `
   import { createRequire } from 'node:module';
   import { getDatabasePoolHealth } from '@ima-jin/db/server';
   import { DEFAULT_POOL_MAX } from '@ima-jin/db/client';
@@ -54,7 +67,7 @@ run('node', ['--input-type=module', '-e', `
   if (typeof require('@ima-jin/db/server').getClient !== 'function') throw new Error('CJS server');
   if (DEFAULT_POOL_MAX !== 1 || getDatabasePoolHealth().max !== 1) throw new Error('pool maximum');
 `], app);
-run('npm', ['run', 'build'], app);
+run(npm, ['run', 'build'], app);
 
 function clientChunks(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
