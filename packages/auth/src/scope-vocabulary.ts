@@ -572,7 +572,7 @@ export const SCOPE_VOCABULARY = [
     manifestLabel: 'Read the node API specs, scope vocabulary, and your connector status',
     uiLabel: 'Read API specs, scope vocabulary, and your connector status' },
 
-  // ── MCP inference surface (#1298) — decoupled from media:*
+  // ── MCP inference capture (#1298, #3321) — distinct from infer:* passthrough
   //
   // The inference MCP tools used to gate on `media:write` / `media:read`, so any
   // agent that could upload a file could also run the intention-inference
