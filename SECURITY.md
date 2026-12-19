@@ -212,9 +212,15 @@ close them as the work lands. As of this writing:
   a workflow-name allowlist. Its private job key requires non-swappable tmpfs and
   ephemeral runner teardown; pinned host keys are mandatory. See the
   [deploy contract](docs/deploy/vault-ssh-deploy.md).
-- **Corpus ownership is not authority.** Registry-resolved GitHub owner groups
-  require live owner-issued corpus grants. Creating an unclaimed stub or having
-  membership alone grants no access. The source owner's granted OAuth connector
+- **Corpus source resolution is not authority.** Registry-resolved GitHub owner
+  groups admit explicit owner grants or live human membership with auth-service
+  access: members/maintainers read and owners/admins write. Stub creation grants
+  neither. Delegated agents need a live scoped, target-bound member grant and
+  cannot exceed that member; an acting-org selector cannot promote a member.
+  Membership removal/suspension applies on the next membership-authorized call,
+  while independent explicit grants retain their own lifecycle. Record retains
+  actor/principal/member authorization evidence, not queries or documents.
+  The source owner's granted OAuth connector
   is resolved server-side per operation; no node-wide token, CLI credential or
   personal-connector fallback exists. The private kernel-to-corpus credential
   transport must remain on a trusted network or TLS. See the
@@ -289,6 +295,23 @@ close them as the work lands. As of this writing:
   trusted host caller binding is still blocked, and a status probe or catalogue
   listing does not prove authorized runtime tools. See the
   [MCP runbook](docs/ops/openclaw-mcp.md).
+- **Remote MCP OAuth is not tool approval.** A verified personal/org owner selects
+  one agent, then separately approves exact tools and scopes. Missing read-only
+  hints are treated as write/unclassified, not trusted safety evidence. Current
+  approval and live owner-issued `remote-mcp:read`/`remote-mcp:write` grants gate
+  calls; provider tokens remain sealed in kernel-only custody. Public DNS-pinned
+  HTTPS egress refuses redirects and private addresses. Local revocation commits
+  before optional provider revocation; new calls refuse, but an already-admitted
+  exchange may finish. See [remote MCP](docs/remote-mcp-connectors.md).
+- **Hosted chat admission is live, not inherited from a thread.** Each send to an
+  org-owned registered instance checks current owning-org membership, preserving
+  the human member separately from the effective sender. Non-members/removals
+  refuse before message storage, delivery or notifications, with signed,
+  content-free refusal history. Personal Telegram bots instead require a private
+  bot-bound link approved as the stored personal human owner and recheck that
+  ownership/binding per message; org/acting-for approval cannot substitute the
+  raw session human. Controller grants and channel allowlists are not ownership.
+  See the [kernel channel guide](apps/kernel/README.md#personal-owner-channel-linking).
 - **Speaker attribution is not key authority or billing ownership.** Inference
   verifies recent human message/channel references or live audience-bound
   human delegation. Raw DIDs cannot select credentials; invalid references

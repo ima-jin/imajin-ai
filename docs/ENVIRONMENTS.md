@@ -107,8 +107,16 @@ cross-owner reads. See [migration ownership](../migrations/OWNERSHIP.md).
 Set `DATABASE_URL` through protected local configuration, not source or commands
 containing a password. For remote development, use an authorized SSH tunnel and
 a dedicated development database. Do not point a local test runner at production.
-The shared `@imajin/db` client bounds pools, acquisition and statement deadlines;
-liveness probes use that same pool. Defaults and `DB_*` overrides are in the
+The shared `@imajin/db` client bounds pools, acquisition and statement deadlines.
+`DB_POOL_MAX` defaults to 1 and accepts only integer strings 1–5. PM2 maps
+`KERNEL_DB_POOL_MAX` (default 5) to the listener and `KERNEL_CRON_DB_POOL_MAX`
+(default 1) to cron; a direct listener needs its explicit allocation. The
+[connection budget](ops/postgres-connection-budget.md) counts the independent
+reaper, builds, maintenance and both environments. Its 60/97 fleet target is
+not proof that old deployed apps already enforce shared policy. Vault-initialized
+consumers use the server-only entry and explicit URL/allocation, never an
+environment-secret fallback; browser consumers use the separate pure client entry.
+Liveness probes use that same pool. Defaults and `DB_*` overrides are in the
 [database deadline runbook](../deploy/README.md#database-deadlines-and-pool-stall-reproduction).
 
 Both kernel health modes expose `pool: {max, inFlight, oldestCheckoutMs}`.

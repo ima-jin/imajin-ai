@@ -22,7 +22,7 @@ Not every item applies to every PR. Scan the categories — check only what's re
 - [ ] `AUTH_INTERNAL_API_KEY` (verify-delegation/grants-introspect) added if new service calls auth internally. `ATTESTATION_INTERNAL_API_KEY` (attestation forwarding) is vault-only (#2245, env fallback removed in #2353) — do NOT add it as a new `.env.example` entry or read it from `process.env`; a new consumer needs a grant via `scripts/grant-attestation-internal-api-key.ts` instead, same as corpus
 - [ ] Service URLs added to `.env.local` on dev + prod for any new service-to-service calls
 - [ ] `docs/ENVIRONMENTS.md` updated if new port/domain/schema
-- [ ] Source-owner corpus grants and OAuth refs are checked, never a node GitHub-token fallback; see [corpus](../apps/corpus/README.md)
+- [ ] Corpus access checks live owner grants or human membership/role/service authority, plus scoped target-bound member delegation for agents; source-owner OAuth refs never fall back to a node GitHub token; see [corpus](../apps/corpus/README.md)
 
 ## API Routes
 - [ ] `export const dynamic = 'force-dynamic'` on routes that touch the database

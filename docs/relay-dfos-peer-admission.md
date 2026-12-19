@@ -136,11 +136,10 @@ case.
 ## Public index discovery
 
 The Postgres relay implements the upstream 0.55.0 index read/write store
-contracts. Public `GET /relay/index/v0/identities`, `/operations`, `/content`,
-`/credits`, `/artifacts`, `/countersignatures` and `/credentials` serve
-non-authoritative hints; clients verify the corresponding signed proof-plane
-records. No index mutation endpoint is exposed and the existing write gates
-remain unchanged.
+contracts. Its public index serves read-only, non-authoritative discovery hints;
+clients verify the corresponding signed proof-plane records. The relay's served
+`/openapi.json` defines the index resources and filters. No index mutation
+endpoint is exposed and existing write gates remain unchanged.
 
 `relay.relay_index_rows` holds the upstream projection rows,
 `relay.relay_index_memberships` retains proved-key and accepted-signer reverse
