@@ -47,7 +47,7 @@ const times = {
 const field = (name: keyof typeof fields): SQL => fields[name];
 const bytewise = (value: SQL): SQL => sql`${value} COLLATE "C"`;
 const matches = (name: keyof typeof fields, value: unknown): SQL | undefined =>
-  value === undefined ? undefined : sql`${field(name)} = ${String(value)}`;
+  value === undefined ? undefined : sql`${rows.row} @> ${JSON.stringify({ [name]: value })}::jsonb`;
 const publicProfile = sql`coalesce((${rows.row}->'profile'->>'publicRead')::boolean, false)`;
 const contains = (value: SQL, search: string): SQL =>
   sql`strpos(lower(${value}), lower(${search})) > 0`;
@@ -68,6 +68,30 @@ function pageOrder(key: SQL, q: Page, timestamp?: SQL) {
 function membership(kind: string, subject: SQL, value: string): SQL {
   return sql`EXISTS (SELECT 1 FROM ${members} WHERE ${members.kind} = ${kind}
     AND ${members.subject} = ${subject} AND ${members.value} = ${value})`;
+}
+
+function projectionRows(batch: IndexRowBatch) {
+  return [
+    ...(batch.identities ?? []).map((row) => ({ kind: 'identity', key: row.did, row })),
+    ...(batch.content ?? []).map((row) => ({ kind: 'content', key: row.contentId, row })),
+    ...(batch.artifacts ?? []).map((row) => ({ kind: 'artifact', key: row.cid, row })),
+    ...(batch.countersignatures ?? []).map((row) => ({ kind: 'countersignature', key: row.cid, row })),
+    ...(batch.operations ?? []).map((row) => ({ kind: 'operation', key: row.cid, row })),
+  ];
+}
+
+function membershipRows(batch: IndexRowBatch) {
+  return [
+    ...(batch.identityKeys ?? []).map((row) => ({
+      kind: 'identity-key', subject: row.did, value: row.publicKeyMultibase, keyId: row.keyId,
+    })),
+    ...(batch.operationSignerKeys ?? []).map((row) => ({
+      kind: 'operation-key', subject: row.cid, value: row.publicKeyMultibase, keyId: '',
+    })),
+    ...(batch.contentSigners ?? []).map((row) => ({
+      kind: 'content-signer', subject: row.contentId, value: row.did, keyId: '',
+    })),
+  ];
 }
 
 /** SQL filters and keysets, never a whole-corpus load into application memory. */
@@ -164,7 +188,7 @@ export class PostgresIndexStore implements IndexReadStore, IndexWriteStore {
 
   async getIndexContentIdsByDocumentCID(documentCID: string): Promise<string[]> {
     const result = await this.db.select({ key: rows.key }).from(rows)
-      .where(and(eq(rows.kind, 'content'), matches('currentDocumentCID', documentCID)));
+      .where(and(eq(rows.kind, 'content'), sql`${field('currentDocumentCID')} = ${documentCID}`));
     return result.map((row) => row.key);
   }
 
@@ -175,29 +199,14 @@ export class PostgresIndexStore implements IndexReadStore, IndexWriteStore {
           target: [rows.kind, rows.key, rows.position], set: { row, active: true },
         });
       };
-      for (const row of batch.identities ?? []) await put('identity', row.did, row);
-      for (const row of batch.content ?? []) await put('content', row.contentId, row);
-      for (const row of batch.artifacts ?? []) await put('artifact', row.cid, row);
-      for (const row of batch.countersignatures ?? []) await put('countersignature', row.cid, row);
-      for (const row of batch.operations ?? []) await put('operation', row.cid, row);
+      for (const { kind, key, row } of projectionRows(batch)) await put(kind, key, row);
       for (const entry of batch.credits ?? []) {
         // A projection of the signed public head, not a new authority or grant.
         // Hide superseded positions; retain all authoritative source history.
         await tx.update(rows).set({ active: false }).where(and(eq(rows.kind, 'credit'), eq(rows.key, entry.contentId)));
         for (const row of entry.rows) await put('credit', entry.contentId, row, row.position);
       }
-      const links = [
-        ...(batch.identityKeys ?? []).map((row) => ({
-          kind: 'identity-key', subject: row.did, value: row.publicKeyMultibase, keyId: row.keyId,
-        })),
-        ...(batch.operationSignerKeys ?? []).map((row) => ({
-          kind: 'operation-key', subject: row.cid, value: row.publicKeyMultibase, keyId: '',
-        })),
-        ...(batch.contentSigners ?? []).map((row) => ({
-          kind: 'content-signer', subject: row.contentId, value: row.did, keyId: '',
-        })),
-      ];
-      for (const link of links) await tx.insert(members).values(link).onConflictDoNothing();
+      for (const link of membershipRows(batch)) await tx.insert(members).values(link).onConflictDoNothing();
     });
   }
 

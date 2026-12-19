@@ -35,7 +35,7 @@ for (const [i, key] of ['a', 'B', 'z'].entries()) {
     cid: key, witnessDID: 'witness', relation: i === 0 ? 'like' : null, targetCID: key,
     jwsToken: 'public-proof', createdAt: time, ingestedAt: at,
   });
-  (batch.operations ??= []).push({ cid: key, kind: 'identity', chainId: key, createdAt: time, ingestedAt: at });
+  (batch.operations ??= []).push({ cid: key, kind: 'identity-op', chainId: key, createdAt: time, ingestedAt: at });
   (batch.identityKeys ??= []).push({ did: key, keyId: key, publicKeyMultibase: 'opaque-key' });
   (batch.operationSignerKeys ??= []).push({ cid: key, publicKeyMultibase: 'opaque-key' });
   (batch.contentSigners ??= []).push({ contentId: key, did: 'delegate' });
@@ -135,7 +135,7 @@ describe('Postgres index/v0 contract against pinned upstream reference', () => {
 
   it('matches operation filters, signed/receipt clocks and bytewise key ties', async () => {
     for (const query of [
-      {}, { kind: 'identity' as const }, { kind: 'content' as const }, { chainId: 'a' },
+      {}, { kind: 'identity-op' as const }, { kind: 'content-op' as const }, { chainId: 'a' },
       { signerKey: 'opaque-key' }, { signerKey: 'OPAQUE-key' },
       { orderedAfter: { timestamp: at, key: 'B' } }, { chainId: 'B', signerKey: 'missing' },
     ]) {
@@ -196,6 +196,35 @@ describe('Postgres index/v0 contract against pinned upstream reference', () => {
     expect(await store.queryIndexIdentities({ did: relay.did, limit: 1 })).toHaveLength(1);
     await store.setIndexCursor({ logCursor: 'lost-log-position', sweep: null });
     expect((await projectIndex(store, { budget: 1 })).projected).toBe(1);
+  });
+
+  it('retries cursor persistence failure without skipping or duplicating signed operations', async () => {
+    await createCustomRelay({ store, content: true });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cursor = vi.spyOn(store, 'setIndexCursor').mockRejectedValueOnce(new Error('cursor fault'));
+    try {
+      expect(await projectIndex(store, { budget: 1 })).toEqual({ projected: 0, swept: 0, caughtUp: false });
+      expect(await store.getIndexCursor()).toBeUndefined();
+      expect((await projectIndex(store, { budget: 1 })).projected).toBe(1);
+      expect(await store.getIndexCursor()).toMatchObject({ logCursor: expect.any(String) });
+      expect(cursor).toHaveBeenCalledTimes(2);
+    } finally {
+      cursor.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('resumes bounded full/public visibility sweeps from their persisted content key', async () => {
+    await store.setIndexCursor({ logCursor: null, sweep: { scope: 'all', after: null } });
+    expect(await projectIndex(store, { budget: 1 })).toEqual({ projected: 0, swept: 1, caughtUp: false });
+    expect(await store.getIndexCursor()).toMatchObject({ sweep: { scope: 'all', after: 'B' } });
+    const restarted = new PostgresRelayStore(drizzle(database) as never);
+    expect((await projectIndex(restarted, { budget: 1 })).swept).toBe(1);
+    expect(await store.getIndexCursor()).toMatchObject({ sweep: { scope: 'all', after: 'a' } });
+    await store.setIndexCursor({ logCursor: null, sweep: { scope: 'public', after: null } });
+    expect((await projectIndex(store, { budget: 1 })).swept).toBe(1);
+    expect(await store.getIndexCursor()).toMatchObject({ sweep: { scope: 'public', after: 'a' } });
+    expect((await projectIndex(store, { budget: 1 })).caughtUp).toBe(true);
   });
 
   it('serves public read-only routes with next cursors and rejects malformed query values', async () => {

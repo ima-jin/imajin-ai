@@ -154,6 +154,23 @@ beforeEach(() => {
 
 describe('relay proxy authZ (#454)', () => {
   describe('reads stay open', () => {
+    it.each(['identities', 'operations'])('keeps index %s public and preserves pagination without trusting acting-as headers', async (family) => {
+      const url = `https://test.imajin.ai/registry/relay/index/v0/${family}?limit=2&after=opaque`;
+      const res = await GET(makeRequest(url, {
+        headers: { 'x-acting-as': GROUP_DID, [WRITER_HEADER]: 'forged' },
+      }));
+      expect(res.status).toBe(200);
+      expect(mockRequireAuth).not.toHaveBeenCalled();
+      expect(forwardedRequest().url).toBe(url.replace('/registry/relay', ''));
+      expect(forwardedRequest().headers.get(WRITER_HEADER)).toBeNull();
+    });
+
+    it.each(WRITE_HANDLERS)('does not expose an unauthenticated %s on index routes', async (method, handler) => {
+      const res = await handler(makeRequest('https://test.imajin.ai/registry/relay/index/v0/identities', { method }));
+      expect(res.status).toBe(401);
+      expect(mockRelayFetch).not.toHaveBeenCalled();
+    });
+
     it('proxies an unauthenticated GET without calling requireAuth', async () => {
       const res = await GET(makeRequest(LOG_URL));
 

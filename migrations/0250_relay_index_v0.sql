@@ -38,6 +38,7 @@ COMMENT ON COLUMN relay.relay_index_cursor.id IS 'Singleton projection worker po
 COMMENT ON COLUMN relay.relay_index_cursor.cursor IS 'Upstream logCursor CID and optional sweep scope/after; no row means cursor zero.';
 
 CREATE INDEX IF NOT EXISTS idx_relay_index_active ON relay.relay_index_rows (kind, key, position) WHERE active;
+CREATE INDEX IF NOT EXISTS idx_relay_index_fields ON relay.relay_index_rows USING gin (row jsonb_path_ops) WHERE active;
 CREATE INDEX IF NOT EXISTS idx_relay_index_genesis ON relay.relay_index_rows (kind, ((row->>'genesisAt') COLLATE "C") DESC, key) WHERE active;
 CREATE INDEX IF NOT EXISTS idx_relay_index_head ON relay.relay_index_rows (kind, ((row->>'headAt') COLLATE "C") DESC, key) WHERE active;
 CREATE INDEX IF NOT EXISTS idx_relay_index_created ON relay.relay_index_rows (kind, ((row->>'createdAt') COLLATE "C") DESC, key) WHERE active;

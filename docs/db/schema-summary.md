@@ -3639,6 +3639,7 @@ Indexes and constraints:
 - `idx_relay_index_active`: (kind, key, position) WHERE active
 - `idx_relay_index_created`: (kind, ((row->>'createdAt') COLLATE "C") DESC, key) WHERE active
 - `idx_relay_index_document`: ((row->>'currentDocumentCID')) WHERE kind = 'content'
+- `idx_relay_index_fields`: USING gin (row jsonb_path_ops) WHERE active
 - `idx_relay_index_genesis`: (kind, ((row->>'genesisAt') COLLATE "C") DESC, key) WHERE active
 - `idx_relay_index_head`: (kind, ((row->>'headAt') COLLATE "C") DESC, key) WHERE active
 - `idx_relay_index_ingested`: (kind, ((row->>'ingestedAt') COLLATE "C") DESC, key) WHERE active
