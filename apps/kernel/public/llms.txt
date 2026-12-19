@@ -71,6 +71,8 @@ Read [communication and security limits](https://imajin.ai/llms-full.txt#communi
 
 Direct OpenClaw turns need the companion plugin and explicit `openclaw-hooks` registration for signed incurred usage; Imajin-routed calls are excluded to prevent double counting. Warp/Kimi billed statements require separate eligible billing keys/grants. Emitter health distinguishes silence despite activity or poor loop joins from idle/unknown evidence; see [cost reporting](https://github.com/ima-jin/imajin-ai/blob/main/docs/DEVELOPER.md#incurred-only-cost-reports), not a claim of live coverage.
 
+Public cost-to-date publication remains disabled pending a green coverage audit. When explicitly enabled for an audited principal, the [usage contract](https://jin.imajin.ai/usage/api/spec) provides a node-signed cumulative daily-rollup estimate, separate billed total and rollup references. Pin the kernel public key and verify offline; cookies and acting-as headers do not authorize publication or change its subject.
+
 ## Service specifications
 
 These links derive from checked-in service definitions and their spec handlers, not deployment inventory or permission. Substitute your node's origin. Specs are the route catalogue, not this guide. The git transport's dedicated runbook supplements the GitHub OAuth spec.
