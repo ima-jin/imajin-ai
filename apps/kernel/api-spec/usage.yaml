@@ -22,6 +22,8 @@ info:
     or openai:billing separately. Pending custody is not connected.
     The operator-only /jin Spend lane shows billed connection status for both
     providers, including not connected when no usable admin key is sealed.
+    PUT /usage/api/emitters refuses an existing source owned by another
+    effective DID with 403, atomically preserving its registration and history.
     GET /usage/api/emitters retains its owner-only registry response and adds
     health fields to each registration for the verified effective DID:
     lastRowAt (all-time latest ledger createdAt or null), rows24h, rows7d,

@@ -5,6 +5,8 @@ outside the kernel inference passthrough. It registers its sources in
 `usage.emitters` and posts zero-dollar `infra:*` rows through the normal signed
 usage-ledger path. No provider pricing, schema change, human session, or new
 key-management scheme is involved.
+Existing source registrations remain bound to their issuer: another personal,
+organization or service DID receives 403 on replacement, with no row changed.
 
 ## Identity and installation
 

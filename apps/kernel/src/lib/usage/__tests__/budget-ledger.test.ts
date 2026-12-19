@@ -7,11 +7,11 @@ import { makeAgentRun } from '../../warp/__tests__/run-fixture';
 import { computeCostUsd } from '../../inference/pricing';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
-const { select, getClient, publish } = vi.hoisted(() => ({ select: vi.fn(), getClient: vi.fn(), publish: vi.fn() }));
+const { select, insert, getClient, publish } = vi.hoisted(() => ({ select: vi.fn(), insert: vi.fn(), getClient: vi.fn(), publish: vi.fn() }));
 vi.mock('@imajin/db', () => ({ getClient }));
 vi.mock('@/src/lib/inference/usage-ledger', () => ({ publishUsageIncurred: publish }));
 vi.mock('@/src/db', async () => ({
-  db: { select },
+  db: { select, insert },
   ...await import('../../../db/schemas/usage'),
   ...await import('../../../db/schemas/auth'),
 }));
@@ -55,6 +55,7 @@ beforeAll(async () => {
   `);
   const ledger = drizzle(pg);
   select.mockImplementation(fields => ledger.select(fields));
+  insert.mockImplementation(table => ledger.insert(table));
   getClient.mockReturnValue(Object.assign(taggedSql, { json: (value: unknown) => JSON.stringify(value) }));
   publish.mockResolvedValue(undefined);
   // Fixtures are real ledger rows; production SQL performs every filter,
@@ -82,6 +83,18 @@ beforeAll(async () => {
   `, [OWNER, SINCE.toISOString(), NOW.toISOString()]);
 });
 afterAll(async () => { await pg?.close(); });
+
+it('keeps a claimed host emitter bound to its box DID under personal/org/other-box re-registration attempts', async () => {
+  const { upsertEmitter, getEmitter } = await import('../emitters-store');
+  const host = 'did:imajin:gx10-compute';
+  const registration = { source: 'infra:gx10:corpus', reader: 'local-compute-response', issuerDid: host };
+  expect(await upsertEmitter(registration)).toMatchObject({ issuerDid: host });
+  for (const issuerDid of ['did:imajin:personal', 'did:imajin:org', 'did:imajin:other-box']) {
+    expect(await upsertEmitter({ ...registration, issuerDid, reader: 'replacement' })).toBeUndefined();
+    expect(await getEmitter(registration.source)).toMatchObject({ issuerDid: host, reader: registration.reader });
+  }
+  expect(await upsertEmitter({ ...registration, cadence: '30s' })).toMatchObject({ issuerDid: host, cadence: '30s' });
+});
 
 it('shows daily zero-cost corpus/Whisper quantities for each effective principal, excluding errors and out-of-window/foreign rows', async () => {
   const { mapObservation } = await import('../../../../../../packages/usage-emitter-local-compute/src/mapper');

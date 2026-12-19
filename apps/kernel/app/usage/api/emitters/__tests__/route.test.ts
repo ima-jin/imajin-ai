@@ -109,6 +109,14 @@ describe('GET /usage/api/emitters', () => {
 });
 
 describe('PUT /usage/api/emitters', () => {
+  it.each([ISSUER, 'did:imajin:org', 'did:imajin:other-box'])('refuses source ownership replacement by %s', async effectiveDid => {
+    mocks.resolveEffectiveDid.mockResolvedValueOnce({ ok: true, effectiveDid });
+    mocks.upsertEmitter.mockResolvedValueOnce(undefined);
+    const response = await PUT(makePutRequest({ source: 'infra:gx10:corpus', reader: 'local-compute-response' }));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'Emitter source belongs to another issuer' });
+  });
+
   it.each([ISSUER, 'did:imajin:org', 'did:imajin:gx10-compute'])('binds registration to effective issuer %s, never a supplied human DID', async effectiveDid => {
     mocks.resolveEffectiveDid.mockResolvedValueOnce({ ok: true, effectiveDid });
     const response = await PUT(makePutRequest({ source: 'infra:gx10:corpus', reader: 'local-compute-response', issuerDid: 'did:imajin:personal' }));
