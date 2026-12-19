@@ -47,7 +47,7 @@
  *   - `application_type` at DCR is a requirement on CLIENTS, not on us.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { CONNECTOR_DIDS, CONNECTOR_CHANNELS, scopesForSurface } from '@imajin/auth/scope-vocabulary';
+import { canonicalScope, CONNECTOR_DIDS, CONNECTOR_CHANNELS, scopesForSurface } from '@imajin/auth/scope-vocabulary';
 
 /** Public origin of the MCP server (Caddy → kernel). e.g. https://mcp.imajin.ai */
 export function getMcpIssuer(): string {
@@ -268,7 +268,7 @@ export const REFRESH_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 /** Space-delimited scope string → filtered list of scopes we actually support. */
 export function filterGrantedScopes(requested: string | null | undefined): string[] {
   if (!requested) return [];
-  return requested.split(/\s+/).filter((s) => s.length > 0 && MCP_SCOPE_SET.has(s));
+  return requested.split(/\s+/).map(canonicalScope).filter((s) => s.length > 0 && MCP_SCOPE_SET.has(s));
 }
 
 /**
@@ -302,7 +302,7 @@ export function resolveGrantedScopes(
   if (!scopeParam || scopeParam.trim().length === 0) {
     return filterGrantedScopes(registered.join(' '));
   }
-  const allowed = new Set(registered);
+  const allowed = new Set(registered.map(canonicalScope));
   return filterGrantedScopes(scopeParam).filter((s) => allowed.has(s));
 }
 

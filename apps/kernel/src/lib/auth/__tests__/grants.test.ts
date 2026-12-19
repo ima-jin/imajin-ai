@@ -210,6 +210,54 @@ const AGENT = 'did:imajin:matchmaker-agent';
 const OTHER_AGENT = 'did:imajin:other-agent';
 const TARGET = 'did:imajin:contact-x';
 
+describe('#3321 — retained capture grants', () => {
+  async function legacyGrant(delegatorDid: string, verb: string) {
+    const result = await issueGrant({
+      delegatorDid, agentDid: AGENT, capabilities: [`intent-capture:${verb}`],
+      audience: { type: 'dids', values: [TARGET] },
+    });
+    if ('error' in result) throw new Error(result.error);
+    // Seed a pre-rename persisted row, not a new grant normalized by validation.
+    const row = [...capsStore.values()].find(cap => cap.grantId === result.grant.grantId)!;
+    row.capability = `inference:${verb}`;
+    return result.grant.grantId;
+  }
+
+  it.each([DELEGATOR, 'did:imajin:org'])('preserves old grants from %s without widening audience, verb or agent', async (delegatorDid) => {
+    const grantId = await legacyGrant(delegatorDid, 'read');
+    const request = { agentDid: AGENT, delegatorDid, targetDid: TARGET, capability: 'intent-capture:read' };
+    expect(await introspectGrant(request)).toMatchObject({ authorized: true, grantId, delegatorDid });
+    for (const patch of [
+      { capability: 'intent-capture:write' }, { capability: 'infer:chat' },
+      { targetDid: 'did:imajin:other' }, { agentDid: OTHER_AGENT }, { delegatorDid: 'did:imajin:other' },
+    ]) expect(await introspectGrant({ ...request, ...patch })).toMatchObject({ authorized: false });
+    expect(await introspectGrant({ ...request, grantId: 'grant_other' })).toMatchObject({ authorized: false });
+    grantsStore.get(grantId)!.expiresAt = new Date(0);
+    expect(await introspectGrant(request)).toMatchObject({ authorized: false });
+  });
+
+  it.each(['inference:write', 'intent-capture:write'])('revokes both spellings via %s with signed history and no deletion', async (capability) => {
+    const grantId = await legacyGrant(DELEGATOR, 'write');
+    capsStore.set('gcap_canonical', { id: 'gcap_canonical', grantId, capability: 'intent-capture:write', status: 'active' });
+    const request = { agentDid: AGENT, delegatorDid: DELEGATOR, targetDid: TARGET, capability: 'intent-capture:write' };
+    expect(await introspectGrant(request)).toMatchObject({ authorized: true });
+    expect(await revokeGrantCapability({ grantId, capability, requestedBy: DELEGATOR })).toEqual({ revoked: true });
+    expect(await introspectGrant(request)).toMatchObject({ authorized: false });
+    expect(await introspectGrant({ ...request, capability: 'inference:write' })).toMatchObject({ authorized: false });
+    expect(capsStore.size).toBe(2);
+    expect([...capsStore.values()].every(row => row.status === 'revoked')).toBe(true);
+    expect([...eventsStore.values()]).toContainEqual(expect.objectContaining({ event: 'capability_revoked', capability }));
+  });
+
+  it('does not duplicate a live old capability when adding the canonical spelling', async () => {
+    const grantId = await legacyGrant(DELEGATOR, 'read');
+    expect(await addGrantCapability({ grantId, capability: 'intent-capture:read', requestedBy: DELEGATOR })).toEqual({ added: false });
+    expect(capsStore.size).toBe(1);
+    await revokeGrant({ grantId, requestedBy: DELEGATOR });
+    expect(await introspectGrant({ agentDid: AGENT, capability: 'intent-capture:read', targetDid: TARGET })).toMatchObject({ authorized: false });
+  });
+});
+
 describe('listGrantsForAgent — self-introspection', () => {
   async function corpusGrant(agentDid = AGENT, delegatorDid = DELEGATOR) {
     const result = await issueGrant({

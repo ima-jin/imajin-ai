@@ -26,6 +26,7 @@ import {
   type ScopeReleaseTier,
   type ScopeReleaseOverride,
   SCOPE_VOCABULARY,
+  canonicalScope,
   deriveScopeReleaseTier,
   isConnectorScope,
   isCredentialFreeScope,
@@ -106,7 +107,7 @@ export function validScopesForConnector(connector: ConnectorId): string[] {
  * fail-closed behaviour of the per-connector functions this replaces.
  */
 export function scopeReleaseClass(connector: ConnectorId, scopeName: string): ScopeReleaseTier {
-  const entry = scopesForConnector(connector).find((e) => e.scope === scopeName);
+  const entry = scopesForConnector(connector).find((e) => e.scope === canonicalScope(scopeName));
   if (!entry) return 'never';
   return deriveScopeReleaseTier(entry);
 }

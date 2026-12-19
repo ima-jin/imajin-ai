@@ -22,7 +22,7 @@ info:
     the serving org's org-held key, then the authorized org key. With no
     speaker, only the agent's own key and authorized org key are considered.
     A member bot's verified X-Acting-For selector identifies S only with a
-    live audience-matching inference:write delegation grant; its grant id is
+    live audience-matching intent-capture:write delegation grant; its grant id is
     recorded as the reference when no event reference was supplied.
     No other person's personal key is considered. Existing assignment,
     service, org custody and suspension gates still apply.

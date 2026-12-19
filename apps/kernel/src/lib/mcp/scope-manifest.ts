@@ -38,6 +38,7 @@ import {
 } from '@/src/lib/kernel/scope-projections';
 import { forEachSequential } from '@/src/lib/async/sequential';
 import { MCP_CONNECTOR_DID, MCP_CHANNEL } from './oauth-config';
+import { canonicalScope } from '@imajin/auth/scope-vocabulary';
 
 const log = createLogger('kernel');
 
@@ -53,7 +54,7 @@ export const VALID_MCP_SCOPES = validScopesForConnector(CONNECTOR);
 
 export function buildManifestContent(selectedScopes: readonly string[]): string {
   return buildConnectorManifestContent(
-    MCP_CONNECTOR_DID, MCP_CHANNEL, MCP_SCOPE_DESCRIPTORS, selectedScopes,
+    MCP_CONNECTOR_DID, MCP_CHANNEL, MCP_SCOPE_DESCRIPTORS, selectedScopes.map(canonicalScope),
   );
 }
 
@@ -61,8 +62,9 @@ export function findMcpManifestAsset(ownerDid: string, slot?: string): Promise<A
   return findConnectorManifestAsset(ownerDid, MCP_CONNECTOR_DID, ...(slot === undefined ? [] : [slot]));
 }
 
-export function readActiveMcpScopes(ownerDid: string, slot?: string): Promise<string[]> {
-  return readActiveConnectorScopes(ownerDid, MCP_CHANNEL, MCP_CONNECTOR_DID, ...(slot === undefined ? [] : [slot]));
+export async function readActiveMcpScopes(ownerDid: string, slot?: string): Promise<string[]> {
+  const scopes = await readActiveConnectorScopes(ownerDid, MCP_CHANNEL, MCP_CONNECTOR_DID, ...(slot === undefined ? [] : [slot]));
+  return [...new Set(scopes.map(canonicalScope))];
 }
 
 export function syncConsentGrants(
@@ -72,7 +74,7 @@ export function syncConsentGrants(
   appDid?: string,
 ): Promise<void> {
   return syncConnectorConsentGrants(
-    ownerDid, MCP_CONNECTOR_DID, manifestAssetId, requestedScopes,
+    ownerDid, MCP_CONNECTOR_DID, manifestAssetId, requestedScopes.map(canonicalScope),
     (s) => requiresConsentRow(CONNECTOR, s), appDid,
   );
 }
@@ -94,7 +96,7 @@ export function publishMcpScopeManifest(
   return publishConnectorScopeManifest({
     ownerDid, connectorDid: MCP_CONNECTOR_DID, channel: MCP_CHANNEL,
     filename: 'mcp-scope-manifest.md', scopeDescriptors: MCP_SCOPE_DESCRIPTORS,
-    scopes, isOnConsent: (s) => requiresConsentRow(CONNECTOR, s), appDid, slot,
+    scopes: scopes.map(canonicalScope), isOnConsent: (s) => requiresConsentRow(CONNECTOR, s), appDid, slot,
   });
 }
 

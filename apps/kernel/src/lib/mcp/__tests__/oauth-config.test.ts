@@ -11,6 +11,7 @@ import {
   redirectUriMatches,
   resolveGrantedScopes,
   resolveRefreshScopes,
+  filterGrantedScopes,
   getMcpIssuer,
   getMcpResource,
   getAuthorizationEndpoint,
@@ -22,6 +23,27 @@ import {
 } from '../oauth-config.js';
 
 const CLAUDE_URI = 'https://claude.ai/api/mcp/auth_callback';
+
+describe('#3321 — capture aliases on consent and refresh', () => {
+  it.each(['read', 'write'])('refreshes old %s registrations to the same canonical capability', (verb) => {
+    const old = `inference:${verb}`;
+    const canonical = `intent-capture:${verb}`;
+    expect(filterGrantedScopes(old)).toEqual([canonical]);
+    expect(resolveRefreshScopes([old, canonical])).toEqual([canonical]);
+    expect(resolveGrantedScopes(undefined, [old])).toEqual([canonical]);
+    expect(resolveGrantedScopes(canonical, [old])).toEqual([canonical]);
+    expect(resolveGrantedScopes(old, [canonical])).toEqual([canonical]);
+    expect(resolveGrantedScopes(`intent-capture:${verb === 'read' ? 'write' : 'read'}`, [old])).toEqual([]);
+    expect(resolveGrantedScopes(canonical, ['infer:chat', 'media:write'])).toEqual([]);
+  });
+
+  it('never expands passthrough, wildcard, unknown or absent registrations into capture', () => {
+    expect(resolveRefreshScopes(['infer:chat', 'inference:*', 'inference:read:all'])).toEqual([]);
+    expect(resolveGrantedScopes('inference:read', [])).toEqual([]);
+    expect(MCP_SCOPES).not.toContain('inference:read');
+    expect(MCP_SCOPES).not.toContain('inference:write');
+  });
+});
 
 describe('isValidRedirectUri (#1878)', () => {
   it('accepts any absolute https URI, not only known Anthropic callbacks', () => {
