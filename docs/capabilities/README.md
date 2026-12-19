@@ -390,12 +390,14 @@ Core-weight partial actions (none currently graded dormant):
   custody/model selection: #3341, #3342, #3343; holder/use separation #3318 and
   real assigned-bot completion report #3329. Tested fixture success must not be
   substituted for that outstanding consumer proof.
-- **`account-spend`** — #2029 / #3142 public cost proof, #3137 billed statements,
-  #3139 local compute metering, #3140 emitter deployment, #3278 / #3263 signed
-  receipt versus projection parity. A working Spend panel is not full accounting.
-- **`emit-local-usage`** — deploy and register idle emitters (#3140), then surface
-  emitter health (#3138). Recent source history prevents an unsupported dormant
-  grade.
+- **`account-spend`** — public cost publication remains audit-gated and off;
+  billed readers need eligible independent credentials, and local-compute
+  quantities are not hardware pricing. A working Spend panel or registered
+  emitter does not establish complete accounting or receipt/projection parity.
+- **`emit-local-usage`** — Claude Code and NanoClaw registry entries are explicitly
+  dormant until their deployment prerequisites are met; dormant inventory is not
+  active coverage. Local compute records host-owned native quantities, not USD
+  hardware estimates. See [usage evidence](../DEVELOPER.md#incurred-only-cost-reports).
 
 Additional boundary gaps, not fixed here:
 
@@ -406,9 +408,10 @@ Additional boundary gaps, not fixed here:
   [list route](../../apps/kernel/app/auth/api/access/bearers/route.ts); do not
   infer acting-organization parity from the shared `/jin` page. External consent
   requests, operator proposals and app sign-in consent are separate rails.
-- Corpus context, membership, layered search, continuous sync and real-consumer
-  proof: #3086, #3100, #3101, #3085, #3091. Corpus's README documents explicit
-  grant checks; never describe organization membership as current corpus access.
+- Corpus supports live auth-enabled human member/maintainer reads and owner/admin
+  writes alongside explicit grants. Agents need scoped, target-bound member
+  delegation; removal is checked next request. Layered search and real-consumer
+  proof remain separate from source implementation; see the [corpus guide](../../apps/corpus/README.md).
 - Broker-agent's `manage_reach` and `respond_to_match` in
   [tools.ts](../../apps/broker-agent/src/tools.ts) return text without persistence;
   its README says it is not in the production process list. Availability and

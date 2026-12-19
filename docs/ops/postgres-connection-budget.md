@@ -1,8 +1,10 @@
 # Postgres connection budget
 
-This is the core pool-policy/kernel foundation for #3358. Fleet rollout and
-supported Next-14/client-only package consumption belong to child #3598
-(v0.9.5), not this change. The fleet table below is a target allocation,
+The core pool policy and supported server/browser consumer entries are
+implemented in this source. The [DB consumer guide](../../packages/db/README.md)
+defines patched Next-14 support, vault URL initialization and allocation checks.
+Registry publication and extracted-app locked adoption remain rollout work.
+The fleet table below is a target allocation,
 not a statement that independently deployed apps already enforce it.
 
 The shared server has `max_connections = 100`, including 3 reserved slots:

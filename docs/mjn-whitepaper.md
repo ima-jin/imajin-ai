@@ -424,8 +424,9 @@ that a host requires a human signature.
 The vault supplies purpose-scoped SSH CAs, bounded certificate signing and a
 GitHub OIDC deploy action; hosts separately install trust and principal policy.
 Sealed bank details and legal-entity records have distinct custody/disclosure
-rules. Corpus uses registry-resolved owner partitions, live explicit grants and
-the source owner's OAuth connector, never a node-token fallback. Connector metadata
+rules. Corpus uses registry-resolved owner partitions, live human member reads
+and owner/admin writes alongside explicit grants. Delegated agents need scoped,
+target-bound member authority; source-owner OAuth never falls back to a node token. Connector metadata
 discovery is not credential release. Inference promotion requires exact-SHA
 production evidence and mode-appropriate health; installation remains operator-managed.
 

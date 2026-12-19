@@ -84,6 +84,13 @@ Org-tagged connections remain subject to retained administrative suspension befo
 
 Successful upstream calls and authorized upstream failures have signed outcome metadata. Admission and permission refusals write nothing permanent. Credentials, request bodies and raw provider errors are not audit output. See the [connections spec](https://jin.imajin.ai/connections/api/spec) for limits and wire details.
 
+Generic remote OAuth MCP connections use a separate [review flow](remote-mcp-connectors.md)
+for one selected agent under the verified personal/org owner. OAuth read scope
+is the default, not tool consent: approve exact tools separately, treating absent
+read-only hints as write/unclassified. Live owner-issued `remote-mcp:read` and
+additional write authority gate each call. Sealed tokens never reach the agent;
+revocation refuses new calls without promising cancellation of admitted exchanges.
+
 ## Agent and inference integration
 
 Business-owned instances have distinct agent DIDs and signed desired lifecycle
@@ -115,6 +122,12 @@ Incurred usage is the kernel's meter, not a complete provider invoice. Provider-
 
 The explicitly registered OpenClaw gateway emitter records direct model turns with agent/session IDs and cache counts, excluding already-metered Imajin calls. Warp enterprise statements and Kimi global-USD bills provide separate provider-wide billed evidence, not per-model allocation. Emitter health distinguishes silent-with-activity and poor loop joins from idle or unknown evidence. See [cost reporting](DEVELOPER.md#incurred-only-cost-reports) for billing eligibility, sealed-key setup, periods and operational checks.
 
+Claude Code/NanoClaw readers are explicitly dormant until activated through their
+owned deployment contracts; dormant inventory is not Spend coverage. Local
+compute records host/service-owned native quantities separately from pricing.
+Public cost-to-date remains disabled until a reviewed green audit and explicit
+opt-in; a signed rollup aggregate is not proof of complete metering.
+
 ## Communication, proof and private data
 
 Signed records prove their documented assertion and signer, not every claim an application attaches to them. Node-witnessed actions are not actor-key signatures. Preserve the proof model, current disclosure policy and revocation state.
@@ -125,6 +138,14 @@ Media-share invite acceptance requires sign-in or completed sign-up, not a sessi
 
 Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current stored messages. No forward-secrecy or post-compromise guarantee is made. Read the [chat spec](https://jin.imajin.ai/chat/api/spec) and [security disclosures](../SECURITY.md).
 
+Hosted org-instance chat checks current owning-org membership on every send,
+including existing threads. A member may send personally or as that org, with
+the human and effective sender retained separately. Refused content is never
+stored/delivered; signed refusal evidence is retained without it. Personal bot
+Telegram admission instead uses private owner approval and a live bot-bound
+link, never a controller grant or channel allowlist. Follow the
+[channel guide](../apps/kernel/README.md#personal-owner-channel-linking).
+
 Direct acceptance links both members to the canonical DM. Hash-only sends recover recipients only from the effective sender's active matching two-member personal pod; absent proof returns `400 recipientDid required` before writes. Signed, idempotent repair of eligible old single-member DMs retains history without replaying notifications; see the [kernel guide](../apps/kernel/README.md#identity-and-app-integration). OpenClaw bundles separately configure sealed main-session notification wakes; [first boot](agents/openclaw-first-boot.md#notification-wakes) explains setup and the chat-consumer limit.
 
 Legal-entity fields use independent release policy and dedicated consumer reads. Financial identifiers are individually sealed, with non-secret references in private documents. Generic media or vault permission does not reveal them. Human-session and service-scoped organization authorization still apply. See the [auth spec](https://jin.imajin.ai/auth/api/spec).
@@ -133,9 +154,16 @@ Legal-entity fields use independent release policy and dedicated consumer reads.
 
 The repository is source-available under the [Imajin Network License](../LICENSE.md). Run the kernel locally using [contributor setup](DEVELOPER.md). Independently owned apps use their own repositories, build commands and deployment procedures.
 
-Kernel registration uses a signed node attestation and approved build, not an arbitrary caller-supplied DID/hostname pair. Consult the [registry spec](https://jin.imajin.ai/registry/api/spec). Internal corpus sources require registry-resolved ownership, explicit grants and that owner's OAuth connector; see the [corpus runbook](../apps/corpus/README.md).
+Kernel registration uses a signed node attestation and approved build, not an arbitrary caller-supplied DID/hostname pair. Consult the [registry spec](https://jin.imajin.ai/registry/api/spec). Relay index discovery is read-only and non-authoritative, with asynchronous catch-up; verify signed proof records rather than trusting browse hints. See [relay admission](relay-dfos-peer-admission.md).
 
-Corpus supports signed per-source sync intervals, vault-authenticated GitHub webhooks and decision-filtered retrieval with verbatim evidence/permalinks. These reuse live owner-issued grants; historical decisions require a full crawl or thread re-ingestion, and signed history stays retained.
+Corpus sources use registry-resolved ownership and that owner's OAuth connector.
+Live human members/maintainers with auth access can read the org corpus;
+owners/admins write, while explicit owner grants remain independent. Delegated
+agents need scoped, target-bound member authority; acting as the org does not
+promote a member to writer. Removal applies on the next membership-authorized
+request. Signed sync intervals, verified webhooks and decision-filtered retrieval
+retain history; historical decisions need a full crawl or thread re-ingestion.
+See the [corpus runbook](../apps/corpus/README.md).
 
 For operational setup, use [environment configuration](ENVIRONMENTS.md), [deployment](../deploy/README.md), [deploy posture](ops/DEPLOY-POSTURE.md) and the [SSH deploy contract](deploy/vault-ssh-deploy.md). Source code and fixture tests do not establish production rollout or host trust.
 

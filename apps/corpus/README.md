@@ -55,10 +55,14 @@ Public registry requests cannot claim the reserved `github` namespace.
 An existing organization identity must be bound to its canonical registry alias
 before cutover; a handle match is not proof of source ownership. Creating a stub
 does **not** create controllers, memberships, or grants. Normal organization
-identity/controller provisioning and explicit owner-issued grants remain required.
-The kernel checks `introspectGrant` for `corpus:read` / `corpus:write`, with both
-delegator and audience bound to the resolved owner, before minting a claim for
-that partition. The signed `onBehalfOf` retains the requesting principal.
+identity/controller provisioning remains required. Explicit owner-issued
+`corpus:read` / `corpus:write` grants remain an independent authorization path,
+with delegator and audience bound to the resolved owner. Active human org
+members and maintainers with auth-service access can also read without a
+per-member grant; owners/admins can write. Live role, allowed-service and
+suspension checks run on each request, without a membership cache. Removal
+refuses the next membership-authorized request; an independent explicit grant
+retains its own lifecycle. The signed `onBehalfOf` retains the requesting principal.
 The daemon rejects source/partition mismatches and read claims used for writes.
 
 `/auth/corpus` discovers the principal's currently granted read partitions and
@@ -69,14 +73,19 @@ fails closed, without partial results. Ranked hits are deduplicated with a globa
 result/evidence budget. Workspace writes must target the signed principal's own
 partition, even when that principal has write authority for a group.
 MCP and authenticated kernel HTTP operations accept an optional `onBehalfOf`
-target DID. The shared transport checks a live owner-issued `corpus:read` grant
-for reads or `corpus:write` for mutations before minting a target-bound claim;
+target DID. The shared transport checks the corresponding live owner-grant or
+membership authority before minting a target-bound claim;
 the caller remains in signed provenance. Source ownership must match the target,
 and workspace writes remain principal-owned. Without an explicit target, existing
 own-DID, source-owner and granted-partition search behavior is preserved.
-Human organization context uses the verified acting DID; coarse agent assignment
-or membership cannot substitute for a grant. Delegated operations record a
-node-signed `corpus.access` authorization event, not proof of completed retrieval.
+Human organization context defaults to the verified acting DID while retaining
+the authenticated human for live role checks: acting as the org does not make a
+plain member a writer. A delegated agent additionally needs a live
+member-to-agent grant with `corpus:read` or `corpus:write` and the target org in
+its audience, within that member's current authority. Assignment or OAuth scope
+alone is insufficient. Node-signed `corpus.access` authorization evidence and
+Record retain actor, org principal and delegated member after removal, without
+queries, documents or credentials; they are not proof of completed retrieval.
 Corpus-context remains opt-in and fail closed. The kernel's
 [auth spec](https://jin.imajin.ai/auth/api/spec) and the daemon's private `/spec`
 own the wire contracts; callers never forward their credentials to the daemon.
@@ -188,7 +197,7 @@ operation. Existing sources need an explicit connector selection, not a migrated
 node-wide token. Remove obsolete GitHub token env settings from deployments;
 this change does not read or edit deployment secret files.
 
-The caller's corpus grant is checked before credential lookup. Stored connector
+The caller's corpus authority is checked before credential lookup. Stored connector
 refs are read from the resolved owner's status partition, and the forwarded
 `X-Corpus-Credential-Ref` names only that owner's slot. A missing or revoked group
 connector never falls back to the caller's personal connector.
