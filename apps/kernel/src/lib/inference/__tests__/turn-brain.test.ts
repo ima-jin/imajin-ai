@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
-  resolve: vi.fn(), principal: vi.fn(), speaker: vi.fn(), select: vi.fn(),
+  resolve: vi.fn(), principal: vi.fn(), speaker: vi.fn(), select: vi.fn(), instance: vi.fn(),
 }));
 vi.mock('@/src/db', () => ({
   identities: { id: 'id' },
@@ -8,6 +8,7 @@ vi.mock('@/src/db', () => ({
 }));
 vi.mock('@/src/lib/kernel/connection-principal', () => ({ resolveConnectionPrincipal: h.principal }));
 vi.mock('../turn-speaker', () => ({ resolveTurnSpeaker: h.speaker }));
+vi.mock('../hosted-instance', () => ({ hostedInferenceInstance: h.instance }));
 vi.mock('../brain', () => ({
   resolveBrain: h.resolve,
   NoBrainSealedError: class extends Error {},
@@ -31,6 +32,30 @@ beforeEach(() => {
   });
 });
 describe('strict relationship priority', () => {
+  it('hosted instances use only their owning org even when speaker and agent keys exist', async () => {
+    h.instance.mockResolvedValue({ ownerDid: ORG, instanceId: 'inst_hosted' });
+    h.resolve.mockResolvedValue(brain(ORG));
+    expect(await resolveTurnBrain(context)).toMatchObject({
+      credentialDid: ORG, actorDid: BOT, instanceId: 'inst_hosted', keySource: 'org',
+    });
+    expect(h.resolve.mock.calls).toEqual([[{ orgContext: { ...orgContext, instanceId: 'inst_hosted' } }, undefined]]);
+    expect(h.speaker).not.toHaveBeenCalled();
+  });
+  it('hosted binding without a live assignment is not credential authority', async () => {
+    h.instance.mockResolvedValue({ ownerDid: ORG, instanceId: 'inst_hosted' });
+    h.principal.mockResolvedValue({ ownerDid: ORG, orgContext: { memberDid: BOT, orgDid: ORG } });
+    await expect(resolveTurnBrain(context)).rejects.toMatchObject({ status: 403 });
+    expect(h.resolve).not.toHaveBeenCalled();
+  });
+  it.each(['connection_not_loaded', 'credential_unavailable', 'connection_suspended'] as const)(
+    'hosted %s never attempts another identity or key', async code => {
+      h.instance.mockResolvedValue({ ownerDid: ORG, instanceId: 'inst_hosted' });
+      h.resolve.mockRejectedValue(new ExternalMcpError(403, 'Org credential refused', code));
+      await expect(resolveTurnBrain(context)).rejects.toThrow('Org credential refused');
+      expect(h.resolve.mock.calls).toEqual([[{ orgContext: { ...orgContext, instanceId: 'inst_hosted' } }, undefined]]);
+      expect(h.speaker).not.toHaveBeenCalled();
+    },
+  );
   it('speaker personal wins before every other key, regardless of requested model', async () => {
     h.resolve.mockResolvedValue(brain(HUMAN));
     expect(await resolveTurnBrain(context, { model: 'different-model' })).toMatchObject({ ...speaker, keySource: 'speaker_personal', credentialDid: HUMAN });
