@@ -8,6 +8,10 @@ const fail = () => new ExternalMcpError(502, 'Remote MCP exchange unavailable');
 const scopeName = z.string().min(1).max(128).regex(/^[\x21\x23-\x5b\x5d-\x7e]+$/);
 const scopeList = z.array(scopeName).min(1).max(64).refine(values => new Set(values).size === values.length);
 const secret = z.string().min(16).max(8192).regex(/^[\x21-\x7e]+$/);
+const initializeMessage = () => ({
+  jsonrpc: '2.0', id: 1, method: 'initialize',
+  params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'imajin-kernel', version: '1.0' } },
+});
 export const remoteTool = z.object({
   name: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_.-]+$/),
   readOnlyHint: z.boolean(),
@@ -88,7 +92,11 @@ const serverMetadata = z.object({
 export async function discoverRemoteOAuth(rawUrl: string): Promise<RemoteOAuth> {
   try {
     const resource = remoteUrl(rawUrl);
-    const challenge = await send(resource, { headers: { Accept: 'application/json, text/event-stream' } });
+    // Streamable HTTP servers may reject GET when they do not offer an SSE stream.
+    const challenge = await send(resource, {
+      method: 'POST', headers: { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
+      body: JSON.stringify(initializeMessage()),
+    });
     const header = challenge.headers.get('www-authenticate') ?? '';
     await challenge.body?.cancel();
     const lowerHeader = header.toLowerCase();
@@ -202,10 +210,7 @@ export async function remoteRpc(oauth: RemoteOAuth, tokens: RemoteTokens, method
       Accept: 'application/json, text/event-stream',
     };
     const post = (message: unknown) => send(oauth.resource, { method: 'POST', headers, body: JSON.stringify(message) });
-    const initial = await post({
-      jsonrpc: '2.0', id: 1, method: 'initialize',
-      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'imajin-kernel', version: '1.0' } },
-    });
+    const initial = await post(initializeMessage());
     if (!initial.ok) { await initial.body?.cancel(); throw fail(); }
     const init = await readRpc(initial, 1);
     if (init.protocolVersion !== '2025-06-18') throw fail();

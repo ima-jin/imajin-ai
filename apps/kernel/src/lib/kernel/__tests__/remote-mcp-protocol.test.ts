@@ -49,7 +49,7 @@ describe('local OAuth MCP protocol', () => {
     expect(authorize.searchParams.has('code_verifier')).toBe(false);
     expect(requestedScopes(oauth)).toEqual(['read']);
     expect(fixture.state.calls.slice(0, 4)).toEqual([
-      'GET /mcp', 'GET /resource', 'GET /.well-known/oauth-authorization-server/issuer', 'POST /register',
+      'POST /mcp', 'GET /resource', 'GET /.well-known/oauth-authorization-server/issuer', 'POST /register',
     ]);
     expect(await remoteTools(oauth, tokens)).toEqual([
       { name: 'read_record', readOnlyHint: true }, { name: 'write_record', readOnlyHint: false },

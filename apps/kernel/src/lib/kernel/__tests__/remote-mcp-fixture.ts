@@ -52,6 +52,7 @@ export async function oauthMcpFixture() {
         expires_in: state.expiresIn, scope: state.grantedScope ?? state.scopes });
   }
   function mcp(request: IncomingMessage, response: ServerResponse, text: string, reply: Reply) {
+      if (request.method === 'GET') { reply({}, 405); return; }
       if (!request.headers.authorization) {
         response.writeHead(401, { 'WWW-Authenticate': `Bearer resource_metadata="${fixtureOrigin}/resource"` }); response.end(); return;
       }
