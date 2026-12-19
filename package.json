@@ -1,6 +1,6 @@
 {
   "name": "imajin-ai",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "private": true,
   "scripts": {
     "dev": "pnpm -r --parallel dev",
