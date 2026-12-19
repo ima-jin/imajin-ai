@@ -166,6 +166,7 @@ and it needs to expose the private mint/delivery flow above instead of a
 literal `/auth/channel-link/<token>` template. No plugin files change here.
 The [auth service spec](api-spec/auth.yaml) owns exact fields and failure statuses.
 
+### Connector ownership and inference
 People connect providers on their profiles. Apps inspect safe connected state and invoke scoped kernel operations; provider keys remain in kernel custody.
 
 Organization-held keys are sealed under the org DID. The registry records the vendor in `provider`, use in `purpose` (`inference` or `billing`), and custody holder in `ownerDid`; a provider-name prefix grants no authority. Human owner/admin act-as with connections-service access controls lifecycle and member grants. Values are write-only, including for the loading admin. Reads expose metadata, not secrets or generic vault export. Tier 0 remains node-controlled; unsupported external-owner loads fail closed.

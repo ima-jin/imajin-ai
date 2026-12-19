@@ -597,6 +597,7 @@ describe('personal-owner channel admission', () => {
     const { linkToken } = await mintOwner();
     for (const identity of [
       { id: GUEST, scope: 'actor', subtype: 'human' },
+      { id: GUEST, scope: 'actor', subtype: 'human', actingAs: HUMAN },
       { id: HUMAN, scope: 'actor', subtype: 'agent' },
       { id: HUMAN, scope: 'actor', subtype: 'presence' },
       { id: HUMAN, scope: 'actor', subtype: 'human', actingFor: HUMAN },

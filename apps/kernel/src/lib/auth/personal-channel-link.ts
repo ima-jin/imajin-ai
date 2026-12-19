@@ -38,6 +38,7 @@ export async function approvePersonalChannelLink(challengeId: string, identity: 
     )).limit(1).for('update');
     if (!challenge?.expectedOwnerDid) throw new ExternalMcpError(400, 'Link token is invalid, expired, or already used');
     if (identity.scope !== 'actor' || identity.subtype !== 'human' || identity.actingFor
+      || identity.id !== challenge.expectedOwnerDid
       || resolveActingDid(identity) !== challenge.expectedOwnerDid) {
       throw new ExternalMcpError(403, 'Approve as the personal owner of this bot');
     }
