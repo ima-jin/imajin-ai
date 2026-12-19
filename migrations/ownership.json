@@ -1008,6 +1008,24 @@
       "firstMigration": "0001_seed.sql",
       "notes": ""
     },
+    "relay.relay_index_rows": {
+      "owner": "kernel",
+      "schema": "relay",
+      "firstMigration": "0250_relay_index_v0.sql",
+      "notes": "Rebuildable upstream index/v0 projection hints."
+    },
+    "relay.relay_index_memberships": {
+      "owner": "kernel",
+      "schema": "relay",
+      "firstMigration": "0250_relay_index_v0.sql",
+      "notes": "Append-only accepted signer and proved-key reverse lookups."
+    },
+    "relay.relay_index_cursor": {
+      "owner": "kernel",
+      "schema": "relay",
+      "firstMigration": "0250_relay_index_v0.sql",
+      "notes": "Resumable index worker log position and visibility sweep."
+    },
     "relay.relay_operation_log": {
       "owner": "kernel",
       "schema": "relay",

@@ -4,6 +4,7 @@ import type { PeerConfig } from '@metalabel/dfos-web-relay';
 import { eq } from 'drizzle-orm';
 import { PostgresRelayStore } from '@/src/lib/registry/relay/postgres-store';
 import { createCustomRelay } from '@/src/lib/registry/relay/create-relay';
+import { startIndexWorker } from '@/src/lib/registry/relay/index-worker';
 import {
   RELAY_WRITER_DID_HEADER,
   authorizeRelayWrite,
@@ -76,6 +77,7 @@ async function initRelay(): Promise<Hono> {
         peers,
       });
       relaySyncFromPeers = result.syncFromPeers;
+      startIndexWorker(result.projectIndex);
       if (peers.length > 0) startSyncInterval();
       return result.app;
     }
@@ -96,6 +98,7 @@ async function initRelay(): Promise<Hono> {
         peers,
       });
       relaySyncFromPeers = result.syncFromPeers;
+      startIndexWorker(result.projectIndex);
       if (peers.length > 0) startSyncInterval();
       return result.app;
     }
@@ -105,6 +108,7 @@ async function initRelay(): Promise<Hono> {
   // 3. Bootstrap fresh — library creates identity + ingests chain
   const result = await createCustomRelay({ store, content: true, peers });
   relaySyncFromPeers = result.syncFromPeers;
+  startIndexWorker(result.projectIndex);
   if (peers.length > 0) startSyncInterval();
 
   // Fetch the profile JWS from the well-known endpoint

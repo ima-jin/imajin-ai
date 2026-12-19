@@ -97,9 +97,13 @@ if [ "$1" = merge-base ] && [ "$OUTCOME" = not-ancestor ]; then exit 1; fi
       .filter((file) => file.endsWith('.yml') && workflow(file).on?.workflow_run)
       .map((file) => [file, workflow(file).on.workflow_run.workflows]);
     expect(consumers).toEqual([
+      ['relay-conformance.yml', ['Deploy to Dev']],
       ['smoke-sdk-install.yml', ['Publish Packages']],
       ['sonarcloud-fork.yml', ['CI']],
     ]);
+    expect(workflow('relay-conformance.yml').jobs.conformance.if).toBe(
+      "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'",
+    );
     expect(workflow('sonarcloud-fork.yml').jobs.scan.if).toBe("github.event.workflow_run.event == 'pull_request'");
     expect(Object.keys(workflow('release.yml').on)).toEqual(['workflow_dispatch']);
     expect(workflow('tag-release.yml').on.push).toEqual({ branches: ['main'] });
