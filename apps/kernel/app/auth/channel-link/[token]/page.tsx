@@ -61,6 +61,15 @@ function maskUid(uid: string): string {
   return uid.slice(0, 3) + '•'.repeat(Math.max(4, uid.length - 6)) + uid.slice(-3);
 }
 
+function linkPurpose(details: TokenDetails): string {
+  if (details.expectedOwnerDid) {
+    return ' so your personal bot can verify that you are its owner on every message. Approve while acting as your personal identity, not an organization.';
+  }
+  return details.requestedScopes.includes('channel:speaker')
+    ? ' so the org bot can identify you and check your org membership.'
+    : ' so it can act on your behalf.';
+}
+
 export default async function ChannelLinkApprovalPage(
   props: Readonly<{
     params: Promise<{ token: string }>;
@@ -123,11 +132,7 @@ export default async function ChannelLinkApprovalPage(
       <p style={{ color: '#555', marginTop: 8 }}>
         <strong>{appName}</strong> wants to link your{' '}
         {channelLabel(tokenDetails.channel)} account (<code>{maskUid(tokenDetails.channelUid)}</code>) to your
-        Imajin identity{tokenDetails.expectedOwnerDid
-          ? ' so your personal bot can verify that you are its owner on every message. Approve while acting as your personal identity, not an organization.'
-          : tokenDetails.requestedScopes.includes('channel:speaker')
-          ? ' so the org bot can identify you and check your org membership.'
-          : ' so it can act on your behalf.'}
+        Imajin identity{linkPurpose(tokenDetails)}
       </p>
 
       {tokenDetails.requestedScopes.length > 0 && (
