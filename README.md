@@ -1,4 +1,5 @@
 # Imajin
+<!-- Docs replay in progress; consumer text is reconciled before review. -->
 
 **identity and authority for AI agents.**
 
