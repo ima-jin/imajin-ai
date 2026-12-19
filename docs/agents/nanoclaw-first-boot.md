@@ -78,7 +78,7 @@ charge or assume it always exists for each kernel-observed call.
 
 The registry seeds that source as `dormant`, not live coverage. The Compose
 `usage-emitter` profile is opt-in and must remain off until hosted runtime and
-inference work (#3113/#3118) provides fresh credentials, working mounts/cursor
+inference integration provides fresh credentials, working mounts/cursor
 permissions and per-instance registration/attribution; see the
 [reader contract](../../packages/nanoclaw-imajin-channel/README.md#one-time-setup-register-the-usage-emitter).
 
