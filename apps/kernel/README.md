@@ -112,7 +112,61 @@ does not resolve the owner-box store reference. These are separate deployment
 contracts, not permission to export a claimed instance key to bridge them.
 
 ## Connectors and inference
+### Personal owner channel linking
+Use the bot's own per-agent inference credential and configured effective
+`agents.main.actAs`, never the signed-in operator's raw DID. For a personal
+bot this must be its active human owner in the unique accepted, non-retired
+provision (or, without a provision, unique live instance binding), with live
+`infer` assignment. A Telegram allowlist, `senderIsOwner`, command controller
+or `runtime:operate` grant is not channel ownership.
 
+From an authenticated owner TUI/Control UI or a trusted bot-side linking
+handler, take `channelUid` from the verified private Telegram update's sender,
+not typed message text, and call `POST /auth/api/channel-link/agent` with
+`Authorization: Bearer <bot's own short-lived app+jwt>`,
+`X-Acting-As: <configured personal owner DID>` and JSON
+`{"channel":"telegram","channelUid":"<verified sender id>"}`.
+The token requires `sub = azp = bot DID`, audience `imajin:apps` and scope
+`infer:completions`; no service token, acting-for or borrowed bot credential.
+Expect `201 {linkToken,url,expiresAt}` and `Cache-Control: private, no-store`.
+Deliver `url` privately to that sender in the same bot's DM, never a group,
+log, public issue or another bot. The URL expires after fifteen minutes.
+
+The owner signs in on `/auth/channel-link/[token]`, selects their personal
+identity (not an org), reviews the bot and masked sender, and clicks **Approve**.
+The form uses the existing approval endpoint and a GET-after-POST `303`;
+JSON clients use `POST /auth/api/channel-link/approve` with `{"token":"<linkToken>"}`
+and the owner's authenticated personal session, expecting
+`201 {linkId,channel,channelUid,appDid,scopes:["channel:speaker"]}`.
+Both transports recheck the effective human DID and current bot ownership.
+Another human, agent, presence, acting-for or acting-as-org context is refused
+without consuming the token. The challenge's expected owner, bot namespace
+and signed history are retained; ownership drift cannot redirect consent.
+
+On **every** subsequent private message, call `POST /auth/api/channel-link/speaker`
+with the same bot authentication, acting DID and sender JSON.
+Only this bot's active binding to that human returns
+`200 {did:<owner>,admitted:true,reason:null,receiptId:<attestation id>}`.
+Missing/revoked/cross-bot bindings return `unknown_sender` with null DID;
+a linked different human returns `not_owner`; agent/presence senders remain
+refused. Lost ownership/assignment returns `403`, unavailable checks `503`.
+Never cache admission. Optional speaker references recheck this same live
+ownership and binding. The historical receipt field `orgDid` contains the
+acting principal DID, including a personal owner; it grants no org authority.
+
+The existing org-bot path still checks live membership and retains
+`not_member`, `removed`, `presence_refused`, `agent_refused` and unlink behavior.
+There is no token-free link-start page. The plugin must invoke this mint from
+its authenticated operator/trusted bot lane before ordinary Telegram
+admission; the kernel does not add a plugin command. The OpenClaw plugin's
+existing speaker request and successful admission response are unchanged.
+Its resolver should recognize
+the new `not_owner` refusal (older code still fails closed as invalid response),
+and it needs to expose the private mint/delivery flow above instead of a
+literal `/auth/channel-link/<token>` template. No plugin files change here.
+The [auth service spec](api-spec/auth.yaml) owns exact fields and failure statuses.
+
+### Connector ownership and inference
 People connect providers on their profiles. Apps inspect safe connected state and invoke scoped kernel operations; provider keys remain in kernel custody.
 
 Organization-held keys are sealed under the org DID. The registry records the vendor in `provider`, use in `purpose` (`inference` or `billing`), and custody holder in `ownerDid`; a provider-name prefix grants no authority. Human owner/admin act-as with connections-service access controls lifecycle and member grants. Values are write-only, including for the loading admin. Reads expose metadata, not secrets or generic vault export. Tier 0 remains node-controlled; unsupported external-owner loads fail closed.

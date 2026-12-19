@@ -391,6 +391,7 @@ export const channelLinkTokens = authSchema.table('channel_link_tokens', {
   channel: text('channel').notNull(),                        // 'telegram' | 'whatsapp' | 'signal'
   channelUid: text('channel_uid').notNull(),                 // external account id
   appDid: text('app_did').notNull(),                         // bot app DID
+  expectedOwnerDid: text('expected_owner_did'),              // personal agent challenges only
   requestedScopes: jsonb('requested_scopes').notNull().default([]),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   consumedAt: timestamp('consumed_at', { withTimezone: true }),

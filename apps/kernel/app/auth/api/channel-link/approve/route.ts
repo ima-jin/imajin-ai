@@ -6,6 +6,8 @@ import { and, eq, isNull, gt } from 'drizzle-orm';
 import { generateId } from '@/src/lib/kernel/id';
 import { createLogger } from '@imajin/logger';
 import { resolveApprovalDid } from '@/src/lib/auth/channel-link-approval';
+import { approvePersonalChannelLink } from '@/src/lib/auth/personal-channel-link';
+import { channelLinkError, CHANNEL_LINK_HEADERS } from '@/src/lib/auth/channel-speaker';
 
 const log = createLogger('kernel');
 
@@ -77,35 +79,44 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'No valid scopes approved' }, { status: 400 });
   }
 
-  const linkId = generateId('cl');
+  let linkId = generateId('cl');
+  if (linkToken.expectedOwnerDid) {
+    try {
+      linkId = await approvePersonalChannelLink(linkToken.id, authResult.identity, approvedScopes);
+    } catch (error) {
+      const failure = channelLinkError(error);
+      return NextResponse.json({ error: failure.error }, { status: failure.status, headers: CHANNEL_LINK_HEADERS });
+    }
+  } else {
 
-  // Write the binding. ON CONFLICT: re-activate a previously revoked link or update scopes.
-  await db
-    .insert(channelLinks)
-    .values({
-      id: linkId,
-      channel: linkToken.channel,
-      channelUid: linkToken.channelUid,
-      did,
-      appDid: linkToken.appDid,
-      scopes: approvedScopes,
-      status: 'active',
-    })
-    .onConflictDoUpdate({
-      target: [channelLinks.channel, channelLinks.channelUid, channelLinks.appDid],
-      set: {
+    // Write the binding. ON CONFLICT: re-activate a previously revoked link or update scopes.
+    await db
+      .insert(channelLinks)
+      .values({
+        id: linkId,
+        channel: linkToken.channel,
+        channelUid: linkToken.channelUid,
         did,
+        appDid: linkToken.appDid,
         scopes: approvedScopes,
         status: 'active',
-        revokedAt: null,
-      },
-    });
+      })
+      .onConflictDoUpdate({
+        target: [channelLinks.channel, channelLinks.channelUid, channelLinks.appDid],
+        set: {
+          did,
+          scopes: approvedScopes,
+          status: 'active',
+          revokedAt: null,
+        },
+      });
 
-  // Mark token consumed (single-use enforcement).
-  await db
-    .update(channelLinkTokens)
-    .set({ consumedAt: new Date(), consumedBy: did })
-    .where(eq(channelLinkTokens.id, linkToken.id));
+    // Mark token consumed (single-use enforcement).
+    await db
+      .update(channelLinkTokens)
+      .set({ consumedAt: new Date(), consumedBy: did })
+      .where(eq(channelLinkTokens.id, linkToken.id));
+  }
 
   // Fire-and-forget bus event.
   publish('channel.link.created', {
@@ -130,5 +141,5 @@ export async function POST(request: Request) {
     channelUid: linkToken.channelUid,
     appDid: linkToken.appDid,
     scopes: approvedScopes,
-  }, { status: 201 });
+  }, { status: 201, ...(linkToken.expectedOwnerDid ? { headers: CHANNEL_LINK_HEADERS } : {}) });
 }

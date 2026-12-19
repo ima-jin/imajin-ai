@@ -4,14 +4,28 @@ import { APP_TOKEN_DEFAULT_AUDIENCE, verifyAppToken } from './jwt';
 import { resolveConnectionPrincipal } from '@/src/lib/kernel/connection-principal';
 import { isAgentCapableSubtype, isOrgScope } from '@/src/lib/kernel/connection-principal-policy';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
+import { resolveStoredAgentOwner } from './agent-owner';
 
 export const CHANNEL_LINK_HEADERS = { 'Cache-Control': 'private, no-store' };
 const CHANNELS = new Set(['telegram', 'whatsapp', 'signal']);
-const forbidden = () => new ExternalMcpError(403, 'Assigned org bot acting as its org required');
+const forbidden = () => new ExternalMcpError(403, 'Assigned bot acting as its org or verified personal owner required');
 function agentCredential(request: Request) {
   const authorization = request.headers.get('authorization');
   if (authorization !== null) return authorization.startsWith('Bearer ') ? authorization.slice(7) : null;
   return request.headers.get('x-api-key');
+}
+
+/** Personal admission is ownership, not command control or a general delegation. */
+export async function requirePersonalChannelOwner(
+  botDid: string, ownerDid: string, reader: Pick<typeof db, 'select'> = db,
+) {
+  const [bot] = await reader.select().from(identities).where(eq(identities.id, botDid)).limit(1);
+  const [owner] = await reader.select().from(identities).where(eq(identities.id, ownerDid)).limit(1);
+  if (bot?.scope !== 'actor' || bot.subtype !== 'agent' || bot.suspendedAt
+    || owner?.scope !== 'actor' || owner.subtype !== 'human' || owner.suspendedAt) throw forbidden();
+  const binding = await resolveStoredAgentOwner(botDid, reader);
+  if (binding?.ownerDid !== ownerDid) throw forbidden();
+  await resolveConnectionPrincipal({ actorDid: botDid, actingAs: ownerDid }, 'infer', reader);
 }
 
 /** Same per-agent app+jwt as /infer/v1/self; no session or service-token fallback. */
@@ -30,10 +44,14 @@ export async function requireChannelBot(request: Request) {
     .where(eq(identities.id, claims.sub)).limit(1);
   const [org] = await db.select({ scope: identities.scope }).from(identities)
     .where(eq(identities.id, orgDid)).limit(1);
-  if (!isAgentCapableSubtype(actor?.subtype) || !org || !isOrgScope(org.scope)) throw forbidden();
+  if (!isAgentCapableSubtype(actor?.subtype) || !org) throw forbidden();
+  if (!isOrgScope(org.scope)) {
+    await requirePersonalChannelOwner(claims.sub, orgDid);
+    return { botDid: claims.azp, orgDid, expectedOwnerDid: orgDid };
+  }
   // Reuses requireAgentAssignment, including live identity and service restrictions.
   await resolveConnectionPrincipal({ actorDid: claims.sub, actingAs: orgDid }, 'infer');
-  return { botDid: claims.azp, orgDid };
+  return { botDid: claims.azp, orgDid, expectedOwnerDid: null };
 }
 
 export async function readChannelSender(request: Request) {
@@ -65,6 +83,13 @@ export async function resolveChannelSpeaker(botDid: string, orgDid: string, chan
     .where(eq(identities.id, did)).limit(1);
   if (isAgentCapableSubtype(sender?.subtype)) {
     return { did, admitted: false, reason: sender?.subtype === 'presence' ? 'presence_refused' : 'agent_refused' };
+  }
+  const [principal] = await db.select({ scope: identities.scope }).from(identities)
+    .where(eq(identities.id, orgDid)).limit(1);
+  if (!principal) throw forbidden();
+  if (!isOrgScope(principal.scope)) {
+    await requirePersonalChannelOwner(botDid, orgDid);
+    return { did, admitted: did === orgDid, reason: did === orgDid ? null : 'not_owner' };
   }
   const membership = and(eq(identityMembers.identityDid, orgDid), eq(identityMembers.memberDid, did));
   const [active] = await db.select({ memberDid: identityMembers.memberDid }).from(identityMembers)

@@ -348,6 +348,8 @@ export const ATTESTATION_TYPES = [
   // docs/security/node-key-roles-and-rotation.md.
   'key.rotated',
   'inference.channel-speaker',
+  'channel.link.requested',
+  'channel.link.created',
 ] as const;
 
 export type AttestationType = typeof ATTESTATION_TYPES[number];
@@ -371,6 +373,8 @@ export type AttestationType = typeof ATTESTATION_TYPES[number];
  */
 export const MECHANICAL_ATTESTATION_TYPES = [
   'chat.instance.refused',
+  'channel.link.requested',
+  'channel.link.created',
   'connector.agent-key',
   'agent.employee.binding',
   'inference.channel-speaker',

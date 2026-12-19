@@ -6,8 +6,22 @@ import { and, eq, isNull, gt } from 'drizzle-orm';
 import { generateId } from '@/src/lib/kernel/id';
 import { createLogger } from '@imajin/logger';
 import { resolveApprovalDid } from '@/src/lib/auth/channel-link-approval';
+import { approvePersonalChannelLink } from '@/src/lib/auth/personal-channel-link';
+import { channelLinkError, CHANNEL_LINK_HEADERS } from '@/src/lib/auth/channel-speaker';
 
 const log = createLogger('kernel');
+
+function approvalFailureRedirect(
+  request: NextRequest, returnTo: string, challenge: typeof channelLinkTokens.$inferSelect, error: unknown,
+) {
+  if (challenge.expectedOwnerDid) {
+    const target = new URL(`/auth/channel-link/${encodeURIComponent(challenge.token)}`, request.url);
+    target.searchParams.set('error', channelLinkError(error).error);
+    return NextResponse.redirect(target, { status: 303, headers: CHANNEL_LINK_HEADERS });
+  }
+  log.error({ err: String(error) }, 'Failed to approve channel link');
+  return NextResponse.redirect(new URL(`${returnTo}?error=server+error`, request.url));
+}
 
 /**
  * POST /auth/api/channel-link/approve-redirect
@@ -71,29 +85,33 @@ export async function POST(request: NextRequest) {
   }
 
   const requestedScopes = (linkToken.requestedScopes as string[]) ?? [];
-  const linkId = generateId('cl');
+  let linkId = generateId('cl');
 
   try {
-    await db
-      .insert(channelLinks)
-      .values({
-        id: linkId,
-        channel: linkToken.channel,
-        channelUid: linkToken.channelUid,
-        did,
-        appDid: linkToken.appDid,
-        scopes: requestedScopes,
-        status: 'active',
-      })
-      .onConflictDoUpdate({
-        target: [channelLinks.channel, channelLinks.channelUid, channelLinks.appDid],
-        set: { did, scopes: requestedScopes, status: 'active', revokedAt: null },
-      });
+    if (linkToken.expectedOwnerDid) {
+      linkId = await approvePersonalChannelLink(linkToken.id, authResult.identity, requestedScopes);
+    } else {
+      await db
+        .insert(channelLinks)
+        .values({
+          id: linkId,
+          channel: linkToken.channel,
+          channelUid: linkToken.channelUid,
+          did,
+          appDid: linkToken.appDid,
+          scopes: requestedScopes,
+          status: 'active',
+        })
+        .onConflictDoUpdate({
+          target: [channelLinks.channel, channelLinks.channelUid, channelLinks.appDid],
+          set: { did, scopes: requestedScopes, status: 'active', revokedAt: null },
+        });
 
-    await db
-      .update(channelLinkTokens)
-      .set({ consumedAt: new Date(), consumedBy: did })
-      .where(eq(channelLinkTokens.id, linkToken.id));
+      await db
+        .update(channelLinkTokens)
+        .set({ consumedAt: new Date(), consumedBy: did })
+        .where(eq(channelLinkTokens.id, linkToken.id));
+    }
 
     publish('channel.link.created', {
       issuer: did,
@@ -104,9 +122,13 @@ export async function POST(request: NextRequest) {
 
     log.info({ linkId, channel: linkToken.channel, did }, 'Channel link approved via form');
   } catch (err) {
-    log.error({ err: String(err) }, 'Failed to approve channel link');
-    return NextResponse.redirect(new URL(`${returnTo}?error=server+error`, request.url));
+    return approvalFailureRedirect(request, returnTo, linkToken, err);
   }
 
+  if (linkToken.expectedOwnerDid) {
+    return NextResponse.redirect(new URL(`/auth/channel-link/${encodeURIComponent(tokenValue)}?approved=1`, request.url), {
+      status: 303, headers: CHANNEL_LINK_HEADERS,
+    });
+  }
   return NextResponse.redirect(new URL(returnTo, request.url));
 }
