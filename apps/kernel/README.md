@@ -112,6 +112,15 @@ does not resolve the owner-box store reference. These are separate deployment
 contracts, not permission to export a claimed instance key to bridge them.
 
 ## Connectors and inference
+Hosted organization-instance chat checks the signed instance registry and live
+owning-org membership on every HTTP or MCP send, including existing threads.
+A current human member may send personally or as that org; the verified member
+and effective sender stay distinct. Non-members and removed members receive a
+generic 403 with retained node-signed `chat.instance.refused` evidence, without
+storing or delivering rejected content or sending notifications. An existing
+thread, recipient selector or controller grant does not bypass admission.
+Ordinary unhosted agents retain their separate policy.
+
 ### Personal owner channel linking
 Use the bot's own per-agent inference credential and configured effective
 `agents.main.actAs`, never the signed-in operator's raw DID. For a personal
@@ -174,6 +183,21 @@ Organization-held keys are sealed under the org DID. The registry records the ve
 Org service-key sections and GitHub installation controls mount only after the selected acting identity resolves to a business/community/family scope, never merely because a group fetch succeeded or failed. Personal, agent and presence contexts do not issue org reads or show an org-admin alert; GitHub retains its personal connector path there. Real org identity/status/permission failures remain visible, without personal fallback. The separate Agent keys status does not hide an org error.
 
 Native Imajin MCP management preserves that selected identity on status, scope updates, revoke-all and refresh. Only direct human sessions manage it; org context additionally requires live owner/admin membership and connections-service access. Identity switches discard stale status and mutation results rather than showing or changing another owner's scopes. Unavailable context refuses without personal fallback. This management card is separate from agent OAuth consent: consent projects native channel grants under the agent DID, not the org's toggle.
+
+Intention capture/status uses `intent-capture:write` / `intent-capture:read`,
+distinct from unchanged `infer:*` completion authority. Existing
+`inference:write` / `inference:read` grants remain exact same-verb compatibility
+aliases; new consent and refresh use canonical names without widening scope.
+See the [MCP runbook](../../docs/ops/openclaw-mcp.md).
+
+Generic remote OAuth MCP connections select one agent under the verified
+personal or authorized org owner. OAuth defaults to the server's read scope;
+exact tool approval is a separate step, with missing `readOnlyHint` treated as
+write/unclassified. Every call requires current approval and owner-issued,
+target-bound `remote-mcp:read`, plus `remote-mcp:write` for writes. Tokens stay
+sealed in kernel custody. Revoke stops new calls and retains signed history;
+already-admitted remote exchanges may finish. Follow the
+[remote MCP guide](../../docs/remote-mcp-connectors.md), not the native MCP toggle.
 
 Imported credential cards show signed metadata read-only, with a copyable grant ID. Rotation keeps consumer and purpose fixed and can propose a new label or expiry; changing consumer requires revoke and a new approved import. Consumer means the agent's signing DID (`identity.did`), not its represented principal (`identity.actAs`). Confirmed owner-authorized revoke/destroy ends every grant, erases recovery wraps and the consumed private staging copy, and retains signed history and a tombstone. Subsequent kernel fetch returns `403 grant_revoked`; client tools may map that error differently.
 
@@ -249,6 +273,21 @@ Legal-entity reads apply per-field disclosure through `getLegalEntity`. Bank ide
 
 Spend and the owner-scoped emitter registry share health evidence: last row, 24-hour/seven-day counts, row-weighted loop join rate and sanitized persisted failure timestamps. Active sources are red for zero rows in 24 hours despite independently observed activity, or less than 90% joined over seven days; idle, unknown and revoked are distinct, not fabricated failures. Only Warp currently has an independent activity reader. Error evidence depends on retained logging; the Spend lane remains operator-only.
 
+Claude Code and NanoClaw readers are seeded dormant unless an existing operator
+registration already chooses otherwise. Dormant rows remain visible to their
+owner with neutral idle health, refuse ingest and do not count as Spend coverage.
+Registration/status writes retain signed snapshots atomically; another issuer
+cannot take over an existing source. The [Claude Code recipe](../../packages/usage-emitter-claude-code/README.md)
+requires a fresh-token helper; NanoClaw activation still needs hosted integration.
+
+[Local compute metering](../../packages/usage-emitter-local-compute/README.md)
+uses each host/service's own DID for direct gx10 and imajin-ml observations,
+outside the gateway/passthrough lane. Summary `incurred.quantities` groups native
+units by source/resource/unit; zero USD is unpriced infrastructure, not free
+compute or a GPU-time estimate. Public cost-to-date publication is off pending a
+reviewed green coverage audit and explicit enablement for its exact DID. Its
+signed daily-rollup aggregate is not a live incurred sum or proof of coverage.
+
 OpenClaw gateway usage requires the companion plugin emitter and explicit operator registration of `openclaw-hooks`. Direct Anthropic, Kimi and Ollama turns carry agent/session/external IDs and optional cache counts into signed `usage.incurred`; the plugin excludes Imajin-routed calls to avoid double counting and retains a private retry outbox. Vendor bills remain separate: Warp enterprise statements and Kimi global-USD daily bills use sealed billing-only keys and live billing grants, never dispatch/inference credentials. Settled-day/month backfill is idempotent, provider-wide and retains rate/timezone evidence, not invented per-model cost. Follow the [usage guide](../../docs/DEVELOPER.md#incurred-only-cost-reports) for prerequisites and limits; source/tests do not establish live timing or loop-match coverage.
 
 Registered-app views retain expandable expired and revoked provenance. Clear uses the registry revocation rail and retains consent history; it does not delete rows. The configured human node operator in personal context can choose **Restore** on a revoked row, then **Sign restoration** in Inbox. Restore only stages an `apps:reinstate` proposal pinned to the current signed revoke, or to `revocationId: null`, the recorded `revokedAt` and the explicit note **legacy revocation, no signed record** when no matching receipt exists. Missing timestamps refuse; no historical signature is fabricated. Nothing activates before a verified operator countersignature, even when generic countersigning is disabled. Application rechecks that evidence and restores the same app id/DID, key, slug and declarations, recording `registry.app.reinstated` with the approval and retained signed or legacy evidence. Non-operators, delegates and org overlays are refused; active/expired apps, stale revokes and duplicate application cannot restore. Restore displays the route's refusal reason. DCR expiry applies only to eligible unused registrations, not protected provisions or claims.
@@ -291,13 +330,18 @@ Chat uses TLS in transit and stores plaintext at rest on the hosting node in `ch
 
 SSH CA lifecycle and signing use scoped vault grants, bounded certificate lifetimes and retained signed history. Hosts must enforce CA trust and principals; allowed hosts are issuance policy, not an OpenSSH destination restriction. The [SSH deploy contract](../../docs/deploy/vault-ssh-deploy.md) documents GitHub OIDC, pinned host keys and runner requirements.
 
-Corpus GitHub partitions use registry-resolved source-owner groups and explicit owner-issued grants; workspace sources stay principal-owned. MCP and authenticated HTTP operations accept an explicit `onBehalfOf` target, checked against live `corpus:read` or `corpus:write` authority before minting a target-bound claim. Membership or an acting selector is not a grant. Credentials come from that owner's selected OAuth connector, not a node token or CLI login. Source removal retains rows and signed provenance while hiding active retrieval. Follow the [corpus runbook](../corpus/README.md) for limits, deployment and separately authorized migration.
+Corpus GitHub partitions use registry-resolved source-owner groups; workspace sources stay principal-owned. Explicit owner-issued grants coexist with live human org membership: members/maintainers read, owners/admins write, subject to auth-service access and suspension. MCP and authenticated HTTP `onBehalfOf` requests mint target-bound claims only after these checks. Delegated agents additionally need a live scoped member grant covering that target and cannot exceed the member's authority. Acting as the org never promotes a plain member to writer; removal takes effect on the next membership-authorized request. Record retains actor, principal and delegated member, not query content. Credentials still come from the owner's selected OAuth connector, never a node token or CLI login. Source removal retains rows and signed provenance while hiding retrieval. Follow the [corpus runbook](../corpus/README.md) for limits and separately authorized migration.
 
 The corpus dashboard edits signed per-source sync intervals and shows last success/error. A single daemon serializes scheduled, manual and verified GitHub-webhook refreshes; the hook secret comes only from its purpose-bound vault grant. Decision-filtered search projects cards and ruled lines with verbatim quotes, source permalinks and unambiguous same-thread links, retaining old revisions but exposing only active evidence. Existing indexes need a full crawl or thread re-ingestion for historical decisions; an incremental sync is not a promised backfill.
 
 DFOS relay recovery replays a legacy derived projection from its complete signed log without rewriting history. A local replay cannot repair a remote relay or enable its ingestion. Three consecutive chain-emission failures raise a structured degraded alert; the first success reports recovery. Follow the [recovery runbook](../../docs/ops/dfos-relay-recovery.md) and [key-rotation runbook](../../docs/security/node-key-roles-and-rotation.md); source support is not proof of a live repair or rotation.
 
 Relay API-AUTH binds the configured `RELAY_AUTHORITY`, not request host headers. Registry-host `/relay` routing and retained kernel mounts use that same canonical authority; OpenAPI is advertised by the relay. Operation writes use one compatibility gate for DFOS JWT/attested peers or Imajin credentials, while content routes retain upstream resource authorization. The internal relay must never be exposed without the kernel gate. See [relay admission](../../docs/relay-dfos-peer-admission.md) and [environment/routing configuration](../../docs/ENVIRONMENTS.md#dfos-relay-authority).
+
+The public relay index provides read-only, non-authoritative discovery hints;
+clients still verify signed proof-plane records. Its resumable background
+projection catches up asynchronously, so an empty or lagging index is not proof
+that a chain is absent. Pagination and Explorer setup live in the admission guide.
 
 PM2 online state does not establish HTTP health. See the [liveness watchdog and deployment runbook](../../deploy/README.md) for bounded checks, operator installation and persistent restart receipts. The reviewed release pipeline and production approval gate remain mandatory.
 

@@ -157,7 +157,7 @@ after that receiver's signed verification is deployed and verified.
 
 ## Corpus and inference hosts
 
-Corpus production is assigned to a separate host in the recorded configuration. Configure `CORPUS_SERVICE_URL` for its actual address; localhost is correct only when the daemon is colocated. GitHub partitions require registry-resolved source owners, live owner-issued grants and that owner's selected OAuth connector. Membership or a local CLI login is not consent.
+Corpus production is assigned to a separate host in the recorded configuration. Configure `CORPUS_SERVICE_URL` for its actual address; localhost is correct only when the daemon is colocated. GitHub partitions use registry-resolved owners and their selected OAuth connectors. Live auth-enabled human members/maintainers may read and owners/admins write, alongside independent owner grants. Agents need scoped, target-bound member delegation; membership does not release connector credentials. A local CLI login is not consent.
 
 Deploy the owner resolver before the daemon. A separately authorized owner migration requires backups and stopped writers, preserves rows and original signatures, and is not an automatic deploy step. The [corpus runbook](../../apps/corpus/README.md) owns that procedure.
 

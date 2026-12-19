@@ -26,7 +26,10 @@
 
 - **[Canonical Patterns](./canonical-patterns.md)** — the one correct primitive for each seam (auth, settlement, .fair, checkout identity). Read before writing code at a primitive boundary; do not re-implement these inline.
 - **[Legal entity and sealed bank details](../../apps/kernel/README.md#attribution-payments-and-private-records)** — distinct private-record and per-field disclosure contracts; no generic media/vault shortcut.
-- **[Corpus ownership and credentials](../../apps/corpus/README.md)** — owner-DID partitions, live grants, continuous sync, verified webhooks and decision evidence.
+- **[Corpus ownership and credentials](../../apps/corpus/README.md)** — owner-DID partitions, live member reads/owner-admin writes, scoped agent delegation, continuous sync and retained evidence.
+- **[Remote OAuth MCP](../remote-mcp-connectors.md)** — separate OAuth and exact tool approval for one agent, sealed custody and live revocation.
+- **[Channel and hosted-chat admission](../../apps/kernel/README.md#personal-owner-channel-linking)** — personal-owner bot links versus per-message owning-org membership.
+- **[Database consumer policy](../../packages/db/README.md)** — server/browser entries, vault initialization and the combined process connection budget; source support is not fleet rollout.
 - **[Kernel integration](../../apps/kernel/README.md#attribution-payments-and-private-records)** — recipient-organization payer control, private-record disclosure and current settlement boundaries.
 
 ## Security & Boundaries
@@ -46,7 +49,7 @@
 - **[Notification wakes](../agents/openclaw-first-boot.md#notification-wakes)** — matching map-mode/main-session configuration, agent-only sealed hook custody and delivery checks.
 - **[Kernel boundary map](../architecture/KERNEL-BOUNDARY.md)** — trust-layer versus agent-operations extraction design, existing public seams and gaps; no code move implied.
 - **[Model and connector discovery](../../apps/kernel/README.md#connectors-and-inference)** — owner-curated offers, known/null limits and metadata-only delegated connector diagnostics.
-- **[Usage evidence](../DEVELOPER.md#incurred-only-cost-reports)** — gateway observations, emitter health and separately authorized Warp/Kimi billed statements.
+- **[Usage evidence](../DEVELOPER.md#incurred-only-cost-reports)** — gateway observations, explicit dormant readers, native local-compute quantities, separate billed statements and disabled audit-gated public cost.
 - **[Business owner boxes](../../deploy/owner-box/README.md)** — one-time encrypted claim, pinned-template installation, derived readiness cards, profile SSH keys and owner-confirmed tailnet access; distinct from Local key downloads.
 - **[OpenClaw browser access](../../deploy/openclaw/README.md)** — Imajin sign-in, live owner/operator admission, loopback gateway and explicit device pairing.
 - **[Agent GitHub access](../agents/github-git-read-proxy.md)** — plugin-only grant-bound mint/cache, UID-authenticated messenger transport, explicit credential audiences, slot dependency warnings and signed HTTP outcomes; live rollout remains separate.

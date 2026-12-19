@@ -313,6 +313,27 @@ days; null-session rows are unmatched. Idle, unknown and revoked are distinct.
 Only `adapter:warp` currently has independent dispatch/resume activity evidence;
 other sources do not invent inactivity. Failure evidence needs retained logging.
 
+Built Claude Code and NanoClaw readers default to explicit `dormant` registry
+entries, preserving existing registrations. Dormancy lists inventory with idle
+health but refuses ingest and is excluded from Spend coverage. Status writes
+retain signed snapshots atomically; source ownership cannot be replaced by a
+different issuer. Activate only after the [Claude Code reader](../packages/usage-emitter-claude-code/README.md)
+or [NanoClaw reader](../packages/nanoclaw-imajin-channel/README.md) prerequisites
+are met; a recipe or package is not a running meter.
+
+Direct local compute uses [host/service identity metering](../packages/usage-emitter-local-compute/README.md),
+not a human signer or a duplicate of passthrough/gateway traffic. Summary
+`incurred.quantities` groups source/resource/unit with native tokens, audio
+duration or observed requests; `cost_usd: 0` does not price hardware or mean free
+use. Host installation and a nonzero daily summary need separate live evidence.
+
+Public cumulative inference cost is disabled pending a reviewed green coverage
+audit and protected runtime opt-in for the exact audited DID. When enabled, it
+signs deduplicated daily-rollup totals, separate billed USD or null, an `asOf`
+cutoff and rollup references, not a live incurred sum. Pin the kernel public key
+and use the stdin-only verifier documented in the [usage spec](https://jin.imajin.ai/usage/api/spec).
+Cookies and acting-as selectors cannot enable publication or change its subject.
+
 ### Provider-billed statements
 
 Warp enterprise credit statements and Kimi/Moonshot global-USD daily bills
@@ -359,8 +380,13 @@ disclosure are separate work. Fetch `/auth/api/spec` for validation and errors.
 
 Read the [corpus-owned runbook](../apps/corpus/README.md) before loading sources.
 GitHub partitions use their registry-resolved owner group DID; workspace sources
-remain principal-owned. Live owner-issued grants are mandatory; membership or
-stub creation is not a grant. Choose that owner's GitHub OAuth connector on
+remain principal-owned. Explicit owner-issued grants coexist with uncached live
+human membership: auth-enabled members/maintainers read, owners/admins write.
+Stub creation grants nothing. Removal/suspension refuses the next
+membership-authorized call. Agents also need live corpus-scoped member
+delegation covering the target and cannot exceed the member's authority;
+acting-org defaults retain the human role check. Record keeps actor, principal
+and delegated member without query content. Choose that owner's GitHub OAuth connector on
 `/auth/corpus`; credentials are resolved from the kernel vault per operation,
 never from `GITHUB_TOKEN`, `GH_TOKEN` or a `gh` CLI file. The one-shot owner
 migration retains source rows and original signatures; it is not automatic on
