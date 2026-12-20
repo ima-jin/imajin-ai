@@ -1,4 +1,5 @@
-import { and, eq, like, sql } from 'drizzle-orm';
+import { and, eq, like } from 'drizzle-orm';
+import { InMemoryFieldLock } from '@imajin/vault-core';
 import { attestations, db, vaultDelegationGrants } from '@/src/db';
 import { loadAndUnseal, sealAndStore } from '@/src/lib/vault';
 import { createConnectorStaticSecret } from '@/src/lib/kernel/connector-static-secret';
@@ -13,12 +14,15 @@ export const tailscaleCredential = createConnectorStaticSecret({
   name: 'tailscale', channel: 'tailscale', connectorDid: CONNECTOR_DID, secretPrefix: SECRET_PREFIX,
 });
 
-/** Serialize refresh/connect/revoke across processes, not just one JS worker. */
-export function withInventoryLock<T>(did: string, operation: () => Promise<T>): Promise<T> {
-  return db.transaction(async tx => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`tailscale:${did}`}, 0))`);
-    return operation();
-  });
+// Match the existing single-process file-vault writer model. Share the FIFO
+// across Next's instrumentation/route bundles without checking out a DB slot.
+const runtime = globalThis as typeof globalThis & { tailscaleInventoryLock?: InMemoryFieldLock };
+const inventoryLock = runtime.tailscaleInventoryLock ??= new InMemoryFieldLock();
+
+export async function withInventoryLock<T>(did: string, operation: () => Promise<T>): Promise<T> {
+  const release = await inventoryLock.acquire(did);
+  try { return await operation(); }
+  finally { await release(); }
 }
 
 export async function readState(did: string): Promise<InventoryState | undefined> {

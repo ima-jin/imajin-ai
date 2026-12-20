@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { stateAt } from './fixtures';
 const mock = vi.hoisted(() => ({
-  load: vi.fn(), seal: vi.fn(), create: vi.fn(), execute: vi.fn(), where: vi.fn(), transaction: vi.fn(),
+  load: vi.fn(), seal: vi.fn(), create: vi.fn(), where: vi.fn(),
   prepare: vi.fn(), insert: vi.fn(),
 }));
 vi.mock('@/src/lib/vault', () => ({ loadAndUnseal: mock.load, sealAndStore: mock.seal }));
@@ -9,7 +9,7 @@ vi.mock('@/src/lib/kernel/connector-static-secret', () => ({ createConnectorStat
 vi.mock('@/src/lib/auth/emit-mechanical-attestation', () => ({ prepareMechanicalAttestation: mock.prepare }));
 vi.mock('@/src/db', () => ({
   db: {
-    transaction: mock.transaction, selectDistinct: () => ({ from: () => ({ where: mock.where }) }),
+    selectDistinct: () => ({ from: () => ({ where: mock.where }) }),
     insert: () => ({ values: mock.insert }),
   },
   vaultDelegationGrants: {}, attestations: {},
@@ -17,7 +17,6 @@ vi.mock('@/src/db', () => ({
 import { inventoryPrincipals, readState, withInventoryLock, writeState } from '../store';
 beforeEach(() => {
   vi.clearAllMocks();
-  mock.transaction.mockImplementation(async fn => fn({ execute: mock.execute }));
   mock.seal.mockResolvedValue({ cid: 'snapshot-cid' });
   mock.prepare.mockResolvedValue({ id: 'audit', type: 'connector.inventory.updated' });
 });
@@ -42,14 +41,27 @@ describe('existing signed custody and config storage', () => {
     expect(mock.prepare).not.toHaveBeenCalled();
     expect(mock.insert).not.toHaveBeenCalled();
   });
-  it('takes a transaction advisory lock before the operation and propagates failure', async () => {
-    const operation = vi.fn().mockResolvedValue('done');
-    expect(await withInventoryLock('did:imajin:org', operation)).toBe('done');
-    expect(mock.execute).toHaveBeenCalledOnce();
-    expect(mock.execute.mock.invocationCallOrder[0]).toBeLessThan(operation.mock.invocationCallOrder[0]);
-    mock.execute.mockRejectedValueOnce(new Error('lock unavailable'));
-    await expect(withInventoryLock('did:imajin:org', operation)).rejects.toThrow();
-    expect(operation).toHaveBeenCalledTimes(1);
+  it('serializes same-principal refresh/revoke FIFO without acquiring any DB connection', async () => {
+    let finish!: () => void;
+    const entered: string[] = [];
+    const first = withInventoryLock('did:imajin:org', async () => {
+      entered.push('refresh');
+      await new Promise<void>(resolve => { finish = resolve; });
+    });
+    await Promise.resolve();
+    vi.resetModules();
+    const routeBundle = await import('../store');
+    const second = routeBundle.withInventoryLock('did:imajin:org', async () => { entered.push('revoke'); });
+    const other = withInventoryLock('did:imajin:other', async () => { entered.push('other'); });
+    await other;
+    expect(entered).toEqual(['refresh', 'other']);
+    finish();
+    await Promise.all([first, second]);
+    expect(entered).toEqual(['refresh', 'other', 'revoke']);
+  });
+  it('always releases the FIFO after a failed operation', async () => {
+    await expect(withInventoryLock('did:imajin:org', async () => { throw new Error('unavailable'); })).rejects.toThrow('unavailable');
+    await expect(withInventoryLock('did:imajin:org', async () => 'recovered')).resolves.toBe('recovered');
   });
   it('enumerates custody subjects rather than a best-effort status projection', async () => {
     mock.where.mockResolvedValue([{ did: 'did:imajin:org' }]);

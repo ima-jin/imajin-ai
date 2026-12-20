@@ -15,6 +15,10 @@ info:
     Every snapshot also emits a private node-signed connector.inventory.updated
     attestation referencing the signed vault entry CID; its payload contains
     lifecycle state/counts, not credentials or raw provider/event data.
+    Refresh/connect/revoke share the existing single-process file-vault FIFO
+    locking model across kernel bundles; no database connection is held across
+    provider egress. As with the existing vault, multiple kernel processes must
+    not share a file vault without cross-process writer coordination.
     kernel.vault_delegation_grants and auth.channel_links remain authoritative
     for custody and scope; kernel.connectors is only a status projection.
 servers:
