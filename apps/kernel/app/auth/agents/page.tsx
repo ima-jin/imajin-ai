@@ -18,6 +18,7 @@ import GrantCapabilityConnection from './grant-capability-connection';
 import { MyAgentsPanel } from '@/app/jin/my-agents-panel';
 import { EmployeeRebind } from './employee-rebind';
 import OwnerBinding from './owner-binding';
+import { useCancellableTimeout } from '@/app/jin/use-cancellable-timeout';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
 const CHAT_BASE_URL = buildPublicUrlAbsolute('chat');
@@ -768,6 +769,7 @@ export default function AgentsPage() {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createdAgent, setCreatedAgent] = useState<CreatedAgent | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const scheduleStatusClear = useCancellableTimeout();
 
 
   // Envelope provisioner (#1933)
@@ -794,7 +796,7 @@ export default function AgentsPage() {
 
   function showStatus(type: 'success' | 'error', text: string) {
     setStatusMessage({ type, text });
-    setTimeout(() => setStatusMessage(null), 5000);
+    scheduleStatusClear(() => setStatusMessage(null), 5000);
   }
 
   const loadData = useCallback(async () => {
