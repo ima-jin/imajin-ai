@@ -25,14 +25,14 @@ afterEach(() => {
 
 it('allows an explicit self selector, not just an absent selector', async () => {
   localStorage.setItem('imajin:acting-as', 'did:imajin:human');
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ready: true })));
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ready: true })));
   render(<ConsoleScope />);
   await screen.findByText('Personal panel loaded');
   expect(screen.queryByRole('region', { name: 'Personal Jin paused' })).toBeNull();
 });
 
 it('resumes reads after dropping a server-seeded org selector without reloading the layout', async () => {
-  const fetchMock = vi.fn().mockResolvedValue(Response.json({ ready: true }));
+  const fetchMock = vi.fn(async () => Response.json({ ready: true }));
   vi.stubGlobal('fetch', fetchMock);
   render(<ConsoleScope actingDid="did:imajin:artifact" />);
   expect(fetchMock).not.toHaveBeenCalled();
@@ -52,7 +52,7 @@ it('does not let a personal localStorage mirror override an acting-for org cooki
 });
 
 it('ignores unrelated storage events and handles a cleared identity store', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ready: true })));
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ready: true })));
   render(<ConsoleScope />);
   await screen.findByText('Personal panel loaded');
   localStorage.setItem('imajin:acting-as', 'did:imajin:artifact');
