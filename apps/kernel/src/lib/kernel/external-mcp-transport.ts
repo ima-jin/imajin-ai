@@ -90,7 +90,10 @@ async function readBounded(response: Response, id: number, parseSse = true, evid
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) { if (!timedOut) evidence?.complete(); break; }
+      if (done) {
+        if (!timedOut) evidence?.complete();
+        break;
+      }
       size += value.byteLength;
       chunks.push(value);
       if (size > MAX_RESPONSE_BYTES) throw upstreamFailure();
