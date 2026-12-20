@@ -53,6 +53,8 @@ export type { ConnectorScope };
  * entry rather than a new component plus a dispatcher line.
  */
 export interface CredentialUiCopy {
+  /** Structured OAuth client credentials need separate write-only fields, not a bearer-token input. */
+  form?: 'tailscale-oauth';
   /** Step heading, e.g. `'Bot Token'`. Also used for the sealed-state label. */
   label: string;
   /** Input placeholder, e.g. `'Discord Bot Token'`. */
@@ -496,6 +498,19 @@ const OPENROUTER_ENTRY = brainConnectorEntry({
 });
 
 export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
+  {
+    id: 'tailscale', name: 'Tailscale', icon: '🔌',
+    description: 'Read-only inventory of explicitly opted-in tagged machines. Personal and untagged devices are excluded.',
+    ingestionPattern: 'static-secret', channel: 'tailscale', connectorDid: 'did:imajin:tailscale-connector',
+    scopes: connectorUiScopes('tailscale'), statusEndpoint: '/tailscale/api/scope-manifest',
+    backendPending: false, connectRoute: null, configureRoute: null,
+    tokenRoute: '/tailscale/api/seal', disconnectRoute: '/tailscale/api/seal',
+    credentialUi: {
+      form: 'tailscale-oauth', label: 'OAuth client', placeholder: 'Read-only devices OAuth client',
+      hint: 'Create a devices:core:read OAuth client in Tailscale. No personal API tokens. Credentials are sealed and never returned.',
+    },
+    settings: null, modelsRoute: null,
+  },
   {
     id: 'mcp',
     name: 'Imajin MCP',

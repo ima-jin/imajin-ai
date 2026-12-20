@@ -40,6 +40,12 @@ describe('environment discovery specifications', () => {
     expect(response.headers.get('content-type')).toContain('yaml');
     const document = parse(await response.text());
     for (const path of paths) expect(document.paths[path]).toEqual(spec.paths[path]);
-    expect(document.components).toEqual(spec.components);
+    if (handler === warpSpec) {
+      expect(document.components).toEqual(spec.components);
+    } else {
+      // The aggregate spec retains every Warp definition and also describes other connectors.
+      expect(document.components).toMatchObject(spec.components);
+      expect(document.components.schemas.TailnetInventory).toBeDefined();
+    }
   });
 });

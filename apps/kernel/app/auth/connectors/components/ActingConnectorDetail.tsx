@@ -36,7 +36,7 @@ export function ActingConnectorDetail({ entry }: Readonly<{ entry: ConnectorEntr
   if (!context) return <p className="text-gray-400">Loading connector context…</p>;
   if (context.orgDid && entry.id === 'github') return <ActingGithubDetail key={context.orgDid}
     entry={entry} actingDid={context.orgDid} humanSession={context.human} />;
-  if (context.orgDid && entry.ingestionPattern === 'native') return <ConnectorDetail
+  if (context.orgDid && (entry.ingestionPattern === 'native' || entry.credentialUi?.form === 'tailscale-oauth')) return <ConnectorDetail
     key={context.orgDid} entry={entry} mode={{
       kind: 'org', orgDid: context.orgDid, canManage: context.human, members: [], statusUnavailable: false,
     }} />;

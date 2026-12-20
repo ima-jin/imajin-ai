@@ -22,6 +22,7 @@ vi.mock('@/src/lib/kernel/app-membership', () => ({ addConsentedApp: vi.fn() }))
 vi.mock('@/src/lib/auth/promote-actor', () => ({ promoteActorOnGrant: vi.fn() }));
 vi.mock('@/src/lib/kernel/consent-scope-projection', () => ({ projectConsentedScopes: vi.fn() }));
 vi.mock('@/src/lib/access/delegate-grant', () => ({ resolveDelegateGrantBearer: vi.fn(async () => ({ ok: false, reason: 'unknown' })) }));
+vi.mock('@/src/lib/tailscale/service', () => ({ readInventory: vi.fn(async () => ({ devices: [], stale: true })) }));
 vi.mock('../tools', async () => {
   const { pingTool } = await import('../tools/ping');
   return { ALL_TOOLS: [pingTool], toolByName: (name: string) => name === 'ping' ? pingTool : undefined };
@@ -40,6 +41,8 @@ import { hashToken, pkceChallengeFromVerifier } from '../oauth-config';
 import { approveAgentBinding, mcpCredentialContext, mcpOAuthContext, readAgentBinding } from '../agent-binding';
 import { authorizeMemberConnection } from '@/src/lib/kernel/member-connection-gate';
 import { canonicalize, crypto as authCrypto } from '@imajin/auth';
+import { tailscaleTools } from '../tools/tailscale';
+import { readInventory } from '@/src/lib/tailscale/service';
 
 const JIN = 'did:imajin:jin';
 const BOT = 'did:imajin:artifact-jin';
@@ -49,7 +52,7 @@ const MEMBER = 'did:imajin:member';
 const CLIENT = 'did:imajin:gateway-client';
 const CALLBACK = 'http://127.0.0.1:7329/oauth/callback';
 const BASE = 'http://127.0.0.1:7328';
-const SCOPE = 'media:read discovery:read warp:dispatch';
+const SCOPE = 'media:read discovery:read warp:dispatch tailscale:read';
 const tables = [identities, identityMembers, delegationGrants, attestations, channelLinks,
   oauthAuthorizationCodes, oauthRefreshTokens, registryApps, connectors, orgConnectionMemberGrants, orgConnectionSuspensions];
 let client: PGlite;
@@ -154,6 +157,19 @@ async function context(token: string) {
 }
 
 describe('explicit agent consent and immutable signed OAuth binding', () => {
+  it.each([[JIN, RYAN], [BOT, ORG]])('reads Tailscale for the live assigned principal of %s, never the agent or gateway', async (agentDid, principalDid) => {
+    const result = await granted(agentDid, principalDid);
+    const ctx = await context(result.access_token);
+    vi.mocked(readInventory).mockClear();
+    await tailscaleTools[0].handler({}, ctx);
+    expect(readInventory).toHaveBeenCalledWith(principalDid);
+    expect(readInventory).not.toHaveBeenCalledWith(agentDid);
+    expect(readInventory).not.toHaveBeenCalledWith(CLIENT);
+    await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, agentDid));
+    vi.mocked(readInventory).mockClear();
+    await expect(tailscaleTools[0].handler({}, ctx)).rejects.toMatchObject({ code: 'agent_assignment_required' });
+    expect(readInventory).not.toHaveBeenCalled();
+  });
   it.each([[JIN, RYAN], [BOT, ORG]])('consents %s as its own subject, never the human or gateway', async (agentDid, principalDid) => {
     const result = await granted(agentDid, principalDid);
     const claims = await verifyAppToken(result.access_token);

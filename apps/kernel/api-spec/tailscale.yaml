@@ -1,0 +1,252 @@
+openapi: 3.1.0
+info:
+  title: Tailscale principal inventory
+  version: 1.0.0
+  description: |
+    Read-only, explicitly opted-in tagged tailnet inventory. No auth-key, ACL,
+    approval, device-write or local CLI surface. Personal/untagged devices and
+    unselected tags are filtered before persistence; raw webhook payloads and
+    provider responses are never logged or stored.
+    Credentials use the existing principal-to-connector delegation-grant vault
+    seal path. A new devices:core:read access token is exchanged per refresh and
+    never persisted or returned. No personal API tokens or node-env fallback.
+    Principal config lives in the signed, chained tailscale-inventory:{did} vault
+    field; replacement snapshots retain history, never DELETE rows.
+    Every snapshot also emits a private node-signed connector.inventory.updated
+    attestation referencing the signed vault entry CID; its payload contains
+    lifecycle state/counts, not credentials or raw provider/event data.
+    Refresh/connect/revoke share the existing single-process file-vault FIFO
+    locking model across kernel bundles; no database connection is held across
+    provider egress. As with the existing vault, multiple kernel processes must
+    not share a file vault without cross-process writer coordination.
+    kernel.vault_delegation_grants and auth.channel_links remain authoritative
+    for custody and scope; kernel.connectors is only a status projection.
+servers:
+  - url: https://imajin.ai
+  - url: https://dev-www.imajin.ai
+paths:
+  /tailscale/api/seal:
+    get:
+      summary: Read non-secret connector management status
+      description: |
+        Direct human session only, using verified acting identity. Acting as an org
+        additionally requires live owner/admin and connections-service authority.
+        No slots or caller-selected principal. Returns Inventory plus secretSealed,
+        credentialPending and webhookPath. Never returns client ID, either secret,
+        access token, ciphertext or wrapped keys. Responses are no-store.
+      responses:
+        '200':
+          description: Non-secret status, including disconnected/stale state
+        '401':
+          description: No session
+        '403':
+          description: Not a direct human owner or live org admin
+    post:
+      summary: Seal a read-only OAuth client and connect this principal's tailnet
+      description: |
+        Same management authority as GET. Connect explicitly consents to and
+        publishes tailscale:read. Fields must be exactly those documented;
+        clientSecret must be a tskey-client OAuth secret. The exchange requests
+        devices:core:read only and rejects any other returned scope. Validates a
+        tagged-only read before sealing. Tier 1 reports credentialPending until
+        the external owner grants custody; background use fails closed meanwhile.
+        To change tags or rotate credentials, revoke and reconnect.
+        16 KiB streamed body limit, 10 attempts/minute per principal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tailnet, tags, clientId, clientSecret, webhookSecret]
+              properties:
+                tailnet: { type: string, minLength: 1, maxLength: 253, pattern: '^[a-zA-Z0-9][a-zA-Z0-9.-]*$' }
+                tags:
+                  type: array
+                  minItems: 1
+                  maxItems: 32
+                  items: { type: string, maxLength: 100, pattern: '^tag:[a-zA-Z][a-zA-Z0-9-]*$' }
+                clientId: { type: string, writeOnly: true, minLength: 1, maxLength: 256, pattern: '^[a-zA-Z0-9_-]+$' }
+                clientSecret: { type: string, writeOnly: true, maxLength: 2048, pattern: '^tskey-client-[a-zA-Z0-9_-]+$' }
+                webhookSecret: { type: string, writeOnly: true, minLength: 1, maxLength: 2048 }
+      responses:
+        '201':
+          description: Only sealed and credentialPending booleans; never the credential
+        '400':
+          description: Invalid fields, personal API token, missing tags, wildcard, slot or invalid JSON
+        '401':
+          description: No session
+        '403':
+          description: Management authority denied
+        '413':
+          description: Body exceeds bound
+        '429':
+          description: Rate limited
+        '502':
+          description: Read-only OAuth or provider validation failed; no provider body echoed
+        '503':
+          description: Custody or storage unavailable
+    delete:
+      summary: Revoke connector custody and the read grant; retain signed history
+      description: |
+        Same management authority as GET. Serializes against in-flight refreshes;
+        first revokes the credential grant, then stores connected=false and
+        withdraws tailscale:read. Future sync stops even if a later projection
+        write fails. Successful response is {revoked:true, stale:true}.
+      responses:
+        '200':
+          description: Revoked; data stale and retained, never deleted
+        '401':
+          description: No session
+        '403':
+          description: Management authority denied
+        '503':
+          description: Revocation or projection incomplete; retry safely
+  /tailscale/api/inventory:
+    get:
+      summary: Read this effective principal's tagged inventory
+      description: |
+        App-token tailscale:read scope or authenticated session, plus a live
+        tailscale:read connector grant in either path. Uses verified effective
+        identity (including acting-as-org); no principal/slot query selectors.
+        Read-only plugin tool tailscale_inventory uses the same reader and
+        the shared live assignment/consent binding to resolve the principal, with
+        MCP tailscale:read token scope plus that principal's live connector grant.
+        Agent or gateway DIDs are never substituted for a selected principal;
+        removing the assignment or authorization denies the next plugin read.
+        Online is connectedToControl when supplied by Tailscale, otherwise null;
+        lastSeen is not misrepresented as current online status.
+        Webhooks refresh immediately; the boot-wired poller checks every minute
+        and reconciles every 900 seconds, including after restart. stale becomes
+        true at 3 missed intervals (2700 seconds) since lastSuccessAt, even when
+        the poller itself is down, and immediately after revoke. Failed polls do
+        not advance lastSuccessAt. Stale inventory is never deployment authority.
+      security:
+        - TailscaleBearer: []
+      responses:
+        '200':
+          description: Current filtered snapshot and freshness
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TailnetInventory'
+        '400':
+          description: Query selectors are not supported
+        '401':
+          description: Unauthenticated
+        '403':
+          description: Missing token scope, live connector grant or effective identity permission
+        '503':
+          description: Storage unavailable
+  /tailscale/api/webhook:
+    post:
+      summary: Verify Tailscale delivery, then refresh the filtered provider list
+      description: |
+        Configure destination None and Tailnet management in Tailscale's console.
+        principal routes the per-principal signature check; it is not authority.
+        The Tailscale-Webhook-Signature header must be t=epochSeconds,v1=hexHmac.
+        HMAC-SHA256 covers timestamp + "." + the unmodified UTF-8 request body,
+        using the sealed signing secret, with constant-time comparison and a
+        symmetric 300-second timestamp window. Root body is a 1–100 event array;
+        each event must have version=1, a string type and the configured tailnet.
+        Invalid signatures produce 401 and ZERO persistent writes or upstream
+        requests. Wrong-tailnet/malformed signed events are 400 with no writes.
+        Valid repeated deliveries simply reconcile the current provider list;
+        event data is never a device mutation or inventory source.
+        256 KiB streamed bound, 60 requests/minute per IP. Revoked/missing grants
+        cannot refresh; errors never echo provider messages or credentials.
+      parameters:
+        - in: query
+          name: principal
+          required: true
+          schema: { type: string }
+        - in: header
+          name: Tailscale-Webhook-Signature
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              maxItems: 100
+              items:
+                type: object
+                required: [tailnet, version, type]
+                properties:
+                  tailnet: { type: string }
+                  version: { type: integer, const: 1 }
+                  type: { type: string }
+      responses:
+        '200':
+          description: "{refreshed:true}"
+        '400':
+          description: Invalid principal or signed event payload
+        '401':
+          description: Invalid, absent, stale or future-dated signature
+        '403':
+          description: Connector disconnected
+        '413':
+          description: Oversized body
+        '429':
+          description: Rate limited
+        '502':
+          description: Verified delivery but provider reconciliation failed
+        '503':
+          description: Grant, custody or storage unavailable; nothing trusted from delivery
+  /tailscale/api/scope-manifest:
+    get:
+      summary: Read management status and active tailscale:read scope
+      responses:
+        '200': { description: "Direct owner/org-admin only; manifestAssetId, activeScopes, validScopes and safe status" }
+    post:
+      summary: Publish selected scopes using the shared signed manifest rail
+      description: Direct owner/org-admin only. Only tailscale:read is valid; an empty array withdraws sync/read authority.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scopes]
+              properties:
+                scopes: { type: array, items: { type: string, enum: ['tailscale:read'] } }
+      responses:
+        '200': { description: Published with activeScopes }
+        '400': { description: Invalid scopes }
+        '403': { description: Management authority denied }
+components:
+  securitySchemes:
+    TailscaleBearer: { type: http, scheme: bearer }
+  schemas:
+    TailnetInventory:
+      type: object
+      required: [tailnet, tags, connected, lastSuccessAt, lastAttemptAt, devices, stale, pollIntervalSeconds, staleAfterMissedIntervals]
+      properties:
+        tailnet: { type: [string, 'null'] }
+        tags: { type: array, items: { type: string } }
+        connected: { type: boolean }
+        lastSuccessAt: { type: [string, 'null'], format: date-time }
+        lastAttemptAt: { type: [string, 'null'], format: date-time }
+        stale: { type: boolean }
+        pollIntervalSeconds: { type: integer, const: 900 }
+        staleAfterMissedIntervals: { type: integer, const: 3 }
+        devices:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, hostname, addresses, tags, os, online, lastSeen, expires, keyExpiryDisabled]
+            properties:
+              id: { type: string }
+              hostname: { type: string }
+              addresses: { type: array, items: { type: string } }
+              tags: { type: array, items: { type: string } }
+              os: { type: string }
+              online: { type: [boolean, 'null'] }
+              lastSeen: { type: [string, 'null'], format: date-time }
+              expires: { type: [string, 'null'], format: date-time }
+              keyExpiryDisabled: { type: boolean }

@@ -31,7 +31,7 @@ import { MCP_SCOPES, MCP_SCOPE_SET, filterGrantedScopes } from '@/src/lib/mcp/oa
 // projections stay faithful, and pin the current scope sets so any vocabulary
 // change is visible in review rather than discovered in production.
 
-const CONNECTOR_IDS: readonly ConnectorId[] = ['mcp', 'github', 'discord', 'gemini', 'anthropic', 'xai', 'openai', 'moonshot', 'zai', 'local', 'openrouter', 'gcp', 'quickbooks', 'warp', 'stripe', 'google', 'typesafe'];
+const CONNECTOR_IDS: readonly ConnectorId[] = ['mcp', 'github', 'discord', 'gemini', 'anthropic', 'xai', 'openai', 'moonshot', 'zai', 'local', 'openrouter', 'gcp', 'quickbooks', 'warp', 'stripe', 'google', 'typesafe', 'tailscale'];
 
 // ── Every projection resolves back to the vocabulary ──────────────────────────
 
@@ -161,6 +161,7 @@ describe('pinned scope sets (change these deliberately)', () => {
       'google:search-console:read', 'google:business-profile:read',
     ]],
     ['TypeSafe.ai', 'typesafe', ['typesafe:decide']],
+    ['Tailscale', 'tailscale', ['tailscale:read']],
   ] satisfies Array<[string, ConnectorId, string[]]>)('pins the %s connector card toggles', (_label, id, expected) => {
     expect(connectorUiScopes(id).map((s) => s.name)).toEqual(expected);
   });
@@ -216,6 +217,7 @@ describe('pinned scope sets (change these deliberately)', () => {
       'loops:read',
       // #2316 — cycle_run/cycle_status.
       'cycle:run',
+      'tailscale:read',
     ]);
   });
 });

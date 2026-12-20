@@ -30,9 +30,9 @@ const authorizationRequired = () => new AgentOAuthError('agent_authorization_req
 
 /** Never spend an agent's own or gateway's keys through an unmigrated adapter. */
 export function validateAgentScopes(scopes: readonly string[]): void {
-  if (scopes.some(scope => !['mcp', 'warp'].includes(scopeEntry(scope)?.connector ?? ''))) {
+  if (scopes.some(scope => !['mcp', 'warp', 'tailscale'].includes(scopeEntry(scope)?.connector ?? ''))) {
     throw new AgentOAuthError('agent_scope_unsupported',
-      'Request MCP-native or Warp scopes on /auth/authorize. Keep other connector flows on the existing plugin path.', 400);
+      'Request MCP-native, Warp or Tailscale scopes on /auth/authorize. Keep other connector flows on the existing plugin path.', 400);
   }
 }
 

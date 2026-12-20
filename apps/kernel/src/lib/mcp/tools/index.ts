@@ -23,6 +23,7 @@ import { driveTools as googleDriveTools } from './google-drive';
 import { meetTools as googleMeetTools } from './google-meet';
 import { searchConsoleTools } from './google-search-console';
 import { businessProfileTools } from './google-business-profile';
+import { tailscaleTools } from './tailscale';
 
 /**
  * The MCP tool registry. To add a tool: create `./<tool>.ts` exporting an
@@ -79,6 +80,7 @@ export const ALL_TOOLS: McpTool[] = [
   ...googleMeetTools,
   ...searchConsoleTools,
   ...businessProfileTools,
+  ...tailscaleTools,
 ].map(withToolConnection);
 
 const TOOLS_BY_NAME = new Map<string, McpTool>(ALL_TOOLS.map((t) => [t.name, t]));

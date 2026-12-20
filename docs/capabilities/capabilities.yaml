@@ -5166,6 +5166,14 @@ coverage:
         - emit-local-usage
         - publish-events
         - register-emitter
+    - path: apps/kernel/api-spec/tailscale.yaml
+      capabilities:
+        - connector-consent
+        - mcp-tools
+    - path: apps/kernel/app/tailscale/api/spec/route.ts
+      capabilities:
+        - connector-consent
+        - mcp-tools
     - path: apps/kernel/api-spec/vault.yaml
       capabilities:
         - org-held-keys
