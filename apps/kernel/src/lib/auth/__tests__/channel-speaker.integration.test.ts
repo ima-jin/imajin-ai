@@ -50,6 +50,7 @@ import { POST as ownerBinding } from '@/app/auth/api/agents/owner-binding/route'
 import { ownerBindingContent, type OwnerBindingIntent } from '../agent-owner-binding-contract';
 import { countersignedMessage } from '@/src/lib/notify/operator-countersign-fields';
 import { resolveStoredAgentOwner } from '../agent-owner';
+import { getInstance, listInstances, transitionInstance } from '../instance-registry';
 
 const BOT = 'did:imajin:bot';
 const OTHER_BOT = 'did:imajin:other-bot';
@@ -292,9 +293,14 @@ describe('owner-signed existing agent binding through the public route', () => {
   });
   it('uses the acting organization as owner and retains the real signing human', async () => {
     await organization();
-    expect((await bind(ORG)).status).toBe(200);
+    const response = await bind(ORG);
+    expect(response.status).toBe(200);
+    const { instanceId } = await response.json();
     expect(await resolveStoredAgentOwner(BOT)).toEqual({ ownerDid: ORG, employeeDid: null });
     expect((await database.select().from(attestations))[0].payload).toMatchObject({ ownerDid: ORG, actorDid: HUMAN });
+    expect(await listInstances(ORG)).toEqual([]);
+    await expect(getInstance(ORG, instanceId)).rejects.toMatchObject({ status: 404 });
+    await expect(transitionInstance(ORG, HUMAN, instanceId, 'started')).rejects.toMatchObject({ status: 404 });
     expect((await bind(ORG, 'revoke')).status).toBe(200);
   });
   it('does not fall back to personal ownership or a personal signature when acting as an org', async () => {

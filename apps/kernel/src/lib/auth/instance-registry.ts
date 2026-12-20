@@ -7,6 +7,7 @@ import { mintSealedAgentIdentity, validateHandle } from './agent-identity';
 import { defaultAgentHandle } from './agent-handle';
 import { INSTANCE_TYPES, instanceEventProof, projectInstance, type InstanceEvent, type InstanceState } from './instance-events';
 import { prepareInstanceEvent } from './instance-event-signing';
+import { EXISTING_AGENT_TEMPLATE } from './agent-owner-binding-contract';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const log = createLogger('kernel');
@@ -113,14 +114,14 @@ export async function listInstances(ownerDid: string) {
     groups.set(id, [...(groups.get(id) ?? []), event]);
   }
   return [...groups.values()].map(history => projectInstance(history)!)
-    .filter(event => event.type !== 'instance.destroyed').map(instanceView);
+    .filter(event => event.type !== 'instance.destroyed' && event.payload.template !== EXISTING_AGENT_TEMPLATE).map(instanceView);
 }
 
 export async function getInstance(ownerDid: string, instanceId: string) {
   await requireBusiness(ownerDid);
   const events = await instanceHistory(ownerDid, db, instanceId);
   const latest = projectInstance(events);
-  if (!latest) throw new InstanceError('Instance not found', 404);
+  if (!latest || latest.payload.template === EXISTING_AGENT_TEMPLATE) throw new InstanceError('Instance not found', 404);
   events.sort((a, b) => a.payload.sequence - b.payload.sequence);
   return { instance: instanceView(latest), events };
 }
@@ -129,7 +130,7 @@ export async function transitionInstance(ownerDid: string, actorDid: string, ins
   const event = await db.transaction(async tx => {
     await requireBusiness(ownerDid, tx, true);
     const latest = projectInstance(await instanceHistory(ownerDid, tx, instanceId));
-    if (!latest) throw new InstanceError('Instance not found', 404);
+    if (!latest || latest.payload.template === EXISTING_AGENT_TEMPLATE) throw new InstanceError('Instance not found', 404);
     if (latest.type === `instance.${state}`) return latest; // retry republishes the same signed event
     if (latest.type === 'instance.destroyed') throw new InstanceError('Instance is destroyed', 409);
     if (state === 'stopped' && latest.type !== 'instance.started') throw new InstanceError('Instance is not started', 409);
@@ -141,6 +142,6 @@ export async function transitionInstance(ownerDid: string, actorDid: string, ins
     await tx.insert(attestations).values(prepared.row);
     return prepared.event;
   });
-  await announce(event);
+  await announceInstanceEvent(event);
   return { instance: instanceView(event), event };
 }
