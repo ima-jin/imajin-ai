@@ -32,6 +32,30 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('layered corpus search specification', () => {
+  it('serves ordered owner selectors and owner-labeled results through the real auth spec handler', async () => {
+    pinCwdToKernel();
+    const { GET } = await import('../../../../app/auth/api/spec/route');
+    const response = await GET();
+    const served = parse(await response.text());
+    const search = served.components.schemas.CorpusSearch;
+    expect(search.not.required).toEqual(['onBehalfOf', 'ownerDids']);
+    expect(search.properties.ownerDids).toMatchObject({
+      type: 'array', minItems: 1, maxItems: 20,
+      items: { $ref: '#/components/schemas/CorpusTarget' },
+    });
+    const result = served.components.schemas.LayeredCorpusSearchResult;
+    expect(result.required).toContain('layers');
+    expect(result.properties.results.items.required).toEqual(['ownerDid', 'source', 'id', 'score', 'evidence']);
+    expect(result.properties.layers.items.properties.status.enum).toEqual(['searched', 'denied']);
+    const operation = served.paths['/api/corpus/search'].post;
+    expect(operation.description).toContain('org best, own best, org second, own second');
+    expect(operation.description).toContain('Retained removed memberships');
+    expect(operation.description).toContain('x-acting-as uses the verified org');
+    expect(readApiSpec('auth')?.content).toContain('LayeredCorpusSearchResult');
+  });
+});
+
 describe('OAuth connector specifications (#2365)', () => {
   it.each(['github', 'quickbooks'])('serves and labels the %s slot routes', async (provider) => {
     pinCwdToKernel();

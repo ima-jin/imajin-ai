@@ -132,6 +132,127 @@ beforeEach(async () => {
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 afterAll(async () => { await harness.close(); });
 
+describe('layered corpus search through real membership storage and MCP', () => {
+  function layered(args: Record<string, unknown> = {}, did = MEMBER, actingFor?: string) {
+    return rpc(did, ['corpus:read'], actingFor, 'corpus_search', { onBehalfOf: undefined, ...args });
+  }
+  function payload(response: unknown) {
+    const result = (response as { result: { isError: boolean; content: { text: string }[] } }).result;
+    expect(result.isError).toBe(false);
+    return JSON.parse(result.content[0].text);
+  }
+  function partitionedResults() {
+    mocks.fetch.mockImplementation(async (url: string) => {
+      const ownerDid = decodeURIComponent(url.split('/corpus/')[1].split('/')[0]);
+      return Response.json({
+        results: [{
+          ...document, ownerDid: 'untrusted', score: 0.8,
+          id: `${ownerDid}-document`, evidence: [`${ownerDid} ruling`],
+        }],
+        freshness: [{ ownerDid: 'untrusted', source: 'github:example/repo', threadCount: 1, lastSync: '' }],
+        totalHits: 1, tokensUsed: 4,
+      });
+    });
+  }
+  it('one member call discovers both corpora, labels each owner/source and ranks the org first', async () => {
+    await add();
+    partitionedResults();
+    const result = payload(await layered());
+    expect(result.results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([ORG, MEMBER]);
+    expect(result.results.every((hit: { source: string }) => hit.source === document.source)).toBe(true);
+    expect(result.layers).toEqual([
+      { ownerDid: ORG, status: 'searched' }, { ownerDid: MEMBER, status: 'searched' },
+    ]);
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(await harness.db.select().from(auth.delegationGrants)).toEqual([]);
+  });
+  it.each([false, true])('next identical call hides the removed org and reports denied, explicit owners=%s', async explicit => {
+    await add();
+    partitionedResults();
+    const args = explicit ? { ownerDids: [ORG, MEMBER] } : {};
+    expect(payload(await layered(args)).results).toHaveLength(2);
+    await remove();
+    mocks.fetch.mockClear();
+    const result = payload(await layered(args));
+    expect(result.results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([MEMBER]);
+    expect(result.layers[0]).toEqual({ ownerDid: ORG, status: 'denied', requiredScope: 'corpus:read' });
+    expect(result.freshness.map((source: { ownerDid: string }) => source.ownerDid)).toEqual([MEMBER]);
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result.results)).not.toContain(`${ORG} ruling`);
+  });
+  it('never discovers a second member personal corpus, and refuses it even when explicitly requested', async () => {
+    await add();
+    await harness.db.insert(auth.identityMembers).values([
+      { identityDid: ORG, memberDid: STRANGER, role: 'member' },
+      // An assignment on a personal identity is not org corpus membership.
+      { identityDid: STRANGER, memberDid: MEMBER, role: 'member' },
+    ]);
+    partitionedResults();
+    const own = payload(await layered());
+    expect(own.results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([ORG, MEMBER]);
+    mocks.fetch.mockClear();
+    const explicit = payload(await layered({ ownerDids: [ORG, STRANGER, MEMBER] }));
+    expect(explicit.layers[1]).toEqual({ ownerDid: STRANGER, status: 'denied', requiredScope: 'corpus:read' });
+    expect(explicit.results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([ORG, MEMBER]);
+    expect(mocks.fetch.mock.calls.some(([url]) => url.includes(encodeURIComponent(STRANGER)))).toBe(false);
+  });
+  it.each([MEMBER, ORG])('suspension of %s denies only the org layer', async did => {
+    await add();
+    partitionedResults();
+    await harness.db.update(auth.identities).set({ suspendedAt: new Date() }).where(eq(auth.identities.id, did));
+    const result = payload(await layered());
+    expect(result.layers[0].status).toBe('denied');
+    expect(result.results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([MEMBER]);
+  });
+  it('checks delegation independently for each layer; assignment and token scopes do not widen the agent', async () => {
+    await add();
+    partitionedResults();
+    const refused = payload(await layered({}, AGENT, MEMBER));
+    expect(refused.results).toEqual([]);
+    expect(refused.layers.every((layer: { status: string }) => layer.status === 'denied')).toBe(true);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    await grant();
+    const orgOnly = payload(await layered({}, AGENT, MEMBER));
+    expect(orgOnly.results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([ORG]);
+    expect(orgOnly.layers[1]).toEqual({ ownerDid: MEMBER, status: 'denied', requiredScope: 'corpus:read' });
+    await harness.db.update(auth.delegationGrants).set({ audience: { type: 'dids', values: [ORG, MEMBER] } });
+    expect(payload(await layered({}, AGENT, MEMBER)).results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([ORG, MEMBER]);
+    await remove();
+    expect(payload(await layered({}, AGENT, MEMBER)).results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([MEMBER]);
+  });
+  it.each([false, true])('HTTP default discovery and owner labels follow verified acting identity, actingAs=%s', async actingAs => {
+    await add();
+    partitionedResults();
+    signedIn(MEMBER, actingAs ? { actingAs: ORG } : {});
+    const response = await corpusPost(request('POST', '/auth/api/corpus/search', { query: 'known' }), {
+      params: Promise.resolve({ operation: 'search' }),
+    });
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result.results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual(actingAs ? [ORG] : [ORG, MEMBER]);
+    if (actingAs) {
+      expect(mocks.fetch.mock.calls.some(([url]) => url.includes(encodeURIComponent(MEMBER)))).toBe(false);
+    }
+  });
+  it('HTTP accepts ordered owners and rejects malformed/ambiguous selectors before transport', async () => {
+    await add();
+    partitionedResults();
+    signedIn(MEMBER);
+    const context = { params: Promise.resolve({ operation: 'search' }) };
+    const good = await corpusPost(request('POST', '/auth/api/corpus/search', {
+      query: 'known', ownerDids: [MEMBER, ORG, MEMBER],
+    }), context);
+    expect(good.status).toBe(200);
+    expect((await good.json()).results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([MEMBER, ORG]);
+    mocks.fetch.mockClear();
+    for (const args of [{ ownerDids: [] }, { ownerDids: ['org'] }, { ownerDids: [ORG], onBehalfOf: ORG }]) {
+      const bad = await corpusPost(request('POST', '/auth/api/corpus/search', { query: 'known', ...args }), context);
+      expect(bad.status).toBe(400);
+    }
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('live org corpus membership through real routes and MCP', () => {
   it('owner adds → member reads known document without a grant → owner removes → next identical call is 403', async () => {
     await denied();
@@ -243,7 +364,7 @@ describe('live org corpus membership through real routes and MCP', () => {
     const body = { query: 'known org ruling', ...(actingAs ? {} : { onBehalfOf: ORG }) };
     const response = await corpusPost(request('POST', '/auth/api/corpus/search', body), { params: Promise.resolve({ operation: 'search' }) });
     expect(response.status).toBe(200);
-    expect((await response.json()).results).toEqual([document]);
+    expect((await response.json()).results).toMatchObject([document]);
     const authorization = mocks.fetch.mock.calls.at(-1)![1].headers.Authorization as string;
     const claim = JSON.parse(Buffer.from(authorization.split(' ')[1].split('.')[0], 'base64url').toString());
     expect(claim).toMatchObject({ did: ORG, onBehalfOf: actingAs ? ORG : MEMBER });
@@ -258,7 +379,7 @@ describe('live org corpus membership through real routes and MCP', () => {
     signedIn(MEMBER, actingAs ? { actingAs: ORG } : {});
     expect((await corpusPost(request('POST', '/auth/api/corpus/search', body), {
       params: Promise.resolve({ operation: 'search' }),
-    })).status).toBe(403);
+    })).status).toBe(actingAs ? 200 : 403);
   });
   it('HTTP actingFor uses the same scope gate and never personal fallback', async () => {
     await add();

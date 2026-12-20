@@ -84,14 +84,22 @@ components:
         An assignment or OAuth scope alone is not delegation authority; agents
         cannot exceed their member principal. Explicit owner grants remain valid
         independently of membership. Source ownership must match the target.
-        Omission preserves own-DID/source-owner behavior (verified agent principal
-        when delegated); it does not perform layered org/personal search.
+        Explicit onBehalfOf preserves single-owner behavior. Search without an
+        explicit target or source uses layered org/principal discovery.
     CorpusSearch:
       type: object
       additionalProperties: false
       required: [query]
+      not:
+        required: [onBehalfOf, ownerDids]
       properties:
         onBehalfOf: { $ref: "#/components/schemas/CorpusTarget" }
+        ownerDids:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: "#/components/schemas/CorpusTarget" }
+          description: Ordered owners; duplicates collapse. Mutually exclusive with onBehalfOf.
         query: { type: string }
         kind: { type: string, enum: [decision], description: "Projected GitHub DECISION cards and rulings with date, author, verbatim quote, permalink, sourceDid and open-card ageDays." }
         source: { type: string }
@@ -103,6 +111,35 @@ components:
         limit: { type: number }
         budget: { type: number }
         ref: { type: string, description: Requires source }
+    LayeredCorpusSearchResult:
+      type: object
+      required: [results, layers, totalHits, tokensUsed, freshness, degraded]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [ownerDid, source, id, score, evidence]
+            properties:
+              ownerDid: { type: string, description: Authorized owner partition; never inferred from document metadata }
+              source: { type: string }
+              id: { type: string }
+              score: { type: number, description: Original within-partition relevance score }
+              evidence: { type: array, items: { type: string } }
+            additionalProperties: true
+        layers:
+          type: array
+          items:
+            type: object
+            required: [ownerDid, status]
+            properties:
+              ownerDid: { type: string }
+              status: { type: string, enum: [searched, denied] }
+              requiredScope: { type: string, enum: ["corpus:read"], description: Present for denied layers only }
+        totalHits: { type: integer, description: Unique returned candidates before the global limit; owner/source/id is the dedup key }
+        tokensUsed: { type: integer, description: Evidence tokens within the single global budget }
+        freshness: { type: array, items: { type: object }, description: Authorized sources only, each labeled with ownerDid }
+        degraded: { type: array, items: { type: string } }
     CorpusSource:
       type: object
       additionalProperties: false
@@ -1458,6 +1495,33 @@ paths:
       operationId: delegatedCorpusSearch
       summary: Search linked corpus evidence with corpus:read on the target
       description: |
+        Layered MCP corpus_search and POST /auth/api/corpus/search accept
+        ownerDids, an ordered list of 1-20 owner DIDs, with duplicates collapsed.
+        Without ownerDids, onBehalfOf or source, discover the verified principal's
+        member orgs in DID order, then explicit granted owners, then its own DID.
+        Discovery never lists other members' personal corpora. Org candidates
+        with no indexed sources/hits are omitted. Retained removed memberships
+        are candidates only so the next identical call reports that layer denied.
+        An agent uses its verified actingFor principal for discovery; a human
+        x-acting-as uses the verified org, never the human's personal corpus.
+        Each layer independently rechecks live membership/owner grant and the
+        agent's corpus-scoped audience-bound delegation before claim minting.
+        A refused layer contributes only {ownerDid,status:denied,requiredScope:corpus:read}
+        in layers, never evidence, freshness, counts or backend refusal details.
+        Layered calls return 200 even if every layer is denied; layers distinguishes
+        this from a searched empty corpus. Infrastructure/audit failures fail the
+        operation, not a successful partial result.
+        Every layered hit and freshness entry carries ownerDid plus source.
+        Fuse within-partition relevance ranks (raw BM25 scores across independent
+        indexes are not comparable), with earlier owners first at equal rank:
+        org best, own best, org second, own second. Original scores are preserved.
+        Apply one global limit and evidence budget after owner/source/id dedup.
+        Explicit onBehalfOf and source-pinned calls without ownerDids retain their
+        single-owner response and explicit 403 semantics; source must match each
+        selected owner's partition. ownerDids and onBehalfOf together return 400.
+        Example layered body: {"query":"corpus owner","ownerDids":["did:imajin:org","did:imajin:member"]}.
+        Layered results follow LayeredCorpusSearchResult; single-owner results
+        retain the corpus service response.
         Same operation as MCP corpus_search. Checks live membership or owner grant,
         then mints a short-lived CorpusAccessClaim for the target partition.
         The service receives no caller session, agent token or agent key.
@@ -1468,7 +1532,7 @@ paths:
         /jin Record shows human and agent actors with principal = org, including
         after removal. No query text or result documents are recorded. This is operation
         authorization provenance, not proof that the upstream call succeeded.
-        Read-only authority cannot manage sources. Denials are explicit 403,
+        Read-only authority cannot manage sources. Single-owner denials are explicit 403,
         naming corpus:read or corpus:write, never empty search results.
         Human x-acting-as uses verified acting identity for defaults, retaining
         the human signer for live role checks (a plain member cannot gain write by

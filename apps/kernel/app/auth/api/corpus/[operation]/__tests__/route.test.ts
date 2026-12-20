@@ -13,6 +13,7 @@ vi.mock('@imajin/auth', async importOriginal => ({
 vi.mock('@/src/lib/auth/grants', () => ({ introspectGrant: vi.fn() }));
 vi.mock('@/src/lib/kernel/corpus-owner', () => ({
   authorizeCorpusOwner: vi.fn(), resolveCorpusDid: vi.fn(), grantedCorpusOwners: vi.fn(async () => []),
+  memberCorpusOwners: vi.fn(async () => []),
 }));
 vi.mock('@/src/lib/kernel/corpus-access-claim', () => ({
   corpusAccessClaimHeader: vi.fn(async () => 'Imajin-Claim test-fixture'),
@@ -42,7 +43,10 @@ beforeEach(() => {
   vi.mocked(emitMechanicalAttestation).mockResolvedValue();
   vi.mocked(introspectGrant).mockResolvedValue({ authorized: false });
   vi.stubGlobal('fetch', fetchMock);
-  fetchMock.mockResolvedValue(new Response(JSON.stringify({ results: [{ url: 'https://github.com/ima-jin/imajin-ai/issues/1726' }] }), { status: 200 }));
+  fetchMock.mockImplementation(async () => Response.json({
+    results: [{ url: 'https://github.com/ima-jin/imajin-ai/issues/1726', evidence: [] }],
+    totalHits: 1, tokensUsed: 0,
+  }));
 });
 afterEach(() => vi.unstubAllGlobals());
 

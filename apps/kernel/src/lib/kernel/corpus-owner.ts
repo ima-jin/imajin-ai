@@ -65,3 +65,21 @@ export async function grantedCorpusOwners(principalDid: string): Promise<string[
   });
   return authorized;
 }
+
+/**
+ * Membership candidates, not authority. Retained removed memberships let the
+ * next search report a denied layer instead of silently forgetting it.
+ * Personal identity membership rows must never discover another person's corpus.
+ */
+export async function memberCorpusOwners(principalDid: string): Promise<string[]> {
+  const { db, identityMembers, identities } = await import('@/src/db');
+  const { and, eq, inArray, asc } = await import('drizzle-orm');
+  const rows = await db.select({ did: identityMembers.identityDid }).from(identityMembers)
+    .innerJoin(identities, eq(identities.id, identityMembers.identityDid))
+    .where(and(
+      eq(identityMembers.memberDid, principalDid),
+      inArray(identities.scope, ['business', 'community', 'family']),
+      inArray(identityMembers.role, ['owner', 'admin', 'maintainer', 'member']),
+    )).orderBy(asc(identityMembers.identityDid));
+  return [...new Set(rows.map(row => row.did))];
+}
