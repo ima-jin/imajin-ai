@@ -47,7 +47,7 @@ export default function OwnerBinding({ ownerDid }: Readonly<{ ownerDid: string }
     <input id="owner-binding-did" value={agentDid} onChange={event => setAgentDid(event.target.value.trim())} disabled={busy}
       className="w-full min-w-0 rounded border border-gray-700 bg-black p-2 text-white" />
     <label htmlFor="owner-binding-harness" className="block text-sm">Existing harness</label>
-    <select id="owner-binding-harness" value={harness} disabled={busy}
+    <select id="owner-binding-harness" value={harness} disabled={busy} style={{ colorScheme: 'dark' }}
       onChange={event => setHarness(event.target.value as OwnerBindingIntent['harness'])}
       className="min-h-11 rounded border border-gray-700 bg-black px-2 text-white">
       <option value="openclaw">OpenClaw</option><option value="nanoclaw">NanoClaw</option>

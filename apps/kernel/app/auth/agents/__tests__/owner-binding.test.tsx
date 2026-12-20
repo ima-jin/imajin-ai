@@ -21,6 +21,7 @@ it.each([false, true])('signs the effective owner in org context = %s without se
   vi.stubGlobal('fetch', fetch);
   render(<OwnerBinding ownerDid={ownerDid} />);
   expect(screen.getByText(`Owner: ${ownerDid}`)).toBeDefined();
+  expect((screen.getByLabelText('Existing harness') as HTMLSelectElement).style.colorScheme).toBe('dark');
   fireEvent.change(screen.getByLabelText('Agent or presence DID'), { target: { value: AGENT } });
   fireEvent.change(screen.getByLabelText('Existing harness'), { target: { value: 'nanoclaw' } });
   fireEvent.click(screen.getByRole('button', { name: 'Sign & bind owner' }));
