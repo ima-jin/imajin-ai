@@ -127,7 +127,12 @@ export function validateEvents(body: string, tailnet: string): void {
 
 export function inventoryView(state: InventoryState | undefined, now = Date.now()) {
   return {
-    ...(state ?? { tailnet: null, tags: [], connected: false, lastSuccessAt: null, lastAttemptAt: null, devices: [] }),
+    tailnet: state?.tailnet ?? null,
+    tags: state?.tags ?? [],
+    connected: state?.connected ?? false,
+    lastSuccessAt: state?.lastSuccessAt ?? null,
+    lastAttemptAt: state?.lastAttemptAt ?? null,
+    devices: state?.devices ?? [],
     stale: !state?.connected || !state.lastSuccessAt
       || now - Date.parse(state.lastSuccessAt) >= POLL_INTERVAL_MS * STALE_INTERVALS,
     pollIntervalSeconds: POLL_INTERVAL_MS / 1000,

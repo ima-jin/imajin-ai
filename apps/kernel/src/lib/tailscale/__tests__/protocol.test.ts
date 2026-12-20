@@ -91,6 +91,10 @@ describe('webhook protocol', () => {
 });
 
 describe('freshness', () => {
+  it('does not spread unknown stored metadata into the read response', () => {
+    const state = { ...stateAt(), clientSecret: connectionInput().clientSecret };
+    expect(inventoryView(state)).not.toHaveProperty('clientSecret');
+  });
   it('is stale after exactly N missed intervals even without a running poller', () => {
     const state = stateAt();
     const now = Date.parse(state.lastSuccessAt!);
