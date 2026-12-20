@@ -12,6 +12,7 @@ export interface WarpRunReceipt {
   actorDid?: string;
   orgDid?: string;
   parentRunId: string | null;
+  host?: string | null;
 }
 
 /** Reuse connection-principal resolution, including assigned org bots. */
@@ -78,6 +79,7 @@ export async function readRunReceipt(runId: string): Promise<WarpRunReceipt | nu
     ...(typeof payload.actorDid === 'string' ? { actorDid: payload.actorDid } : {}),
     ...(typeof payload.orgDid === 'string' ? { orgDid: payload.orgDid } : {}),
     parentRunId,
+    host: typeof payload.host === 'string' ? payload.host : null,
   };
 }
 

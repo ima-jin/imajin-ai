@@ -173,6 +173,18 @@ describe('warp_seal_key', () => {
 // ─── warp_dispatch_agent ───────────────────────────────────────────────────
 
 describe('warp_dispatch_agent', () => {
+  it.each([false, true])('advertises and forwards the exact host under effective principal context (org=%s)', async org => {
+    const caller = { actorDid: ctx.did, actingAs: 'did:imajin:org' };
+    const context = org ? { ...ctx, credentialDid: caller.actingAs, connectionCaller: caller } : ctx;
+    expect(tool('warp_dispatch_agent').inputSchema.properties).toHaveProperty('host');
+    await tool('warp_dispatch_agent').handler({ prompt: 'go', host: 'imajin-ml' }, context);
+    expect(dispatchInput().host).toBe('imajin-ml');
+    expect(vi.mocked(dispatchAgentRun).mock.calls[0][0]).toBe(org ? caller.actingAs : ctx.did);
+  });
+  it.each([null, '', 42, ' worker ', 'warp-hosted'])('refuses malformed MCP host %j before dispatch', async host => {
+    await expect(call('warp_dispatch_agent', { prompt: 'go', host })).rejects.toMatchObject({ status: 400 });
+    expect(dispatchAgentRun).not.toHaveBeenCalled();
+  });
   it.each(['warp_dispatch_agent', 'warp_send_followup'])('rejects oversized UTF-8 input in %s before invoking the client', async name => {
     const text = '今'.repeat(Math.floor(WARP_BRIEF_MAX_BYTES / 3) + 1);
     const args = name === 'warp_dispatch_agent' ? { prompt: text } : { run_id: RUN_ID, message: text };

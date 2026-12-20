@@ -13,6 +13,7 @@
  *     "modelId"?: "…",
  *     "basePrompt"?: "…",
  *     "environmentId"?: "…",
+ *     "host"?: "…",                         // registered self-hosted worker ID
  *     "conversationId"?: "…",             // continue an existing conversation (#1939)
  *     "parentRunId"?: "…",                // orchestration lineage (#1939)
  *     "skillSpec"?: "owner/repo:skill",    // versioned SKILL.md as the payload
@@ -65,6 +66,7 @@ import { warpErrorResponse } from '@/src/lib/warp/route-errors';
 import { claimTerminalPublish } from '@/src/lib/warp/run-watch-sweep';
 import { isWarpBriefTooLarge, WARP_BRIEF_MAX_BYTES } from '@/src/lib/warp/brief-limit';
 import { WarpBriefSizeError } from '@/src/lib/warp/errors';
+import { parseWorkerHost } from '@/src/lib/warp/host-policy';
 
 /** Upper bound on `corpusContext.maxChars` accepted from a caller before it is treated as malformed. */
 const CORPUS_CONTEXT_MAX_CHARS_CEILING = 100_000;
@@ -147,6 +149,7 @@ function buildDispatchInput(
 ): DispatchAgentRunInput {
   return {
     prompt,
+    ...(body.host === undefined ? {} : { host: parseWorkerHost(body.host) }),
     ...(corpusContext === undefined ? {} : { corpusContext }),
     ...(optionalString(body.title) === undefined ? {} : { title: optionalString(body.title) }),
     ...(optionalString(body.name) === undefined ? {} : { name: optionalString(body.name) }),
@@ -188,6 +191,7 @@ export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('JSON object required');
   } catch {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400, headers: cors });
   }
@@ -206,9 +210,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: corpusContextError }, { status: 400, headers: cors });
   }
 
-  const input = buildDispatchInput(prompt, corpusContext, body);
-
   try {
+    const input = buildDispatchInput(prompt, corpusContext, body);
     const run = await dispatchAgentRun(principalDid, input, ...(acting.caller ? [acting.caller] as const : []));
 
     // Fire-and-forget, deliberately un-awaited: the watch polls for up to 30

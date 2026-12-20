@@ -63,6 +63,12 @@ beforeEach(() => {
 });
 
 describe('emitWarpRunLoopEvent', () => {
+  it('retains the worker host inside the signed start payload', async () => {
+    await emitWarpRunLoopEvent({ ...TRANSITION, host: 'imajin-ml' });
+    const request = ingestLoopEventMock.mock.calls[0][0];
+    expect(request.payload.host).toBe('imajin-ml');
+    expect(canonicalizeMock).toHaveBeenCalledWith({ type: 'loop.started', payload: request.payload });
+  });
   it.each(['loop.started', 'loop.progress', 'loop.blocked', 'loop.finished'] as const)(
     'signs actor/org attribution on %s without changing principal', async type => {
       await emitWarpRunLoopEvent({ ...TRANSITION, type, orgDid: 'did:imajin:org' });

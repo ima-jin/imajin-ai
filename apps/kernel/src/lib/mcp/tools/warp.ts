@@ -28,7 +28,8 @@
 import type { McpTool } from '../types';
 import { str, num, json } from './utils';
 import { callerArguments } from '@/src/lib/kernel/connection-principal-policy';
-import { WarpRunAccessError } from '@/src/lib/warp/errors';
+import { WarpHostError, WarpHostMismatchError, WarpRunAccessError } from '@/src/lib/warp/errors';
+import { parseWorkerHost } from '@/src/lib/warp/host-policy';
 import { assertWarpBriefSize, WARP_BRIEF_MAX_BYTES } from '@/src/lib/warp/brief-limit';
 import { sealWarpAgentKey, WARP_DISPATCH_SCOPE } from '@/src/lib/warp/connector';
 import { CORPUS_CONTEXT_MAX_LIMIT, type CorpusContextInput } from '@/src/lib/warp/corpus-context';
@@ -160,6 +161,10 @@ const dispatchTool: McpTool = {
         type: 'string',
         description: 'Optional Warp cloud environment UID to run in',
       },
+      host: {
+        type: 'string',
+        description: 'Exact self-hosted worker ID registered for the acting principal; refused rather than falling back to hosted compute',
+      },
       conversation_id: {
         type: 'string',
         description:
@@ -223,6 +228,7 @@ const dispatchTool: McpTool = {
     const title = str(args, 'title');
     const skillSpec = str(args, 'skill_spec');
     const environmentId = str(args, 'environment_id');
+    const host = parseWorkerHost(args.host);
     const conversationId = str(args, 'conversation_id');
     const parentRunId = str(args, 'parent_run_id');
     const modelId = str(args, 'model_id');
@@ -235,6 +241,7 @@ const dispatchTool: McpTool = {
       ...(title === undefined ? {} : { title }),
       ...(skillSpec === undefined ? {} : { skillSpec }),
       ...(environmentId === undefined ? {} : { environmentId }),
+      ...(host === undefined ? {} : { host }),
       ...(conversationId === undefined ? {} : { conversationId }),
       ...(parentRunId === undefined ? {} : { parentRunId }),
       ...(modelId === undefined ? {} : { modelId }),
@@ -571,7 +578,7 @@ export const warpTools: McpTool[] = tools.map(tool => ({
     try {
       return await tool.handler(args, { ...ctx, credentialDid: principal.ownerDid, connectionCaller: principal.caller });
     } catch (error) {
-      if (error instanceof WarpRunAccessError) throw error;
+      if (error instanceof WarpRunAccessError || error instanceof WarpHostError || error instanceof WarpHostMismatchError) throw error;
       throw new AgentOAuthError('agent_connection_unavailable',
         'Restore the assigned identity’s active Warp connection and custody on /auth/connectors.');
     }

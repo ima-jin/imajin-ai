@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
+import SwaggerParser from '@apidevtools/swagger-parser';
 import { classifySpec } from '../../cloudflare/classification-source';
 import { GET as rootSpec } from '../../../../app/spec/route';
 import { GET as apiSpec } from '../../../../app/api/spec/route';
@@ -13,6 +14,9 @@ const paths = ['/warp/api/environments', '/warp/api/environments/{id}'];
 afterEach(() => vi.restoreAllMocks());
 
 describe('environment discovery specifications', () => {
+  it('is a valid OpenAPI document, including host paths and response descriptions', async () => {
+    await expect(SwaggerParser.validate(structuredClone(spec))).resolves.toBeDefined();
+  });
   it.each(paths)('documents %s as a scoped read with acting identity and negative responses', path => {
     expect(Object.keys(spec.paths[path])).toEqual(['get']);
     const op = spec.paths[path].get;
@@ -27,7 +31,7 @@ describe('environment discovery specifications', () => {
 
   it('classifies both routes explicitly and conservatively', () => {
     const classified = classifySpec(spec, 'api-spec/warp.yaml');
-    expect(classified).toHaveLength(2);
+    expect(classified.filter(entry => paths.includes(entry.path))).toHaveLength(2);
     for (const path of paths) {
       expect(classified).toContainEqual(expect.objectContaining({ path, method: 'GET', class: 'proxy-unsafe' }));
       expect(spec.paths[path].get['x-edge-reason']).toContain('Never cache');
@@ -47,5 +51,17 @@ describe('environment discovery specifications', () => {
       expect(document.components).toMatchObject(spec.components);
       expect(document.components.schemas.TailnetInventory).toBeDefined();
     }
+  });
+  it.each([rootSpec, apiSpec, warpSpec])('serves host dispatch, registration and run schemas', async handler => {
+    vi.spyOn(process, 'cwd').mockReturnValue(kernel);
+    const document = parse(await handler().text());
+    const dispatch = document.paths['/warp/api/dispatch'].post;
+    expect(dispatch.requestBody.content['application/json'].schema.properties.host)
+      .toEqual({ $ref: '#/components/schemas/WorkerHost' });
+    expect(document.components.schemas.WorkerHost.pattern).toBe('^(?!warp)[A-Za-z0-9_.-]+$');
+    for (const path of ['/warp/api/runs', '/warp/api/runs/{runId}', '/warp/api/hosts']) {
+      expect(document.paths[path]).toEqual(spec.paths[path]);
+    }
+    expect(document.components.schemas.Run.required).toContain('host');
   });
 });

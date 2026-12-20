@@ -70,6 +70,7 @@ export interface WarpRunLoopTransition {
   /** Canonical URLs extracted only from provider-typed PULL_REQUEST artifacts. */
   prArtifacts?: string[];
   brief?: WarpBrief;
+  host?: string | null;
 }
 
 /**
@@ -96,6 +97,7 @@ export async function emitWarpRunLoopEvent(transition: WarpRunLoopTransition): P
       summary: transition.summary,
       at: transition.at,
       ...(transition.brief ? { brief: transition.brief } : {}),
+      ...(transition.host === undefined ? {} : { host: transition.host }),
     };
 
     const identity = getNodeSigningIdentity();

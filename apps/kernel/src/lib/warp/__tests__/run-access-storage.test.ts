@@ -46,9 +46,14 @@ async function seed(runId: string, options: {
 }
 
 describe('signed receipt SQL, real PostgreSQL semantics', () => {
+  it('retains the original host even when later observations claim a different target', async () => {
+    await seed('host-history', { payload: { host: 'imajin-ml' } });
+    await seed('host-history', { payload: { host: 'foreign-worker' }, at: '2026-11-05T00:00:00Z' });
+    expect(await readRunReceipt('host-history')).toMatchObject({ host: 'imajin-ml' });
+  });
   it('reads the original node-witnessed ingest and permits principal/actor', async () => {
     await seed('owned');
-    expect(await readRunReceipt('owned')).toEqual({ principalDid: 'did:org', actorDid: 'did:actor', parentRunId: null });
+    expect(await readRunReceipt('owned')).toEqual({ principalDid: 'did:org', actorDid: 'did:actor', parentRunId: null, host: null });
     await expect(assertRunAccess('did:org', 'owned')).resolves.toBeDefined();
     await expect(assertRunAccess('did:actor', 'owned')).resolves.toBeDefined();
   });
