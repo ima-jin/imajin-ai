@@ -66,6 +66,12 @@ const h = vi.hoisted(() => {
     return [];
   };
 
+  const upsertRegistry = (v: Row, set: Row) => {
+    const existing = state.registryRows.find(row => row.ownerDid === v.ownerDid && row.provider === v.provider && row.purpose === v.purpose && row.slot === v.slot);
+    if (existing) Object.assign(existing, set);
+    else state.registryRows.push({ ...v });
+  };
+
   const db = {
     select: (_proj?: unknown) => ({
       from: (table: unknown) => ({
@@ -78,11 +84,7 @@ const h = vi.hoisted(() => {
     insert: (table: unknown) => ({
       values: (v: Row) => ({
         onConflictDoUpdate: ({ set }: { set: Row }) => {
-          if (table === F.connectors) {
-            const existing = state.registryRows.find(row => row.ownerDid === v.ownerDid && row.provider === v.provider && row.purpose === v.purpose && row.slot === v.slot);
-            if (existing) Object.assign(existing, set);
-            else state.registryRows.push({ ...v });
-          }
+          if (table === F.connectors) upsertRegistry(v, set);
           if (table === F.channelLinks) {
             const key = `${v.channel}|${v.channelUid}|${v.appDid}`;
             const existing = state.channelRows.find(

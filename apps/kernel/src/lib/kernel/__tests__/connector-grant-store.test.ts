@@ -17,23 +17,24 @@ vi.mock('drizzle-orm', () => ({
   eq: (column: string, value: unknown) => ({ column, value }),
   and: (...predicates: Predicate[]) => predicates,
 }));
+function matches(row: Row, predicate: Predicate): boolean {
+  return Array.isArray(predicate)
+    ? predicate.every(part => matches(row, part))
+    : row[predicate.column] === predicate.value;
+}
+function fromRegistry(table: unknown) {
+  state.reads.push(table);
+  if (table !== state.registry) throw new Error('legacy grant read');
+  return { where: async (predicate: Predicate) => {
+    if (state.failure) throw new Error('registry unavailable');
+    return state.rows.filter(row => matches(row, predicate));
+  } };
+}
 vi.mock('@/src/db', () => ({
   connectors: state.registry,
   channelLinks: { legacy: true },
   db: {
-    select: () => ({
-      from: (table: unknown) => {
-        state.reads.push(table);
-        if (table !== state.registry) throw new Error('legacy grant read');
-        const matches = (row: Row, predicate: Predicate): boolean => Array.isArray(predicate)
-          ? predicate.every(part => matches(row, part))
-          : row[predicate.column] === predicate.value;
-        return { where: async (predicate: Predicate) => {
-          if (state.failure) throw new Error('registry unavailable');
-          return state.rows.filter(row => matches(row, predicate));
-        } };
-      },
-    }),
+    select: () => ({ from: fromRegistry }),
   },
 }));
 vi.mock('@/src/lib/vault', () => ({

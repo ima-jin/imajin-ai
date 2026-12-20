@@ -2,6 +2,21 @@ import ts from 'typescript';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+function isLegacyQuery(node, names) {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)
+    || !/^(from|.*Join)$/.test(node.expression.name.text)) return false;
+  const table = node.arguments[0];
+  if (!table) return false;
+  return (ts.isIdentifier(table) && names.has(table.text))
+    || (ts.isPropertyAccessExpression(table) && table.name.text === 'channelLinks');
+}
+
+function isSqlReader(node, file) {
+  const literal = ts.isNoSubstitutionTemplateLiteral(node)
+    || ts.isTemplateExpression(node) || ts.isStringLiteral(node);
+  return literal && /\b(?:from|join)\s+(?:"?auth"?\s*\.\s*)?"?channel_links"?\b/i.test(node.getText(file));
+}
+
 /** Inventory reads, not retained projection/revocation writes. */
 export function legacyLinkReaders(source) {
   const file = ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest, true);
@@ -23,18 +38,8 @@ export function legacyLinkReaders(source) {
     if (ts.isImportSpecifier(node) && (node.propertyName ?? node.name).text === 'channelLinks') {
       names.add(node.name.text);
     }
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-      && /^(from|.*Join)$/.test(node.expression.name.text)) {
-      const table = node.arguments[0];
-      if (table && ((ts.isIdentifier(table) && names.has(table.text))
-        || (ts.isPropertyAccessExpression(table) && table.name.text === 'channelLinks'))) {
-        readers.push(owner(node));
-      }
-    }
-    if ((ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node) || ts.isStringLiteral(node))
-      && /\b(?:from|join)\s+(?:"?auth"?\s*\.\s*)?"?channel_links"?\b/i.test(node.getText(file))) {
-      readers.push(`${owner(node)}:sql`);
-    }
+    if (isLegacyQuery(node, names)) readers.push(owner(node));
+    if (isSqlReader(node, file)) readers.push(`${owner(node)}:sql`);
     ts.forEachChild(node, visit);
   };
   visit(file);
