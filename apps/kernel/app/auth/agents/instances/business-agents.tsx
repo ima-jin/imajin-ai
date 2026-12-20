@@ -29,7 +29,6 @@ export default function BusinessAgents({ ownerDid }: Readonly<{ ownerDid: string
       try {
         const response = await fetch(`${ROOT}/overview?orgDid=${encodeURIComponent(ownerDid)}`, {
           credentials: 'include', cache: 'no-store', signal: controller.signal,
-          headers: { 'x-acting-as': ownerDid },
         });
         if (!response.ok) throw new Error('Cannot read business agents. Check your membership and auth service access.');
         const next: Overview = await response.json();

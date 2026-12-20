@@ -63,6 +63,8 @@ describe('business Agents page', () => {
     expect(screen.getByRole('link', { name: 'Open chat' })).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByLabelText('Name')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(`${root}/overview?orgDid=${encodeURIComponent(ownerDid)}`,
+      expect.not.objectContaining({ headers: expect.anything() }));
   });
   it('clears private data and controls after membership denial during polling', async () => {
     vi.useFakeTimers();
