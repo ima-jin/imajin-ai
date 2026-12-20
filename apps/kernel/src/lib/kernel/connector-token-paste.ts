@@ -59,6 +59,7 @@ import {
   revokeVaultDelegationGrantsForConnector,
 } from '@/src/lib/vault';
 import { VaultDelegationError } from '@/src/lib/vault/errors';
+import { resolveConnectorRegistryGrant } from './connector-grant-store';
 import { loadOfferedModelIds } from './connector-offered-models';
 import { getNodeSigningIdentity } from '@/src/lib/vault/sealing';
 import type { ConnectionPurpose } from './connection-holding';
@@ -119,7 +120,7 @@ export interface ConnectorTokenPaste {
   sealApiKey(ownerDid: string, apiKey: string, baseUrl?: string, modelId?: string,
     orgSealProvenance?: ConnectorRegistration['orgSealProvenance']): Promise<void>;
   /**
-   * True only when an ACTIVE `channel_links` row for this connector + DID carries
+   * True only when an ACTIVE registry row for this connector + DID carries
    * the requested scope. Fail-closed: DB errors propagate.
    */
   resolveActiveGrant(ownerDid: string, requiredScope: string): Promise<boolean>;
@@ -296,22 +297,12 @@ export function createConnectorTokenPaste(
   }
 
   async function resolveActiveGrant(ownerDid: string, requiredScope: string): Promise<boolean> {
-    const rows = await db
-      .select({ scopes: channelLinks.scopes })
-      .from(channelLinks)
-      .where(
-        and(
-          eq(channelLinks.channel, opts.channel),
-          eq(channelLinks.did, ownerDid),
-          eq(channelLinks.appDid, opts.connectorDid),
-          eq(channelLinks.status, 'active'),
-        ),
-      );
-
-    return rows.some((row: { scopes: unknown }) => {
-      const scopes = Array.isArray(row.scopes) ? (row.scopes as string[]) : [];
-      return scopes.includes(requiredScope);
-    });
+    return resolveConnectorRegistryGrant({
+      provider: opts.provider ?? opts.id,
+      purpose: opts.purpose,
+      channel: opts.channel,
+      connectorDid: opts.connectorDid,
+    }, ownerDid, requiredScope);
   }
 
   /**

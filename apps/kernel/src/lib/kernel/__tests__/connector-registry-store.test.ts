@@ -178,7 +178,7 @@ describe('recordConnectorRegistration', () => {
     expect(conflictSets[2]).not.toHaveProperty('accountLogin');
     expect(conflictSets[2]).not.toHaveProperty('installationId');
   });
-  it.each(['anthropic', 'openai'])('registers %s billing through the same vendor identity path', async vendor => {
+  it.each(['anthropic', 'openai', 'warp', 'moonshot'])('registers %s billing through the same vendor identity path', async vendor => {
     await recordConnectorRegistration({
       ownerDid: OWNER, provider: vendor, purpose: 'billing', sealedKeyField: `billing-reference:${OWNER}`,
     });
@@ -292,7 +292,7 @@ describe('revokeConnectorRegistration', () => {
 // ── syncConnectorRegistrationScopes ───────────────────────────────────────────
 
 describe('syncConnectorRegistrationScopes', () => {
-  it.each(['anthropic', 'openai'])('mirrors and withdraws %s billing scopes identically', async vendor => {
+  it.each(['anthropic', 'openai', 'warp', 'moonshot'])('mirrors and withdraws %s billing scopes identically', async vendor => {
     await syncConnectorRegistrationScopes(OWNER, vendor, [`${vendor}:infer`, `${vendor}:billing`], 'work');
     expect(insertValues).toEqual([
       expect.objectContaining({ provider: vendor, purpose: 'billing', scopes: [`${vendor}:billing`], slot: 'work' }),
@@ -342,10 +342,10 @@ describe('syncConnectorRegistrationScopes', () => {
     expect(conflictSets[0]).toMatchObject({ scopes: [] });
   });
 
-  it('fails open, because channel_links is authoritative and was already written', async () => {
+  it('propagates an authority snapshot write failure', async () => {
     insertMock.mockImplementationOnce(() => { throw new Error('deadlock detected'); });
 
-    await expect(syncConnectorRegistrationScopes(OWNER, 'xai', ['xai:infer'])).resolves.toBeUndefined();
+    await expect(syncConnectorRegistrationScopes(OWNER, 'xai', ['xai:infer'])).rejects.toThrow('deadlock detected');
   });
 
   it('skips a provider the static registry does not know', async () => {

@@ -23,7 +23,7 @@ import { unlink } from 'node:fs/promises';
 
 type Row = Record<string, unknown>;
 
-const { tmpVaultPath, grantStore, envelopeStore, channelLinksStore, auditStore, prepareAudit } = vi.hoisted(() => {
+const { tmpVaultPath, grantStore, envelopeStore, channelLinksStore, registryStore, auditStore, prepareAudit } = vi.hoisted(() => {
   const { join } = require('node:path') as typeof import('node:path');
   const { tmpdir } = require('node:os') as typeof import('node:os');
 
@@ -36,6 +36,7 @@ const { tmpVaultPath, grantStore, envelopeStore, channelLinksStore, auditStore, 
     grantStore: new Map<string, Row>(),
     envelopeStore: new Map<string, Row>(),
     channelLinksStore: new Map<string, Row>(),
+    registryStore: new Map<string, Row>(),
     auditStore: new Map<string, Row>(),
     prepareAudit: vi.fn(async (params: Row) => ({ id: 'audit-revoke', signature: 'fixture-signature', ...params })),
   };
@@ -74,12 +75,14 @@ vi.mock('@/src/db', () => {
   ]);
   const vaultGrantRequests = columns(['id', 'field', 'requestId', 'status', 'subject', 'grantedTo']);
   const channelLinks = columns(['id', 'channel', 'did', 'appDid', 'status', 'scopes', 'revokedAt']);
+  const connectors = columns(['id', 'ownerDid', 'provider', 'purpose', 'channel', 'connectorDid', 'slot', 'status', 'scopes']);
   const attestations = columns(['id', 'signature', 'payload']);
 
   function storeFor(table: unknown): Map<string, Row> | undefined {
     if (table === vaultDelegationGrants) return grantStore;
     if (table === vaultOwnerEnvelopes) return envelopeStore;
     if (table === channelLinks) return channelLinksStore;
+    if (table === connectors) return registryStore;
     if (table === attestations) return auditStore;
     return undefined;
   }
@@ -219,6 +222,7 @@ vi.mock('@/src/db', () => {
     vaultOwnerEnvelopes,
     vaultGrantRequests,
     channelLinks,
+    connectors,
     attestations,
   };
 });
@@ -260,6 +264,7 @@ beforeEach(() => {
   grantStore.clear();
   envelopeStore.clear();
   channelLinksStore.clear();
+  registryStore.clear();
   auditStore.clear();
   prepareAudit.mockClear();
   _resetSealingCache();
@@ -457,7 +462,8 @@ describe('setModelId', () => {
 
   /** `loadCredentials` gates on an active grant — seed one so it actually reads the key. */
   function seedActiveGrant() {
-    channelLinksStore.set('clink_model', {
+    registryStore.set('conn_model', {
+      ownerDid: OWNER_DID, provider: 'testprov', purpose: 'inference', slot: 'primary', connectorDid: CONNECTOR_DID,
       id: 'clink_model',
       channel: 'testprov',
       did: OWNER_DID,

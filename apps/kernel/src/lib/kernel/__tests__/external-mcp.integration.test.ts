@@ -1381,6 +1381,7 @@ describe('read-only connector discovery matches actual call authorization (#3256
     await database.insert(connectors).values({
       id: `personal-warp-${sequence}`, ownerDid: member, provider: 'warp', channel: 'warp',
       connectorDid: WARP_CONNECTOR_DID, slot: 'primary', sealedKeyField: warpKeyField(member),
+      scopes: ['warp:dispatch'],
     });
     await database.insert(channelLinks).values({
       id: `personal-warp-scope-${sequence}`, channel: 'warp', channelUid: member, did: member,
@@ -1460,6 +1461,11 @@ describe('read-only connector discovery matches actual call authorization (#3256
       const { requireGrantAndKey, vaultField } = await import('@/src/lib/typesafe/connector');
       const value = orgKey().secret;
       await sealAndStoreV2(vaultField(member), value);
+      await database.insert(connectors).values({
+        id: `typesafe-${sequence}`, ownerDid: member, provider: 'typesafe', channel: 'typesafe',
+        connectorDid: 'did:imajin:typesafe-connector', slot: 'primary', sealedKeyField: vaultField(member),
+        scopes: ['typesafe:decide'],
+      });
       await database.insert(channelLinks).values({
         id: `typesafe-${sequence}`, channel: 'typesafe', channelUid: member, did: member,
         appDid: 'did:imajin:typesafe-connector', status: 'active', scopes: ['typesafe:decide'],
@@ -1487,10 +1493,10 @@ describe('read-only connector discovery matches actual call authorization (#3256
         ownerDid: member, configured: true, usable: true, authority: 'own-key',
       });
       expect(await requireGrantAndKey(member, 'typesafe:decide')).toBe(value);
-      if (boundary === 'scope-revoked') await database.update(channelLinks).set({ status: 'revoked' })
-        .where(eq(channelLinks.did, member));
-      if (boundary === 'scope-excluded') await database.update(channelLinks).set({ scopes: [] })
-        .where(eq(channelLinks.did, member));
+      if (boundary === 'scope-revoked') await database.update(connectors).set({ status: 'revoked' })
+        .where(eq(connectors.ownerDid, member));
+      if (boundary === 'scope-excluded') await database.update(connectors).set({ scopes: [] })
+        .where(eq(connectors.ownerDid, member));
       if (boundary === 'custody-revoked') await database.update(vaultDelegationGrants).set({ status: 'revoked' })
         .where(eq(vaultDelegationGrants.field, vaultField(member)));
       if (boundary === 'custody-expired') await database.update(vaultDelegationGrants).set({ expiresAt: new Date(0) })

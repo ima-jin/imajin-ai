@@ -24,6 +24,7 @@ vi.mock('@/src/lib/vault', () => ({
 
 vi.mock('@/src/db', () => ({
   db: { select: () => ({ from: () => ({ where: whereMock }) }) },
+  connectors: { ownerDid: 'ownerDid', provider: 'provider', purpose: 'purpose', channel: 'channel', connectorDid: 'connectorDid', slot: 'slot', status: 'status', scopes: 'scopes' },
   channelLinks: {
     channel: 'channel', did: 'did', appDid: 'appDid', status: 'status', scopes: 'scopes',
   },

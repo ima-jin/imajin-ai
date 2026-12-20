@@ -11,6 +11,8 @@ type Row = Record<string, unknown>;
 
 const CONNECTOR_DID = 'did:imajin:test-connector';
 const CHANNEL = 'testchannel';
+const syncRegistryScopes = vi.hoisted(() => vi.fn());
+vi.mock('../connector-registry-store', () => ({ syncConnectorRegistrationScopes: syncRegistryScopes }));
 
 const h = vi.hoisted(() => {
   const state: { assetRows: Row[]; channelRows: Row[]; consentRows: Row[] } = {
@@ -185,6 +187,7 @@ function consentRow(scope: string, status = 'active'): Row {
 }
 
 beforeEach(() => {
+  syncRegistryScopes.mockReset().mockResolvedValue(undefined);
   h.state.assetRows = [];
   h.state.channelRows = [];
   h.state.consentRows = [];
@@ -488,6 +491,16 @@ describe('publishConnectorScopeManifest — new asset', () => {
 describe('publishConnectorScopeManifest — existing asset', () => {
   beforeEach(() => { h.state.assetRows = [assetRow()]; });
 
+  it.each([undefined, CONNECTOR_DID])('updates only connector authority for grantee %s', async appDid => {
+    await publishConnectorScopeManifest(publishOpts({ appDid, slot: 'primary' }));
+    expect(syncRegistryScopes).toHaveBeenCalledWith(OWNER, CHANNEL, ['test:read'], 'primary');
+  });
+
+  it('does not report scope withdrawal success when registry authority cannot be updated', async () => {
+    syncRegistryScopes.mockRejectedValueOnce(new Error('registry unavailable'));
+    await expect(publishConnectorScopeManifest(publishOpts({ scopes: [] }))).rejects.toThrow('registry unavailable');
+  });
+
   it('skips createAsset when asset exists', async () => {
     await publishConnectorScopeManifest(publishOpts());
     expect(mockCreate).not.toHaveBeenCalled();
@@ -510,6 +523,7 @@ describe('publishConnectorScopeManifest — per-client appDid (#1695)', () => {
     await publishConnectorScopeManifest(publishOpts({ appDid: CLIENT_DID }));
     const row = h.state.channelRows.find((r) => r.appDid === CLIENT_DID);
     expect(row).toMatchObject({ scopes: ['test:read'], status: 'active' });
+    expect(syncRegistryScopes).not.toHaveBeenCalled();
   });
 
   it('leaves a pre-existing connector-wide channel_links row untouched (additive, no backfill)', async () => {

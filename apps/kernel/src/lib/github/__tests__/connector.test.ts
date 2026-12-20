@@ -82,6 +82,7 @@ vi.mock('@/src/db', () => {
   const channelLinks = {
     channel: 'channel', did: 'did', appDid: 'appDid', status: 'status', scopes: 'scopes',
   };
+  const connectors = { ownerDid: 'ownerDid', provider: 'provider', purpose: 'purpose', channel: 'channel', connectorDid: 'connectorDid', slot: 'slot', status: 'status', scopes: 'scopes' };
   const githubActionProposals = {
     id: 'id', ownerDid: 'owner_did', agentDid: 'agent_did', slot: 'slot',
     scope: 'scope', tool: 'tool', riskTier: 'risk_tier',
@@ -111,7 +112,7 @@ vi.mock('@/src/db', () => {
         _isCountQuery = proj !== undefined && 'count' in proj;
         return {
           from: (table: unknown) => {
-            if (table === channelLinks) {
+            if (table === channelLinks || table === connectors) {
               return { where: whereMock };
             }
             // githubActionProposals
@@ -133,6 +134,7 @@ vi.mock('@/src/db', () => {
         },
       }),
     },
+    connectors,
     channelLinks,
     githubActionProposals,
     operatorApprovals,

@@ -26,6 +26,7 @@ vi.mock('drizzle-orm', () => ({
 
 vi.mock('@/src/db', () => ({
   db: { select: () => ({ from: () => ({ where: whereMock }) }) },
+  connectors: { ownerDid: 'ownerDid', provider: 'provider', purpose: 'purpose', channel: 'channel', connectorDid: 'connectorDid', slot: 'slot', status: 'status', scopes: 'scopes' },
   channelLinks: { slot: 'slot' },
 }));
 

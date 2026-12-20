@@ -7,7 +7,7 @@
  *   3. Token-endpoint POST (HTTP Basic or body-param credentials, error detection)
  *   4. Authorize-URL construction
  *   5. Code exchange + token refresh
- *   6. channel_links grant resolution
+ *   6. registry grant resolution
  *   7. RFC 8628 device authorization grant (opt-in per connector)
  *
  * Usage:
@@ -57,8 +57,7 @@
  * so later refreshes cannot accidentally switch provider app registrations.
  */
 import { createLogger } from '@imajin/logger';
-import { and, eq } from 'drizzle-orm';
-import { db, channelLinks } from '@/src/db';
+import { resolveConnectorRegistryGrant } from './connector-grant-store';
 import { sealAndStoreV2, loadAndUnseal } from '@/src/lib/vault';
 import { VaultDelegationError } from '@/src/lib/vault/errors';
 import { connectionSlot, connectionVaultField } from './connection-slots';
@@ -378,7 +377,7 @@ export interface ConnectorOAuth<
     slot?: string,
   ): Promise<void>;
   /**
-   * Resolve whether an ACTIVE channel_links row for ownerDid + scope exists.
+   * Resolve whether an ACTIVE registry row for ownerDid + scope exists.
    * Fail-closed: DB errors propagate.
    */
   resolveActiveGrant(ownerDid: string, requiredScope: string, slot?: string): Promise<boolean>;
@@ -735,22 +734,11 @@ export function createConnectorOAuth<
 
   async function resolveActiveGrant(ownerDid: string, requiredScope: string, slot?: string): Promise<boolean> {
     await assertConnectionNotRemoved(ownerDid, opts.name, selectedSlot(ownerDid, slot));
-    const rows = await db
-      .select({ scopes: channelLinks.scopes })
-      .from(channelLinks)
-      .where(
-        and(
-          eq(channelLinks.channel, opts.channel),
-          eq(channelLinks.did, ownerDid),
-          eq(channelLinks.appDid, opts.connectorDid),
-          eq(channelLinks.status, 'active'),
-          eq(channelLinks.slot, selectedSlot(ownerDid, slot)),
-        ),
-      );
-    return rows.some((row) => {
-      const scopes = Array.isArray(row.scopes) ? (row.scopes as string[]) : [];
-      return scopes.includes(requiredScope);
-    });
+    return resolveConnectorRegistryGrant({
+      provider: opts.name,
+      channel: opts.channel,
+      connectorDid: opts.connectorDid,
+    }, ownerDid, requiredScope, selectedSlot(ownerDid, slot));
   }
 
   return {

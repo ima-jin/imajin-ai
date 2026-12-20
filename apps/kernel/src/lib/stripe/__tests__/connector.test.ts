@@ -36,6 +36,7 @@ vi.mock('@/src/db', () => ({
     update: () => ({ set: () => ({ where: () => ({ returning: channelLinksRevokeMock }) }) }),
   },
   channelLinks: { channel: 'channel', did: 'did', appDid: 'appDid', status: 'status', scopes: 'scopes', id: 'id' },
+  connectors: { ownerDid: 'ownerDid', provider: 'provider', purpose: 'purpose', channel: 'channel', connectorDid: 'connectorDid', slot: 'slot', status: 'status', scopes: 'scopes' },
 }));
 vi.mock('@imajin/bus', () => ({ publish: publishMock }));
 const receipt = vi.hoisted(() => ({ handled: true, error: undefined as string | undefined }));

@@ -6,21 +6,28 @@ type Grant = {
 type Predicate = { column?: string; value?: unknown; predicates?: Predicate[]; members?: unknown[] };
 const h = vi.hoisted(() => {
   const grants: Grant[] = [];
+  const registryGrants: Record<string, unknown>[] = [];
+  const connectors = Object.fromEntries([
+    'ownerDid', 'provider', 'purpose', 'channel', 'connectorDid', 'slot', 'status', 'scopes',
+  ].map(column => [column, column]));
   const vault = new Map<string, string>();
   const identities = { id: 'identityId', metadata: 'metadata' };
-  const matches = (row: Grant, predicate: Predicate): boolean => {
+  const matches = (row: Record<string, unknown>, predicate: Predicate): boolean => {
     if (predicate.predicates) return predicate.predicates.every((entry) => matches(row, entry));
-    const actual = row[predicate.column as keyof Grant];
+    const actual = row[predicate.column as string];
     return predicate.members ? predicate.members.includes(actual) : actual === predicate.value;
   };
   const where = vi.fn(async (predicate: Predicate) => grants.filter((row) => matches(row, predicate)));
+  const registryWhere = vi.fn(async (predicate: Predicate) => registryGrants.filter(row => matches(row, predicate)));
   const seal = vi.fn(async (field: string, value: string) => { vault.set(field, value); });
   const load = vi.fn(async (field: string) => vault.get(field));
+  const from = (table: unknown) => {
+    if (table === identities) return { where: () => ({ limit: async () => [{ metadata: {} }] }) };
+    return { where: table === connectors ? registryWhere : where };
+  };
   return {
-    grants, vault, where, seal, load, identities, registration: vi.fn(), sign: vi.fn(), audit: vi.fn(),
-    db: { select: () => ({ from: (table: unknown) => table === identities
-      ? { where: () => ({ limit: async () => [{ metadata: {} }] }) }
-      : { where } }) },
+    grants, registryGrants, connectors, vault, where, seal, load, identities, registration: vi.fn(), sign: vi.fn(), audit: vi.fn(),
+    db: { select: () => ({ from }) },
     channelLinks: {
       channel: 'channel', did: 'did', appDid: 'appDid', slot: 'slot', status: 'status', scopes: 'scopes',
     },
@@ -34,7 +41,7 @@ vi.mock('drizzle-orm', () => ({
 }));
 vi.mock('../../kernel/grant-connection-pins', () => ({ resolveGrantConnectionPin: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/src/db', () => ({
-  db: h.db, identities: h.identities, channelLinks: h.channelLinks, googleWorkspaceState: {}, assets: {}, consentGrants: {},
+  db: h.db, identities: h.identities, connectors: h.connectors, channelLinks: h.channelLinks, googleWorkspaceState: {}, assets: {}, consentGrants: {},
 }));
 vi.mock('@/src/lib/vault', () => ({ sealAndStoreV2: h.seal, loadAndUnseal: h.load }));
 vi.mock('../../kernel/connector-registry-store', () => ({
@@ -91,6 +98,10 @@ const config = {
 beforeEach(() => {
   vi.clearAllMocks();
   h.vault.clear();
+  h.registryGrants.splice(0, h.registryGrants.length, {
+    ownerDid: ORG, provider: 'google', purpose: 'inference', channel: 'google',
+    connectorDid: GOOGLE_CONNECTOR_DID, slot: SLOT, status: 'active', scopes: [SEARCH_CONSOLE_SCOPE],
+  });
   // This is the persisted scope-manifest projection, read by the real scope reader.
   h.grants.splice(0, h.grants.length,
     { channel: 'google', did: ORG, appDid: GOOGLE_CONNECTOR_DID, slot: SLOT,
@@ -186,6 +197,21 @@ describe('Search Console selected organization outcome (#2894)', () => {
     expect(response).toMatchObject({ result: {
       isError: true, content: [{ text: expect.stringContaining('google_insufficient_scope') }],
     } });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(h.sign).not.toHaveBeenCalled();
+  });
+
+  it('denies withdrawn registry scope even while the legacy connector and app grants remain active', async () => {
+    await connectSelectedOrganization();
+    h.registryGrants[0].scopes = [];
+    h.load.mockClear();
+    vi.mocked(fetch).mockClear();
+    const response = await query();
+    expect(response).toMatchObject({ result: {
+      isError: true, content: [{ text: expect.stringContaining('google_no_grant') }],
+    } });
+    expect(h.grants.every(grant => grant.status === 'active')).toBe(true);
+    expect(h.load).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
     expect(h.sign).not.toHaveBeenCalled();
   });

@@ -5,21 +5,21 @@
  * connector registry created by `migrations/0114_connectors_registry.sql`.
  *
  * ## What this is, and is not
- * The registry SHADOWS the existing spread; it does not replace it:
- *   - `auth.channel_links` stays authoritative for grant checks. Every
- *     connector's fail-closed gate reads it, unchanged.
+ * The three generic connector grant gates read registry scopes (#3653).
+ * Legacy link projections remain for other consumers until #1929:
  *   - `kernel.vault_delegation_grants` + the vault stay authoritative for
  *     custody. This module stores the vault FIELD NAME only — a reference, not
  *     a credential. No ciphertext, no wrapped key, no plaintext is written or
  *     returned here, and nothing in this module can unseal anything.
  *
  * ## Fail-open, deliberately
- * Every write is wrapped and logged rather than thrown. The registry is a
- * projection: a failed write must never turn a successful key seal into a 500,
+ * Credential-reference writes are wrapped and logged rather than thrown.
+ * A failed reference write must never turn a successful key seal into a 500,
  * or a disconnect into a credential the owner believes is revoked but is not.
  * The authoritative rows (`channel_links`, `vault_delegation_grants`) are
  * written by the caller either way, and the next connect/disconnect/publish
- * re-converges this table.
+ * re-converges this table. Scope writes propagate errors: the grant gates
+ * must not be told that a scope withdrawal succeeded when authority is stale.
  *
  * IMPORTANT: this module is server-only (DB access). `connector-registry.ts`
  * — the static catalogue it reads connector identity from — is client-safe and
@@ -72,6 +72,12 @@ export interface ConnectorRegistration {
   orgSealProvenance?: { loadedByDid: string; loadedAt: Date };
 }
 
+/** Statement billing exists independently of the optional card billing UI. */
+function connectorBillingScope(provider: string): string | undefined {
+  return getConnector(provider)?.billingCredential?.scope
+    ?? (provider === 'warp' || provider === 'moonshot' ? `${provider}:billing` : undefined);
+}
+
 /**
  * Connector identity as the static catalogue declares it.
  *
@@ -81,7 +87,7 @@ export interface ConnectorRegistration {
  */
 function connectorIdentity(provider: string, purpose: ConnectionPurpose = 'inference'): { channel: string; connectorDid: string } | undefined {
   const entry = getConnector(provider);
-  if (purpose === 'billing' && !entry?.billingCredential) return undefined;
+  if (purpose === 'billing' && !connectorBillingScope(provider)) return undefined;
   if (!entry) return undefined;
   return { channel: entry.channel, connectorDid: entry.connectorDid };
 }
@@ -198,8 +204,8 @@ export async function syncConnectorRegistrationScopes(
   purpose: ConnectionPurpose = 'inference',
 ): Promise<void> {
   const selected = connectionSlot(slot ?? currentConnectionSlot(provider, ownerDid));
-  const entry = getConnector(provider);
-  if (purpose === 'inference' && entry?.billingCredential) {
+  const billingScope = connectorBillingScope(provider);
+  if (purpose === 'inference' && billingScope) {
     // Both credentials share one scope manifest. Publishing it must update
     // the billing row too, including an empty snapshot on scope withdrawal.
     await syncConnectorRegistrationScopes(ownerDid, provider, scopes, selected, 'billing');
@@ -212,7 +218,7 @@ export async function syncConnectorRegistrationScopes(
 
   const now = new Date();
   const snapshot = purpose === 'billing'
-    ? scopes.filter(scope => scope === entry?.billingCredential?.scope)
+    ? scopes.filter(scope => scope === billingScope)
     : [...scopes];
   try {
     await db
@@ -239,17 +245,17 @@ export async function syncConnectorRegistrationScopes(
   } catch (err) {
     log.warn(
       { err: String(err), ownerDid, provider },
-      'connector registry: failed to sync scope snapshot — channel_links is authoritative and was written',
+      'connector registry: failed to sync authoritative scope snapshot',
     );
+    throw err;
   }
 }
 
 /**
  * Every registered connector for this owner, active and revoked alike.
  *
- * A read of the registry only: callers that need to know whether a scope is
- * currently granted must still ask `auth.channel_links` during the shadow
- * period. Fail-closed on error — unlike the writes, a read that silently
+ * A read of the registry only. Grant gates use connector-grant-store to select
+ * an active installation and scope. Fail-closed on error: a read that silently
  * answers "no connectors" would be indistinguishable from the truth.
  */
 export function listConnectorRegistrations(ownerDid: string): Promise<ConnectorRow[]> {

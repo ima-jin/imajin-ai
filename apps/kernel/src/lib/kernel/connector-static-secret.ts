@@ -20,8 +20,7 @@
  * only handles credential storage and retrieval.
  */
 import { createLogger } from '@imajin/logger';
-import { and, eq } from 'drizzle-orm';
-import { db, channelLinks } from '@/src/db';
+import { resolveConnectorRegistryGrant } from './connector-grant-store';
 import {
   sealAndGrantStaticSecret,
   loadAndUnsealByGrantee,
@@ -90,10 +89,10 @@ export interface ConnectorStaticSecret {
    */
   loadSecret(principalDid: string): Promise<string | undefined>;
   /**
-   * Fail-closed gate: checks an active channel_links scope then unseals.
+   * Fail-closed gate: checks an active registry scope then unseals.
    *
    * Throws:
-   *   - `${name}_no_grant`   — no active channel_links row for scope.
+   *   - `${name}_no_grant`   — no active registry row for scope.
    *   - `${name}_no_secret`  — no sealed secret / delegation grant.
    */
   requireSecret(principalDid: string, scope: string): Promise<string>;
@@ -126,7 +125,7 @@ export interface ConnectorStaticSecret {
    */
   secretPending(principalDid: string): Promise<boolean>;
   /**
-   * Resolve whether an ACTIVE channel_links row for ownerDid + scope exists.
+   * Resolve whether an ACTIVE registry row for ownerDid + scope exists.
    * Fail-closed: DB errors propagate.
    */
   resolveActiveGrant(ownerDid: string, requiredScope: string): Promise<boolean>;
@@ -215,21 +214,11 @@ export function createConnectorStaticSecret(
   }
 
   async function resolveActiveGrant(ownerDid: string, requiredScope: string): Promise<boolean> {
-    const rows = await db
-      .select({ scopes: channelLinks.scopes })
-      .from(channelLinks)
-      .where(
-        and(
-          eq(channelLinks.channel, opts.channel),
-          eq(channelLinks.did, ownerDid),
-          eq(channelLinks.appDid, opts.connectorDid),
-          eq(channelLinks.status, 'active'),
-        ),
-      );
-    return rows.some((row: { scopes: unknown }) => {
-      const scopes = Array.isArray(row.scopes) ? (row.scopes as string[]) : [];
-      return scopes.includes(requiredScope);
-    });
+    return resolveConnectorRegistryGrant({
+      provider: opts.name,
+      channel: opts.channel,
+      connectorDid: opts.connectorDid,
+    }, ownerDid, requiredScope);
   }
 
   return {
