@@ -215,19 +215,20 @@ export function newFindings(candidates, baseline) {
   });
 }
 
+function walk(directory, prefix = '') {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    if (SKIP.has(entry.name)) return [];
+    const file = prefix + entry.name;
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return walk(path, `${file}/`);
+    if (file === 'scripts/ci-guard-connector-encodings.mjs') return [];
+    if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)
+      || /(?:\.d\.ts|[.-](?:test|spec|fixture)\.[cm]?[jt]sx?)$/.test(entry.name)) return [];
+    return scanConnectorSource(readFileSync(path, 'utf8'), file);
+  });
+}
+
 export function scanConnectorRepo(root = ROOT) {
-  function walk(directory, prefix = '') {
-    return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-      if (SKIP.has(entry.name)) return [];
-      const file = prefix + entry.name;
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) return walk(path, `${file}/`);
-      if (file === 'scripts/ci-guard-connector-encodings.mjs') return [];
-      if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)
-        || /(?:\.d\.ts|[.-](?:test|spec|fixture)\.[cm]?[jt]sx?)$/.test(entry.name)) return [];
-      return scanConnectorSource(readFileSync(path, 'utf8'), file);
-    });
-  }
   // Bounded to executable workspace source/tools, not docs or audit snapshots.
   return ['apps', 'packages', 'scripts'].flatMap(dir => walk(join(root, dir), `${dir}/`));
 }
