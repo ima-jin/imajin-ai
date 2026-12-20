@@ -98,8 +98,10 @@ alone is insufficient. Node-signed `corpus.access` authorization evidence and
 Record retain actor, org principal and delegated member after removal, without
 queries, documents or credentials; they are not proof of completed retrieval.
 Corpus-context remains opt-in and fail closed. The kernel's
-[auth spec](https://jin.imajin.ai/auth/api/spec) and the daemon's private `/spec`
-own the wire contracts; callers never forward their credentials to the daemon.
+[auth spec](https://jin.imajin.ai/auth/api/spec) and the daemon's `/spec`
+own the wire contracts. The public registry proxies that spec for discovery;
+it does not expose the private daemon or grant access. Callers never forward
+their own credentials to the daemon.
 
 Removing a source requires write authority and appends a signed
 `corpus.source.removed` tombstone. Threads, indexes, embeddings and ingestion
