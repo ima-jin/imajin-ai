@@ -203,9 +203,9 @@ describe('remote OAuth MCP: real sealed custody and live per-agent consent', () 
     await grant(ownerDid, write);
     return { ...reviewed, ownerDid };
   }
-  async function invoke(connection: { id: string; ownerDid: string }, name = 'read_record') {
+  async function invoke(connection: { id: string; ownerDid: string }, name = 'read_record', args = {}) {
     h.identity = { id: agent(), scope: 'actor', subtype: 'agent' };
-    return call(REMOTE_CALL, 'POST', { ownerDid: connection.ownerDid, id: connection.id, name, arguments: {} });
+    return call(REMOTE_CALL, 'POST', { ownerDid: connection.ownerDid, id: connection.id, name, arguments: args });
   }
   it.each([false, true])('connects and approves for the verified personal/org owner (org=%s), never exposing tokens', async orgContext => {
     if (orgContext) {
@@ -222,11 +222,70 @@ describe('remote OAuth MCP: real sealed custody and live per-agent consent', () 
     await expect(loadAndUnseal(row.sealedKeyField!)).rejects.toThrow('in-process purpose grant');
     const current = await authorizeExternalMcp({ memberDid: connection.ownerDid }, { provider: row.provider, scope: REMOTE_READ });
     expect(credentialHash(JSON.parse(current.credential).tokens.accessToken)).toBe(credentialHash(fixture.state.access));
-    expect((await invoke(connection)).status).toBe(200);
+    const args = { record: 'résumé', fields: ['name'], nested: { limit: 3 } };
+    expect((await invoke(connection, 'read_record', args)).status).toBe(200);
+    const records = await database.select().from(attestations).where(and(
+      eq(attestations.contextType, 'remote-mcp'), eq(attestations.contextId, connection.id),
+      eq(attestations.subjectDid, connection.ownerDid),
+    ));
+    expect(records).toHaveLength(2);
+    for (const row of records) {
+      expect(row.payload).toMatchObject({
+        agentDid: agent(), actingForDid: orgContext ? org : member, grantId: `remotegrant${sequence}`,
+        readGrantId: `remotegrant${sequence}`, server: fixtureResource, connectionName: 'Imajin kernel',
+        tool: 'read_record', arguments: args, occurredAt: expect.any(String),
+      });
+      expect(row.attestationStatus).toBeNull();
+      expect(crypto.verifySync(row.signature, canonicalize({
+        subject_did: row.subjectDid, type: row.type, context_id: row.contextId,
+        context_type: row.contextType, payload: row.payload, issued_at: row.issuedAt.getTime(),
+      }), keys.publicKey)).toBe(true);
+    }
+    const requested = records.find(row => row.payload?.phase === 'requested')!;
+    const outcome = records.find(row => row.payload?.phase === 'outcome')!;
+    const response = JSON.stringify({ jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: 'local result' }] } });
+    expect(outcome.payload).toMatchObject({
+      requestId: requested.payload?.requestId, outcome: 'succeeded', status: 200,
+      responseHash: credentialHash(response), responseSize: Buffer.byteLength(response), responseComplete: true,
+    });
     const before = fixture.state.calls.length;
     expect((await invoke(connection, 'write_record')).status).toBe(403);
     expect(fixture.state.calls).toHaveLength(before);
     expect((await invoke(connection, 'unknown')).status).toBe(403);
+    expect(await database.select().from(attestations).where(and(
+      eq(attestations.contextType, 'remote-mcp'), eq(attestations.subjectDid, connection.ownerDid),
+    ))).toHaveLength(2);
+  });
+  it('refuses signing failure before egress and never persists credential-bearing arguments', async () => {
+    const connection = await approved();
+    const before = fixture.state.calls.length;
+    for (const value of [fixture.state.access, fixture.state.refresh, Buffer.from(fixture.state.access).toString('base64')]) {
+      expect((await invoke(connection, 'read_record', { nested: { value } })).status).toBe(403);
+    }
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    expect((await invoke(connection)).status).toBe(503);
+    expect(fixture.state.calls).toHaveLength(before);
+    expect(await database.select().from(attestations).where(and(
+      eq(attestations.contextType, 'remote-mcp'), eq(attestations.subjectDid, connection.ownerDid),
+    ))).toHaveLength(0);
+  });
+  it('withholds an executed tool result if outcome signing fails, without replaying the call', async () => {
+    const connection = await approved();
+    let toolCalls = 0;
+    h.upstream.mockImplementation(async (url, init) => {
+      const rpc = JSON.parse(init.body);
+      if (rpc.method === 'tools/call') { toolCalls++; vi.stubEnv('AUTH_PRIVATE_KEY', ''); }
+      return fixture.fetch(url, init);
+    });
+    expect(await invoke(connection)).toMatchObject({
+      status: 503, body: { error: 'Remote MCP call record unavailable' },
+    });
+    expect(toolCalls).toBe(1);
+    const records = await database.select().from(attestations).where(and(
+      eq(attestations.contextType, 'remote-mcp'), eq(attestations.subjectDid, connection.ownerDid),
+    ));
+    expect(records).toHaveLength(1);
+    expect(records[0].payload?.phase).toBe('requested');
   });
   it('requires explicit write scopes, selected tools and a separate live write grant', async () => {
     const reviewed = await review();

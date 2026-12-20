@@ -404,6 +404,18 @@ paths:
         Private sealed tokens are refreshed server-side with compare-and-swap;
         revocation during refresh cannot restore custody. Returns only bounded
         MCP result, never provider headers, tokens or raw exceptions.
+        Each admitted invocation commits node-signed connector.external-mcp
+        requested/outcome records (contextType remote-mcp), binding agentDid,
+        actingForDid, live grantId/readGrantId, connectionId/connectionName,
+        server, tool, original JSON arguments, occurredAt and a shared requestId.
+        Outcome retains only exact response-body SHA-256 responseHash and byte
+        responseSize, status, outcome and responseComplete; no response content.
+        SSE bytes end at the matching terminal event delimiter, independent of
+        network chunks. Partial responses are marked incomplete. Known custody
+        token echoes in arguments are refused before recording. No headers or
+        custody fields are recorded. Signing/storage failure returns 503:
+        requested failure prevents egress; outcome failure withholds the result
+        without replay and cannot undo an already executed remote tool.
       security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       requestBody:
         required: true
@@ -427,7 +439,7 @@ paths:
         "413": { description: Body exceeds 16 KiB }
         "429": { description: Shared per-member or per-agent rate limit }
         "502": { description: Remote exchange failed or credential echo refused }
-        "503": { description: Capacity or kernel custody unavailable }
+        "503": { description: "Capacity, kernel custody or signed call record unavailable; no automatic replay" }
   /api/org-held/{provider}/{section}:
     parameters:
       - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, warp] } }

@@ -22,6 +22,11 @@ it('publishes the remote OAuth MCP owner lifecycle and live per-agent tool contr
   expect(actions[2].properties.code.writeOnly).toBe(true);
   expect(manage.post.description).toContain('PKCE S256');
   expect(spec.paths['/api/upstreams/mcp/call'].post.description).toContain('remote-mcp:write');
+  const invocation = spec.paths['/api/upstreams/mcp/call'].post;
+  for (const term of ['requested/outcome', 'responseHash', 'responseSize', 'actingForDid', 'original JSON arguments', 'outcome failure withholds']) {
+    expect(invocation.description).toContain(term);
+  }
+  expect(invocation.responses['503'].description).toContain('signed call record unavailable');
 });
 it('documents org provider sections with cookie-only admin authority and write-only billing input', async () => {
   vi.spyOn(process, 'cwd').mockReturnValue(kernelRoot);

@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { egressSafeFetch } from './egress-fetch';
 import { ExternalMcpError } from './external-mcp-policy';
 import { containsCredential, readRpc } from './external-mcp-transport';
+import type { RemoteCallEvidence } from './remote-mcp-audit';
 
+export const REMOTE_CLIENT_NAME = 'Imajin kernel';
 const fail = () => new ExternalMcpError(502, 'Remote MCP exchange unavailable');
 const scopeName = z.string().min(1).max(128).regex(/^[\x21\x23-\x5b\x5d-\x7e]+$/);
 const scopeList = z.array(scopeName).min(1).max(64).refine(values => new Set(values).size === values.length);
@@ -134,7 +136,7 @@ export async function registerRemoteClient(oauth: RemoteOAuth, redirectUri: stri
   const result = await json(await send(oauth.registrationEndpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
-      client_name: 'Imajin kernel', redirect_uris: [redirectUri], token_endpoint_auth_method: 'none',
+      client_name: REMOTE_CLIENT_NAME, redirect_uris: [redirectUri], token_endpoint_auth_method: 'none',
       grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
     }),
   }));
@@ -203,7 +205,10 @@ export async function revokeRemoteTokens(oauth: RemoteOAuth, clientId: string, t
 }
 
 /** Fresh private MCP session; no bearer, session id or provider exception leaves this module. */
-export async function remoteRpc(oauth: RemoteOAuth, tokens: RemoteTokens, method: 'tools/list' | 'tools/call', params: Record<string, unknown> = {}) {
+export async function remoteRpc(
+  oauth: RemoteOAuth, tokens: RemoteTokens, method: 'tools/list' | 'tools/call',
+  params: Record<string, unknown> = {}, evidence?: RemoteCallEvidence,
+) {
   try {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${tokens.accessToken}`, 'Content-Type': 'application/json',
@@ -221,8 +226,9 @@ export async function remoteRpc(oauth: RemoteOAuth, tokens: RemoteTokens, method
     await notification.body?.cancel();
     if (!notification.ok) throw fail();
     const response = await post({ jsonrpc: '2.0', id: 2, method, params });
-    if (!response.ok) { await response.body?.cancel(); throw fail(); }
-    const result = await readRpc(response, 2);
+    evidence?.response(response.status);
+    const result = await readRpc(response, 2, evidence);
+    if (!response.ok) throw fail();
     if ([tokens.accessToken, tokens.refreshToken].some(token => token && containsCredential(result, token))) throw fail();
     return result;
   } catch { throw fail(); }

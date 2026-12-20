@@ -89,10 +89,41 @@ Restarting a flow replaces that tuple's local custody and approval.
 Per-process admission uses the shared external-MCP member/app rate budgets
 and in-flight cap; it is not a distributed quota.
 
+## Signed call records
+After live authorization and before MCP egress, each agent invocation commits
+a node-signed `connector.external-mcp` requested record in the existing
+attestation ledger (`contextType: remote-mcp`, `contextId: connection ID`).
+An outcome record shares its generated `requestId`. Both carry `agentDid`,
+`actingForDid` (the personal or organization connection owner), live `grantId`,
+`readGrantId`, `connectionId`, `connectionName` (the registered OAuth client
+name), credential-free `server` URL, `tool`, original JSON `arguments` and
+`occurredAt`. Arguments are the agent's request, not a redacted summary:
+do not supply credentials in them. Known custody-token echoes are refused
+before recording. Headers, tokens, verifier/state and provider exceptions
+are never copied into the record.
+
+Outcomes add `outcome` (`succeeded`, `tool-error` or `unavailable`), HTTP `status`,
+`responseHash` (lowercase SHA-256), `responseSize` (bytes) and `responseComplete`.
+The digest covers the exact fetched MCP response-body bytes, before UTF-8
+decoding or JSON parsing, not a reserialization. For SSE it covers all bytes
+through the matching terminal event delimiter, including preceding events;
+later traffic is excluded regardless of network chunk boundaries. HTTP transfer
+framing and headers are excluded. A partial/oversized/failed stream is explicitly
+incomplete; no tool-call HTTP response means null hash/status and zero size.
+Only digest and size are retained, never response content.
+
+Signing or storage failure returns 503: a requested-record failure prevents
+egress, and an outcome-record failure withholds the result. No automatic replay
+occurs. As with GitHub audit pairs, a failed outcome write cannot undo a tool
+already executed by the remote server; an unmatched request is not proof of
+non-execution. Authorization refusals before admission write no call record.
+Read records through `GET /auth/api/attestations` with `subject_did` equal to
+the owner and `type=connector.external-mcp`, matching `contextType`/`contextId`
+and `requestId`.
+
 Tests use only a local OAuth MCP fixture with generated ephemeral credentials.
-They do not contact the first consumer or any third-party account. Signed
-per-call records, witnessed outside event copies and consumer-specific views
-are separate features.
+They do not contact the first consumer or any third-party account. Witnessed
+outside event copies and consumer-specific views are separate features.
 
 See the [connections spec](../apps/kernel/api-spec/connections.yaml) for the
 management action bodies and response/error contract.
