@@ -12,10 +12,14 @@ import {
 } from './remote-mcp';
 import { reserveExternalMcpCall } from './external-mcp-limits';
 import { eventLogAdapter } from './event-log-adapter';
-import { registerEventLog } from './event-log';
+import { registerEventLog, readEventLog } from './event-log';
 
 const input = z.discriminatedUnion('action', [
   z.object({ action: z.literal('register-event-log'), id: remoteId, adapter: eventLogAdapter }).strict(),
+  z.object({
+    action: z.literal('event-log-records'), contextId: z.string().regex(/^[a-f0-9]{64}$/),
+    before: z.string().min(1).max(128).optional(),
+  }).strict(),
   z.object({ action: z.literal('discover'), url: z.string().max(2048) }).strict(),
   z.object({
     action: z.literal('start'), url: z.string().max(2048), agentDid: memberDidSchema,
@@ -59,6 +63,7 @@ async function management(request: NextRequest) {
   if (!parsed.success) throw new ExternalMcpError(400, 'Invalid remote MCP request');
   const body = parsed.data;
   if (body.action === 'register-event-log') return registerEventLog(context, body.id, body.adapter);
+  if (body.action === 'event-log-records') return readEventLog(context.ownerDid, body.contextId, body.before);
   if (body.action === 'revoke') return disconnectRemoteMcp(context, body.id);
   if (body.action === 'approve') return approveRemoteMcp(context, body.id, body.binding, body.tools);
   const release = reserveExternalMcpCall(context.ownerDid);

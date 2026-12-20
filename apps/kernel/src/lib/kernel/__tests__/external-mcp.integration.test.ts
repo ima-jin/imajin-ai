@@ -305,6 +305,36 @@ describe('remote OAuth MCP: real sealed custody and live per-agent consent', () 
     expect(results.every(result => !result.divergence)).toBe(true);
     expect((await records()).filter(row => row.type === 'connector.event-log.witnessed')).toHaveLength(2);
   });
+  it('reads paged retained metadata only as its acting owner, including after connection revocation', async () => {
+    const { connection, registration, records } = await observer();
+    fixture.state.eventResult = { events: Array.from({ length: 101 }, (_, index) => sourceEvent(String(index))) };
+    await pollEventLog(registration);
+    const expected = await records();
+    expect((await manage({ action: 'revoke', id: connection.id })).status).toBe(200);
+    const before = await permanentState();
+    const calls = fixture.state.calls.length;
+    const input = { action: 'event-log-records', contextId: registration.contextId };
+    const first = await manage(input);
+    expect(first.status).toBe(200);
+    expect(first.body.records).toHaveLength(100);
+    const second = await manage({ ...input, before: first.body.nextBefore });
+    expect(second.body.records).toHaveLength(2);
+    expect(second.body.nextBefore).toBeNull();
+    expect([...first.body.records, ...second.body.records].map(row => row.id).sort()).toEqual(expected.map(row => row.id).sort());
+    expect(first.headers.get('cache-control')).toBe('private, no-store');
+    h.identity = { id: member, scope: 'actor', subtype: 'human' };
+    expect((await manage(input)).body).toEqual({ records: [], nextBefore: null });
+    expect((await manage({ ...input, before: first.body.nextBefore })).status).toBe(400);
+    expect(fixture.state.calls).toHaveLength(calls);
+    expect(await permanentState()).toBe(before);
+  });
+  it.each([
+    { contextId: 'invalid' }, { contextId: '0'.repeat(64), before: '' },
+    { contextId: '0'.repeat(64), before: 'x'.repeat(129) },
+    { contextId: '0'.repeat(64), ownerDid: 'did:imajin:foreign' },
+  ])('refuses malformed retained-history selectors %#', async input => {
+    expect((await manage({ action: 'event-log-records', ...input })).status).toBe(400);
+  });
   it('rolls back an entire new batch if an observation cannot be inserted', async () => {
     const { registration, records } = await observer();
     fixture.state.eventResult = { events: [sourceEvent('one'), sourceEvent('two')] };

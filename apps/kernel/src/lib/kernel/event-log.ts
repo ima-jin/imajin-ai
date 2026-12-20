@@ -91,6 +91,15 @@ export async function registerEventLog(owner: RemoteOwner, connectionId: string,
   return { contextId, registered: true };
 }
 
+/** Owner-scoped retained history, including revoked connections; no source/custody I/O. */
+export async function readEventLog(ownerDid: string, contextId: string, before?: string) {
+  const rows = ordered(await history(db, ownerDid, contextId)).reverse();
+  const start = before ? rows.findIndex(row => row.id === before) + 1 : 0;
+  if (before && !start) throw new ExternalMcpError(400, 'Invalid event-log cursor');
+  const records = rows.slice(start, start + 100);
+  return { records, nextBefore: rows.length > start + 100 ? records.at(-1)!.id : null };
+}
+
 export async function pollEventLog(registration: RecordRow) {
   const ownerDid = registration.subjectDid;
   const contextId = registration.contextId!;

@@ -395,8 +395,11 @@ paths:
         Changed, reordered or missing history appends connector.event-log.diverged;
         no old records are changed or deleted and ingestion pauses until restoration.
         MCP errors and incomplete/invalid snapshots never imply deletion.
-        Read records through GET /auth/api/attestations?contextId={contextId};
-        existing party disclosure applies. Internal scheduler GET
+        Read retained metadata through action event-log-records under the same
+        effective-owner management gate, including after connection revocation.
+        Returns newest-first records (at most 100) and nextBefore; pass nextBefore
+        as before to read older records. Foreign streams return empty records;
+        a cursor outside the selected owner's stream returns 400. Internal scheduler GET
         /api/cron/connector-event-log requires the vault-held cron bearer and returns
         ok, polled, ingested, divergences and failed counters; unavailable storage is 503.
       security: [{ cookieAuth: [] }]
@@ -448,6 +451,13 @@ paths:
                     action: { const: register-event-log }
                     id: { type: string, pattern: '^[a-f0-9]{48}$' }
                     adapter: { $ref: '#/components/schemas/EventLogAdapter' }
+                - type: object
+                  additionalProperties: false
+                  required: [action, contextId]
+                  properties:
+                    action: { const: event-log-records }
+                    contextId: { type: string, pattern: '^[a-f0-9]{64}$' }
+                    before: { type: string, minLength: 1, maxLength: 128 }
       responses:
         "200": { description: "Discovery scopes, start id/authorizeUrl/scopes, reviewed/approved connection, or disconnected=true; no-store" }
         "400": { description: Invalid action, URL, scopes or tools }

@@ -150,7 +150,7 @@ validation failure writes no observations or deletion claim.
 
 Every ten minutes, `/api/cron/connector-event-log` reuses the approved remote
 client and its live grants, credential custody and egress restrictions.
-New source events become private unilateral `connector.event-log.witnessed`
+New source events become metadata-only unilateral `connector.event-log.witnessed`
 attestations signed with the observing org's actual key. Their assertion is
 **observed**, with observation time, source ID/type/time, mapped type and
 SHA-256 content hash. The hash covers canonical JSON of the ordered selected
@@ -170,9 +170,15 @@ Existing-chain signatures and predecessor hashes are checked before polling.
 A signer rotation requires preserving/verifying old-key history before this
 stream can resume; the observer fails closed rather than silently re-signing.
 
-Read the retained records through
-`GET /auth/api/attestations?contextId={contextId}` under existing party
-disclosure. The cron response contains only aggregate counters. Registration
+Read the retained records through the existing owner-gated
+`POST /connections/api/upstreams/mcp` with
+`{ action: "event-log-records", contextId }`. This returns newest-first
+`records` (up to 100) and `nextBefore`; pass that cursor as `before` to read
+older history. No signer custody or live source connection is needed to read
+retained history. Personal context cannot read an organization's stream.
+This avoids the legacy generic attestation list's NULL-status filtering;
+it does not change that surface's existing metadata visibility semantics.
+The cron response contains only aggregate counters. Registration
 is idempotent for the identical declaration; a changed declaration is refused.
 Revoke the underlying connection or read grant to stop polling without
 removing history.

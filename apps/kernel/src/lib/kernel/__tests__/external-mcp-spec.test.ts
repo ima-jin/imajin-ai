@@ -18,7 +18,7 @@ it('publishes the remote OAuth MCP owner lifecycle and live per-agent tool contr
   expect(manage.post.security).toEqual([{ cookieAuth: [] }]);
   const actions = manage.post.requestBody.content['application/json'].schema.oneOf;
   expect(actions.map((action: { properties: { action: { const: string } } }) => action.properties.action.const))
-    .toEqual(['discover', 'start', 'callback', 'approve', 'revoke', 'register-event-log']);
+    .toEqual(['discover', 'start', 'callback', 'approve', 'revoke', 'register-event-log', 'event-log-records']);
   expect(actions[2].properties.code.writeOnly).toBe(true);
   expect(manage.post.description).toContain('PKCE S256');
   expect(actions[5].properties.adapter.$ref).toBe('#/components/schemas/EventLogAdapter');
