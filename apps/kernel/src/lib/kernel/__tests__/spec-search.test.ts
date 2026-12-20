@@ -107,10 +107,28 @@ describe('spec catalogue loading', () => {
     }
   });
 
+  it('does not recurse forever on cyclic YAML aliases or excessively deep fields', () => {
+    const cycle: Record<string, unknown> = { summary: 'Matching sentinel' };
+    cycle.self = cycle;
+    const document = { paths: { '/cycle': { get: cycle } } };
+    expect(searchSpecSources([{ ...root, document }], 'Matching sentinel')).toHaveLength(1);
+    let deep: Record<string, unknown> = { description: 'too deep' };
+    for (let i = 0; i < 70; i++) deep = { nested: deep };
+    expect(searchSpecSources([{ ...root, document: { paths: { '/deep': { get: deep } } } }], 'too deep'))
+      .toEqual([]);
+  });
+
   it('uses manifest production ports in production', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     await loadSearchSpecs(root);
     expect(fetch).toHaveBeenCalledWith('http://localhost:7006/events/api/spec', expect.any(Object));
+  });
+
+  it('keeps local results when a standalone spec request times out', async () => {
+    vi.mocked(fetch).mockRejectedValue(new DOMException('Timed out', 'TimeoutError'));
+    const result = await loadSearchSpecs(root);
+    expect(result.sources).toContainEqual(root);
+    expect(result.unavailableServices).toEqual(expect.arrayContaining(['events', 'corpus']));
   });
 
   it.each([

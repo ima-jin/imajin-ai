@@ -26,12 +26,16 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 /** Field paths use JSON Pointer escaping; values are literal, not regex queries. */
-function matchingFields(value: unknown, query: string, field = ''): SpecSearchHit['matchingFields'] {
+function matchingFields(
+  value: unknown, query: string, field = '', ancestors = new Set<unknown>(),
+): SpecSearchHit['matchingFields'] {
   if (typeof value === 'string') {
     return value.toLowerCase().includes(query) ? [{ field, value }] : [];
   }
+  if (ancestors.has(value) || ancestors.size >= 64) return [];
+  const visited = new Set(ancestors).add(value);
   return Object.entries(recordOrArray(value)).flatMap(([key, child]) =>
-    matchingFields(child, query, `${field}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`));
+    matchingFields(child, query, `${field}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, visited));
 }
 
 function recordOrArray(value: unknown): object {
