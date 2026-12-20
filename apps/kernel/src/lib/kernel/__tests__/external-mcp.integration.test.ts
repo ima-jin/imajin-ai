@@ -125,7 +125,7 @@ import { loadOrgPickerCredentials } from '../org-provider-management';
 import { oauthMcpFixture, fixtureResource } from './remote-mcp-fixture';
 import { GET as REMOTE_GET, POST as REMOTE_MANAGE } from '@/app/connections/api/upstreams/mcp/route';
 import { POST as REMOTE_CALL } from '@/app/connections/api/upstreams/mcp/call/route';
-import { REMOTE_READ, REMOTE_WRITE } from '../remote-mcp';
+import { REMOTE_READ, REMOTE_WRITE, invokeRemoteMcp } from '../remote-mcp';
 import { sealExternalMcpBundle } from '../external-mcp';
 import { pollEventLog, pollEventLogs } from '../event-log';
 import { eventLogHash } from '../event-log-adapter';
@@ -234,7 +234,7 @@ describe('remote OAuth MCP: real sealed custody and live per-agent consent', () 
     expect((await manage({ action: 'register-event-log', id: connection.id, adapter: eventAdapter })).status).toBe(200);
     expect(await records()).toHaveLength(1);
     fixture.state.eventResult = { events: [sourceEvent('one'), sourceEvent('two')] };
-    expect(await pollEventLog(registration)).toMatchObject({ ingested: 2, divergence: false });
+    expect(await pollEventLogs()).toEqual({ polled: 1, ingested: 2, divergences: 0, failed: 0 });
     const rows = await records();
     const observations = rows.filter(row => row.type === 'connector.event-log.witnessed');
     expect(observations).toHaveLength(2);
@@ -475,6 +475,8 @@ describe('remote OAuth MCP: real sealed custody and live per-agent consent', () 
     expect((await manage({ action: 'approve', id: reviewed.id, binding: reviewed.binding, tools: ['write_record'] })).status).toBe(400);
     expect((await manage({ action: 'approve', id: reviewed.id, binding: '0'.repeat(64), tools: ['read_record'] })).status).toBe(403);
     const connection = await approved(true);
+    await expect(invokeRemoteMcp(connection.ownerDid, agent(), connection.id, 'write_record', {}, true))
+      .rejects.toMatchObject({ status: 403 });
     expect((await invoke(connection, 'write_record')).status).toBe(200);
     await database.update(delegationGrantCapabilities).set({ status: 'revoked' })
       .where(eq(delegationGrantCapabilities.id, `remotegrant${sequence}write`));
