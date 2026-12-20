@@ -9,7 +9,7 @@
  * membership-only response.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
 vi.mock('@imajin/config', async original => ({
   ...await original<typeof import('@imajin/config')>(),
@@ -134,9 +134,24 @@ async function renderAgentsPage(agents: AgentFixture[], overrides?: Parameters<t
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   window.history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('cancels a pending status-message timer when the agents page unmounts', async () => {
+  installFetch([agent()], {
+    '/auth/api/grants/grant_1': async () => Response.json({ error: 'Refused for timer test' }, { status: 403 }),
+  });
+  const view = render(<AgentsPage />);
+  await screen.findByRole('button', { name: 'Revoke all' });
+  vi.useFakeTimers();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Revoke all' })); });
+  expect(screen.getByText('Refused for timer test')).toBeDefined();
+  expect(vi.getTimerCount()).toBeGreaterThan(0);
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 describe('provider connection picker', () => {
