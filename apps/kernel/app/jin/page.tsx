@@ -62,7 +62,7 @@ export default function JinPage() {
         <PersonalJinScope><BoxProvisioningPanel /></PersonalJinScope>
         <AlphaSubmissionsPanel />
         <DecisionsPanel />
-        <PersonalJinScope><VaultKeysPanel /></PersonalJinScope>
+        <PersonalJinScope allowNode><VaultKeysPanel /></PersonalJinScope>
         <VaultImportPanel />
         <CloudflarePanel />
         <AccessBearersPanel />

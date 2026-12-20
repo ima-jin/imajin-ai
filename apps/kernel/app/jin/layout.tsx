@@ -32,7 +32,7 @@ export default async function JinLayout({ children }: Readonly<{ children: React
   const { sessionDid, effectiveDid } = await getEffectiveDid();
 
   return (
-    <JinIdentityProvider sessionDid={sessionDid} actingDid={effectiveDid}>
+    <JinIdentityProvider sessionDid={sessionDid} actingDid={effectiveDid} nodeDid={process.env.NODE_DID}>
       <ActAsBanner sessionDid={sessionDid} actingDid={effectiveDid} />
       {children}
     </JinIdentityProvider>

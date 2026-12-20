@@ -3,13 +3,13 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getActingAsHeaders } from '@imajin/ui/server';
 
-interface JinIdentity { sessionDid: string | null; actingDid: string | null }
+interface JinIdentity { sessionDid: string | null; actingDid: string | null; nodeDid?: string }
 const JinIdentityContext = createContext<JinIdentity>({ sessionDid: null, actingDid: null });
 export const PersonalJinReadContext = createContext(false);
 
-export function JinIdentityProvider({ children, sessionDid, actingDid }: Readonly<JinIdentity & { children: ReactNode }>) {
+export function JinIdentityProvider({ children, sessionDid, actingDid, nodeDid }: Readonly<JinIdentity & { children: ReactNode }>) {
   const selected = useObservedActingDid(sessionDid, actingDid);
-  return <JinIdentityContext.Provider value={{ sessionDid, actingDid: selected }}>{children}</JinIdentityContext.Provider>;
+  return <JinIdentityContext.Provider value={{ sessionDid, actingDid: selected, nodeDid }}>{children}</JinIdentityContext.Provider>;
 }
 
 /** Include cookie-only selectors: a fresh tab need not have a localStorage mirror. */
@@ -51,19 +51,22 @@ export function usePersonalJinScope() {
   return {
     actingDid,
     personal: !actingDid || actingDid === identity.sessionDid,
+    node: !!identity.nodeDid && actingDid === identity.nodeDid,
     // Recheck synchronously before a request: sibling event handlers may run before unmount.
     canRead,
   };
 }
 
-export function PersonalJinScope({ children, notice = false }: Readonly<{ children: ReactNode; notice?: boolean }>) {
-  const { personal, actingDid } = usePersonalJinScope();
-  if (personal) return <PersonalJinReadContext.Provider value>{children}</PersonalJinReadContext.Provider>;
+export function PersonalJinScope({ children, notice = false, allowNode = false }: Readonly<{
+  children: ReactNode; notice?: boolean; allowNode?: boolean;
+}>) {
+  const { personal, node, actingDid } = usePersonalJinScope();
+  if (personal || (allowNode && node)) return <PersonalJinReadContext.Provider value={personal}>{children}</PersonalJinReadContext.Provider>;
   if (!notice) return null;
   return <section aria-label="Personal Jin paused" className="rounded border border-amber-700 bg-amber-950/40 p-4 text-sm text-amber-200">
     <h2 className="font-semibold">Personal Jin paused</h2>
     <p>You&apos;re acting as {actingDid}. Switch to yourself to see your Jin.</p>
-    <p>Personal agent cards, agent keys, owner-box cards and node-admin vault cards are not loaded in this context.
+    <p>Personal agent cards, agent keys and owner-box cards are paused. Node-admin vault cards require the node identity.
       Use the identity switcher or Drop act-as above to switch back.</p>
   </section>;
 }

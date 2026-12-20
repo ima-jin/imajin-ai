@@ -23,6 +23,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('preserves the node vault lane without enabling personal agent reads for the node or another org', async () => {
+  const fetchMock = vi.fn(async () => Response.json({ ready: true }));
+  vi.stubGlobal('fetch', fetchMock);
+  localStorage.setItem('imajin:acting-as', 'did:imajin:node');
+  render(<JinIdentityProvider sessionDid="did:imajin:human" actingDid="did:imajin:node" nodeDid="did:imajin:node">
+    <PersonalJinScope notice><p>Private personal agents</p></PersonalJinScope>
+    <PersonalJinScope allowNode><PersonalPanel /></PersonalJinScope>
+  </JinIdentityProvider>);
+  await screen.findByText('Personal panel loaded');
+  expect(screen.queryByText('Private personal agents')).toBeNull();
+  localStorage.setItem('imajin:acting-as', 'did:imajin:another-org');
+  fireEvent(globalThis, new Event('imajin:acting-as-changed'));
+  expect(screen.queryByText('Personal panel loaded')).toBeNull();
+});
+
 it('allows an explicit self selector, not just an absent selector', async () => {
   localStorage.setItem('imajin:acting-as', 'did:imajin:human');
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ready: true })));
