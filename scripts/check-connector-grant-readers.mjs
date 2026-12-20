@@ -43,7 +43,7 @@ export function legacyLinkReaders(source) {
     ts.forEachChild(node, visit);
   };
   visit(file);
-  return readers.sort();
+  return readers.sort((left, right) => left.localeCompare(right));
 }
 
 export function inventoryLegacyLinkReaders(root) {
@@ -55,7 +55,7 @@ export function inventoryLegacyLinkReaders(root) {
       if (entry.isDirectory()) walk(path);
       else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !/\.test\./.test(entry.name)) {
         const readers = legacyLinkReaders(readFileSync(path, 'utf8'));
-        if (readers.length) inventory[relative(root, path)] = readers;
+        if (readers.length) inventory[relative(root, path).replaceAll('\\', '/')] = readers;
       }
     }
   };
