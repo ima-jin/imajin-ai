@@ -46,7 +46,7 @@ function metadata(event: unknown, adapter: EventLogAdapter): ObservedEvent {
   const eventType = Object.hasOwn(adapter.typeMap, sourceEventType.data) ? adapter.typeMap[sourceEventType.data] : undefined;
   if (!eventType) throw unavailable();
   const selected = adapter.hashPaths.map(parts => atPath(event, parts));
-  if (selected.some(value => value === undefined)) throw unavailable();
+  if (selected.includes(undefined)) throw unavailable();
   return {
     sourceEventId: sourceEventId.data, sourceEventType: sourceEventType.data, eventType,
     sourceTimestamp: new Date(timestamp.data).toISOString(), contentHash: eventLogHash(selected),

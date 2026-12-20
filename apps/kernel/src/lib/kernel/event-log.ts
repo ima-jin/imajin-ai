@@ -19,7 +19,7 @@ const witnessed = 'connector.event-log.witnessed';
 const diverged = 'connector.event-log.diverged';
 const streamId = (ownerDid: string, id: string, tool: string) => eventLogHash([ownerDid, id, tool]);
 
-async function history(executor: Pick<Transaction, 'select'>, ownerDid: string, contextId: string) {
+function history(executor: Pick<Transaction, 'select'>, ownerDid: string, contextId: string) {
   return executor.select().from(attestations).where(and(
     eq(attestations.subjectDid, ownerDid), eq(attestations.issuerDid, ownerDid),
     eq(attestations.contextType, contextType), eq(attestations.contextId, contextId),
@@ -49,7 +49,8 @@ function verifyHistory(rows: RecordRow[], publicKey: string) {
   }
 }
 async function lock(tx: Transaction, contextId: string) {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`event-log:${contextId}`}, 0))`);
+  const lockKey = `event-log:${contextId}`;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
 }
 async function append(tx: Transaction, ownerDid: string, contextId: string, type: AttestationType,
   payload: Record<string, unknown>, previous: RecordRow | undefined,
