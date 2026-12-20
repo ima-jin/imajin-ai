@@ -22,6 +22,8 @@ vi.mock('@/src/lib/auth/session-resolver', () => ({
 }));
 const mockEnsureWebhookSigner = vi.hoisted(() => vi.fn());
 const mockEnsureChainObserver = vi.hoisted(() => vi.fn());
+const mockStartTailnetPoller = vi.hoisted(() => vi.fn());
+vi.mock('@/src/lib/tailscale/poller', () => ({ startTailnetPoller: mockStartTailnetPoller }));
 vi.mock('@/src/lib/loops/bus-chain', () => ({
   ensureBusChainObserverRegistered: mockEnsureChainObserver,
 }));
@@ -72,9 +74,17 @@ afterEach(() => {
   mockEnsureEmissionExecutor.mockClear();
   mockEnsureWebhookSigner.mockClear();
   mockEnsureChainObserver.mockClear();
+  mockStartTailnetPoller.mockClear();
 });
 
 describe('kernel instrumentation register()', () => {
+  it('starts the tailnet poll backstop only after signed vault custody has loaded', async () => {
+    setRuntime('nodejs');
+    await register();
+    expect(mockStartTailnetPoller).toHaveBeenCalledOnce();
+    expect(mockLoadVaultAtBoot.mock.invocationCallOrder[0])
+      .toBeLessThan(mockStartTailnetPoller.mock.invocationCallOrder[0]);
+  });
   it('registers the in-process cookie resolver before serving requests', async () => {
     setRuntime('nodejs');
     await register();
@@ -149,6 +159,7 @@ describe('kernel instrumentation register()', () => {
     await expect(register()).rejects.toThrow();
 
     expect(mockProvideVaultInternalApiKey).not.toHaveBeenCalled();
+    expect(mockStartTailnetPoller).not.toHaveBeenCalled();
   });
 
   it('does not load the vault outside the nodejs runtime (e.g. edge)', async () => {
@@ -164,5 +175,6 @@ describe('kernel instrumentation register()', () => {
     expect(mockEnsureEmissionExecutor).not.toHaveBeenCalled();
     expect(mockEnsureWebhookSigner).not.toHaveBeenCalled();
     expect(mockEnsureChainObserver).not.toHaveBeenCalled();
+    expect(mockStartTailnetPoller).not.toHaveBeenCalled();
   });
 });

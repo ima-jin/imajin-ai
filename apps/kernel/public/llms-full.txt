@@ -24,7 +24,7 @@ Imajin records proof of history, not proof that a statement is true. Actor-key s
 - **Acting identity:** Human `x-acting-as` organization context requires live membership, role and allowed services. A refusal never falls back to the personal DID. An agent proves its own identity; assignment does not itself grant a capability.
 - **Agent handles:** Create and Provision use the stored acting owner's `@<owner>-jin` prefix with an optional suffix. Leave the UI suffix blank for the base; APIs send the full handle. Collisions return 409 rather than random renaming; owners without handles supply an explicit full handle. Revocation releases the handle through a reserved tombstone rename, retaining the DID, key and signed history.
 - **Attribution and settlement:** A .fair manifest describes credit and economic distribution, not proof of payment. Fees and signature verification depend on the flow. MJN is receipt-backed and withdrawable subject to rail rules; emitted MJNx is not withdrawable, and the ledger does not silently convert units.
-- **Connectors:** Vendor, purpose (`inference` or `billing`), holder DID and slot are independent. Provider spelling grants no authority. Human member grants and an agent's verified principal relationship are separate; apps receive authorized operations, not provider keys.
+- **Connectors:** Vendor, purpose (`inference`/`billing`), holder DID and slot are independent, not authority. Member grants differ from verified agent/principal bindings; apps get operations, never keys.
 - **Custody:** Node-sealed and delegation-grant entries coexist. Tier 0 remains node-controlled, not zero-custody. Organization keys are write-only, including for the loading admin; metadata is not credential release.
 
 ### Identity, disclosure and proof
@@ -229,6 +229,7 @@ These links derive from checked-in service definitions and their spec handlers, 
 - [Profile API](https://jin.imajin.ai/profile/api/spec).
 - [QuickBooks API](https://jin.imajin.ai/quickbooks/api/spec).
 - [Registry API](https://jin.imajin.ai/registry/api/spec).
+- [Tailscale API](https://jin.imajin.ai/tailscale/api/spec).
 - [Usage API](https://jin.imajin.ai/usage/api/spec).
 - [Vault API](https://jin.imajin.ai/vault/api/spec).
 - [Warp API](https://jin.imajin.ai/warp/api/spec): Read-only environment discovery; requires the acting principal's `warp:dispatch` grant and sealed key. Secret values are not disclosed.

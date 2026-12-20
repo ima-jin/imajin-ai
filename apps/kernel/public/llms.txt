@@ -25,6 +25,7 @@ Imajin records proof of history, not proof that a statement is true. Actor-key s
 - **Agent handles:** Create and Provision use the stored acting owner's `@<owner>-jin` prefix with an optional suffix. Leave the UI suffix blank for the base; APIs send the full handle. Collisions return 409 rather than random renaming; owners without handles supply an explicit full handle. Revocation releases the handle through a reserved tombstone rename, retaining the DID, key and signed history.
 - **Attribution and settlement:** A .fair manifest describes credit and economic distribution, not proof of payment. Fees and signature verification depend on the flow. MJN is receipt-backed and withdrawable subject to rail rules; emitted MJNx is not withdrawable, and the ledger does not silently convert units.
 - **Connectors:** Vendor, purpose (`inference` or `billing`), holder DID and slot are independent. Provider spelling grants no authority. Human member grants and an agent's verified principal relationship are separate; apps receive authorized operations, not provider keys.
+- **Tailnet inventory:** Seal a read-only Tailscale OAuth client and opt in explicit device tags. Untagged/personal devices are excluded; signed webhook refresh and polling expose freshness, not deployment authority. Revoke stops sync without deleting history or revealing credentials.
 - **Remote OAuth MCP:** Connect for one agent, then approve exact tools separately from OAuth. Read-only defaults and live owner-issued grants bound calls; tokens stay sealed. See the [remote MCP guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/remote-mcp-connectors.md).
 - **Slot controls:** Account identity is captured metadata, not a credential probe. Owner-scoped live grant links and fresh remove/disconnect confirmation expose affected grants; read failure refuses. GitHub issuance requires an explicit available credential audience and matching slot pin under the displayed personal/org grantor.
 - **Custody:** Node-sealed and delegation-grant entries coexist. Tier 0 remains node-controlled, not zero-custody. Organization keys are write-only, including for the loading admin; metadata is not credential release.
@@ -99,6 +100,7 @@ Relay public index hints are read-only and asynchronously projected, not signed 
 - [Profile API](https://jin.imajin.ai/profile/api/spec): Service-owned schemas, authentication and errors.
 - [QuickBooks API](https://jin.imajin.ai/quickbooks/api/spec): Service-owned schemas, authentication and errors.
 - [Registry API](https://jin.imajin.ai/registry/api/spec): Service-owned schemas, authentication and errors.
+- [Tailscale API](https://jin.imajin.ai/tailscale/api/spec): Principal-scoped tagged inventory, sealed OAuth custody and freshness under a live read grant.
 - [Usage API](https://jin.imajin.ai/usage/api/spec): Service-owned schemas, authentication and errors.
 - [Vault API](https://jin.imajin.ai/vault/api/spec): Service-owned schemas, authentication and errors.
 - [Warp API](https://jin.imajin.ai/warp/api/spec): Read-only environment discovery; requires the acting principal's `warp:dispatch` grant and sealed key. Secret values are not disclosed.

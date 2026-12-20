@@ -17,6 +17,11 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 function providerTransport() {
   let billingLoaded = false;
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/tailscale/api/seal') return Response.json({
+      secretSealed: false, credentialPending: false, connected: false, stale: true,
+      tailnet: null, tags: [], devices: [], lastSuccessAt: null,
+      webhookPath: `/tailscale/api/webhook?principal=${encodeURIComponent(orgDid)}`,
+    });
     if (url.endsWith('/grants')) return Response.json({ grants: [] });
     if (url.endsWith('/models')) return Response.json({
       models: [{ id: 'test-model', name: 'Test model' }], currentModelId: 'test-model',
@@ -82,7 +87,7 @@ describe('shared provider parity in org mode', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
   it.each(CONNECTOR_REGISTRY.filter(entry => !entry.backendPending
-    && ['static-secret', 'token-paste'].includes(entry.ingestionPattern)))(
+    && ['static-secret', 'token-paste'].includes(entry.ingestionPattern) && !entry.credentialUi?.form))(
     'keeps declared sections on $id and explains unsupported sections without personal fallbacks', async entry => {
       const fetch = providerTransport();
       render(<ConnectorDetail entry={entry} mode={mode()} />);
@@ -95,7 +100,7 @@ describe('shared provider parity in org mode', () => {
       expect(fetch.mock.calls.every(([url]) => url.startsWith('/connections/api/org-held/'))).toBe(true);
     });
   it.each(CONNECTOR_REGISTRY.filter(entry => !entry.backendPending
-    && ['static-secret', 'token-paste'].includes(entry.ingestionPattern)))(
+    && ['static-secret', 'token-paste'].includes(entry.ingestionPattern) && !entry.credentialUi?.form))(
     'keeps $id status-only for members, with no secret fields, management buttons or admin requests', async entry => {
       const fetch = providerTransport();
       render(<ConnectorDetail entry={entry} mode={mode(false)} />);
@@ -105,6 +110,22 @@ describe('shared provider parity in org mode', () => {
       if (entry.modelsRoute) expect(await screen.findByRole('combobox', { name: 'Default model' })).toHaveProperty('disabled', true);
       expect(fetch).not.toHaveBeenCalled();
     });
+  it.each([true, false])('pins structured Tailscale OAuth management to the selected org; admin=%s', async canManage => {
+    const fetch = providerTransport();
+    render(<ConnectorDetail entry={getConnector('tailscale')!} mode={mode(canManage)} />);
+    if (canManage) {
+      await screen.findByRole('article', { name: 'Tailscale connector' });
+      await screen.findByRole('button', { name: 'Connect Tailscale' });
+      expect(fetch).toHaveBeenCalledWith('/tailscale/api/seal', expect.objectContaining({
+        headers: expect.objectContaining({ 'X-Acting-As': orgDid }),
+      }));
+      expect(fetch.mock.calls.every(([url]) => url === '/tailscale/api/seal')).toBe(true);
+    } else {
+      expect(screen.getByRole('alert').textContent).toContain('organization admin');
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  });
   it.each(['loadedByDid', 'loadedAt'])('never labels legacy billing custody loaded without %s', async field => {
     const fetch = providerTransport();
     const original = fetch.getMockImplementation()!;

@@ -29,7 +29,7 @@ import { SCOPES, validateScopes } from '../src/scopes';
 import { allGrantScopes } from '../src/grant-scopes';
 import { validateProvidedScopes } from '../src/app-scopes';
 
-const CONNECTOR_IDS: readonly ConnectorId[] = ['mcp', 'github', 'discord', 'gemini', 'anthropic', 'xai', 'openai', 'moonshot', 'zai', 'local', 'openrouter', 'gcp', 'quickbooks', 'warp', 'stripe', 'google', 'typesafe'];
+const CONNECTOR_IDS: readonly ConnectorId[] = ['mcp', 'github', 'discord', 'gemini', 'anthropic', 'xai', 'openai', 'moonshot', 'zai', 'local', 'openrouter', 'gcp', 'quickbooks', 'warp', 'stripe', 'google', 'typesafe', 'tailscale'];
 
 const connectorEntries = SCOPE_VOCABULARY.filter(isConnectorScope);
 
