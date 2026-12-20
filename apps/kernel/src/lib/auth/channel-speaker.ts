@@ -21,7 +21,7 @@ export async function requirePersonalChannelOwner(
 ) {
   const [bot] = await reader.select().from(identities).where(eq(identities.id, botDid)).limit(1);
   const [owner] = await reader.select().from(identities).where(eq(identities.id, ownerDid)).limit(1);
-  if (bot?.scope !== 'actor' || bot.subtype !== 'agent' || bot.suspendedAt
+  if (bot?.scope !== 'actor' || !isAgentCapableSubtype(bot.subtype) || bot.suspendedAt
     || owner?.scope !== 'actor' || owner.subtype !== 'human' || owner.suspendedAt) throw forbidden();
   const binding = await resolveStoredAgentOwner(botDid, reader);
   if (binding?.ownerDid !== ownerDid) throw forbidden();

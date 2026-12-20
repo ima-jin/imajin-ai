@@ -42,6 +42,10 @@ import { GET as appResolve } from '@/app/auth/api/channel-link/resolve/route';
 import { POST as verifyToken } from '@/app/auth/api/apps/token/verify/route';
 import Page from '@/app/auth/channel-link/[token]/page';
 import { resolveTurnSpeaker } from '@/src/lib/inference/turn-speaker';
+import { prepareInstanceEvent } from '../instance-event-signing';
+import { instanceEventProof } from '../instance-events';
+import { generateKeypair } from '@imajin/auth';
+import { _resetSealingCache } from '@/src/lib/vault/sealing';
 
 const BOT = 'did:imajin:bot';
 const OTHER_BOT = 'did:imajin:other-bot';
@@ -78,10 +82,148 @@ beforeAll(async () => {
   });
 });
 
+describe('presence personal owner from signed instance history', () => {
+  const GUEST = 'did:imajin:presence-guest';
+  const personalRequest = (body: unknown = INPUT, ownerDid = HUMAN) => request(body, { 'x-acting-as': ownerDid });
+  async function instance(ownerDid = HUMAN, instanceId = randomUUID()) {
+    const signed = await prepareInstanceEvent({
+      eventId: randomUUID(), instanceId, ownerDid, actorDid: ownerDid, agentDid: BOT,
+      handle: 'presence-bot', name: 'Presence Bot', template: 'example-org/fictional-jin@main:templates/sample-jin',
+      target: 'owner-box', harness: 'openclaw', sequence: 0, previousEventId: null,
+      at: new Date().toISOString(), context_id: instanceId, context_type: 'agent.instance',
+    }, 'created');
+    await database.insert(attestations).values(signed.row);
+    return signed.event;
+  }
+  beforeEach(async () => {
+    vi.stubEnv('AUTH_PRIVATE_KEY', generateKeypair().privateKey);
+    _resetSealingCache();
+    await database.update(identities).set({ subtype: 'presence' }).where(eq(identities.id, BOT));
+    await database.insert(identities).values({ id: GUEST, scope: 'actor', subtype: 'human', publicKey: 'guest-public' });
+    await database.insert(identityMembers).values({
+      identityDid: HUMAN, memberDid: BOT, role: 'agent', allowedServices: ['infer'],
+    });
+  });
+  afterEach(() => { _resetSealingCache(); });
+  it('mints 201, approves and admits typed messages for the signed personal owner without a provision', async () => {
+    await instance();
+    expect(await database.select().from(agentProvisions)).toEqual([]);
+    const response = await mint(personalRequest());
+    expect(response.status).toBe(201);
+    const { linkToken, url } = await response.json();
+    expect(url).toBe(`https://kernel.test/auth/channel-link/${linkToken}`);
+    expect((await database.select().from(channelLinkTokens))[0]).toMatchObject({ appDid: BOT, expectedOwnerDid: HUMAN });
+    expect((await approve(personalRequest({ token: linkToken }))).status).toBe(201);
+    const admitted = await speaker(personalRequest());
+    expect(admitted.status).toBe(200);
+    expect(await admitted.json()).toMatchObject({ did: HUMAN, admitted: true, reason: null, receiptId: expect.stringMatching(/^att_/) });
+  });
+  it('refuses a different personal owner despite their live infer assignment', async () => {
+    await instance();
+    await member(BOT, null, GUEST);
+    expect((await mint(personalRequest(INPUT, GUEST))).status).toBe(403);
+    expect(await database.select().from(channelLinkTokens)).toEqual([]);
+  });
+  it('does not substitute the signed-in personal owner for the verified acting org during approval', async () => {
+    await instance();
+    const { linkToken } = await (await mint(personalRequest())).json();
+    h.session.mockResolvedValue({ identity: { id: HUMAN, scope: 'actor', subtype: 'human', actingAs: ORG } });
+    expect((await approve(personalRequest({ token: linkToken }))).status).toBe(403);
+    expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+    expect(await database.select().from(channelLinks)).toEqual([]);
+  });
+  it('also accepts a presence bot with an accepted personal provision', async () => {
+    await database.insert(agentProvisions).values({
+      id: randomUUID(), agentDid: BOT, servingDid: HUMAN, delegatorDid: HUMAN,
+      handle: 'presence-bot', harness: 'openclaw', placement: 'local', status: 'booted', bindingStatus: 'accepted',
+    });
+    expect((await mint(personalRequest())).status).toBe(201);
+  });
+  it.each(['removed-assignment', 'excluded-service'])('requires live infer authority despite signed ownership: %s', async boundary => {
+    await instance();
+    await database.update(identityMembers)
+      .set(boundary === 'removed-assignment' ? { removedAt: new Date() } : { allowedServices: [] })
+      .where(eq(identityMembers.identityDid, HUMAN));
+    expect((await mint(personalRequest())).status).toBe(403);
+    expect(await database.select().from(channelLinkTokens)).toEqual([]);
+  });
+  it('rechecks signed instance retirement for approval and the next message', async () => {
+    const event = await instance();
+    const { linkToken } = await (await mint(personalRequest())).json();
+    await link();
+    expect((await speaker(personalRequest())).status).toBe(200);
+    const { payload } = instanceEventProof(event).unsigned;
+    const destroyed = await prepareInstanceEvent({
+      ...payload, eventId: randomUUID(), previousEventId: payload.eventId, sequence: 1,
+    }, 'destroyed');
+    await database.insert(attestations).values(destroyed.row);
+    expect((await speaker(personalRequest())).status).toBe(403);
+    expect((await approve(personalRequest({ token: linkToken }))).status).toBe(403);
+    expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+  });
+  it('keeps org minting on its assignment lane without personal owner resolution', async () => {
+    await instance();
+    const response = await mint(request());
+    expect(response.status).toBe(201);
+    expect((await database.select().from(channelLinkTokens))[0].expectedOwnerDid).toBeNull();
+    await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.identityDid, ORG));
+    expect((await mint(request())).status).toBe(403);
+  });
+  it.each([
+    { scope: 'business' }, { scope: 'community' }, { suspendedAt: new Date() },
+    { subtype: 'human' }, { subtype: 'device' }, { subtype: null },
+  ])('preserves bot eligibility boundaries %j', async patch => {
+    await instance();
+    await database.update(identities).set(patch).where(eq(identities.id, BOT));
+    expect((await mint(personalRequest())).status).toBe(403);
+    expect(await database.select().from(channelLinkTokens)).toEqual([]);
+  });
+  it.each([
+    { scope: 'device' }, { suspendedAt: new Date() }, { subtype: 'presence' }, { subtype: 'agent' },
+  ])('preserves personal human owner boundaries %j', async patch => {
+    await instance();
+    await database.update(identities).set(patch).where(eq(identities.id, HUMAN));
+    expect((await mint(personalRequest())).status).toBe(403);
+  });
+  it.each(['missing', 'ambiguous', 'destroyed', 'tampered'] as const)('refuses %s instance ownership', async boundary => {
+    if (boundary !== 'missing') {
+      const event = await instance();
+      if (boundary === 'ambiguous') await instance();
+      if (boundary === 'destroyed') {
+        const { payload } = instanceEventProof(event).unsigned;
+        const destroyed = await prepareInstanceEvent({
+          ...payload, eventId: randomUUID(), previousEventId: payload.eventId, sequence: 1,
+        }, 'destroyed');
+        await database.insert(attestations).values(destroyed.row);
+      }
+      if (boundary === 'tampered') await database.update(attestations)
+        .set({ payload: { ...event.payload, ownerDid: GUEST } }).where(eq(attestations.contextId, event.payload.instanceId));
+    }
+    const response = await mint(personalRequest());
+    expect(response.status).toBe(boundary === 'tampered' ? 503 : 403);
+    expect(await database.select().from(channelLinkTokens)).toEqual([]);
+  });
+  it.each(['revoked', 'pending', 'other-owner', 'ambiguous'] as const)(
+    'does not use instance history to bypass a %s provision', async boundary => {
+      await instance();
+      const provision = {
+        id: randomUUID(), agentDid: BOT, servingDid: boundary === 'other-owner' ? GUEST : HUMAN, delegatorDid: HUMAN,
+        handle: 'presence-bot', harness: 'openclaw', placement: 'local', status: 'booted',
+        bindingStatus: boundary === 'pending' ? 'pending' : 'accepted',
+        revokedAt: boundary === 'revoked' ? new Date() : null,
+      };
+      await database.insert(agentProvisions).values(provision);
+      if (boundary === 'ambiguous') await database.insert(agentProvisions).values({ ...provision, id: randomUUID() });
+      expect((await mint(personalRequest())).status).toBe(403);
+      expect(await database.select().from(channelLinkTokens)).toEqual([]);
+    },
+  );
+});
+
 afterAll(async () => { await client.close(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 beforeEach(async () => {
-  await client.exec('TRUNCATE auth.identities, auth.identity_members, auth.delegation_grants, auth.channel_links, auth.channel_link_tokens, auth.agent_provisions, registry.apps');
+  await client.exec('TRUNCATE auth.identities, auth.identity_members, auth.delegation_grants, auth.channel_links, auth.channel_link_tokens, auth.agent_provisions, auth.attestations, registry.apps');
   vi.clearAllMocks();
   vi.stubEnv('NODE_ENV', 'test');
   vi.stubEnv('AUTH_PRIVATE_KEY', '');
@@ -654,7 +796,7 @@ describe('personal-owner channel admission', () => {
     });
     await check({ did: GUEST, admitted: false, reason: subtype === 'human' ? 'not_owner' : `${subtype}_refused`, receiptId: null });
   });
-  it.each(['revoked', 'owner-changed', 'pending', 'ambiguous', 'suspended-owner', 'suspended-bot', 'owner-presence', 'owner-agent', 'bot-presence', 'assignment-revoked', 'service-excluded'])(
+  it.each(['revoked', 'owner-changed', 'pending', 'ambiguous', 'suspended-owner', 'suspended-bot', 'owner-presence', 'owner-agent', 'bot-device', 'assignment-revoked', 'service-excluded'])(
     'refuses %s ownership on mint, approval, and the next message', async boundary => {
       const { linkToken } = await mintOwner();
       await link();
@@ -669,7 +811,7 @@ describe('personal-owner channel admission', () => {
         .where(eq(identities.id, boundary === 'suspended-owner' ? HUMAN : BOT));
       if (boundary === 'owner-presence' || boundary === 'owner-agent') await database.update(identities)
         .set({ subtype: boundary === 'owner-presence' ? 'presence' : 'agent' }).where(eq(identities.id, HUMAN));
-      if (boundary === 'bot-presence') await database.update(identities).set({ subtype: 'presence' }).where(eq(identities.id, BOT));
+      if (boundary === 'bot-device') await database.update(identities).set({ subtype: 'device' }).where(eq(identities.id, BOT));
       if (boundary === 'assignment-revoked') await database.update(identityMembers).set({ removedAt: new Date() });
       if (boundary === 'service-excluded') await database.update(identityMembers).set({ allowedServices: [] });
       expect((await mint(personalRequest())).status).toBe(403);
