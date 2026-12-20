@@ -188,6 +188,11 @@ async function bridgeWarpRunToLoop(transition: PendingTransition): Promise<void>
   }
 }
 
+/** A provider mismatch is an accepted run to inspect, never a reason to redispatch. */
+function assertConfirmedHost(run: WarpAgentRun, host: string | undefined): void {
+  if (host !== undefined && run.host !== host) throw new WarpHostMismatchError(run.runId);
+}
+
 async function withRecordedHost(run: WarpAgentRun): Promise<WarpAgentRun> {
   if (run.host === null) run.host = (await readRunReceipt(run.runId))?.host ?? null;
   return run;
@@ -1202,7 +1207,7 @@ export async function dispatchAgentRun(
     ),
   );
 
-  if (input.host !== undefined && run.host !== input.host) throw new WarpHostMismatchError(run.runId);
+  assertConfirmedHost(run, input.host);
   return run;
 }
 
