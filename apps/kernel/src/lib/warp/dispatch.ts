@@ -188,6 +188,11 @@ async function bridgeWarpRunToLoop(transition: PendingTransition): Promise<void>
   }
 }
 
+async function withRecordedHost(run: WarpAgentRun): Promise<WarpAgentRun> {
+  if (run.host === null) run.host = (await readRunReceipt(run.runId))?.host ?? null;
+  return run;
+}
+
 /**
  * Build one {@link WarpRunLoopTransition} for {@link bridgeWarpRunToLoop}
  * (#2296). Factored out because the six call sites below (dispatched,
@@ -204,7 +209,7 @@ function warpRunLoopTransition(
   parentRunId: string | null,
   state: string,
   summary: string,
-  details: Pick<WarpRunLoopTransition, 'at' | 'refs' | 'prArtifacts' | 'brief'> & { actorDid?: string; orgDid?: string },
+  details: Pick<WarpRunLoopTransition, 'at' | 'refs' | 'prArtifacts' | 'brief' | 'host'> & { actorDid?: string; orgDid?: string },
 ): PendingTransition {
   return { type, runId, principalDid, parentRunId, state, summary, ...details };
 }
@@ -304,6 +309,7 @@ interface WarpAgentConfig {
   model_id?: string;
   base_prompt?: string;
   environment_id?: string;
+  worker_host?: string;
   skill_spec?: string;
   mcp_servers?: Record<string, WarpMcpServerConfig>;
   computer_use_enabled?: boolean;
@@ -327,6 +333,8 @@ export interface DispatchAgentRunInput {
    * default, then the node's — see {@link resolveEnvironmentId}.
    */
   environmentId?: string;
+  /** Exact self-hosted worker registered for the acting principal. No fallback. */
+  host?: string;
   /**
    * Continue an existing conversation (#1939). When set, Warp resumes from
    * where a prior run under this conversation left off — transcript
@@ -478,6 +486,8 @@ export interface WarpAgentRun {
   modelId: string | null;
   /** Resolved from the run's `agent_config`. */
   environmentId: string | null;
+  /** Provider worker_host, or the original signed dispatch target when omitted. */
+  host?: string | null;
   /** Resolved from the run's `agent_config`. */
   skillSpec: string | null;
   agentSkill: WarpRunSkill | null;
@@ -970,6 +980,7 @@ function toAgentRun(payload: unknown, fallbackRunId?: string): WarpAgentRun {
     executor: toPrincipal(body.executor),
     modelId: optionalString(config?.model_id) ?? null,
     environmentId: optionalString(config?.environment_id) ?? null,
+    host: optionalString(config?.worker_host) ?? null,
     skillSpec: optionalString(config?.skill_spec) ?? null,
     agentSkill: toSkill(body.agent_skill),
     schedule: toSchedule(body.schedule),
@@ -1005,6 +1016,7 @@ function buildConfig(
     ...(input.modelId === undefined ? {} : { model_id: input.modelId }),
     ...(input.basePrompt === undefined ? {} : { base_prompt: input.basePrompt }),
     ...(environmentId === undefined ? {} : { environment_id: environmentId }),
+    ...(input.host === undefined ? {} : { worker_host: input.host }),
     ...(input.skillSpec === undefined ? {} : { skill_spec: input.skillSpec }),
     ...(Object.keys(mcpServers).length === 0 ? {} : { mcp_servers: mcpServers }),
     ...(input.computerUseEnabled === undefined
@@ -1097,6 +1109,10 @@ export async function dispatchAgentRun(
   // work before being turned away.
   const agentKey = await (caller ? requireAgentKey(principalDid, caller) : requireAgentKey(principalDid));
   const attribution = await dispatchRunAttribution(principalDid, caller);
+  if (input.host !== undefined) {
+    const { authorizeWorkerHost } = await import('./hosts');
+    await authorizeWorkerHost(principalDid, input.host);
+  }
   if (input.conversationId && parentRunId) {
     const parent = await fetchAgentRun(agentKey, parentRunId);
     if (parent.conversationId !== input.conversationId) throw new WarpRunAccessError();
@@ -1128,6 +1144,7 @@ export async function dispatchAgentRun(
   });
 
   const run = toAgentRun(payload);
+  run.host ??= input.host ?? null;
   await authorizeConfirmedParent(principalDid, run, parentRunId, caller);
 
   log.info(
@@ -1181,7 +1198,7 @@ export async function dispatchAgentRun(
       run.parentRunId,
       warpStateToLoopState(run.state),
       `Warp run dispatched (${config.name})`,
-      { at: new Date().toISOString(), refs: warpRunLoopRefs(run), prArtifacts: warpRunPrArtifacts(run), brief, ...attribution },
+      { at: new Date().toISOString(), refs: warpRunLoopRefs(run), prArtifacts: warpRunPrArtifacts(run), brief, host: run.host, ...attribution },
     ),
   );
 
@@ -1222,7 +1239,7 @@ export async function getAgentRun(principalDid: string, runId: string, caller?: 
  */
 async function fetchAgentRun(agentKey: string, id: string): Promise<WarpAgentRun> {
   const payload = await warpFetch(agentKey, runPath(id), { method: 'GET' });
-  return toAgentRun(payload, id);
+  return withRecordedHost(toAgentRun(payload, id));
 }
 
 /**
@@ -1303,7 +1320,7 @@ export async function listAgentRuns(
   }
 
   const visible = await mapWithConcurrency(candidates, 8, async run =>
-    await canAccessRun(principalDid, run.runId, caller, ancestorRunId) ? run : null);
+    await canAccessRun(principalDid, run.runId, caller, ancestorRunId) ? withRecordedHost(run) : null);
   const runs = visible.filter((run): run is WarpAgentRun => run !== null);
   const pageInfo = objectOrNull(body.page_info);
 

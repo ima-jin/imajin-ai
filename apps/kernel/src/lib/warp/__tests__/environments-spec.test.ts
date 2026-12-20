@@ -27,7 +27,7 @@ describe('environment discovery specifications', () => {
 
   it('classifies both routes explicitly and conservatively', () => {
     const classified = classifySpec(spec, 'api-spec/warp.yaml');
-    expect(classified).toHaveLength(2);
+    expect(classified.filter(entry => paths.includes(entry.path))).toHaveLength(2);
     for (const path of paths) {
       expect(classified).toContainEqual(expect.objectContaining({ path, method: 'GET', class: 'proxy-unsafe' }));
       expect(spec.paths[path].get['x-edge-reason']).toContain('Never cache');
@@ -41,5 +41,17 @@ describe('environment discovery specifications', () => {
     const document = parse(await response.text());
     for (const path of paths) expect(document.paths[path]).toEqual(spec.paths[path]);
     expect(document.components).toEqual(spec.components);
+  });
+  it.each([rootSpec, apiSpec, warpSpec])('serves host dispatch, registration and run schemas', async handler => {
+    vi.spyOn(process, 'cwd').mockReturnValue(kernel);
+    const document = parse(await handler().text());
+    const dispatch = document.paths['/warp/api/dispatch'].post;
+    expect(dispatch.requestBody.content['application/json'].schema.properties.host)
+      .toEqual({ $ref: '#/components/schemas/WorkerHost' });
+    expect(document.components.schemas.WorkerHost.pattern).toBe('^(?!warp)[A-Za-z0-9_.-]+$');
+    for (const path of ['/warp/api/runs', '/warp/api/runs/{runId}', '/warp/api/hosts']) {
+      expect(document.paths[path]).toEqual(spec.paths[path]);
+    }
+    expect(document.components.schemas.Run.required).toContain('host');
   });
 });

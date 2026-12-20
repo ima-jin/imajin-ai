@@ -2,13 +2,160 @@ openapi: 3.1.0
 info:
   title: Imajin Warp connector
   version: 1.0.0
-  description: Read-only environment discovery using the effective principal's sealed Warp Agent key.
+  description: Warp dispatch, run observation and environment discovery using the effective principal's sealed Warp Agent key.
 servers:
   - url: /
 security:
   - bearerAuth: []
   - sessionCookie: []
 paths:
+  /warp/api/hosts:
+    get:
+      operationId: getWarpWorkerHosts
+      summary: Read the acting owner's registered worker IDs
+      description: >-
+        Direct human session only; org context requires live owner/admin and
+        connections-service access. Agents, app/bearer credentials and delegated
+        acting-for contexts cannot manage registrations. No personal fallback.
+        Registration is an owner declaration, not provider worker discovery.
+      security: [{ sessionCookie: [] }]
+      x-edge-class: proxy-unsafe
+      x-edge-reason: Authenticated principal configuration; never cache.
+      parameters:
+        - $ref: '#/components/parameters/ActingAs'
+      responses:
+        '200':
+          description: Registered hosts; private no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkerHosts' }
+        '401': { description: Session required }
+        '403': { description: Direct owner or org admin required }
+        '503': { description: Configuration unavailable }
+    put:
+      operationId: setWarpWorkerHosts
+      summary: Replace the acting owner's worker allowlist
+      description: >-
+        Same direct human owner/org-admin gate as GET. Reuses signed per-DID
+        vault history at warp-worker-hosts:{actingDid}; no new table. Send
+        hosts=[] to revoke all registrations; retains signed history, no rows
+        deleted. At most 100 distinct exact IDs; body limit 16 KiB. Register
+        only workers the principal owns. Warp independently enforces key/team
+        permission; registration never grants provider access or sets a default.
+      security: [{ sessionCookie: [] }]
+      x-edge-class: proxy-unsafe
+      x-edge-reason: Signed configuration mutation; never cache.
+      parameters:
+        - $ref: '#/components/parameters/ActingAs'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkerHosts' }
+      responses:
+        '200':
+          description: Saved hosts; private no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkerHosts' }
+        '400': { description: Invalid JSON or host list }
+        '401': { description: Session required }
+        '403': { description: Direct owner or org admin required }
+        '413': { description: Body exceeds 16 KiB }
+        '500': { description: Configuration write failed; no raw diagnostics }
+        '503': { description: Configuration unavailable }
+  /warp/api/dispatch:
+    post:
+      operationId: dispatchWarpAgent
+      summary: Dispatch with an optional exact self-hosted worker target
+      description: >-
+        Requires warp:dispatch and sealed principal custody. Optional host maps
+        exactly to Warp config.worker_host, independently of environmentId.
+        It must be registered for the verified acting principal/org. No personal
+        or node allowlist fallback; no retry on hosted compute. Unknown and
+        foreign workers receive the same 403 before any provider call. Malformed
+        targets, including lowercase warp-prefixed hosted selectors, receive 400.
+        Omit host to preserve hosted behavior and existing environment defaults.
+        Signed loop.started receipts retain host for later get/list responses.
+        Kernel MCP warp_dispatch_agent accepts the same host field; external
+        imajin_warp plugin forwarding is maintained in its own repository.
+      x-required-scope: warp:dispatch
+      x-edge-class: proxy-unsafe
+      x-edge-reason: Authenticated provider dispatch and signed receipt; never cache.
+      parameters:
+        - $ref: '#/components/parameters/ActingFor'
+        - $ref: '#/components/parameters/ActingAs'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string, minLength: 1, description: Final brief including corpus context is limited to 1048576 UTF-8 bytes. }
+                environmentId: { type: string }
+                host: { $ref: '#/components/schemas/WorkerHost' }
+      responses:
+        '201':
+          description: Accepted run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Run' }
+        '400': { description: Invalid body or host }
+        '401': { description: Authentication required }
+        '403': { description: Missing grant, denied acting identity, or unregistered worker; nothing dispatched }
+        '409': { description: No usable sealed key }
+        '413': { description: Brief exceeds byte limit }
+        '502': { description: Upstream unavailable; no hosted fallback }
+        '503': { description: Worker configuration unavailable; nothing dispatched }
+  /warp/api/runs:
+    get:
+      operationId: listWarpRuns
+      summary: List receipt-authorized runs including host
+      description: Host is Warp agent_config.worker_host (or config.worker_host), with the original signed dispatch target used when omitted upstream; null for legacy or hosted runs without a recorded target.
+      x-required-scope: warp:dispatch
+      x-edge-class: proxy-unsafe
+      x-edge-reason: Authenticated provider read and receipt authorization; never cache.
+      parameters:
+        - $ref: '#/components/parameters/ActingFor'
+        - $ref: '#/components/parameters/ActingAs'
+      responses:
+        '200':
+          description: Receipt-filtered run page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs: { type: array, items: { $ref: '#/components/schemas/Run' } }
+                  hasNextPage: { type: boolean }
+                  nextCursor: { type: [string, 'null'] }
+        '401': { description: Authentication required }
+        '403': { description: Grant or acting identity refused }
+        '409': { description: No usable sealed key }
+  /warp/api/runs/{runId}:
+    get:
+      operationId: getWarpRun
+      summary: Read a receipt-authorized run including host
+      description: Same host projection as list runs; a worker registration is never run-read authority.
+      x-required-scope: warp:dispatch
+      x-edge-class: proxy-unsafe
+      x-edge-reason: Authenticated provider read and receipt authorization; never cache.
+      parameters:
+        - { name: runId, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - $ref: '#/components/parameters/ActingFor'
+        - $ref: '#/components/parameters/ActingAs'
+      responses:
+        '200':
+          description: Run detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Run' }
+        '400': { description: Invalid run ID }
+        '401': { description: Authentication required }
+        '403': { description: Missing receipt, grant or acting authority }
+        '409': { description: No usable sealed key }
   /warp/api/environments:
     get:
       operationId: listWarpEnvironments
@@ -103,6 +250,29 @@ components:
       description: Organization selector; membership and connector authority are verified by shared auth.
       schema: { type: string }
   schemas:
+    WorkerHost:
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: '^(?!warp)[A-Za-z0-9_.-]+$'
+      description: Exact self-hosted worker ID; lowercase warp prefix is reserved for hosted compute.
+    WorkerHosts:
+      type: object
+      required: [hosts]
+      properties:
+        hosts:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/WorkerHost' }
+    Run:
+      type: object
+      required: [runId, host]
+      additionalProperties: true
+      properties:
+        runId: { type: string }
+        state: { type: [string, 'null'] }
+        host: { type: [string, 'null'], description: Provider worker or retained signed target; null when unknown. }
     Environment:
       type: object
       required: [id, name, image, repos, setupCommands, config]

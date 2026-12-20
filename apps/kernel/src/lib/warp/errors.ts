@@ -7,6 +7,14 @@
  * alongside the client that throws it.
  */
 
+/** Value-free worker validation, registration and availability failures. */
+export class WarpHostError extends Error {
+  constructor(readonly status: number, readonly code: string, detail: string) {
+    super(detail);
+    this.name = 'WarpHostError';
+  }
+}
+
 /** Same non-disclosing denial for foreign runs and absent signed receipts. */
 export class WarpRunAccessError extends Error {
   readonly status = 403;
