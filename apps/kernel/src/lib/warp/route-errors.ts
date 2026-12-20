@@ -11,7 +11,7 @@
  */
 import { NextResponse } from 'next/server';
 import { CorpusContextError } from './corpus-context';
-import { WarpApiError, WarpBriefEventError, WarpBriefSizeError, WarpHostError, WarpRunAccessError } from './errors';
+import { WarpApiError, WarpBriefEventError, WarpBriefSizeError, WarpHostError, WarpHostMismatchError, WarpRunAccessError } from './errors';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
 
 /** Status Warp returned, mapped to what *our* caller should see. */
@@ -47,6 +47,11 @@ function upstreamErrorResponse(err: WarpApiError, cors: Record<string, string>):
 export function warpErrorResponse(err: unknown, cors: Record<string, string>): NextResponse {
   if (err instanceof WarpHostError) {
     return NextResponse.json({ error: err.code, detail: err.message }, { status: err.status, headers: cors });
+  }
+  if (err instanceof WarpHostMismatchError) {
+    return NextResponse.json({
+      error: 'warp_host_mismatch', runId: err.runId, accepted: true, retryable: false, detail: err.message,
+    }, { status: 502, headers: cors });
   }
   if (err instanceof WarpRunAccessError) {
     return NextResponse.json({ error: 'warp_run_forbidden' }, { status: 403, headers: cors });

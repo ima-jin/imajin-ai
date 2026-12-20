@@ -67,6 +67,7 @@ paths:
   /warp/api/dispatch:
     post:
       operationId: dispatchWarpAgent
+      security: [{ bearerAuth: [] }, { sessionCookie: [] }]
       summary: Dispatch with an optional exact self-hosted worker target
       description: >-
         Requires warp:dispatch and sealed principal custody. Optional host maps
@@ -77,6 +78,8 @@ paths:
         targets, including lowercase warp-prefixed hosted selectors, receive 400.
         Omit host to preserve hosted behavior and existing environment defaults.
         Signed loop.started receipts retain host for later get/list responses.
+        A provider-reported different host returns 502 warp_host_mismatch with
+        accepted=true, retryable=false and runId after recording its receipt.
         Kernel MCP warp_dispatch_agent accepts the same host field; external
         imajin_warp plugin forwarding is maintained in its own repository.
       x-required-scope: warp:dispatch
@@ -112,6 +115,7 @@ paths:
   /warp/api/runs:
     get:
       operationId: listWarpRuns
+      security: [{ bearerAuth: [] }, { sessionCookie: [] }]
       summary: List receipt-authorized runs including host
       description: Host is Warp agent_config.worker_host (or config.worker_host), with the original signed dispatch target used when omitted upstream; null for legacy or hosted runs without a recorded target.
       x-required-scope: warp:dispatch
@@ -137,6 +141,7 @@ paths:
   /warp/api/runs/{runId}:
     get:
       operationId: getWarpRun
+      security: [{ bearerAuth: [] }, { sessionCookie: [] }]
       summary: Read a receipt-authorized run including host
       description: Same host projection as list runs; a worker registration is never run-read authority.
       x-required-scope: warp:dispatch
@@ -255,6 +260,7 @@ components:
       minLength: 1
       maxLength: 128
       pattern: '^(?!warp)[A-Za-z0-9_.-]+$'
+      not: { pattern: '\s' }
       description: Exact self-hosted worker ID; lowercase warp prefix is reserved for hosted compute.
     WorkerHosts:
       type: object

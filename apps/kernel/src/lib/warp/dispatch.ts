@@ -131,7 +131,7 @@ import {
   type CorpusContextMetadata,
 } from './corpus-context';
 import { readEnvironmentId } from './environment';
-import { WarpApiError, WarpBriefEventError, WarpRunAccessError } from './errors';
+import { WarpApiError, WarpBriefEventError, WarpHostMismatchError, WarpRunAccessError } from './errors';
 import { assertRunAccess, canAccessRun, dispatchRunAttribution, readRunReceipt, runCredentialCaller } from './run-access';
 // Type-only: erased at compile time, so this adds no runtime dependency on
 // './loop-emit'. The signing/ingest implementation is
@@ -1202,6 +1202,7 @@ export async function dispatchAgentRun(
     ),
   );
 
+  if (input.host !== undefined && run.host !== input.host) throw new WarpHostMismatchError(run.runId);
   return run;
 }
 

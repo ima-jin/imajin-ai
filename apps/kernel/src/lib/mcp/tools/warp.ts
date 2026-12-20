@@ -28,7 +28,7 @@
 import type { McpTool } from '../types';
 import { str, num, json } from './utils';
 import { callerArguments } from '@/src/lib/kernel/connection-principal-policy';
-import { WarpHostError, WarpRunAccessError } from '@/src/lib/warp/errors';
+import { WarpHostError, WarpHostMismatchError, WarpRunAccessError } from '@/src/lib/warp/errors';
 import { parseWorkerHost } from '@/src/lib/warp/host-policy';
 import { assertWarpBriefSize, WARP_BRIEF_MAX_BYTES } from '@/src/lib/warp/brief-limit';
 import { sealWarpAgentKey, WARP_DISPATCH_SCOPE } from '@/src/lib/warp/connector';
@@ -578,7 +578,7 @@ export const warpTools: McpTool[] = tools.map(tool => ({
     try {
       return await tool.handler(args, { ...ctx, credentialDid: principal.ownerDid, connectionCaller: principal.caller });
     } catch (error) {
-      if (error instanceof WarpRunAccessError || error instanceof WarpHostError) throw error;
+      if (error instanceof WarpRunAccessError || error instanceof WarpHostError || error instanceof WarpHostMismatchError) throw error;
       throw new AgentOAuthError('agent_connection_unavailable',
         'Restore the assigned identity’s active Warp connection and custody on /auth/connectors.');
     }

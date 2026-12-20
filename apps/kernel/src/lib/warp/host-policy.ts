@@ -3,7 +3,7 @@ import { WarpHostError } from './errors';
 /** Worker IDs are exact opaque tokens; lowercase "warp" selects hosted compute. */
 export function isWorkerHost(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 128
-    && /^[A-Za-z0-9_.-]+$/.test(value) && !value.startsWith('warp');
+    && !/[^A-Za-z0-9_.-]/.test(value) && !value.startsWith('warp');
 }
 
 /** Unlike optional preferences, a malformed requested target must never disappear. */

@@ -11,7 +11,7 @@ beforeEach(() => { vi.resetAllMocks(); });
 
 describe('exact self-hosted worker policy', () => {
   it.each([null, 4, true, {}, [], '', ' ', ' worker', 'worker ', 'a/b', 'a:b', 'a\nb', 'a'.repeat(129),
-    'warp', 'warp-hosted', 'warpanything'])('rejects malformed or hosted target %j', value => {
+    'warp', 'warp-hosted', 'warpanything', 'worker\n', 'worker\r'])('rejects malformed or hosted target %j', value => {
     expect(isWorkerHost(value)).toBe(false);
     expect(() => parseWorkerHost(value)).toThrow(WarpHostError);
   });

@@ -137,6 +137,16 @@ describe('HTTP dispatch through real client and worker authorization, mocked War
     expect((await POST(request({ prompt: 'go', host: HOST }))).status).toBe(status === 400 ? 400 : 502);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+  it.each(['foreign-worker', 'warp-hosted'])('reports an accepted provider host mismatch (%s) without retry', async actual => {
+    provider({ run_id: RUN, agent_config: { worker_host: actual } });
+    const response = await POST(request({ prompt: 'go', host: HOST }));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({
+      error: 'warp_host_mismatch', runId: RUN, accepted: true, retryable: false,
+    });
+    expect(h.emit).toHaveBeenCalledWith(expect.objectContaining({ host: actual }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('run host projection', () => {

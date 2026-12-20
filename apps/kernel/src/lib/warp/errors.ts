@@ -15,6 +15,14 @@ export class WarpHostError extends Error {
   }
 }
 
+/** Provider accepted a run but reported a different worker. Inspect; never retry. */
+export class WarpHostMismatchError extends Error {
+  constructor(readonly runId: string) {
+    super('warp_host_mismatch: provider reported a different worker; inspect the accepted run, do not redispatch');
+    this.name = 'WarpHostMismatchError';
+  }
+}
+
 /** Same non-disclosing denial for foreign runs and absent signed receipts. */
 export class WarpRunAccessError extends Error {
   readonly status = 403;
