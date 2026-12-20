@@ -7,7 +7,7 @@ LOCK TABLE kernel.connectors IN SHARE ROW EXCLUSIVE MODE;
 WITH known(provider) AS (
   VALUES ('mcp'), ('github'), ('discord'), ('anthropic'), ('gemini'), ('xai'),
     ('openai'), ('moonshot'), ('zai'), ('local'), ('openrouter'), ('gcp'),
-    ('quickbooks'), ('google'), ('warp'), ('stripe'), ('typesafe')
+    ('quickbooks'), ('google'), ('warp'), ('stripe'), ('typesafe'), ('tailscale')
 ), raw_scopes AS (
   SELECT l.did AS owner_did, k.provider, l.slot,
     s.value #>> '{}' AS scope

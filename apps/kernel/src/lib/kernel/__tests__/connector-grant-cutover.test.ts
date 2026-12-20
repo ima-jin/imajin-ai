@@ -57,6 +57,7 @@ it('reconciles existing grants without schema, credential or history loss and is
   await link('personal', 'xai', ['xai:infer', 'xai:infer', 1, null]);
   await link('personal', 'warp', ['warp:dispatch', 'warp:billing']);
   await link('personal', 'github', ['github:read']);
+  await link('org', 'tailscale', ['tailscale:read']);
   await link('org', 'google', ['google:gmail:read'], 'work');
   await link('org', 'google', ['google:drive:read']);
   for (const provider of ['anthropic', 'openai', 'moonshot']) {
@@ -83,6 +84,7 @@ it('reconciles existing grants without schema, credential or history loss and is
   expect(find('personal', 'xai')?.expires_at).toEqual(original.find(row => row.id === 'keep-id')?.expires_at);
   expect(find('personal', 'warp')?.scopes).toEqual(['warp:billing', 'warp:dispatch']);
   expect(find('personal', 'github')?.scopes).toEqual(['github:read']);
+  expect(find('org', 'tailscale')?.scopes).toEqual(['tailscale:read']);
   expect(find('stale-owner', 'github')?.scopes).toEqual([]);
   expect(find('org', 'google', 'inference', 'work')?.scopes).toEqual(['google:gmail:read']);
   expect(find('org', 'google')?.scopes).toEqual(['google:drive:read']);
