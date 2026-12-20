@@ -11,7 +11,8 @@ export async function readActingProjection<T>(
   const response = await fetch(path, {
     credentials: 'include', cache: 'no-store', headers: getActingAsHeaders(), signal,
   });
-  if (signal.aborted || [401, 403].includes(response.status)) return null;
+  signal.throwIfAborted();
+  if ([401, 403].includes(response.status)) return null;
   if (!response.ok) throw new Error('Projection unavailable');
   const value: unknown = await response.json();
   if (!accepts(value)) throw new Error('Invalid projection');

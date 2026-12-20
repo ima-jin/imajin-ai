@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useActingProjection } from '../acting-projection';
+import { readActingProjection, useActingProjection } from '../acting-projection';
 import { installIntervalSpy } from './panel-test-support';
 
 function accepts(value: unknown): value is { label: string } {
@@ -14,6 +14,16 @@ function Projection() {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('acting projection polling', () => {
+  it('does not classify a timed-out request as an authorization denial', async () => {
+    const controller = new AbortController();
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      controller.abort(new DOMException('Timed out', 'TimeoutError'));
+      return Response.json({ label: 'Late metadata' });
+    }));
+    await expect(readActingProjection('/projection', controller.signal, accepts))
+      .rejects.toMatchObject({ name: 'TimeoutError' });
+  });
+
   it.each([401, 403])('stops automatic reads on %s, clears stale data, and retries only after identity change or explicit retry', async status => {
     const ticks = installIntervalSpy();
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ label: 'Personal metadata' }));
