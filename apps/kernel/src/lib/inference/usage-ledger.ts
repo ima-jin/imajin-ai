@@ -24,11 +24,11 @@
  *                         `updateDailyRollup` does for earned amounts — this
  *                         is the `spent` column's counterpart.
  *
- * Fails open at the DB-write boundary (mirrors `connector-registry-store.ts`):
+ * Fails open at the spend-write and receipt-publish boundaries:
  * a metering failure must never turn a successful completion into a 500 for
  * the caller. It logs at `error` (not `warn`) because, unlike the shadow
- * registry, this write IS the deliverable — channel_links has no equivalent
- * authoritative fallback to fall back on.
+ * registry, this receipt IS the deliverable. Failures emit one structured
+ * `usage_publish_failed` error for counting; there is no unsigned fallback.
  */
 import { createLogger } from '@imajin/logger';
 import { sql } from 'drizzle-orm';
@@ -121,9 +121,16 @@ export async function recordInferenceUsage(params: RecordInferenceUsageParams): 
   // rule tokensIn/tokensOut/costUsd already follow.
   const quantity = tokensIn !== undefined && tokensOut !== undefined ? tokensIn + tokensOut : undefined;
   const resource = `model:${provider}/${model}`;
+  let usageId: string | undefined;
+  const reportPublishFailure = (err: unknown): void => {
+    log.error(
+      { event: 'usage_publish_failed', source: 'inference-passthrough', err: String(err), usageId, principalDid, resource, provider, model, sessionId: sessionId ?? null, turnId: turnId ?? null },
+      'inference usage.incurred receipt publish failed — completion already served to the caller',
+    );
+  };
 
   try {
-    const usageId = generateId('usage');
+    usageId = generateId('usage');
     let transactionId: string | undefined;
 
     if (costUsd !== undefined && costUsd > 0) {
@@ -157,17 +164,9 @@ export async function recordInferenceUsage(params: RecordInferenceUsageParams): 
       speakerDid: params.speakerDid,
       keySource: params.keySource,
       speakerReferenceId: params.speakerReferenceId,
-    }).catch((err: unknown) => {
-      log.error(
-        { event: 'usage_publish_failed', source: 'inference-passthrough', err: String(err), usageId, principalDid, resource },
-        'usage.incurred receipt publish failed — usage projection unavailable',
-      );
-    });
+    }).catch(reportPublishFailure);
   } catch (err) {
-    log.error(
-      { err: String(err), principalDid, provider, model, sessionId: sessionId ?? null, turnId: turnId ?? null },
-      'inference usage ledger write failed — completion already served to the caller',
-    );
+    reportPublishFailure(err);
   }
 }
 

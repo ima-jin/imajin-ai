@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 
@@ -41,7 +41,7 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 vi.mock('@/src/lib/kernel/id', () => ({
-  generateId: (prefix: string) => `${prefix}_test`,
+  generateId: vi.fn((prefix: string) => `${prefix}_test`),
 }));
 
 vi.mock('@/src/lib/kernel/connector-registry', () => ({
@@ -67,6 +67,10 @@ vi.mock('@/src/lib/kernel/node-identity', () => ({
 import { recordInferenceUsage, publishUsageIncurred, type RecordInferenceUsageParams } from '../usage-ledger';
 import { recordTypesafeUsage } from '../../typesafe/usage';
 import { recordPresenceQueryUsage } from '../presence-query-usage';
+import { generateId } from '@/src/lib/kernel/id';
+import { getNodeDid } from '@/src/lib/kernel/node-identity';
+import { forwardOpenAiCompatible } from '../completions/openai-compatible-adapter';
+import { getChainConfig } from '../../../../../../packages/bus/src/config';
 import { usageProjectionReactor } from '../../../../../../packages/bus/src/reactors/usage-projection';
 import type { BusEvent } from '../../../../../../packages/bus/src/types';
 
@@ -84,6 +88,10 @@ beforeEach(() => {
   mockPublish.mockResolvedValue(undefined);
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 /** Flush the microtask queue so the fire-and-forget publish().catch() chain settles. */
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
@@ -96,6 +104,78 @@ function publishedPayload(): Record<string, unknown> {
 }
 
 describe('recordInferenceUsage', () => {
+  it('has no direct usage table import or insert in the emitter', () => {
+    const source = readFileSync(new URL('../usage-ledger.ts', import.meta.url), 'utf8');
+    expect(source).not.toContain('usageIncurred');
+    expect(source).not.toContain('INSERT INTO usage.incurred');
+  });
+
+  it('counts a synchronous bus failure once and does not insert a usage row', async () => {
+    mockPublish.mockImplementationOnce(() => { throw new Error('synchronous publish failure'); });
+    await expect(recordInferenceUsage({ principalDid: OWNER, provider: 'local', model: 'llama3' })).resolves.toBeUndefined();
+    await flushMicrotasks();
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'usage_publish_failed', source: 'inference-passthrough',
+      err: 'Error: synchronous publish failure',
+    }), expect.any(String));
+    expect(mockPublish).toHaveBeenCalledTimes(1);
+    expect(insertCalls).toHaveLength(0);
+  });
+
+  it('counts receipt preparation failure once without publishing or falling back to SQL', async () => {
+    vi.mocked(generateId).mockImplementationOnce(() => { throw new Error('id unavailable'); });
+    await expect(recordInferenceUsage({ principalDid: OWNER, provider: 'local', model: 'llama3' })).resolves.toBeUndefined();
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'usage_publish_failed', source: 'inference-passthrough', err: 'Error: id unavailable',
+    }), expect.any(String));
+    expect(mockPublish).not.toHaveBeenCalled();
+    expect(insertCalls).toHaveLength(0);
+  });
+
+  it('counts node identity failure once without an unsigned fallback', async () => {
+    vi.mocked(getNodeDid).mockRejectedValueOnce(new Error('identity unavailable'));
+    await recordInferenceUsage({ principalDid: OWNER, provider: 'local', model: 'llama3' });
+    await flushMicrotasks();
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'usage_publish_failed', source: 'inference-passthrough', err: 'Error: identity unavailable',
+    }), expect.any(String));
+    expect(mockPublish).not.toHaveBeenCalled();
+    expect(insertCalls).toHaveLength(0);
+  });
+
+  it('does not wait for a slow publisher', async () => {
+    let finish!: () => void;
+    mockPublish.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    await recordInferenceUsage({ principalDid: OWNER, provider: 'local', model: 'llama3' });
+    expect(mockPublish).toHaveBeenCalledTimes(1);
+    expect(logError).not.toHaveBeenCalled();
+    expect(insertCalls).toHaveLength(0);
+    finish();
+    await flushMicrotasks();
+  });
+
+  it('serves the completion unchanged when receipt publishing rejects', async () => {
+    mockPublish.mockRejectedValueOnce(new Error('bus unavailable'));
+    const upstream = { id: 'completion_fail_open', choices: [], usage: { prompt_tokens: 1, completion_tokens: 2 } };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(upstream)));
+    const response = await forwardOpenAiCompatible({
+      connector: 'xai', credentialDid: OWNER, provider: 'openai', modelId: 'grok-4',
+      apiKey: '', baseURL: 'https://provider.test/v1',
+    }, { messages: [] }, {});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(upstream);
+    await flushMicrotasks();
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'usage_publish_failed', source: 'inference-passthrough',
+    }), expect.any(String));
+    expect(insertCalls.map(call => call.table)).toEqual(['transactions', 'balanceRollups']);
+    expect(mockPublish).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['speaker_personal', 'agent_own', 'speaker_org_grant', 'org'] as const)(
     'publishes %s speaker evidence while billing only the credential owner', async keySource => {
       await recordInferenceUsage({
@@ -215,8 +295,11 @@ describe('recordInferenceUsage', () => {
     })).resolves.toBeUndefined();
     await flushMicrotasks();
     expect(insertCalls.map(call => call.table)).toEqual(['transactions', 'balanceRollups']);
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(mockPublish).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalledWith(expect.objectContaining({
       event: 'usage_publish_failed', source: 'inference-passthrough', usageId: 'usage_test',
+      principalDid: OWNER, resource: 'model:xai/grok-4', err: 'Error: bus unavailable',
     }), expect.any(String));
   });
 
@@ -326,6 +409,78 @@ describe('receipt projection SQL integration', () => {
       });
       await usageProjectionReactor({ ...event, id: 'different-delivery-id' }, {});
       expect(await pg.query('SELECT * FROM usage.incurred')).toEqual(first);
+    } finally {
+      await pg.close();
+    }
+  }, 30_000);
+
+  it.each([
+    { principalDid: OWNER, stream: false },
+    { principalDid: OWNER, stream: true },
+    { principalDid: 'did:imajin:business', stream: false },
+    { principalDid: 'did:imajin:business', stream: true },
+  ])('passthrough $principalDid stream=$stream publishes one system receipt and only projection writes its row', async ({ principalDid, stream }) => {
+    const pg = new PGlite();
+    try {
+      const baseline = readFileSync(new URL('../../../../../../migrations/0001_kernel_baseline.sql', import.meta.url), 'utf8');
+      const table = baseline.match(/CREATE TABLE usage\.incurred \([\s\S]*?\n\);/)?.[0];
+      await pg.exec(`CREATE SCHEMA usage; ${table} ALTER TABLE usage.incurred ADD PRIMARY KEY (id);`);
+      const migration = readFileSync(new URL('../../../../../../migrations/0247_inference_turn_speaker.sql', import.meta.url), 'utf8');
+      await pg.exec(migration);
+      await pg.exec(migration); // Forward migration is safe to repeat.
+      const upstream = { id: 'completion_test', choices: [], usage: { prompt_tokens: 100, completion_tokens: 50 } };
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+        stream ? `data: ${JSON.stringify(upstream)}\n\ndata: [DONE]\n\n` : JSON.stringify(upstream),
+        { headers: { 'content-type': stream ? 'text/event-stream' : 'application/json' } },
+      )));
+      const response = await forwardOpenAiCompatible({
+        connector: 'xai', credentialDid: principalDid, provider: 'openai', modelId: 'grok-4',
+        apiKey: '', baseURL: 'https://provider.test/v1',
+        speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt',
+        keySource: principalDid === OWNER ? 'speaker_personal' : 'org',
+      }, { messages: [], stream }, {
+        sessionId: 'session_test', turnId: 'turn_test', warpRunId: 'run_test', agentDid: 'did:imajin:delegated',
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+      await vi.waitFor(() => expect(mockPublish).toHaveBeenCalledTimes(1));
+      await flushMicrotasks();
+      expect((await pg.query('SELECT * FROM usage.incurred')).rows).toHaveLength(0);
+      expect(insertCalls.map(call => call.table)).toEqual(['transactions', 'balanceRollups']);
+      projectionSql.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const text = strings.reduce((result, part, index) => result + (index ? `$${index}` : '') + part, '');
+        return (await pg.query(text, values)).rows;
+      });
+      const [type, published] = mockPublish.mock.calls[0];
+      expect(type).toBe('usage.incurred');
+      expect(published).toMatchObject({
+        issuer: 'did:imajin:testnode', subject: principalDid, scope: 'usage',
+        payload: {
+          attestationClass: 'system', issuerDid: 'did:imajin:testnode', actingFor: principalDid,
+          source: 'inference-passthrough', usageId: 'usage_test', context_id: 'usage_test',
+          warpRunId: 'run_test',
+        },
+      });
+      const chain = await getChainConfig(type, published.scope);
+      expect(chain.reactors.filter(reactor => reactor.enabled).map(reactor => reactor.type))
+        .toEqual(['attestation', 'emit', 'usage-projection']);
+      const event = { ...published, type } as BusEvent;
+      await usageProjectionReactor(event, {});
+      const projected = await pg.query('SELECT * FROM usage.incurred');
+      expect(projected.rows).toHaveLength(1);
+      expect(projected.rows[0]).toMatchObject({
+        id: 'usage_test', principal_did: principalDid, agent_did: 'did:imajin:delegated',
+        source: 'inference-passthrough', resource: 'model:xai/grok-4', provider: 'xai', model: 'grok-4',
+        connector_id: `conn_${principalDid}_xai`, tokens_in: 100, tokens_out: 50,
+        cost_usd: '0.00105000', quantity: '150.000000', unit: 'tokens', transaction_id: 'tx_test',
+        session_id: 'session_test', turn_id: 'turn_test', external_id: 'completion_test', status: null,
+        speaker_did: 'did:imajin:speaker', speaker_reference_id: 'msg_prompt',
+        key_source: principalDid === OWNER ? 'speaker_personal' : 'org',
+        created_at: new Date(published.payload.ts),
+      });
+      await usageProjectionReactor({ ...event, id: 'replayed-delivery' }, {});
+      expect(await pg.query('SELECT * FROM usage.incurred')).toEqual(projected);
+      expect(mockPublish).toHaveBeenCalledTimes(1);
     } finally {
       await pg.close();
     }
