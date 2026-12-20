@@ -8,6 +8,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { installIntervalSpy } from './panel-test-support';
 import { runLoop } from '@/src/lib/jin/__tests__/runs-fixture';
+import { JinIdentityProvider } from '../personal-jin-scope';
 
 // The nested UsageFeedPanel calls `useSearchParams`, which needs a Next
 // router context that does not exist outside the app runtime.
@@ -33,12 +34,68 @@ function installFetch() {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  document.cookie = 'x-acting-as=; path=/; max-age=0';
+  document.cookie = 'x-acting-for=; path=/; max-age=0';
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe('JinPage', () => {
+  const personalOnlyPath = (url: string) => [
+    '/infer/v1/self?agents=1', '/auth/api/agents/instances/cards',
+    '/api/vault/mint/cards', '/api/vault/known-fields',
+  ].includes(url) || /^\/jin\/api\/agents\/[^/]+\/keys$/.test(url);
+
+  it.each(['server', 'localStorage', 'cookie'])('does not request personal cards, keys or vault metadata in org context (%s)', async source => {
+    const ticks = installIntervalSpy();
+    const fetchMock = installFetch();
+    if (source === 'localStorage') localStorage.setItem('imajin:acting-as', 'did:imajin:artifact');
+    if (source === 'cookie') document.cookie = 'x-acting-as=did:imajin:artifact; path=/';
+    render(<JinIdentityProvider sessionDid="did:imajin:personal"
+      actingDid={source === 'server' ? 'did:imajin:artifact' : 'did:imajin:personal'}>
+      <JinPage />
+    </JinIdentityProvider>);
+    expect(screen.getByRole('region', { name: 'Personal Jin paused' }).textContent)
+      .toContain("You're acting as did:imajin:artifact. Switch to yourself to see your Jin.");
+    await act(async () => { ticks.forEach(tick => tick()); });
+    expect(fetchMock.mock.calls.filter(([url]) => personalOnlyPath(url))).toEqual([]);
+  });
+
+  it.each(['imajin:acting-as-changed', 'storage'])('unmounts personal cards and nested key polling on org switch and restores them on return (%s)', async event => {
+    const ticks = installIntervalSpy();
+    const fetchMock = installFetch();
+    const fallback = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/infer/v1/self?agents=1') return Response.json({
+        principalDid: 'did:imajin:personal', cards: [{
+          name: 'Personal Jin', identity: {
+            did: 'did:imajin:personal-jin', handle: 'personal-jin', kind: 'agent', tier: 'established', actAs: null,
+          }, connectors: [], usableModels: [],
+        }],
+      });
+      if (url.endsWith('/keys')) return Response.json({
+        principalDid: 'did:imajin:personal', agentDid: 'did:imajin:personal-jin', own: [], org: { did: null, keys: [] }, turns: [],
+      });
+      return fallback(url, init);
+    });
+    render(<JinPage />);
+    await screen.findByRole('article', { name: 'Identity card for Personal Jin' });
+    await screen.findByText(/Viewing as: did:imajin:personal/);
+    const count = () => fetchMock.mock.calls.filter(([url]) => personalOnlyPath(url)).length;
+    const before = count();
+    localStorage.setItem('imajin:acting-as', 'did:imajin:artifact');
+    fireEvent(globalThis, event === 'storage' ? new StorageEvent('storage', { key: 'imajin:acting-as' }) : new Event(event));
+    expect(screen.queryByRole('article', { name: 'Identity card for Personal Jin' })).toBeNull();
+    await act(async () => { ticks.forEach(tick => tick()); });
+    expect(count()).toBe(before);
+    localStorage.removeItem('imajin:acting-as');
+    fireEvent(globalThis, new Event('imajin:acting-as-changed'));
+    await screen.findByRole('article', { name: 'Identity card for Personal Jin' });
+    expect(count()).toBeGreaterThan(before);
+    expect(screen.queryByRole('region', { name: 'Personal Jin paused' })).toBeNull();
+  });
+
   it.each(['2026-12-14T23:59:59Z', '2026-12-15T00:00:00Z'])('keeps healthy app Sync in the operator-actions area and hands its pending proposal to the real Inbox (%s)', async now => {
     // Exercise the old fixture's expiry boundary without faking React/fetch timers.
     vi.useFakeTimers({ toFake: ['Date'] });

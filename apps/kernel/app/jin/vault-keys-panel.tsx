@@ -27,7 +27,8 @@ import { SummaryCard } from '@imajin/ui';
  * clearly-labelled stub until that follow-up lands. Follow-up (#2243): wire this
  * up once the claim/pairing events exist.
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { PersonalJinReadContext, usePersonalJinScope } from './personal-jin-scope';
 import { useFlashNotice } from './use-flash-notice';
 import { GroupKeyCustodyForm, type GroupCustodyAction } from './group-key-custody-form';
 
@@ -408,6 +409,8 @@ function renderKeysList(loading: boolean, keys: VaultKeyCard[], rest: {
 }
 
 export function VaultKeysPanel() {
+  const personalOnly = useContext(PersonalJinReadContext);
+  const { canRead } = usePersonalJinScope();
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(true);
   const [keys, setKeys] = useState<VaultKeyCard[]>([]);
@@ -418,13 +421,17 @@ export function VaultKeysPanel() {
   const [mintPurpose, setMintPurpose] = useState('');
   const [mintRequesterDid, setMintRequesterDid] = useState('');
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const deniedRef = useRef(false);
 
   const { flash, notify } = useFlashNotice(5000);
 
   const load = useCallback(async (silent = false) => {
+    if (personalOnly && !canRead()) return;
+    if (silent && deniedRef.current) return;
     if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/vault/mint/cards', { credentials: 'include' });
+      deniedRef.current = res.status === 401 || res.status === 403;
       if (!res.ok) {
         setVisible(false);
         return;
@@ -438,7 +445,7 @@ export function VaultKeysPanel() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [personalOnly, canRead]);
 
   // The field list comes from the kernel (#2700), not a hardcoded array. It is
   // static, so it is fetched once on mount rather than on every poll tick; a
