@@ -161,7 +161,15 @@ async function freshBundle(ownerDid: string, id: string, agentDid: string) {
   }
   return current;
 }
-export async function invokeRemoteMcp(ownerDid: string, agentDid: string, id: string, name: string, args: Record<string, unknown>) {
+/** Event observers may use only explicitly approved read-only tools and the live read grant. */
+export async function requireRemoteMcpRead(ownerDid: string, id: string, name: string) {
+  const { bundle } = await load(ownerDid, id);
+  if (bundle.phase !== 'approved' || !bundle.approved.includes(name)
+    || !bundle.tools.some(tool => tool.name === name && tool.readOnlyHint)) throw refused();
+  await requireAgent(ownerDid, bundle.agentDid, false);
+  return { agentDid: bundle.agentDid };
+}
+export async function invokeRemoteMcp(ownerDid: string, agentDid: string, id: string, name: string, args: Record<string, unknown>, readOnly = false) {
   const release = reserveExternalMcpCall(ownerDid, agentDid);
   try {
     const readGrantId = await requireAgent(ownerDid, agentDid, false);
@@ -169,6 +177,7 @@ export async function invokeRemoteMcp(ownerDid: string, agentDid: string, id: st
     const tool = bundle.tools.find(item => item.name === name);
     if (!tool || !bundle.approved.includes(name)) throw refused();
     const write = !tool.readOnlyHint;
+    if (readOnly && write) throw refused();
     if (write && !bundle.scopes.some(scope => scope !== bundle.oauth.readScope)) throw refused();
     const grantId = await requireAgent(ownerDid, agentDid, write);
     // Refresh is not admission: re-read approval/custody immediately before egress.

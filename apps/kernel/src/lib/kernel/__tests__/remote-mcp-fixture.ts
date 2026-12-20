@@ -14,6 +14,7 @@ export async function oauthMcpFixture() {
     redirectMetadata: false, echo: false, expiresIn: 3600, grantedScope: undefined as string | undefined,
     omitHint: false, repeatTool: false, nextCursor: false, failRevoke: false,
     tokenWait: undefined as undefined | (() => Promise<void>),
+    eventResult: undefined as undefined | Record<string, unknown>,
   };
   type Reply = (value: unknown, status?: number) => void;
   function resource(response: ServerResponse, reply: Reply) {
@@ -66,7 +67,7 @@ export async function oauthMcpFixture() {
           { name: state.repeatTool ? 'read_record' : 'write_record', annotations: { readOnlyHint: false } },
         ], ...(state.nextCursor ? { nextCursor: 'again' } : {}) };
       }
-      if (rpc.method === 'tools/call') result = { content: [{ type: 'text', text: state.echo ? state.access : 'local result' }] };
+      if (rpc.method === 'tools/call') result = state.eventResult ?? { content: [{ type: 'text', text: state.echo ? state.access : 'local result' }] };
       reply({ jsonrpc: '2.0', id: rpc.id, result });
   }
   async function handle(request: IncomingMessage, response: ServerResponse) {

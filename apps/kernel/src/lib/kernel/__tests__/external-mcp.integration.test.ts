@@ -66,7 +66,9 @@ vi.mock('@/src/lib/warp/brief-ledger', () => ({
 }));
 vi.mock('@/src/lib/warp/loop-emit', () => ({ emitWarpRunLoopEvent: vi.fn(async () => true) }));
 vi.mock('../egress-fetch', () => ({ egressSafeFetch: h.upstream }));
-vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: async () => h.nodeDid }));
+vi.mock('@/src/lib/kernel/node-identity', () => ({
+  getNodeDid: async () => h.nodeDid, getNodeDidFromConfig: async () => h.nodeDid,
+}));
 vi.mock('@/src/lib/kernel/connector-registry-store', async original => ({
   ...await original<typeof import('@/src/lib/kernel/connector-registry-store')>(),
   connectorRegistryId: (memberDid: string, provider: string, slot = 'primary', purpose = 'inference') =>
@@ -123,8 +125,12 @@ import { loadOrgPickerCredentials } from '../org-provider-management';
 import { oauthMcpFixture, fixtureResource } from './remote-mcp-fixture';
 import { GET as REMOTE_GET, POST as REMOTE_MANAGE } from '@/app/connections/api/upstreams/mcp/route';
 import { POST as REMOTE_CALL } from '@/app/connections/api/upstreams/mcp/call/route';
-import { REMOTE_READ, REMOTE_WRITE } from '../remote-mcp';
+import { REMOTE_READ, REMOTE_WRITE, invokeRemoteMcp } from '../remote-mcp';
 import { sealExternalMcpBundle } from '../external-mcp';
+import { pollEventLog, pollEventLogs } from '../event-log';
+import { eventLogHash } from '../event-log-adapter';
+import { EVENT_LOG_SIGNING_PURPOSE } from '../event-log-signing';
+import { eventAdapter, sourceEvent } from './event-log-fixture';
 
 const tables = [identities, identityMembers, delegationGrants, delegationGrantCapabilities, attestations, channelLinks, agentProvisions, registryApps, connectors, orgConnectionSuspensions, orgConnectionEvents,
   vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests, orgConnectionMemberGrants];
@@ -207,6 +213,213 @@ describe('remote OAuth MCP: real sealed custody and live per-agent consent', () 
     h.identity = { id: agent(), scope: 'actor', subtype: 'agent' };
     return call(REMOTE_CALL, 'POST', { ownerDid: connection.ownerDid, id: connection.id, name, arguments: args });
   }
+  async function observer() {
+    await database.update(identityMembers).set({ role: 'admin' }).where(eq(identityMembers.memberDid, member));
+    h.identity = { ...h.identity, actingAs: org, actingAsRole: 'admin' };
+    const signer = generateKeypair();
+    h.secrets.push(signer.privateKey);
+    await database.update(identities).set({ publicKey: signer.publicKey }).where(eq(identities.id, org));
+    await sealAndGrantStaticSecret(`vault-group-key:observer${sequence}`, signer.privateKey, {
+      principalDid: org, granteeDid: h.nodeDid, purpose: EVENT_LOG_SIGNING_PURPOSE,
+    });
+    const connection = await approved();
+    const response = await manage({ action: 'register-event-log', id: connection.id, adapter: eventAdapter });
+    expect(response.status).toBe(200);
+    const records = () => database.select().from(attestations).where(eq(attestations.contextId, response.body.contextId));
+    const [registration] = await records();
+    return { connection, registration, records, signer };
+  }
+  it('registers an org observer, ingests metadata only, dedupes and signs as observed, never as the source author', async () => {
+    const { connection, registration, records, signer } = await observer();
+    expect((await manage({ action: 'register-event-log', id: connection.id, adapter: eventAdapter })).status).toBe(200);
+    expect(await records()).toHaveLength(1);
+    fixture.state.eventResult = { events: [sourceEvent('one'), sourceEvent('two')] };
+    expect(await pollEventLogs()).toEqual({ polled: 1, ingested: 2, divergences: 0, failed: 0 });
+    const rows = await records();
+    const observations = rows.filter(row => row.type === 'connector.event-log.witnessed');
+    expect(observations).toHaveLength(2);
+    let previous = registration;
+    for (const row of observations) {
+      const payload = row.payload as Record<string, unknown>;
+      expect(row).toMatchObject({ issuerDid: org, subjectDid: org, authorJws: null, attestationStatus: null, prevEventRef: previous.id });
+      expect(payload).toMatchObject({
+        assertion: 'observed', observedAt: expect.any(String), previousId: previous.id,
+        previousHash: eventLogHash({ id: previous.id, payload: previous.payload, signature: previous.signature }),
+        event: { sourceEventType: 'source.created', eventType: 'document.created', contentHash: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      });
+      const canonical = canonicalize({
+        subject_did: row.subjectDid, type: row.type, context_id: row.contextId,
+        context_type: row.contextType, payload: row.payload, issued_at: row.issuedAt.getTime(),
+      });
+      expect(crypto.verifySync(row.signature, canonical, signer.publicKey)).toBe(true);
+      expect(crypto.verifySync(row.signature, canonical, keys.publicKey)).toBe(false);
+      previous = row;
+    }
+    expect(JSON.stringify(rows)).not.toContain('private business text');
+    expect(JSON.stringify(rows)).not.toContain('source-author');
+    expect(await pollEventLog(registration)).toMatchObject({ ingested: 0, divergence: false });
+    expect(await records()).toEqual(rows);
+    fixture.state.eventResult = { events: [sourceEvent('one'), sourceEvent('two'), sourceEvent('three')] };
+    expect(await pollEventLog(registration)).toMatchObject({ ingested: 1 });
+    const added = (await records()).find(row => row.prevEventRef === previous.id)!;
+    expect((added.payload as { previousId: string }).previousId).toBe(previous.id);
+  });
+  it.each(['content', 'type', 'timestamp', 'middle-deletion', 'tail-deletion', 'reorder'])(
+    'retains history and dedupes signed divergence for %s', async mutation => {
+      const { registration, records } = await observer();
+      const events = [sourceEvent('one'), sourceEvent('two'), sourceEvent('three')];
+      fixture.state.eventResult = { events };
+      await pollEventLog(registration);
+      const original = await records();
+      const changed = structuredClone(events);
+      if (mutation === 'content') changed[0].body.text = 'changed business text';
+      if (mutation === 'type') changed[0].type = 'source.updated';
+      if (mutation === 'timestamp') changed[0].time = '2026-12-19T01:00:00.000Z';
+      if (mutation === 'middle-deletion') changed.splice(1, 1);
+      if (mutation === 'tail-deletion') changed.pop();
+      if (mutation === 'reorder') changed.reverse();
+      fixture.state.eventResult = { events: changed };
+      expect(await pollEventLog(registration)).toMatchObject({ ingested: 0, divergence: true });
+      const after = await records();
+      expect(after.filter(row => row.type !== 'connector.event-log.diverged')).toEqual(original);
+      const divergence = after.find(row => row.type === 'connector.event-log.diverged')!;
+      expect(divergence).toMatchObject({ issuerDid: org, prevEventRef: original.at(-1)!.id });
+      expect(divergence.payload).toMatchObject({ assertion: 'observed-divergence', snapshotHash: expect.any(String) });
+      await pollEventLog(registration);
+      expect(await records()).toEqual(after);
+      fixture.state.eventResult = { events: [...events, sourceEvent('four')] };
+      expect(await pollEventLog(registration)).toMatchObject({ ingested: 1, divergence: false });
+      expect((await records()).at(-1)?.prevEventRef).toBe(divergence.id);
+    });
+  it('refuses personal observer registration without silently selecting an organization', async () => {
+    const connection = await approved();
+    const before = await permanentState();
+    expect((await manage({ action: 'register-event-log', id: connection.id, adapter: eventAdapter })).status).toBe(403);
+    expect(await permanentState()).toBe(before);
+  });
+  it('serializes overlapping snapshots without duplicate ingestion or stale divergence', async () => {
+    const { registration, records } = await observer();
+    fixture.state.eventResult = { events: [sourceEvent('one'), sourceEvent('two')] };
+    const results = await Promise.all([pollEventLog(registration), pollEventLog(registration)]);
+    expect(results.reduce((sum, result) => sum + result.ingested, 0)).toBe(2);
+    expect(results.every(result => !result.divergence)).toBe(true);
+    expect((await records()).filter(row => row.type === 'connector.event-log.witnessed')).toHaveLength(2);
+  });
+  it('reads paged retained metadata only as its acting owner, including after connection revocation', async () => {
+    const { connection, registration, records } = await observer();
+    fixture.state.eventResult = { events: Array.from({ length: 101 }, (_, index) => sourceEvent(String(index))) };
+    await pollEventLog(registration);
+    const expected = await records();
+    expect((await manage({ action: 'revoke', id: connection.id })).status).toBe(200);
+    const before = await permanentState();
+    const calls = fixture.state.calls.length;
+    const input = { action: 'event-log-records', contextId: registration.contextId };
+    const first = await manage(input);
+    expect(first.status).toBe(200);
+    expect(first.body.records).toHaveLength(100);
+    const second = await manage({ ...input, before: first.body.nextBefore });
+    expect(second.body.records).toHaveLength(2);
+    expect(second.body.nextBefore).toBeNull();
+    expect([...first.body.records, ...second.body.records].map(row => row.id).sort()).toEqual(expected.map(row => row.id).sort());
+    expect(first.headers.get('cache-control')).toBe('private, no-store');
+    h.identity = { id: member, scope: 'actor', subtype: 'human' };
+    expect((await manage(input)).body).toEqual({ records: [], nextBefore: null });
+    expect((await manage({ ...input, before: first.body.nextBefore })).status).toBe(400);
+    expect(fixture.state.calls).toHaveLength(calls);
+    expect(await permanentState()).toBe(before);
+  });
+  it.each([
+    { contextId: 'invalid' }, { contextId: '0'.repeat(64), before: '' },
+    { contextId: '0'.repeat(64), before: 'x'.repeat(129) },
+    { contextId: '0'.repeat(64), ownerDid: 'did:imajin:foreign' },
+  ])('refuses malformed retained-history selectors %#', async input => {
+    expect((await manage({ action: 'event-log-records', ...input })).status).toBe(400);
+  });
+  it('rolls back an entire new batch if an observation cannot be inserted', async () => {
+    const { registration, records } = await observer();
+    fixture.state.eventResult = { events: [sourceEvent('one'), sourceEvent('two')] };
+    await client.exec(`CREATE FUNCTION refuse_observation() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.type = 'connector.event-log.witnessed' AND NEW.payload->'event'->>'sourceEventId' = 'two'
+      THEN RAISE EXCEPTION 'Synthetic insert refusal'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER refuse_observation BEFORE INSERT ON auth.attestations FOR EACH ROW EXECUTE FUNCTION refuse_observation();`);
+    try {
+      await expect(pollEventLog(registration)).rejects.toThrow();
+      expect(await records()).toEqual([registration]);
+    } finally {
+      await client.exec('DROP TRIGGER refuse_observation ON auth.attestations; DROP FUNCTION refuse_observation();');
+    }
+    expect(await pollEventLog(registration)).toMatchObject({ ingested: 2 });
+  });
+  it.each(['payload', 'signature', 'predecessor', 'registration', 'issuer'])(
+    'refuses tampered %s history before event-log egress', async boundary => {
+      const { registration, records } = await observer();
+      fixture.state.eventResult = { events: [sourceEvent('one')] };
+      await pollEventLog(registration);
+      const observation = (await records()).find(row => row.type === 'connector.event-log.witnessed')!;
+      let selected = registration;
+      if (boundary === 'payload') await database.update(attestations).set({
+        payload: { ...(observation.payload as object), previousHash: '0'.repeat(64) },
+      }).where(eq(attestations.id, observation.id));
+      if (boundary === 'signature') await database.update(attestations).set({ signature: '0'.repeat(128) }).where(eq(attestations.id, observation.id));
+      if (boundary === 'predecessor') await database.update(attestations).set({ prevEventRef: null }).where(eq(attestations.id, observation.id));
+      if (boundary === 'registration') selected = { ...registration, payload: {
+        ...(registration.payload as object), registration: { connectionId: '0'.repeat(48), agentDid: agent(), adapter: eventAdapter },
+      } };
+      if (boundary === 'issuer') selected = { ...registration, issuerDid: member };
+      const calls = fixture.state.calls.length;
+      await expect(pollEventLog(selected)).rejects.toThrow();
+      expect(fixture.state.calls).toHaveLength(calls);
+    });
+  it.each(['missing', 'expired', 'ambiguous', 'wrong-purpose', 'missing-node'])(
+    'refuses %s organization signing custody', async boundary => {
+      const { connection, records } = await observer();
+      const predicate = eq(vaultDelegationGrants.purpose, EVENT_LOG_SIGNING_PURPOSE);
+      if (boundary === 'missing') await database.update(vaultDelegationGrants).set({ subject: member }).where(predicate);
+      if (boundary === 'expired') await database.update(vaultDelegationGrants).set({ expiresAt: new Date(0) }).where(predicate);
+      if (boundary === 'wrong-purpose') await database.update(vaultDelegationGrants).set({ purpose: 'another.purpose' }).where(predicate);
+      if (boundary === 'ambiguous') {
+        const [grant] = await database.select().from(vaultDelegationGrants).where(and(predicate, eq(vaultDelegationGrants.subject, org)));
+        await database.insert(vaultDelegationGrants).values({ ...grant, id: `${grant.id}other`, field: `${grant.field}other` });
+      }
+      if (boundary === 'missing-node') h.nodeDid = '';
+      const before = await records();
+      expect((await manage({ action: 'register-event-log', id: connection.id, adapter: eventAdapter })).status).toBe(403);
+      expect(await records()).toEqual(before);
+    });
+  it.each(['grant', 'read-tool', 'custody', 'mismatched-key', 'suspended-org', 'owner-admin'])(
+    'fails closed at the observer %s boundary', async boundary => {
+      const { connection, registration, records } = await observer();
+      if (boundary === 'grant') await database.update(delegationGrants).set({ status: 'revoked' }).where(eq(delegationGrants.agentDid, agent()));
+      if (boundary === 'custody') await database.update(vaultDelegationGrants).set({ status: 'revoked' }).where(eq(vaultDelegationGrants.purpose, EVENT_LOG_SIGNING_PURPOSE));
+      if (boundary === 'mismatched-key') await database.update(identities).set({ publicKey: keys.publicKey }).where(eq(identities.id, org));
+      if (boundary === 'suspended-org') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, org));
+      if (boundary === 'owner-admin') await database.update(identityMembers).set({ role: 'member' }).where(eq(identityMembers.memberDid, member));
+      const adapter = boundary === 'read-tool' ? { ...eventAdapter, tool: 'write_record' } : eventAdapter;
+      const before = await records();
+      expect((await manage({ action: 'register-event-log', id: connection.id, adapter })).status).toBe(403);
+      if (!['read-tool', 'owner-admin'].includes(boundary)) await expect(pollEventLog(registration)).rejects.toThrow();
+      expect(await records()).toEqual(before);
+    });
+  it('refuses changed declarations, unapproved read tools and malformed adapters without new history', async () => {
+    const { connection, records } = await observer();
+    const before = await records();
+    expect((await manage({ action: 'register-event-log', id: connection.id, adapter: { ...eventAdapter, hashPaths: [['id']] } })).status).toBe(409);
+    expect((await manage({ action: 'register-event-log', id: connection.id, adapter: { ...eventAdapter, tool: 'unapproved' } })).status).toBe(403);
+    expect((await manage({ action: 'register-event-log', id: connection.id, adapter: { ...eventAdapter, extra: 'no' } })).status).toBe(400);
+    expect(await records()).toEqual(before);
+  });
+  it('does not infer deletion or commit partial observations when an MCP snapshot is malformed', async () => {
+    const { registration, records } = await observer();
+    fixture.state.eventResult = { events: [sourceEvent('one')] };
+    await pollEventLog(registration);
+    const before = await records();
+    fixture.state.eventResult = { isError: true, events: [] };
+    await expect(pollEventLog(registration)).rejects.toThrow('snapshot');
+    fixture.state.eventResult = { events: [sourceEvent('one'), { ...sourceEvent('two'), time: 'invalid' }] };
+    await expect(pollEventLog(registration)).rejects.toThrow('snapshot');
+    expect(await records()).toEqual(before);
+    expect(await pollEventLogs()).toMatchObject({ failed: expect.any(Number) });
+  });
   it.each([false, true])('connects and approves for the verified personal/org owner (org=%s), never exposing tokens', async orgContext => {
     if (orgContext) {
       await database.update(identityMembers).set({ role: 'admin' }).where(eq(identityMembers.memberDid, member));
@@ -292,6 +505,8 @@ describe('remote OAuth MCP: real sealed custody and live per-agent consent', () 
     expect((await manage({ action: 'approve', id: reviewed.id, binding: reviewed.binding, tools: ['write_record'] })).status).toBe(400);
     expect((await manage({ action: 'approve', id: reviewed.id, binding: '0'.repeat(64), tools: ['read_record'] })).status).toBe(403);
     const connection = await approved(true);
+    await expect(invokeRemoteMcp(connection.ownerDid, agent(), connection.id, 'write_record', {}, true))
+      .rejects.toMatchObject({ status: 403 });
     expect((await invoke(connection, 'write_record')).status).toBe(200);
     await database.update(delegationGrantCapabilities).set({ status: 'revoked' })
       .where(eq(delegationGrantCapabilities.id, `remotegrant${sequence}write`));

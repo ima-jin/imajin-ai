@@ -32,6 +32,54 @@ components:
         the operation's documented scope in the token and current operator-approved
         service scopes of an active registry app. Not a session or delegated app token.
   schemas:
+    EventLogPath:
+      type: array
+      minItems: 1
+      maxItems: 16
+      items: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
+      description: Own-property segments only; __proto__, prototype and constructor are refused.
+    EventLogAdapter:
+      type: object
+      additionalProperties: false
+      required: [id, tool, eventsPath, idPath, typePath, timestampPath, hashPaths, typeMap]
+      description: >-
+        Connector-supplied, immutable versioned declaration, never business values.
+        Tool must return a complete oldest-first snapshot, with pagination when needed.
+        Paths address the MCP result (for example structuredContent.events) and each event.
+        Source ids are unique nonempty strings up to 256 characters, source timestamps
+        are RFC 3339 with timezone, and source types must have an explicit typeMap entry.
+        SHA-256 covers canonical JSON of the ordered array of hashPaths-selected values;
+        absent selected fields are refused. No original author or business content is stored.
+      properties:
+        id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
+        tool: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.-]+$' }
+        eventsPath: { $ref: '#/components/schemas/EventLogPath' }
+        idPath: { $ref: '#/components/schemas/EventLogPath' }
+        typePath: { $ref: '#/components/schemas/EventLogPath' }
+        timestampPath: { $ref: '#/components/schemas/EventLogPath' }
+        hashPaths:
+          type: array
+          minItems: 1
+          maxItems: 64
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/EventLogPath' }
+        typeMap:
+          type: object
+          minProperties: 1
+          maxProperties: 256
+          propertyNames: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
+          additionalProperties: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
+        pagination:
+          type: object
+          additionalProperties: false
+          required: [nextCursorPath, cursorArgument]
+          properties:
+            nextCursorPath: { $ref: '#/components/schemas/EventLogPath' }
+            cursorArgument: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
+          description: >-
+            First call has empty arguments; subsequent calls pass only the cursor.
+            Missing/null/empty next cursor ends a complete snapshot. Repeated cursors,
+            empty continued pages, more than 100 pages or 10000 events fail the entire poll.
     OrgConnectionMemberGrantInput:
       type: object
       additionalProperties: false
@@ -337,6 +385,23 @@ paths:
         Revoke commits local custody revocation and a signed tombstone first,
         then best-effort provider revocation. No rows deleted. Already-admitted
         exchanges may finish; new calls fail. Tier 0 only. Body limit 16 KiB.
+        register-event-log requires an organization-owned approved read-only tool,
+        the agent's live remote-mcp:read grant, and the organization's matching
+        connector.event-log.observe signing-key custody grant to the configured node.
+        Personal context is refused, never substituted with an org. The registration
+        is idempotent for an identical declaration, immutable otherwise (409).
+        The kernel polls every ten minutes and writes org-signed unilateral
+        connector.event-log.witnessed metadata, never an original author's assertion.
+        Changed, reordered or missing history appends connector.event-log.diverged;
+        no old records are changed or deleted and ingestion pauses until restoration.
+        MCP errors and incomplete/invalid snapshots never imply deletion.
+        Read retained metadata through action event-log-records under the same
+        effective-owner management gate, including after connection revocation.
+        Returns newest-first records (at most 100) and nextBefore; pass nextBefore
+        as before to read older records. Foreign streams return empty records;
+        a cursor outside the selected owner's stream returns 400. Internal scheduler GET
+        /api/cron/connector-event-log requires the vault-held cron bearer and returns
+        ok, polled, ingested, divergences and failed counters; unavailable storage is 503.
       security: [{ cookieAuth: [] }]
       requestBody:
         required: true
@@ -379,6 +444,20 @@ paths:
                   properties:
                     action: { const: revoke }
                     id: { type: string, pattern: '^[a-f0-9]{48}$' }
+                - type: object
+                  additionalProperties: false
+                  required: [action, id, adapter]
+                  properties:
+                    action: { const: register-event-log }
+                    id: { type: string, pattern: '^[a-f0-9]{48}$' }
+                    adapter: { $ref: '#/components/schemas/EventLogAdapter' }
+                - type: object
+                  additionalProperties: false
+                  required: [action, contextId]
+                  properties:
+                    action: { const: event-log-records }
+                    contextId: { type: string, pattern: '^[a-f0-9]{64}$' }
+                    before: { type: string, minLength: 1, maxLength: 128 }
       responses:
         "200": { description: "Discovery scopes, start id/authorizeUrl/scopes, reviewed/approved connection, or disconnected=true; no-store" }
         "400": { description: Invalid action, URL, scopes or tools }

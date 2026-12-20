@@ -32,6 +32,9 @@ export const ATTESTATION_TYPES = [
   'connector.external-mcp',
   'connector.disconnected',
   'connector.inventory.updated',
+  'connector.event-log.registered',
+  'connector.event-log.witnessed',
+  'connector.event-log.diverged',
   'warp.brief.recorded',
   'warp.brief.dispatch_failed',
   'warp.brief.storage.changed',
@@ -373,6 +376,9 @@ export type AttestationType = typeof ATTESTATION_TYPES[number];
  * excluded from any "pending your countersignature" view or query.
  */
 export const MECHANICAL_ATTESTATION_TYPES = [
+  'connector.event-log.registered',
+  'connector.event-log.witnessed',
+  'connector.event-log.diverged',
   'chat.instance.refused',
   'channel.link.requested',
   'channel.link.created',

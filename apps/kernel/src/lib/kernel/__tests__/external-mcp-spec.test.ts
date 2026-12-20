@@ -18,9 +18,15 @@ it('publishes the remote OAuth MCP owner lifecycle and live per-agent tool contr
   expect(manage.post.security).toEqual([{ cookieAuth: [] }]);
   const actions = manage.post.requestBody.content['application/json'].schema.oneOf;
   expect(actions.map((action: { properties: { action: { const: string } } }) => action.properties.action.const))
-    .toEqual(['discover', 'start', 'callback', 'approve', 'revoke']);
+    .toEqual(['discover', 'start', 'callback', 'approve', 'revoke', 'register-event-log', 'event-log-records']);
   expect(actions[2].properties.code.writeOnly).toBe(true);
   expect(manage.post.description).toContain('PKCE S256');
+  expect(actions[5].properties.adapter.$ref).toBe('#/components/schemas/EventLogAdapter');
+  expect(spec.components.schemas.EventLogAdapter.additionalProperties).toBe(false);
+  for (const type of ['connector.event-log.registered', 'connector.event-log.witnessed', 'connector.event-log.diverged']) {
+    expect(ATTESTATION_TYPES).toContain(type);
+    expect(MECHANICAL_ATTESTATION_TYPES).toContain(type);
+  }
   expect(spec.paths['/api/upstreams/mcp/call'].post.description).toContain('remote-mcp:write');
   const invocation = spec.paths['/api/upstreams/mcp/call'].post;
   for (const term of ['requested/outcome', 'responseHash', 'responseSize', 'actingForDid', 'original JSON arguments', 'outcome failure withholds']) {
