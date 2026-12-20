@@ -31,6 +31,8 @@ it('collects all pages in source order and never persists cursors', async () => 
 });
 it.each([
   { id: '' }, { tool: 'bad tool' }, { eventsPath: [] }, { idPath: ['__proto__'] },
+  { id: 'x'.repeat(129) }, { tool: 'x'.repeat(129) }, { eventsPath: [''] },
+  { hashPaths: Array.from({ length: 65 }, (_, index) => [`field${index}`]) },
   { typePath: Array(17).fill('x') }, { timestampPath: ['constructor'] },
   { hashPaths: [] }, { hashPaths: [['body'], ['body']] },
   { typeMap: {} }, { typeMap: { event: 'business content with spaces' } },

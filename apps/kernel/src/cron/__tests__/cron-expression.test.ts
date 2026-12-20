@@ -94,9 +94,10 @@ describe('kernel manifest', () => {
     }
   });
 
-  it('preserves the existing schedules and adds hourly domain rechecks', () => {
+  it('preserves the existing schedules and includes witnessed event-log polling', () => {
     const table = Object.fromEntries(KERNEL_CRON_MANIFEST.jobs.map((j) => [cronJobName(j), j.schedule]));
     expect(table).toEqual({
+      'connector-event-log': '*/10 * * * *',
       'registry-app-expiry': '*/10 * * * *',
       'operator-approval-expiry': '*/10 * * * *',
       'grant-expiry': '*/10 * * * *',
