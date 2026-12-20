@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getActingAsHeaders } from '@imajin/ui/server';
 
 interface JinIdentity { sessionDid: string | null; actingDid: string | null; nodeDid?: string }
@@ -9,7 +9,8 @@ export const PersonalJinReadContext = createContext(false);
 
 export function JinIdentityProvider({ children, sessionDid, actingDid, nodeDid }: Readonly<JinIdentity & { children: ReactNode }>) {
   const selected = useObservedActingDid(sessionDid, actingDid);
-  return <JinIdentityContext.Provider value={{ sessionDid, actingDid: selected, nodeDid }}>{children}</JinIdentityContext.Provider>;
+  const identity = useMemo(() => ({ sessionDid, actingDid: selected, nodeDid }), [sessionDid, selected, nodeDid]);
+  return <JinIdentityContext.Provider value={identity}>{children}</JinIdentityContext.Provider>;
 }
 
 /** Include cookie-only selectors: a fresh tab need not have a localStorage mirror. */

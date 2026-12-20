@@ -57,6 +57,7 @@ describe('acting projection polling', () => {
     await screen.findByText('Unavailable');
     fetchMock.mockResolvedValue(Response.json({ label: 'Recovered' }));
     await act(async () => { ticks.forEach(tick => tick()); });
-    await screen.findByText('Recovered');
+    expect(await screen.findByText('Recovered')).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
