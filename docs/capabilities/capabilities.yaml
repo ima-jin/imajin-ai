@@ -225,9 +225,13 @@ capabilities:
     entry_points:
       ui:
         - /auth/agents
+        - /auth/agents/instances
       api:
         - POST /auth/api/agents
         - POST /auth/api/agents/adopt
+        - GET /auth/api/agents/instances/overview
+        - POST /auth/api/agents/instances
+        - POST /auth/api/agents/instances/{id}
         - POST /auth/api/knock/{knockId}/accept
       sdk:
         - package: auth
@@ -264,12 +268,18 @@ capabilities:
         - apps/kernel/app/auth/api/agents/__tests__/route.test.ts
         - apps/kernel/app/auth/agents/__tests__/page.test.tsx
         - packages/auth/package.json
+        - apps/kernel/app/auth/agents/instances/page.tsx
+        - apps/kernel/app/auth/agents/instances/business-agents.tsx
+        - apps/kernel/app/auth/agents/instances/__tests__/business-agents.test.tsx
+        - apps/kernel/src/lib/auth/__tests__/business-instances.test.ts
         - packages/ui/src/nav-bar.tsx
         - apps/kernel/app/auth/layout.tsx
         - apps/kernel/api-spec/auth.yaml
       tests:
         - apps/kernel/app/auth/api/agents/__tests__/route.test.ts
         - apps/kernel/app/auth/agents/__tests__/page.test.tsx
+        - apps/kernel/app/auth/agents/instances/__tests__/business-agents.test.tsx
+        - apps/kernel/src/lib/auth/__tests__/business-instances.test.ts
       last_touched:
         date: 2026-11-05
         commit: e149bf453ac24eb61895dd29ea00b332a2f063c6
@@ -4740,6 +4750,9 @@ coverage:
     - path: apps/kernel/app/articles/[handle]/[slug]/page.tsx
       capabilities:
         - read-project
+    - path: apps/kernel/app/auth/agents/instances/page.tsx
+      capabilities:
+        - manage-agents
     - path: apps/kernel/app/auth/agents/page.tsx
       capabilities:
         - manage-agents
