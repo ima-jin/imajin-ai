@@ -109,7 +109,7 @@ decoding or JSON parsing, not a reserialization. For SSE it covers all bytes
 through the matching terminal event delimiter, including preceding events;
 later traffic is excluded regardless of network chunk boundaries. HTTP transfer
 framing and headers are excluded. A partial/oversized/failed stream is explicitly
-incomplete; no final tool response means null hash/status and zero size.
+incomplete; no tool-call HTTP response means null hash/status and zero size.
 Only digest and size are retained, never response content.
 
 Signing or storage failure returns 503: a requested-record failure prevents

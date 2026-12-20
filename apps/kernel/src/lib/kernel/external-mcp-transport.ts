@@ -72,7 +72,7 @@ function sseResponseEnd(bytes: Buffer, id: number): number | undefined {
   const delimiters = bytes.toString('latin1').matchAll(/\r?\n\r?\n/g);
   let start = 0;
   for (const delimiter of delimiters) {
-    const end = delimiter.index! + delimiter[0].length;
+    const end = delimiter.index + delimiter[0].length;
     if (sseMessages(bytes.subarray(start, end).toString('utf8')).some(message => isMatchingMessage(message, id))) return end;
     start = end;
   }
