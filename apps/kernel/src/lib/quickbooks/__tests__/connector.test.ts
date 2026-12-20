@@ -11,6 +11,7 @@ vi.mock('@/src/lib/vault', () => ({ sealAndStoreV2: sealMock, loadAndUnseal: loa
 vi.mock('../../kernel/connector-registry-store', () => ({ recordConnectorRegistration: vi.fn() }));
 vi.mock('@/src/db', () => ({
   db: { select: () => ({ from: () => ({ where: whereMock }) }) },
+  connectors: { ownerDid: 'ownerDid', provider: 'provider', purpose: 'purpose', channel: 'channel', connectorDid: 'connectorDid', slot: 'slot', status: 'status', scopes: 'scopes' },
   channelLinks: { channel: 'channel', did: 'did', appDid: 'appDid', status: 'status', scopes: 'scopes' },
 }));
 vi.mock('../realm-index', () => ({ upsertRealmIndex: upsertRealmIndexMock }));

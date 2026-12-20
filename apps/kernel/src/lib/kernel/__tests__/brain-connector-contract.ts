@@ -549,7 +549,8 @@ export function mockConnectorVaultAndDb(): ConnectorVaultAndDbMocks {
       select: () => ({ from: () => ({ where: whereMock }) }),
       update: () => ({ set: updateSet }),
     },
-    channelLinks: { channel: 'channel', did: 'did', appDid: 'appDid', status: 'status', scopes: 'scopes', id: 'id' },
+    connectors: { ownerDid: 'ownerDid', provider: 'provider', purpose: 'purpose', channel: 'channel', connectorDid: 'connectorDid', slot: 'slot', status: 'status', scopes: 'scopes' },
+  channelLinks: { channel: 'channel', did: 'did', appDid: 'appDid', status: 'status', scopes: 'scopes', id: 'id' },
   }));
   vi.doMock('@imajin/logger', () => ({
     createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),

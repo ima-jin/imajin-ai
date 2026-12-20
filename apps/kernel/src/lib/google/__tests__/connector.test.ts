@@ -37,6 +37,7 @@ vi.mock('@/src/db', () => {
         },
       }),
     },
+    connectors: { ownerDid: 'ownerDid', provider: 'provider', purpose: 'purpose', channel: 'channel', connectorDid: 'connectorDid', slot: 'slot', status: 'status', scopes: 'scopes' },
     channelLinks,
     googleWorkspaceState: { ownerDid: 'ownerDid', slot: 'slot' },
   };

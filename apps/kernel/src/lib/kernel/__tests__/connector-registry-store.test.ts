@@ -342,10 +342,10 @@ describe('syncConnectorRegistrationScopes', () => {
     expect(conflictSets[0]).toMatchObject({ scopes: [] });
   });
 
-  it('fails open, because channel_links is authoritative and was already written', async () => {
+  it('propagates an authority snapshot write failure', async () => {
     insertMock.mockImplementationOnce(() => { throw new Error('deadlock detected'); });
 
-    await expect(syncConnectorRegistrationScopes(OWNER, 'xai', ['xai:infer'])).resolves.toBeUndefined();
+    await expect(syncConnectorRegistrationScopes(OWNER, 'xai', ['xai:infer'])).rejects.toThrow('deadlock detected');
   });
 
   it('skips a provider the static registry does not know', async () => {

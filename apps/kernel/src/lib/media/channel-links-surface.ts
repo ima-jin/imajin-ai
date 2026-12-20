@@ -8,6 +8,8 @@ import { and, eq, inArray, like } from "drizzle-orm";
 import { parseFrontmatter } from "./frontmatter";
 import { forEachSequential } from "../async/sequential";
 import { connectionSlot } from "../kernel/connection-slots";
+import { getConnector } from "../kernel/connector-registry";
+import { syncConnectorRegistrationScopes } from "../kernel/connector-registry-store";
 import {
   registerProjectionSurface,
   type ProjectionContext,
@@ -89,6 +91,22 @@ interface ManifestConnector {
   /** Connector channel label — `auth.channel_links.channel`. */
   channel: string;
   slot: string;
+}
+
+/** Only the connector's own grants project into its registry authority. */
+async function syncRegistryScopes(ctx: ProjectionContext, connector: ManifestConnector): Promise<void> {
+  if (getConnector(connector.channel)?.connectorDid !== connector.appDid) return;
+  const rows = await db.select({ scopes: channelLinks.scopes }).from(channelLinks).where(and(
+    eq(channelLinks.did, ctx.ownerDid),
+    eq(channelLinks.channel, connector.channel),
+    eq(channelLinks.appDid, connector.appDid),
+    eq(channelLinks.slot, connector.slot),
+    eq(channelLinks.status, "active"),
+  ));
+  const scopes = [...new Set(rows.flatMap(row =>
+    Array.isArray(row.scopes) ? row.scopes.filter((scope): scope is string => typeof scope === "string") : [],
+  ))];
+  await syncConnectorRegistrationScopes(ctx.ownerDid, connector.channel, scopes, connector.slot);
 }
 
 /**
@@ -278,6 +296,7 @@ export const channelLinksSurface: ProjectionSurface = {
       return scope !== null && !releasedSet.has(scope);
     });
     await revokeLinkRows(ctx, stale);
+    await syncRegistryScopes(ctx, connector);
   },
 
   async remove(ctx, removedFields) {
@@ -307,6 +326,7 @@ export const channelLinksSurface: ProjectionSurface = {
       );
 
     await revokeLinkRows(ctx, activeRows);
+    await syncRegistryScopes(ctx, connector);
   },
 };
 

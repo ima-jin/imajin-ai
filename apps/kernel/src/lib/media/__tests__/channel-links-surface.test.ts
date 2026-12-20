@@ -12,14 +12,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 type Row = Record<string, unknown>;
 
 const h = vi.hoisted(() => {
-  const state: { channelRows: Row[]; assetMetadata: Record<string, unknown> } = {
+  const state: { channelRows: Row[]; registryRows: Row[]; assetMetadata: Record<string, unknown> } = {
     channelRows: [],
+    registryRows: [],
     assetMetadata: { kind: 'scope-manifest' },
   };
 
   // Field-id markers double as the table identity (referential equality) AND
   // the column names the predicate evaluator reads off a row.
   const F = {
+    connectors: Object.fromEntries(['ownerDid', 'provider', 'purpose', 'channel', 'connectorDid', 'slot', 'status', 'scopes'].map(key => [key, key])),
     assets: { id: 'id', metadata: 'metadata' },
     channelLinks: {
       id: 'id',
@@ -41,6 +43,8 @@ const h = vi.hoisted(() => {
     switch (pred.op) {
       case 'eq':
         return row[pred.col as string] === pred.val;
+      case 'ne':
+        return row[pred.col as string] !== pred.val;
       case 'and':
         return (pred.preds ?? []).every((p) => match(row, p));
       case 'like': {
@@ -56,6 +60,7 @@ const h = vi.hoisted(() => {
   };
 
   const resolve = (table: unknown, pred: Pred | undefined): Row[] => {
+    if (table === F.connectors) return state.registryRows.filter(r => match(r, pred));
     if (table === F.assets) return [{ metadata: state.assetMetadata }];
     if (table === F.channelLinks) return state.channelRows.filter((r) => match(r, pred));
     return [];
@@ -73,6 +78,11 @@ const h = vi.hoisted(() => {
     insert: (table: unknown) => ({
       values: (v: Row) => ({
         onConflictDoUpdate: ({ set }: { set: Row }) => {
+          if (table === F.connectors) {
+            const existing = state.registryRows.find(row => row.ownerDid === v.ownerDid && row.provider === v.provider && row.purpose === v.purpose && row.slot === v.slot);
+            if (existing) Object.assign(existing, set);
+            else state.registryRows.push({ ...v });
+          }
           if (table === F.channelLinks) {
             const key = `${v.channel}|${v.channelUid}|${v.appDid}`;
             const existing = state.channelRows.find(
@@ -102,10 +112,11 @@ const h = vi.hoisted(() => {
   return { state, F, db };
 });
 
-vi.mock('@/src/db', () => ({ db: h.db, assets: h.F.assets, channelLinks: h.F.channelLinks }));
+vi.mock('@/src/db', () => ({ db: h.db, assets: h.F.assets, connectors: h.F.connectors, channelLinks: h.F.channelLinks }));
 
 vi.mock('drizzle-orm', () => ({
   eq: (col: unknown, val: unknown) => ({ op: 'eq', col, val }),
+  ne: (col: unknown, val: unknown) => ({ op: 'ne', col, val }),
   and: (...preds: unknown[]) => ({ op: 'and', preds }),
   like: (col: unknown, val: unknown) => ({ op: 'like', col, val }),
   inArray: (col: unknown, vals: unknown[]) => ({ op: 'in', col, vals }),
@@ -153,6 +164,7 @@ function activeRow(scope: string): Row {
   return {
     id: `clink_${ASSET_ID}_${scope.replaceAll(':', '_')}`,
     channel: 'github',
+    slot: 'primary',
     channelUid: uid(scope),
     did: OWNER,
     appDid: CONNECTOR,
@@ -166,6 +178,7 @@ function activeRow(scope: string): Row {
 beforeEach(() => {
   vi.clearAllMocks();
   h.state.channelRows = [];
+  h.state.registryRows = [];
   h.state.assetMetadata = { kind: 'scope-manifest' };
   vi.mocked(readFile).mockResolvedValue(MANIFEST_HEADER as never);
 });
@@ -209,6 +222,9 @@ describe('channelLinksSurface — apply (grant + footprint reconcile)', () => {
     await channelLinksSurface.remove(namedCtx, ['github:read']);
     expect(primary.status).toBe('active');
     expect(h.state.channelRows.find((row) => row.slot === 'artifact')?.status).toBe('revoked');
+    expect(h.state.registryRows).toEqual([
+      expect.objectContaining({ ownerDid: OWNER, provider: 'github', slot: 'artifact', scopes: [] }),
+    ]);
   });
   it('materializes one ACTIVE row per released scope, with only the released scopes', async () => {
     await channelLinksSurface.apply(ctx, {
@@ -220,6 +236,7 @@ describe('channelLinksSurface — apply (grant + footprint reconcile)', () => {
     expect(active).toHaveLength(2);
     expect(active.map((r) => (r.scopes as string[])[0]).sort()).toEqual(['github:read', 'github:write']);
     expect(active.every((r) => r.appDid === CONNECTOR && r.did === OWNER)).toBe(true);
+    expect(h.state.registryRows[0]).toMatchObject({ ownerDid: OWNER, scopes: ['github:read', 'github:write'] });
   });
 
   it('footprint-reconciles: revokes an active row whose scope is no longer released + publishes', async () => {
@@ -264,6 +281,7 @@ describe('channelLinksSurface — remove (revoke on delete, #1208)', () => {
 
     expect(row.status).toBe('revoked');
     expect(row.revokedAt).toBeInstanceOf(Date);
+    expect(h.state.registryRows[0].scopes).toEqual([]);
     expect(mockPublish).toHaveBeenCalledTimes(1);
     const [type, envelope] = mockPublish.mock.calls[0] as unknown as [string, { payload: Record<string, unknown> }];
     expect(type).toBe('channel.link.revoked');

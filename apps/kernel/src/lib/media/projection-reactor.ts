@@ -388,7 +388,9 @@ export const projectReactor: ReactorHandler = async (event: BusEvent) => {
   // copy even public legal fields into article metadata or another projection.
   if (data.kind === "legal-entity") return;
   const fields = Object.keys(releasePolicy);
-  if (fields.length === 0) return; // No gated fields declared → no-op.
+  // An empty scope manifest withdraws its previous footprint, including the
+  // registry snapshot. Other document kinds retain their no-op semantics.
+  if (fields.length === 0 && data.kind !== "scope-manifest") return;
 
   const ctx: ProjectionContext = {
     assetId: event.subject,

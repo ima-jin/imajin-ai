@@ -486,10 +486,11 @@ export async function publishConnectorScopeManifest(opts: {
 
   // Refresh the consolidated registry's scope snapshot (#1924). `channel` is
   // the connector's registry id by convention (pinned by the #1253 projection
-  // test), so it is the provider key. Never throws — the authoritative
-  // channel_links rows above are already written, and a projection failure
-  // must not turn a successful publish into a 500.
-  await syncConnectorRegistrationScopes(ownerDid, channel, scopes, slot);
+  // test), so it is the provider key. A failed authority write must propagate.
+  // External-client consent is not authority to use the connector itself.
+  if (!appDid || appDid === connectorDid) {
+    await syncConnectorRegistrationScopes(ownerDid, channel, scopes, slot);
+  }
 
   return assetId;
 }

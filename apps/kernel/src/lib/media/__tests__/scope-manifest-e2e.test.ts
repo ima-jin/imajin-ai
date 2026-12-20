@@ -26,16 +26,19 @@ import { readFileSync } from 'node:fs';
 type Row = Record<string, unknown>;
 
 const h = vi.hoisted(() => {
-  const state: { channelRows: Row[]; assetMetadata: Record<string, unknown> } = {
+  const state: { channelRows: Row[]; registryRows: Row[]; assetMetadata: Record<string, unknown> } = {
     channelRows: [],
+    registryRows: [],
     assetMetadata: { kind: 'scope-manifest' },
   };
 
   const F = {
+    connectors: Object.fromEntries(['ownerDid', 'provider', 'purpose', 'channel', 'connectorDid', 'slot', 'status', 'scopes'].map(key => [key, key])),
     assets: { id: 'id', metadata: 'metadata' },
     channelLinks: {
       id: 'id',
       channel: 'channel',
+      slot: 'slot',
       channelUid: 'channelUid',
       did: 'did',
       appDid: 'appDid',
@@ -52,6 +55,8 @@ const h = vi.hoisted(() => {
     switch (pred.op) {
       case 'eq':
         return row[pred.col as string] === pred.val;
+      case 'ne':
+        return row[pred.col as string] !== pred.val;
       case 'and':
         return (pred.preds ?? []).every((p) => match(row, p));
       case 'like': {
@@ -67,6 +72,7 @@ const h = vi.hoisted(() => {
   };
 
   const resolve = (table: unknown, pred: Pred | undefined): Row[] => {
+    if (table === F.connectors) return state.registryRows.filter(r => match(r, pred));
     if (table === F.assets) return [{ metadata: state.assetMetadata }];
     if (table === F.channelLinks) return state.channelRows.filter((r) => match(r, pred));
     return [];
@@ -84,6 +90,11 @@ const h = vi.hoisted(() => {
     insert: (table: unknown) => ({
       values: (v: Row) => ({
         onConflictDoUpdate: ({ set }: { set: Row }) => {
+          if (table === F.connectors) {
+            const existing = state.registryRows.find(row => row.ownerDid === v.ownerDid && row.provider === v.provider && row.purpose === v.purpose && row.slot === v.slot);
+            if (existing) Object.assign(existing, set);
+            else state.registryRows.push({ ...v });
+          }
           if (table === F.channelLinks) {
             const key = `${v.channel}|${v.channelUid}|${v.appDid}`;
             const existing = state.channelRows.find(
@@ -113,10 +124,11 @@ const h = vi.hoisted(() => {
   return { state, F, db };
 });
 
-vi.mock('@/src/db', () => ({ db: h.db, assets: h.F.assets, channelLinks: h.F.channelLinks }));
+vi.mock('@/src/db', () => ({ db: h.db, assets: h.F.assets, connectors: h.F.connectors, channelLinks: h.F.channelLinks }));
 
 vi.mock('drizzle-orm', () => ({
   eq: (col: unknown, val: unknown) => ({ op: 'eq', col, val }),
+  ne: (col: unknown, val: unknown) => ({ op: 'ne', col, val }),
   and: (...preds: unknown[]) => ({ op: 'and', preds }),
   like: (col: unknown, val: unknown) => ({ op: 'like', col, val }),
   inArray: (col: unknown, vals: unknown[]) => ({ op: 'in', col, vals }),
@@ -154,6 +166,7 @@ vi.mock('@imajin/db', () => {
 import { readFile } from 'node:fs/promises';
 import { projectReactor } from '../projection-reactor';
 import { ensureChannelLinksSurfaceRegistered } from '../channel-links-surface';
+import { resolveConnectorRegistryGrant } from '../../kernel/connector-grant-store';
 import type { BusEvent } from '@imajin/bus';
 
 const OWNER = 'did:imajin:owner';
@@ -226,10 +239,38 @@ beforeAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   h.state.channelRows = [];
+  h.state.registryRows = [];
   h.state.assetMetadata = { kind: 'scope-manifest' };
 });
 
 describe('scope manifest end-to-end (#1209): grant → gate → revoke → re-grant by file edit', () => {
+  it.each([OWNER, 'did:imajin:organization'])('refreshes live registry authority after file edits without a scope publish, for %s', async ownerDid => {
+    const changed = { ...event(), issuer: ownerDid };
+    const identity = { provider: 'github', channel: 'github', connectorDid: CONNECTOR };
+    const allowed = () => resolveConnectorRegistryGrant(identity, ownerDid, 'github:write');
+    vi.mocked(readFile).mockResolvedValue(FIXTURE as never);
+    await projectReactor(changed, {});
+    expect(await allowed()).toBe(true);
+
+    vi.mocked(readFile).mockResolvedValue(MANIFEST_WITHOUT_WRITE as never);
+    await projectReactor(changed, {});
+    expect(await allowed()).toBe(false);
+    expect(h.state.channelRows).toHaveLength(2);
+    expect(h.state.registryRows).toHaveLength(1);
+
+    vi.mocked(readFile).mockResolvedValue(FIXTURE as never);
+    await projectReactor(changed, {});
+    expect(await allowed()).toBe(true);
+
+    // No declarations remain: this used to hit the reactor's early return.
+    const empty = `---\nkind: scope-manifest\nconnector: "${CONNECTOR}"\nchannel: github\nrelease: {}\n---\n`;
+    vi.mocked(readFile).mockResolvedValue(empty as never);
+    await projectReactor(changed, {});
+    expect(await allowed()).toBe(false);
+    expect(h.state.registryRows[0].scopes).toEqual([]);
+    expect(h.state.channelRows).toHaveLength(2);
+    expect(h.state.channelRows.every(row => row.status === 'revoked')).toBe(true);
+  });
   it('grant: only released scopes materialize as ACTIVE channel_links rows', async () => {
     vi.mocked(readFile).mockResolvedValue(FIXTURE as never);
 
