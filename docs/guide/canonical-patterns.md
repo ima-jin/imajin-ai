@@ -87,6 +87,23 @@ for its current implementation. External apps use published SDKs and the
 or direct SQL against another service's tables.
 
 ## Connector lifecycle and app-facing invocation
+Token-paste, static-secret and OAuth factory grant gates share
+`resolveConnectorRegistryGrant` in
+`apps/kernel/src/lib/kernel/connector-grant-store.ts`. It reads the active
+registry installation pinned to owner, provider, purpose, channel, connector
+DID and slot, never falling back to legacy links on absence or storage error.
+Scope-manifest apply/remove reconciles that snapshot, including empty manifests;
+authority-write failure propagates. The data-only cutover migration preserves
+credentials, leases, provenance and revoked/removed history. Other legacy
+readers and channel-link uses still exist; this is not authority to retire
+the table or delete rows.
+
+`node scripts/ci-guard-connector-encodings.mjs` warns on new hand-built credential
+field expressions against its frozen reviewed baseline. It emits fixed
+namespace categories and path/line, not values. It is bounded syntax analysis,
+not an authority proof or completed connector-grammar convergence; tool failures
+remain visible and the CI step is advisory.
+
 Generic remote OAuth MCP connections use `remote-mcp.ts` and
 `remote-mcp-protocol.ts` in `apps/kernel/src/lib/kernel/`, exposed on
 `/connections/api/upstreams/mcp`. Reuse native connector owner management,

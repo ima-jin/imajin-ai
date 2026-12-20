@@ -26,8 +26,8 @@
 
 - **[Canonical Patterns](./canonical-patterns.md)** — the one correct primitive for each seam (auth, settlement, .fair, checkout identity). Read before writing code at a primitive boundary; do not re-implement these inline.
 - **[Legal entity and sealed bank details](../../apps/kernel/README.md#attribution-payments-and-private-records)** — distinct private-record and per-field disclosure contracts; no generic media/vault shortcut.
-- **[Corpus ownership and credentials](../../apps/corpus/README.md)** — owner-DID partitions, live member reads/owner-admin writes, scoped agent delegation, continuous sync and retained evidence.
-- **[Remote OAuth MCP](../remote-mcp-connectors.md)** — separate OAuth and exact tool approval for one agent, sealed custody and live revocation.
+- **[Corpus ownership and credentials](../../apps/corpus/README.md)** — layered org/own retrieval, checked owner labels, denied-layer metadata, live member authority, continuous sync and retained evidence.
+- **[Remote OAuth MCP](../remote-mcp-connectors.md)** — separate tool approval, signed call evidence, org-signed observed-not-authored logs, sealed custody and live revocation.
 - **[Channel and hosted-chat admission](../../apps/kernel/README.md#personal-owner-channel-linking)** — personal-owner bot links versus per-message owning-org membership.
 - **[Database consumer policy](../../packages/db/README.md)** — server/browser entries, vault initialization and the combined process connection budget; source support is not fleet rollout.
 - **[Kernel integration](../../apps/kernel/README.md#attribution-payments-and-private-records)** — recipient-organization payer control, private-record disclosure and current settlement boundaries.
@@ -51,6 +51,8 @@
 - **[Model and connector discovery](../../apps/kernel/README.md#connectors-and-inference)** — owner-curated offers, known/null limits and metadata-only delegated connector diagnostics.
 - **[Usage evidence](../DEVELOPER.md#incurred-only-cost-reports)** — gateway observations, explicit dormant readers, native local-compute quantities, separate billed statements and disabled audit-gated public cost.
 - **[Business owner boxes](../../deploy/owner-box/README.md)** — one-time encrypted claim, pinned-template installation, derived readiness cards, profile SSH keys and owner-confirmed tailnet access; distinct from Local key downloads.
+- **[Business Agents](../../apps/kernel/README.md#business-instances-and-owner-boxes)** — member read/chat, owner/admin requested lifecycle and incurred/unpriced spend, not runtime health.
+- **[Warp dispatch](../../apps/kernel/README.md#operator-lanes)** — principal-registered exact worker selection, environment independence and no hosted retry.
 - **[OpenClaw browser access](../../deploy/openclaw/README.md)** — Imajin sign-in, live owner/operator admission, loopback gateway and explicit device pairing.
 - **[Agent GitHub access](../agents/github-git-read-proxy.md)** — plugin-only grant-bound mint/cache, UID-authenticated messenger transport, explicit credential audiences, slot dependency warnings and signed HTTP outcomes; live rollout remains separate.
 
@@ -64,6 +66,7 @@
   service specifications. Fetch the owning service's live spec for schemas,
   authentication and errors; a contract is not a deployment inventory or permission grant.
 - **Platform concepts and integration flows:** [llms-full.txt](../../apps/kernel/public/llms-full.txt).
+- **[Spec search](https://jin.imajin.ai/spec/search?q=capability):** literal public contract search with source links, unavailable-service reporting and recipient-bound reach discovery.
 
 ---
 

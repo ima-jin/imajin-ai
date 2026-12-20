@@ -8,7 +8,7 @@ service. Local source setup is not evidence of production readiness.
 
 ## Prerequisites and isolated workspace
 
-Use Node.js 22 or newer, the pnpm release pinned in root `package.json`, Bash and
+Use Node.js 22.24.0 as pinned in root `package.json`, its pinned pnpm release, Bash and
 PostgreSQL client tools with access to an isolated development database. Windows
 contributors need a compatible Bash environment for repository scripts. Some
 crypto/deploy tests also require OpenSSH clients and Python.
@@ -20,6 +20,14 @@ Install from the lockfile without editing package versions:
 pnpm install --frozen-lockfile --loglevel=error
 bash scripts/setup-local.sh --help
 ```
+
+The [prewarmed Warp image](../infra/warp/README.md) pins the toolchain and
+provides a lockfile-warmed pnpm store. Its owner must publish the image, make
+GHCR visibility public and select the reviewed SHA image in the environment;
+source/build fixtures alone do not prove anonymous pulls or faster complete
+setup. Use copy-import mode and the image's shared store, without a store-dir
+override. Real setup still runs lifecycle scripts; offline dependency retrieval
+is not a complete setup benchmark.
 
 ## Local setup
 
@@ -131,6 +139,12 @@ fallbacks. See the live [auth spec](https://jin.imajin.ai/auth/api/spec).
 
 ## Interactive Runs on /jin
 
+Personal agent/Keys/owner-box panels pause when another acting identity is
+selected; node vault cards require the node DID, not an arbitrary org. Denied
+projection/vault polling stops on 401/403 rather than repeatedly requesting
+personal data in org context. Switch identity or use the applicable retry;
+this does not relax any route authorization.
+
 The Runs lane uses the existing principal-scoped loop registry, not a harness
 API. Threads are a lineage tree; Blocked-on-you combines blocked loops and the
 same pending approval cards shown in the operator Inbox. Opening a thread shows
@@ -231,6 +245,12 @@ this demonstrates polling and grouping, not a live plugin/gateway round trip.
 ## Incurred-only cost reports
 
 The cost report is **our meter**, not an invoice reader. It keeps `usage.incurred` separate from `usage.billed`: incurred reports do not add billed readers, balance polling or receipt ingestion.
+Passthrough emitters publish signed system-class receipts; the existing usage
+reactor materializes rows asynchronously by stable usage ID. Duplicate delivery
+does not repeat spend. Transactions and daily balance debits remain inline,
+not replayed reactor work. Publishing is nonblocking/fail-open for completions;
+`usage_publish_failed` counts a failure, never an unsigned row fallback.
+Allow for projection lag; a missing row does not establish no usage or no debit.
 Compare the meter report with the separate billed/reconciliation view over the
 same period; vendor statements keep their own calendar boundaries.
 Discover the contract at `/usage/api/spec` (`apps/kernel/api-spec/usage.yaml`).

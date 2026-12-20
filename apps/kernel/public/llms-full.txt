@@ -65,7 +65,11 @@ Slots show provider/account identity and owner-scoped live grant links without c
 
 Postman permits reviewed saved-data reads at its fixed target. App upstreams bind exact destinations and method/path ceilings, with optional whole `{name}` positive-integer segments of 1–20 digits. Invalid segments refuse. Operation counts, query/PARAM consent and concrete signed paths use one binding; changes require reconnection. Writes need separate scope/reason. Redirects and credential echoes refuse; custody stays kernel-only, with no DB transaction across egress. Admitted outcomes retain signed metadata; admission refusals do not.
 
-Remote OAuth MCP instead binds one agent, scopes and separately approved exact tools; absent `readOnlyHint` means write/unclassified. Live owner-issued `remote-mcp:read`, plus write authority for writes, gates each call. Sealed tokens never reach agents; revoke stops new calls, not admitted exchanges. See [remote MCP](https://github.com/ima-jin/imajin-ai/blob/main/docs/remote-mcp-connectors.md).
+Remote OAuth MCP binds one agent to separate OAuth/exact-tool approvals and live owner-issued read/write grants. Tokens remain kernel-sealed; revoke stops new calls, not admitted exchanges. Node-signed requested/outcome pairs retain agent, owner, grants, original JSON arguments and exact-byte response hash/size/completeness, not response content. Never put secrets in arguments. Recording failure blocks egress or withholds results without replay; an unmatched request is not proof of non-execution.
+
+Org-admin outside-log adapters instead use purpose-bound org signing custody for metadata-only **observed**, never source-authored records. Complete snapshots detect changed/missing/reordered history, append divergence and pause until the original prefix returns. Retained reads survive connection revocation. The [remote MCP guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/remote-mcp-connectors.md) owns setup and limits.
+
+Tailscale OAuth projects opted-in tagged devices only. Verified webhooks and fifteen-minute polls expose stale freshness after three missed intervals or immediately on revoke. Live `tailscale:read` grants inventory, not enrollment or policy writes.
 
 Vault node-sealed and delegation-grant custody have different limits. Optional external-owner custody is not a universal deployment posture. Seal credentials only through documented controls, never source, chat, commands or logs.
 
@@ -115,50 +119,17 @@ Before privileged passthrough install, the scripts, release metadata and all anc
 
 ### Business-owned instances and owner boxes
 
-The business instance registry projects sequence-linked signed lifecycle history,
-with a distinct agent DID and business-subject Tier 0 key custody. Human
-owner/admin business context controls desired lifecycle; a requested start is
-not proof of deployment and `serviceOf` is not a grant. Destroy hides the active
-instance but retains identity, encrypted key and history. Generic vault fetch
-does not export instance keys.
+Business profile **Agents** shows template, target, requested state and all-time incurred USD, with unpriced usage separate. Live members list/chat; authorized human owners/admins publish signed create/start/stop/destroy requests. Post-write/five-second refresh clears private state on read failure. Requested lifecycle is not runtime health or execution; destroy retains DID, sealed key and history.
 
-The current human business owner signs the box's ten-minute console code on
-`/jin`; only the bound box can decrypt its one-time exchange. The runner commits
-the identity through stdin into OpenClaw's local store before install polling.
-The store's SQLite value is not cryptographically encrypted at rest: protect the
-disk and backups. Lost delivery before custody commit cannot be retried as a
-second export. Templates receive only an opaque `store` or `exec` SecretRef,
-copied unchanged into the plugin identity map, never key material or a key path.
+Personal `/jin` agent/Keys/owner-box cards pause under another acting identity. Node vault cards require the node DID; denied polling stops without relaxing route authorization.
 
-The runner fetches the selected template at a full commit SHA under existing
-PAT-bound GitHub grants. The template owns unprivileged installation steps;
-agent-signed observations and kernel receipts bind the same selection/request/run.
-Unchanged selections do not rerun scripts; explicit redeploy/ref changes do.
-`/jin` owner-box cards derive readiness from signed `label/check/fix/who`
-declarations and fresh observations. Plain steps are not Ready; stale, failed,
-future or missing checks are Pending. A new run invalidates prior success.
-Public `/spec` advertises kinds, not private resolved state or action authority;
-the current renderer is React, not OpenUI.
+Owner-box keys use business-subject Tier 0 custody, never a Local download or generic vault export. The current human business owner approves a ten-minute box-bound code; only that box decrypts the one-time exchange. The runner commits to OpenClaw's local store before polling; templates receive opaque SecretRefs, not keys. SQLite store values are not encrypted at rest: protect disk/backups. Loss before custody commit has no second export.
 
-Profile SSH keys are replaced as an exact current set on redeploy, retaining
-signed add/remove history. Tailnet enrollment is sealed before claim approval,
-box-encrypted and consumed through a private temporary file, never argv/env.
-Imajin does not edit tailnet policy. Signed access steps plus the live expiring
-provider require owner-confirmed ingress; a local SSH banner or historical `ok`
-is insufficient. This does not open public port 22, change the runner's non-login
-shell or provide SSH certificates. Follow the
-[owner-box runbook](https://github.com/ima-jin/imajin-ai/blob/main/deploy/owner-box/README.md);
-source support is not fresh-VM/chat or owner-login acceptance.
+Full-SHA PAT-bound templates own unprivileged steps; signed observations bind each run. Only changed refs or explicit redeploy rerun them. `/jin` readiness requires fresh declared checks, never stored progress; public discovery confers no action authority.
 
-The separate [Control UI proxy](https://github.com/ima-jin/imajin-ai/blob/main/deploy/openclaw/README.md)
-uses Imajin's code/state sign-in and live owner or scoped `runtime:operate`
-admission. Consent alone does not authorize access. HTTP reauthorizes per request;
-WebSockets recheck every fifteen seconds with a ten-second timeout and disconnect
-on revocation/outage. HTTPS ingress targets the proxy, never public gateway ports.
-Identity headers are rebuilt; loopback trust includes local processes, and device
-pairing remains an explicit operator action.
-Its current setup uses an existing protected key file, not the claimed box's
-SecretRef; do not export an instance key to bridge these separate installers.
+Redeploy replaces profile SSH keys with retained history. Enrollment uses pre-claim sealed box custody and a private temporary file, never argv/env or tailnet policy edits. Access needs fresh signed observations and expiring owner confirmation, not local listening. See the [owner-box runbook](https://github.com/ima-jin/imajin-ai/blob/main/deploy/owner-box/README.md) for shell/port/certificate limits.
+
+The separate [Control UI proxy](https://github.com/ima-jin/imajin-ai/blob/main/deploy/openclaw/README.md) requires sign-in, live owner/scoped runtime authority, consent and device pairing. Gateways stay loopback; rebuilt attribution still trusts local processes. HTTP/WebSocket rechecks refuse revocation/outage. Its protected key file is not box SecretRef support; never export an instance key to bridge them.
 
 ### Build an app
 
@@ -172,25 +143,21 @@ The personal configured human operator can Restore a cleared app through a revok
 
 ### Discover models and connector authority
 
-`GET /infer/v1/self` returns the agent's identity, usable models, inference routes, authority, grant status and fixing controls. Read-only MCP/HTTP rows reuse tool-call authorization predicates, including `authorizedScopes`, without probing credentials. Inference scope is not tool authority. The `?agents=1` operator view backs serving-agent cards on `/jin` and requires a direct authorized principal session; it does not expose agents' private connectors.
+The [inference spec](https://jin.imajin.ai/infer/api/spec) owns self-discovery of identity, usable models, grants, routes and fixing controls. MCP/HTTP rows reuse live tool predicates without credential probes; inference scope is not tool authority. App-token `delegatedConnectors` groups live grants/providers with issuer, scopes, pins and safe usable/denied reasons, never secrets. Token ceilings, audiences and conflicting/unavailable pins remain enforced. Store unavailability is explicit, not empty success; metadata is not provider or plugin-card acceptance.
 
-Inference accepts `X-Imajin-Speaker-Reference` or `turnSpeakerReference`, never raw DIDs. Recent chat references require bot membership; channel receipts recheck org membership or personal-owner binding. References expire after fifteen minutes; invalid ones warn and continue speakerless. Human delegation needs audience-matching `intent-capture:write`. Key order is speaker personal → agent own → speaker org grant → authorized org; speakerless uses agent own → authorized org. Existing refusals remain; recorded speaker/source/reference and `incurred.bySpeaker` do not change billing ownership.
+Verified recent chat/channel references select speaker personal → agent own → speaker org grant → authorized org credentials; speakerless turns omit human lanes. Raw DIDs cannot select keys. Invalid references warn and continue speakerless; references expire after fifteen minutes. Human delegation needs audience-matching `intent-capture:write`. Recorded speaker/source/reference and by-speaker totals do not change billing to the credential owner. Intention read/write scopes are distinct from `infer:*`, with exact same-verb legacy aliases.
 
-Intention tools use `intent-capture:read`/`intent-capture:write`, not `infer:*`. Legacy names are same-verb aliases; consent/refresh stays canonical.
+Current human controllers manage write-only agent keys in verified personal/org context; inputs clear before requests, metadata exposes no values, removal retains tombstones and legacy attribution stays unknown. Stored org fallback and Warp `not-probed` diagnostics are not credential tests. `/jin` personal cards pause under org context; separate authorized operator projections are not agent delegation.
 
-**Keys** shows sealed/absent/pending metadata, org fallback, retained history and turn attribution; legacy gaps stay unknown. Current human controllers manage write-only keys in verified personal/org context; inputs clear before requests and removal retains tombstones. Org Warp diagnostics reuse dispatch's live primary-slot policy without unseal/probes. Metadata is not account/billing proof.
+Owners curate Offered models plus the always-included default; org consumers use org preferences, and delegated edits refuse. Unconfigured cards seed newest undated aliases on first successful owner discovery; rotation preserves curation. Context/output limits prefer provider metadata then independent family fallbacks, null when unknown. Offers change discovery, not authorization, prices or priority.
 
-App-token `delegatedConnectors` groups the authenticated grantee's live grants/providers with issuer, scopes, pinned slot and safe usable/denied reasons. Token ceilings, audiences and pins remain enforced without primary fallback. `delegatedConnectorsStatus` distinguishes empty results from sanitized store unavailability while retaining identity/models/own rows. No credential reads, probes, provider calls or last-used writes occur. This metadata is neither external acceptance nor plugin-card proof; the inference spec owns the response schema.
+The [passthrough](https://github.com/ima-jin/imajin-ai/blob/main/packages/openclaw-infer-passthrough/README.md) uses refreshed agent credentials, never a shared/personal/direct-provider fallback after refusal. Usage rows project asynchronously from signed system receipts with stable IDs and retained attribution/unknown/zero/error semantics. Replay never repeats unchanged inline transactions or daily balance debits. Nonblocking publish failure leaves completions served and signals `usage_publish_failed`, without unsigned fallback; absent usage is not proof of no debit.
 
-Owners curate Offered models separately from the default; discovery includes both, even for an empty list or unavailable default. Unconfigured cards seed newest undated family aliases on first successful owner discovery; reads/rotation preserve curation. Org-held consumers use the org's preferences and delegated edits refuse. `imajin.contextWindow`/`imajin.maxOutputTokens` prefer provider metadata, then independent family fallbacks, with null for unknowns. Curation changes discovery, not model authorization, pricing or priority.
+Kernel Warp dispatch accepts exact principal-registered `host` independently of `environmentId`. Direct human owners/org-admins manage registrations, not ordinary members or agents. Registration is a declaration, not provider permission. Unknown/foreign/reserved targets or unavailable registration refuse without hosted retry. Signed start receipts fill sparse host metadata; `warp_host_mismatch` includes an already-accepted run ID to inspect, not redispatch. External plugin forwarding/live acceptance remain separate.
 
-Use the calling agent's refreshed credential with the [passthrough](https://github.com/ima-jin/imajin-ai/blob/main/packages/openclaw-infer-passthrough/README.md). A configured selector never grants access to another identity's key; there is no agent-mode shared, personal or direct-provider fallback after refusal. Billing reconciliation uses a separate sealed credential and billing scope; incurred usage is not a complete provider invoice, and missing cost is not evidence of free use.
+Direct OpenClaw usage needs the companion plugin and explicit `openclaw-hooks` authority, excluding Imajin-routed duplicates and retaining a private retry outbox. Health distinguishes silence despite activity or poor seven-day loop joins from idle/unknown/revoked; only Warp has independent activity evidence. Claude Code/NanoClaw default dormant and refuse ingest until explicitly activated. Local compute uses host/service DIDs and native quantities, not hardware prices.
 
-OpenClaw turns need the companion emitter and explicit `openclaw-hooks` authority; agent/session/external IDs and cache counts exclude duplicate Imajin calls. Retries use a private outbox. Health flags silence despite activity or <90% seven-day loop joins; idle/unknown/revoked differ and only Warp has independent activity evidence. Claude Code/NanoClaw default dormant: idle inventory, refused ingest, no Spend coverage; existing choices and signed status history remain.
-
-Local compute uses host/service DIDs, native quantities and zero USD, not hardware pricing or duplicate gateway traffic. Public cost publication stays off pending a reviewed green audit and opt-in for its exact DID; signed daily-rollup totals do not certify coverage. See the [usage spec](https://jin.imajin.ai/usage/api/spec) and [metering guide](https://github.com/ima-jin/imajin-ai/blob/main/packages/usage-emitter-local-compute/README.md).
-
-Warp enterprise/Kimi global-USD statements populate provider-wide `usage.billed` (`model: null`), never invented model allocation. Separate sealed billing keys and grants are required. Warp needs enterprise reporting and retained rates; Kimi needs a verified-org Admin billing key, UTC+8 periods, 07:00 delay and outer fees. Settled day/month ingestion is idempotent; absent data stays absent. [Cost reporting](https://github.com/ima-jin/imajin-ai/blob/main/docs/DEVELOPER.md#incurred-only-cost-reports) owns eligibility and live-evidence limits.
+Warp enterprise and Kimi global-USD statements use separate sealed billing credentials/grants and retain vendor rate/timezone evidence. Provider-wide billed rows never invent model allocation; incurred estimates are not invoices. Public cumulative cost stays off pending a reviewed green audit and exact-DID opt-in. Follow [cost reporting](https://github.com/ima-jin/imajin-ai/blob/main/docs/DEVELOPER.md#incurred-only-cost-reports) and the [usage contract](https://jin.imajin.ai/usage/api/spec), not a claim of live coverage.
 
 ### Clone, fetch, push and call GitHub APIs
 
@@ -202,17 +169,23 @@ Use [setup](https://github.com/ima-jin/imajin-ai/blob/main/docs/DEVELOPER.md), [
 
 DB separates server vault URLs from pure browser constants. `DB_POOL_MAX`: default 1, range 1–5; PM2 listener 5, cron 1, separate reaper. Fleet budget is a target, not rollout proof.
 
-Corpus is private, with registry-resolved owner groups. Auth-enabled human members/maintainers read; owners/admins write. Uncached removal/suspension applies next request; independent owner grants coexist. Agents need scoped target-bound member delegation. Acting-org defaults retain the human role check; Record keeps actor/principal/member.
+Corpus uses registry-resolved owners and live human auth-service membership: members/maintainers read, owners/admins write; independent owner grants coexist. Agents need scoped target-bound member delegation. Acting-org selectors do not promote members, and removal is checked next call with actor/principal/member evidence retained.
 
-Corpus edits signed source intervals (default 15 minutes, range 1–10080) and shows success/error. One daemon checks every ten seconds, serializing scheduled/manual/webhook work per owner/source with one trailing pass. Kernel relays raw GitHub bytes; corpus caps 2 MiB and verifies HMAC-SHA256 before parsing using only `corpus.github-webhook` vault custody. Background work uses its bootstrap DID with live owner write/connector grants, never a human session.
+Default HTTP/MCP search layers member orgs, explicit grants and the acting principal's own corpus, or ordered deduplicated `ownerDids` (1–20 DIDs, mutually exclusive with `onBehalfOf`). Every layer checks authority before transport. Denials expose only owner/scope/status; authorized hits/freshness carry checked partition/source labels. Within-index rank fusion prefers earlier owners at equal rank under one global budget. Explicit `onBehalfOf` keeps single-owner responses/403 refusals, not partial layered results. Another member's personal corpus is never discovered through membership.
 
-Decision-filtered search uses BM25 and returns cards/ruled lines with verbatim quotes, dates, authors, permalinks and open-card age. Only unique normalized same-thread subjects link cards to rulings; ambiguity remains unlinked. Old revisions remain stored but hidden. Historical decisions need a full crawl or thread re-ingestion; an incremental cursor alone does not backfill unchanged threads.
+The [corpus runbook](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md) owns signed sync intervals, single-writer scheduling, private bootstrap/grant authority and raw-body vault-authenticated webhooks. Decision-filtered BM25 returns verbatim cards/rulings and unambiguous same-thread links; retained old revisions stay hidden. Historical decisions require a full crawl or thread re-ingestion, not just incremental sync.
 
 [Relay index hints](https://github.com/ima-jin/imajin-ai/blob/main/docs/relay-dfos-peer-admission.md) lag; verify signed proofs separately.
 
 ## Service specifications
 
 These links derive from checked-in service definitions and their spec handlers, not deployment inventory or permission. Substitute your node's origin. Specs are the route catalogue, not this guide. The git transport's dedicated runbook supplements the GitHub OAuth spec.
+
+[Spec search](https://jin.imajin.ai/spec/search?q=capability) searches public
+root/connector/service operations literally, returning source links, matching
+fields, existing `x-ui` and unavailable services. No caller credentials are
+forwarded. Reach selection stays recipient-bound with no catalogue fallback;
+page/control population and external plugin delivery remain separate.
 
 - [Auth API](https://jin.imajin.ai/auth/api/spec).
 - [Calendar API](https://jin.imajin.ai/calendar/api/spec).
@@ -232,9 +205,9 @@ These links derive from checked-in service definitions and their spec handlers, 
 - [Tailscale API](https://jin.imajin.ai/tailscale/api/spec).
 - [Usage API](https://jin.imajin.ai/usage/api/spec).
 - [Vault API](https://jin.imajin.ai/vault/api/spec).
-- [Warp API](https://jin.imajin.ai/warp/api/spec): Read-only environment discovery; requires the acting principal's `warp:dispatch` grant and sealed key. Secret values are not disclosed.
+- [Warp API](https://jin.imajin.ai/warp/api/spec): Environment discovery, principal-registered exact worker dispatch and human owner/admin host management.
 
-Corpus has a [service-owned runbook and private spec source](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md). Its public webhook enters through the kernel relay; the daemon and spec remain private.
+Corpus has a [service-owned runbook](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/README.md). Its webhook enters through the kernel relay and its `/spec` is proxied by the public registry for discovery; the daemon itself remains private.
 
 ## Further reading
 

@@ -61,6 +61,16 @@ describes a binding, not membership authority. Destroy hides the instance from t
 active list while retaining its DID, encrypted key and history. A requested start
 is not evidence that a runtime deployed.
 
+Business profiles and their **Agents** tab open
+`/auth/agents/instances?orgDid=<business DID>`. Live human members can list
+instances and open chat; owners/admins with the existing auth-service authority
+can create, start, stop and destroy through signed lifecycle routes. The page
+shows template, target, requested state and all-time incurred USD spend, with
+unpriced usage disclosed separately. It refreshes after writes and every five
+seconds; failed reads clear private data and controls. Personal context is not
+business membership, and removed/non-members or agent delegates cannot use the
+page as a bypass. Requested status is not runtime health or proof a provisioner ran.
+
 For `owner-box` OpenClaw instances, the [owner-box runbook](../../deploy/owner-box/README.md)
 defines cloud-init, claim, installation and access. The current human business
 owner approves the ten-minute console code on `/jin`; owner/admin install authority
@@ -128,6 +138,10 @@ bot this must be its active human owner in the unique accepted, non-retired
 provision (or, without a provision, unique live instance binding), with live
 `infer` assignment. A Telegram allowlist, `senderIsOwner`, command controller
 or `runtime:operate` grant is not channel ownership.
+Agent-capable bot subtypes include `presence`; that does not make a presence
+identity an eligible human sender. Provision records take precedence over
+instance history, including pending/revoked records; no older instance can
+override them or repair ambiguous ownership.
 
 From an authenticated owner TUI/Control UI or a trusted bot-side linking
 handler, take `channelUid` from the verified private Telegram update's sender,
@@ -198,6 +212,14 @@ target-bound `remote-mcp:read`, plus `remote-mcp:write` for writes. Tokens stay
 sealed in kernel custody. Revoke stops new calls and retains signed history;
 already-admitted remote exchanges may finish. Follow the
 [remote MCP guide](../../docs/remote-mcp-connectors.md), not the native MCP toggle.
+
+Admitted calls retain node-signed requested/outcome pairs with the agent,
+acting-for owner, grants, exact tool and original JSON arguments, plus an
+exact-byte response hash/size rather than response content. Do not put secrets
+in arguments. Record failure blocks egress or withholds the result without
+replaying an already-executed tool. The same guide defines org-key-signed
+outside-log witnessing as **observed**, never source-authored: metadata-only
+predecessor chains detect divergence and pause until the original prefix returns.
 
 Imported credential cards show signed metadata read-only, with a copyable grant ID. Rotation keeps consumer and purpose fixed and can propose a new label or expiry; changing consumer requires revoke and a new approved import. Consumer means the agent's signing DID (`identity.did`), not its represented principal (`identity.actAs`). Confirmed owner-authorized revoke/destroy ends every grant, erases recovery wraps and the consumed private staging copy, and retains signed history and a tombstone. Subsequent kernel fetch returns `403 grant_revoked`; client tools may map that error differently.
 
@@ -271,6 +293,13 @@ Legal-entity reads apply per-field disclosure through `getLegalEntity`. Bank ide
 
 `/jin` is summary-first: needs-action sections open, healthy details stay collapsed and available. Inbox and Runs lead; failed or blocked runs precede healthy rows. Agent cards distinguish the signing DID from the represented `actAs` DID.
 
+When acting as another identity, `/jin` pauses personal agent/Keys/owner-box
+cards and asks you to switch to yourself; it does not poll personal-only
+endpoints under the org. Node-admin vault cards require the node identity,
+not an arbitrary org. Projection/vault polling stops after 401/403 until an
+identity/session change or the applicable explicit retry. Route authorization
+is unchanged; the scoped UI is not an authority grant.
+
 Spend and the owner-scoped emitter registry share health evidence: last row, 24-hour/seven-day counts, row-weighted loop join rate and sanitized persisted failure timestamps. Active sources are red for zero rows in 24 hours despite independently observed activity, or less than 90% joined over seven days; idle, unknown and revoked are distinct, not fabricated failures. Only Warp currently has an independent activity reader. Error evidence depends on retained logging; the Spend lane remains operator-only.
 
 Claude Code and NanoClaw readers are seeded dormant unless an existing operator
@@ -289,6 +318,14 @@ reviewed green coverage audit and explicit enablement for its exact DID. Its
 signed daily-rollup aggregate is not a live incurred sum or proof of coverage.
 
 OpenClaw gateway usage requires the companion plugin emitter and explicit operator registration of `openclaw-hooks`. Direct Anthropic, Kimi and Ollama turns carry agent/session/external IDs and optional cache counts into signed `usage.incurred`; the plugin excludes Imajin-routed calls to avoid double counting and retains a private retry outbox. Vendor bills remain separate: Warp enterprise statements and Kimi global-USD daily bills use sealed billing-only keys and live billing grants, never dispatch/inference credentials. Settled-day/month backfill is idempotent, provider-wide and retains rate/timezone evidence, not invented per-model cost. Follow the [usage guide](../../docs/DEVELOPER.md#incurred-only-cost-reports) for prerequisites and limits; source/tests do not establish live timing or loop-match coverage.
+
+Inference passthrough usage rows are asynchronously projected from signed
+system-class `usage.incurred` receipts, not inserted by the emitter. Receipt
+replay uses the stable usage ID without repeating spend. Transactions and daily
+balance debits remain inline and unchanged; they are not reactor projections.
+Publishing is nonblocking and fail-open for the served completion: a failure
+emits `usage_publish_failed`, with no unsigned row fallback or duplicate debit.
+Missing usage evidence is not proof of no spend.
 
 Registered-app views retain expandable expired and revoked provenance. Clear uses the registry revocation rail and retains consent history; it does not delete rows. The configured human node operator in personal context can choose **Restore** on a revoked row, then **Sign restoration** in Inbox. Restore only stages an `apps:reinstate` proposal pinned to the current signed revoke, or to `revocationId: null`, the recorded `revokedAt` and the explicit note **legacy revocation, no signed record** when no matching receipt exists. Missing timestamps refuse; no historical signature is fabricated. Nothing activates before a verified operator countersignature, even when generic countersigning is disabled. Application rechecks that evidence and restores the same app id/DID, key, slug and declarations, recording `registry.app.reinstated` with the approval and retained signed or legacy evidence. Non-operators, delegates and org overlays are refused; active/expired apps, stale revokes and duplicate application cannot restore. Restore displays the route's refusal reason. DCR expiry applies only to eligible unused registrations, not protected provisions or claims.
 
@@ -309,6 +346,19 @@ Runs, decisions, briefs and loop events use principal-scoped recorded authority.
 Warp briefs remain private, immutable and owned by the effective principal. New briefs use descriptive repo/issue/date/run filenames under `.briefs/project/<repo>/` (`_unsorted` when unknown). The dry-run-first `scripts/backfill-warp-briefs.ts` files verified legacy briefs without changing bytes, hashes or signed records; immutable legacy filenames remain unchanged. Source support does not establish that a production backfill ran.
 
 Read-only Warp environment discovery uses the verified acting principal's `warp:dispatch` grant and sealed key, never a node or personal fallback. Configurations expose environment-variable and secret names only. Upstream refusal/unsupported statuses remain explicit rather than becoming an empty list; the [Warp spec](https://jin.imajin.ai/warp/api/spec) defines the contract.
+
+Kernel HTTP dispatch and `warp_dispatch_agent` accept an optional exact `host`,
+independent of `environmentId`. A direct human owner/org-admin registers allowed
+worker IDs through the spec's host-management control under the same verified
+acting principal; ordinary members, agents and app credentials cannot edit it.
+Registration declares intended ownership, not provider discovery or new provider
+permissions. Unknown/foreign targets refuse before dispatch, malformed/reserved
+IDs refuse validation, and unavailable configuration fails closed. Omitting host
+preserves provider defaults; an explicit host never retries on hosted compute.
+Signed start receipts retain the target, and run reads recover it when provider
+metadata omits it. `warp_host_mismatch` means the provider already accepted a run:
+inspect its returned run ID, never blindly redispatch. External plugin forwarding
+and live worker acceptance remain separate.
 
 The operator's **App secrets** card stays discoverable on `/jin`; available Sync actions put it in the expanded action group even when existing secrets are healthy. Metadata failures show a visible generic alert, with no stale mutation controls, and retry through polling; unauthorized sessions see no card. App-secret sync adds declaration slots only; it does not change identity, generate values or grant secrets. Generated slots require a separate signed Generate action; operator-supplied values require masked Set and countersignature. Prior grant history prevents regeneration. Restoring a claimed app can make Sync available again, not restore revoked secret material. Runtime adoption loads typed server-only vault configuration before database/server imports. See the [author](../../docs/app-self-secrets-author.md) and [operator](../../docs/app-self-secrets-operator.md) guides.
 
@@ -332,6 +382,13 @@ SSH CA lifecycle and signing use scoped vault grants, bounded certificate lifeti
 
 Corpus GitHub partitions use registry-resolved source-owner groups; workspace sources stay principal-owned. Explicit owner-issued grants coexist with live human org membership: members/maintainers read, owners/admins write, subject to auth-service access and suspension. MCP and authenticated HTTP `onBehalfOf` requests mint target-bound claims only after these checks. Delegated agents additionally need a live scoped member grant covering that target and cannot exceed the member's authority. Acting as the org never promotes a plain member to writer; removal takes effect on the next membership-authorized request. Record retains actor, principal and delegated member, not query content. Credentials still come from the owner's selected OAuth connector, never a node token or CLI login. Source removal retains rows and signed provenance while hiding retrieval. Follow the [corpus runbook](../corpus/README.md) for limits and separately authorized migration.
 
+Kernel HTTP/MCP search layers member-org corpora, explicit grants and the acting
+principal's own corpus, or uses ordered `ownerDids`. Each layer rechecks authority;
+denied layers report owner/scope only and contribute no content or freshness.
+Hits carry checked owner/source labels, with earlier owners preferred at equal
+within-index rank and one global budget. Explicit `onBehalfOf` keeps its separate
+single-owner refusal contract. See the [corpus runbook](../corpus/README.md).
+
 The corpus dashboard edits signed per-source sync intervals and shows last success/error. A single daemon serializes scheduled, manual and verified GitHub-webhook refreshes; the hook secret comes only from its purpose-bound vault grant. Decision-filtered search projects cards and ruled lines with verbatim quotes, source permalinks and unambiguous same-thread links, retaining old revisions but exposing only active evidence. Existing indexes need a full crawl or thread re-ingestion for historical decisions; an incremental sync is not a promised backfill.
 
 DFOS relay recovery replays a legacy derived projection from its complete signed log without rewriting history. A local replay cannot repair a remote relay or enable its ingestion. Three consecutive chain-emission failures raise a structured degraded alert; the first success reports recovery. Follow the [recovery runbook](../../docs/ops/dfos-relay-recovery.md) and [key-rotation runbook](../../docs/security/node-key-roles-and-rotation.md); source support is not proof of a live repair or rotation.
@@ -350,6 +407,7 @@ PM2 online state does not establish HTTP health. See the [liveness watchdog and 
 ## Reference
 
 - [Concise agent guide](public/llms.txt) and [full integration guide](public/llms-full.txt): concepts and links to every defined service spec.
+- [Spec search](https://jin.imajin.ai/spec/search?q=capability): anonymous literal operation search across root, connector and registered HTTP service specs; results link the owning spec and name unavailable services. Optional recipient-bound reach search never falls back to the general catalogue. Existing `x-ui` metadata passes through, not proof that a page/control or plugin tool exists.
 - [Security disclosures](../../SECURITY.md): trust assumptions and implementation limitations.
 - [Root README](../../README.md): app/package entry points and contributor checks.
 - [Deploy posture](../../docs/ops/DEPLOY-POSTURE.md): workflow ordering, evidence and ownership.
