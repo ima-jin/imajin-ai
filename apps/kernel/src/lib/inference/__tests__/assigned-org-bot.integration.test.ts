@@ -11,8 +11,9 @@ import type { VaultFile } from '@imajin/vault-core';
 const h = vi.hoisted(() => ({
   db: null as unknown, identity: {} as Identity, nodeDid: '',
   vault: { version: 1, entries: [] } as VaultFile, log: vi.fn(), internalKey: '',
-  upstreamCalls: 0, expectedCredentialHash: '',
+  upstreamCalls: 0, expectedCredentialHash: '', projectionSql: vi.fn(),
 }));
+vi.mock('@imajin/db', () => ({ getClient: () => h.projectionSql }));
 vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/auth'), ...await import('@/src/db/schemas/connectors'),
   ...await import('@/src/db/schemas/vault'), ...await import('@/src/db/schemas/registry'),
@@ -39,7 +40,10 @@ vi.mock('../../../../../../packages/bus/src/config', () => ({
   getChainConfig: async (type: string, scope: string) => ({
     eventType: type, scope, source: 'defaults',
     reactors: type === 'usage.incurred'
-      ? [{ type: 'attestation', config: {}, enabled: true, await: true }] : [],
+      ? [
+        { type: 'attestation', config: {}, enabled: true, await: true },
+        { type: 'usage-projection', config: {}, enabled: true },
+      ] : [],
   }),
 }));
 vi.mock('@/src/lib/vault/internal-secret', () => ({ getInternalSecret: async () => h.internalKey }));
@@ -88,6 +92,7 @@ import { changeOrgConnection } from '@/src/lib/kernel/org-connection-admin';
 import { requireOrgConnectionMemberGrant } from '@/src/lib/kernel/org-connection-member-grants';
 import { registerReactor } from '../../../../../../packages/bus/src/registry';
 import { attestationReactor } from '../../../../../../packages/bus/src/reactors/attestation';
+import { usageProjectionReactor } from '../../../../../../packages/bus/src/reactors/usage-projection';
 import { setVaultInternalApiKey } from '../../../../../../packages/auth/tests/support/internal-post-test-env';
 import { orgSealWriters, seedMemberGrant, seedOrgWithAssignedBot, seedRegisteredActor, seedRequest } from './seed-org-with-assigned-bot';
 
@@ -127,6 +132,10 @@ beforeAll(async () => {
   `);
   database = drizzle(client);
   h.db = database;
+  h.projectionSql.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const text = strings.reduce((result, part, index) => result + (index ? `$${index}` : '') + part, '');
+    return (await client.query(text, values)).rows;
+  });
   vi.stubEnv('AUTH_PRIVATE_KEY', nodeKeys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('hex'));
   vi.stubEnv('GROUP_KEY_ENCRYPTION_SECRET', randomUUID());
   vi.stubEnv('VAULT_OWNER_X_PUB', '');
@@ -138,6 +147,7 @@ beforeAll(async () => {
   h.internalKey = randomUUID();
   provideInternalApiKey(h.internalKey);
   registerReactor('attestation', attestationReactor);
+  registerReactor('usage-projection', usageProjectionReactor);
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/api/apps/token/verify')) return verifyToken(new NextRequest(url, init));
@@ -209,6 +219,13 @@ async function connection(seed: Scenario) {
   const [row] = await database.select().from(connectors).where(eq(connectors.ownerDid, seed.orgDid));
   return row;
 }
+async function projectedUsage(principalDid: string) {
+  return vi.waitFor(async () => {
+    const [usage] = await database.select().from(usageIncurred).where(eq(usageIncurred.principalDid, principalDid));
+    expect(usage).toBeDefined();
+    return usage;
+  });
+}
 async function deniedOnBoth(seed: Scenario, status: number, error: string, code: ConnectionErrorCode, actorDid = seed.botDid) {
   const calls = h.upstreamCalls;
   const usage = await database.select().from(usageIncurred);
@@ -238,7 +255,7 @@ async function allowedOnBoth(seed: Scenario, actorDid: string) {
     id: 'claude-scenario', imajin: expect.objectContaining({ credentialDid: seed.orgDid }),
   })] });
   expect((await infer(seed, actorDid)).status).toBe(200);
-  const [usage] = await database.select().from(usageIncurred).where(eq(usageIncurred.principalDid, principalDid));
+  const usage = await projectedUsage(principalDid);
   expect(usage).toMatchObject({ agentDid: actorDid, principalDid,
     provider: 'anthropic', model: 'claude-scenario', tokensIn: 3, tokensOut: 2 });
   await vi.waitFor(async () => {
@@ -319,9 +336,9 @@ describe('assigned org-bot discovery seeded by real writers (#3335, #3342)', () 
     expect(completion.status).toBe(200);
     const { id: requestId } = await completion.json();
     expect(h.upstreamCalls).toBe(callsBefore + 1);
+    const usage = await projectedUsage(seed.orgDid);
     const rows = await database.select().from(usageIncurred).where(eq(usageIncurred.principalDid, seed.orgDid));
     expect(rows).toHaveLength(1);
-    const [usage] = rows;
     const costUsd = computeCostUsd('anthropic', 'claude-scenario', 3, 2)!;
     expect(usage).toMatchObject({
       principalDid: seed.orgDid, agentDid: seed.botDid, provider: 'anthropic', model: 'claude-scenario',
@@ -343,6 +360,20 @@ describe('assigned org-bot discovery seeded by real writers (#3335, #3342)', () 
         context_type: receipt.contextType, payload: receipt.payload, issued_at: receipt.issuedAt.getTime(),
       }), getNodeSigningIdentity().senderPubkey)).toBe(true);
     });
+    const [receipt] = await database.select().from(attestations).where(and(
+      eq(attestations.type, 'usage.incurred'), eq(attestations.contextId, usage.id),
+    ));
+    const debits = await database.select().from(transactions);
+    const rollups = await database.select().from(balanceRollups);
+    // Replay the verified signed payload, not another inference call or debit.
+    await usageProjectionReactor({
+      type: receipt.type, issuer: receipt.issuerDid, subject: receipt.subjectDid,
+      scope: 'usage', payload: receipt.payload,
+    }, {});
+    expect(await database.select().from(usageIncurred)
+      .where(eq(usageIncurred.principalDid, seed.orgDid))).toEqual(rows);
+    expect(await database.select().from(transactions)).toEqual(debits);
+    expect(await database.select().from(balanceRollups)).toEqual(rollups);
     const request = new NextRequest(`https://kernel.test/usage/api/audit/sessions/${encodeURIComponent(usage.sessionId!)}`);
     const params = { params: Promise.resolve({ sessionId: usage.sessionId! }) };
     // The org's authenticated owner is still acting as the org after sealing.
