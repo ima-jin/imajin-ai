@@ -12,6 +12,14 @@ The [kernel boundary map](architecture/KERNEL-BOUNDARY.md) separates retained tr
 
 The [concise agent entry point](../apps/kernel/public/llms.txt) and [full integration guide](../apps/kernel/public/llms-full.txt) link the kernel's defined service specs. A spec is a contract, not a deployment inventory or a permission grant. Substitute your node's origin where appropriate. Independently owned apps publish their own API and setup documentation.
 
+Use [spec search](https://jin.imajin.ai/spec/search?q=capability) for anonymous,
+case-insensitive literal search across root, connector and registered HTTP
+service contracts. Results identify service/spec, method/path and matching
+fields, with unavailable services explicit. Existing `x-ui` metadata is preserved,
+not invented UI guidance. Recipient-bound reach search stays inside that
+recipient's public contract without general-catalogue fallback; no caller
+credential is forwarded. Kernel support does not establish plugin-tool delivery.
+
 ## Choose your identity context
 
 People, agents and groups have distinct DIDs. Key-backed registration verifies Ed25519 proof and derives the DID from public-key bytes. DFOS linking is separate and optional; the DID string is not a wallet address or proof of external-chain verification.
@@ -91,6 +99,11 @@ read-only hints as write/unclassified. Live owner-issued `remote-mcp:read` and
 additional write authority gate each call. Sealed tokens never reach the agent;
 revocation refuses new calls without promising cancellation of admitted exchanges.
 
+The same guide owns signed requested/outcome call evidence, original-argument
+privacy, response hashes and metadata-only org-signed outside-log witnessing.
+These records distinguish kernel-observed calls from org-observed source history;
+neither is a source author's signature or proof of the truth of outside claims.
+
 ## Agent and inference integration
 
 Business-owned instances have distinct agent DIDs and signed desired lifecycle
@@ -106,6 +119,19 @@ browser access through Imajin login and live owner/scoped operator admission.
 Public `/spec` exposes card-kind discovery metadata, not resolved private state
 or authority to execute an action.
 
+Business profile **Agents** opens the member-gated instances page. Members can
+list/chat; authorized owners/admins publish create/start/stop/destroy requests.
+Template, target, requested state and all-time incurred USD refresh after
+writes and every five seconds, with unpriced usage explicit. Failed reads clear
+private state. `/jin` personal panels instead pause while acting as an org;
+switch to yourself for personal cards. See the [kernel guide](../apps/kernel/README.md#business-instances-and-owner-boxes).
+
+Kernel Warp dispatch accepts a separately registered exact `host`, independent
+of the environment. Unknown/foreign targets refuse without hosted retry;
+an accepted-run host mismatch must be inspected, not redispatched. Live human
+owner/org-admin registration, signed target evidence and external plugin limits
+are described by the [Warp spec](https://jin.imajin.ai/warp/api/spec).
+
 Use the calling agent's own credentials and explicit principal grants. Discover usable models and safe route diagnostics from the [inference contract](https://jin.imajin.ai/infer/api/spec), rather than assuming every loaded connector is callable. Configuration metadata for a tool connector does not prove its tool authority.
 
 Verified recent message/channel references select eligible inference credentials in the order speaker personal → agent own → speaker org grant → authorized org. Invalid references continue without a speaker; raw DIDs confer no key access. Speakerless turns use agent own → authorized org. Recorded speaker/source/reference is separate from billing, which stays with the credential owner. Current human controllers can inspect metadata and recent turns, or seal/remove an agent's own key, in **Keys** on `/jin` and connector pages; values are never readable and removal retains signed history. Org-granted Warp diagnostics share dispatch's live authorization/custody policy without probing a credential. The [kernel guide](../apps/kernel/README.md#connectors-and-inference) explains these boundaries.
@@ -119,6 +145,11 @@ The [passthrough package](../packages/openclaw-infer-passthrough/README.md) and 
 Use stock gh/git through the plugin-supplied, UID-authenticated loopback GitHub messenger. The plugin alone mints/caches a token bounded by live self-consent, one exact grant/owner/credential audience and at most 600 seconds; default/inference refresh tokens omit GitHub. Bound tokens never change credentials or fall through to the org. The passthrough ignores caller Authorization, obtains a request-local plugin credential and attaches it only to the kernel hop, never argv/env/config/transcripts. Missing peer evidence or plugin availability refuses without fallback. Separate Linux OS users/services isolate mutually untrusted agents. The kernel retains signed requested/HTTP-outcome pairs, not proof of completed writes; audit failure cannot undo upstream effects. Legacy unbound-token layering alone retains safe-denial replay and the 8 MiB cap. Follow the [GitHub runbook](agents/github-git-read-proxy.md) for minting, non-secret channel/routing configuration, gh preflight compatibility and required operator rollout; source support is not live acceptance.
 
 Incurred usage is the kernel's meter, not a complete provider invoice. Provider-billed reconciliation needs its own sealed billing credential and scope. Missing cost is not proof of free use. The [usage spec](https://jin.imajin.ai/usage/api/spec) defines both views.
+
+Passthrough rows are asynchronous projections of signed system-class receipts;
+replay deduplicates by usage ID without repeating the unchanged inline spend
+transactions or daily balance debits. Publish failure leaves the completion
+served and reports `usage_publish_failed`, with no unsigned row fallback.
 
 The explicitly registered OpenClaw gateway emitter records direct model turns with agent/session IDs and cache counts, excluding already-metered Imajin calls. Warp enterprise statements and Kimi global-USD bills provide separate provider-wide billed evidence, not per-model allocation. Emitter health distinguishes silent-with-activity and poor loop joins from idle or unknown evidence. See [cost reporting](DEVELOPER.md#incurred-only-cost-reports) for billing eligibility, sealed-key setup, periods and operational checks.
 
@@ -163,8 +194,14 @@ agents need scoped, target-bound member authority; acting as the org does not
 promote a member to writer. Removal applies on the next membership-authorized
 request. Signed sync intervals, verified webhooks and decision-filtered retrieval
 retain history; historical decisions need a full crawl or thread re-ingestion.
+Default search layers member-org corpora, explicit grants and the acting
+principal's own corpus; ordered `ownerDids` narrows/reorders candidates, never
+authority. Each layer rechecks live access. Denials expose only owner/scope/status;
+authorized hits/freshness have checked owner/source labels and one global budget.
+Earlier owners win at equal within-index rank, not raw cross-index BM25 score.
+Explicit `onBehalfOf` keeps its single-owner response and 403 contract.
 See the [corpus runbook](../apps/corpus/README.md).
 
 For operational setup, use [environment configuration](ENVIRONMENTS.md), [deployment](../deploy/README.md), [deploy posture](ops/DEPLOY-POSTURE.md) and the [SSH deploy contract](deploy/vault-ssh-deploy.md). Source code and fixture tests do not establish production rollout or host trust.
 
-Contributor CI and Sonar requirements are in the [root README](../README.md#sonarcloud-on-fork-prs). A successful compatibility skip is not a scan; check the actual analysis and quality gate on the exact head.
+Contributor CI and Sonar requirements are in the [root README](../README.md#contributing). A successful compatibility skip is not a scan; check the actual analysis and quality gate on the exact head.

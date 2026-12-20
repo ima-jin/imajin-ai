@@ -20,7 +20,7 @@ customers or staff, and platforms and agencies running agents for many clients.
 
 ## Quickstart: run a node
 
-Use Node.js, pnpm and PostgreSQL with the prerequisites in [contributor setup](docs/DEVELOPER.md). The setup helper prepares a local kernel database and environment, not independently owned apps.
+Use the pinned Node.js/pnpm toolchain and PostgreSQL prerequisites in [contributor setup](docs/DEVELOPER.md). The setup helper prepares a local kernel database and environment, not independently owned apps.
 
 ```bash
 git clone https://github.com/ima-jin/imajin-ai.git
@@ -41,20 +41,17 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 
 ## What you can do
 
-- Run a kernel and compose identity, profile, connection, messaging and media services through their public contracts.
-- Provision agents under the verified personal or organization owner, with separate employee acceptance, live controller authority and a blocking one-time Local key download. The [kernel identity guide](apps/kernel/README.md#identity-and-app-integration) explains retained-DID revocation, grants and DM membership.
-- Install full-SHA staff templates or claim business owner boxes with one-time encrypted key delivery; inspect template/access readiness without treating installation as proof of owner ingress. Follow the [provisioner guide](docs/agents/envelope-provisioner.md) and [owner-box runbook](deploy/owner-box/README.md).
-- Connect providers, curate offered models and inspect agent-own sealed-key metadata and recent speaker attribution. Billing follows the credential owner; discovery and labels confer no authority. See [connectors and inference](apps/kernel/README.md#connectors-and-inference).
-- Connect a remote OAuth MCP server for one agent, then approve exact tools separately from OAuth and live delegation. The [remote MCP guide](docs/remote-mcp-connectors.md) explains read-only defaults, sealed custody and next-call revocation.
-- Select an exact GitHub credential audience and matching slot when issuing grants; inspect slot account identity and live dependent grants before confirming removal. Personal and acting-org contexts remain separate.
-- Use stock gh and git through the plugin-supplied, UID-gated loopback GitHub messenger. Short-lived tokens bind one live grant and consent; no token goes into command environment or config. The [GitHub runbook](docs/agents/github-git-read-proxy.md) defines minting, HTTP-outcome records, setup and remaining live rollout.
-- Manage native Imajin MCP scopes in verified personal or human org-admin context without changing another identity's state. Agent consent is separate; generated OpenClaw MCP declarations remain disabled until caller-bound runtime authentication is verified. Follow the [MCP runbook](docs/ops/openclaw-mcp.md).
-- Link a personal bot's verified Telegram sender through private owner approval; admission rechecks the stored owner and binding on every message. Hosted organization chat separately requires current owning-org membership. See the [kernel guide](apps/kernel/README.md#personal-owner-channel-linking).
-- Configure sealed main-session notification wakes, explicit semantic memory and the production-evidence-gated passthrough updater through [first boot](docs/agents/openclaw-first-boot.md). Gateway startup and real wake delivery need separate proof.
-- Review app upstream consent, share media through authenticated recipient claims, inspect collecting documents and signed approvals, and attribute content or settle supported payments through the [integration guide](docs/developer-guide.md).
-- Read an organization's [corpus](apps/corpus/README.md) through live human membership or explicit owner grants; delegated agents need scoped, target-bound authority. Owner/admin writes, scheduled sync, verified webhooks and decision-filtered evidence retain signed history when sources are removed.
-- Reconcile signed incurred usage with independently authorized billed statements; [cost reporting](docs/DEVELOPER.md#incurred-only-cost-reports) distinguishes active meters from dormant readers and the still-disabled public cost estimate.
-  [Local compute metering](packages/usage-emitter-local-compute/README.md) records host-identity infrastructure quantities, not dollar pricing or proof of live installation.
+- Compose identity, profile, connection, messaging and media services through their scoped public contracts.
+- Provision under a verified personal or organization owner, with employee acceptance, live controllers and a blocking one-time Local key download. The [kernel identity guide](apps/kernel/README.md#identity-and-app-integration) owns grants, DM membership and retained-DID revocation.
+- Open a business profile's **Agents** page to inspect requested lifecycle and incurred/unpriced spend; live members read/chat and authorized owners/admins publish lifecycle changes. This is not runtime execution. Personal `/jin` cards pause under org context; see [business instances](apps/kernel/README.md#business-instances-and-owner-boxes).
+- Claim owner boxes or install full-SHA staff templates with separate custody and readiness evidence. Follow the [provisioner guide](docs/agents/envelope-provisioner.md), [owner-box runbook](deploy/owner-box/README.md) and [first boot](docs/agents/openclaw-first-boot.md); installation is not proof of ingress or real notification delivery.
+- Curate provider/model choices and inspect sealed-key metadata with separate personal/org authority. Use [connectors and inference](apps/kernel/README.md#connectors-and-inference) for exact GitHub audiences, UID-gated messenger transport, native MCP limits and stored-human-owner bot links, including presence bots.
+- Connect remote OAuth MCP tools with separate approval, signed call records and org-signed observed-not-authored log witnessing. The [owned guide](docs/remote-mcp-connectors.md) explains custody, argument privacy, divergence and revocation.
+- Read Tailscale's opted-in tagged inventory without exposing personal devices or granting deployment authority; use its [service contract](https://jin.imajin.ai/tailscale/api/spec).
+- Search authorized org and own [corpora](apps/corpus/README.md) in one layered request, with checked owner/source labels and content-free denied layers; removal is rechecked per call.
+- Dispatch through the [Warp contract](https://jin.imajin.ai/warp/api/spec) to an explicitly registered worker independently of the environment, without hosted retry. Kernel support is not external plugin or live-worker acceptance.
+- Reconcile signed incurred receipts with separate billed statements. The [usage guide](docs/DEVELOPER.md#incurred-only-cost-reports) distinguishes asynchronous usage projection from unchanged inline balance debits, dormant meters and the still-disabled public estimate.
+- Share media through authenticated recipient claims, inspect collecting documents and approvals, attribute work and settle supported payments through the [integration guide](docs/developer-guide.md).
 
 The [kernel guide](apps/kernel/README.md) owns detailed capabilities and limits. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md). Source support is not deployment or live acceptance evidence.
 
@@ -144,16 +141,17 @@ The external [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin
 
 ## Project status
 
-Use the manifests above for source inventory and the [usage contract](https://jin.imajin.ai/usage/api/spec) for signed per-DID usage. Public cumulative cost publication remains off pending a reviewed green coverage audit and explicit enablement; no static identity count, unsigned inference-cost estimate or stale repository metric is asserted. Source and registry publication do not establish a production deployment.
+Use the generated app/package manifests above for source inventory and the [usage contract](https://jin.imajin.ai/usage/api/spec) for signed per-DID usage. Public cumulative cost publication remains off pending a reviewed green coverage audit and explicit enablement; no static identity count, unsigned inference-cost estimate or stale repository metric is asserted. Source and registry publication do not establish a production deployment.
 
 ## Docs / RFCs / spec
 
 - [Integration guide](docs/developer-guide.md), [guide index](docs/guide/README.md) and [canonical positioning](docs/POSITIONING.md).
+- [Spec search](https://jin.imajin.ai/spec/search?q=capability): anonymous literal search with source links and unavailable-service reporting; recipient-bound reach discovery stays separate from the general catalogue.
 - [llms.txt](apps/kernel/public/llms.txt) and [llms-full.txt](apps/kernel/public/llms-full.txt): concepts, integration flows and service-spec links. Specs are the route catalogue.
 - [Canonical patterns](docs/guide/canonical-patterns.md), [migration discipline](docs/MIGRATIONS.md) and [whitepaper](docs/mjn-whitepaper.md).
-- [Relay admission and public index](docs/relay-dfos-peer-admission.md): non-authoritative discovery hints, signed proof records and asynchronous projection catch-up.
+- [Relay admission and public index](docs/relay-dfos-peer-admission.md): non-authoritative hints, signed proof records and asynchronous catch-up.
 - [RFC index](docs/canon/rfcs/INDEX.md): design records with their own status, not implementation evidence.
-- [Conformance and entity boundary](docs/canon/rfcs/RFC-21-imajin-conformance-suite.md): the proposed protocol-steward/reference-build split depends on a demonstrable suite, not an assertion that federation or that legal structure is complete.
+- [Conformance and entity boundary](docs/canon/rfcs/RFC-21-imajin-conformance-suite.md): the proposed steward/reference-build split depends on a demonstrable suite, not an assertion of complete federation or a settled legal structure.
 - [Build log](apps/kernel/content/build-log.md) and [process log](apps/kernel/content/process-log.md): historical records, separate from current guidance.
 
 ## Contributing

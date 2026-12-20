@@ -65,19 +65,30 @@ refuses the next membership-authorized request; an independent explicit grant
 retains its own lifecycle. The signed `onBehalfOf` retains the requesting principal.
 The daemon rejects source/partition mismatches and read claims used for writes.
 
-`/auth/corpus` discovers the principal's currently granted read partitions and
-shows each source's actual `ownerDid`. A source-specific search resolves to the
-same owner; an unfiltered kernel/MCP search includes the principal and the same
-granted owner partitions as status, reusing its live grant checks. A revoked grant
-fails closed, without partial results. Ranked hits are deduplicated with a global
-result/evidence budget. Workspace writes must target the signed principal's own
+`/auth/corpus` shows each source's actual `ownerDid`. Kernel HTTP search and
+`corpus_search` default to member organizations, explicitly granted corpora,
+then the verified acting principal's own corpus. Optional ordered `ownerDids`
+selects 1–20 DIDs (deduplicated); it cannot be combined with `onBehalfOf` and
+never grants access. Every layer rechecks live membership/grants and delegated
+authority before transport. Removed memberships remain discoverable only to
+report their denied layer on the next identical call; another member's personal
+corpus is never discovered through membership.
+
+Authorized hits and freshness carry the checked partition's `ownerDid` and
+source, never a document-supplied owner label. Rank fusion compares within-index
+rank, preferring earlier owners at equal rank, not incomparable raw BM25 scores.
+One global result/evidence budget applies; source filters run inside each layer.
+A 403 layer contributes only its owner DID, `status: denied` and
+`requiredScope: corpus:read`, with no hits, counts or freshness; other errors
+fail the request rather than silently returning partial success.
+Workspace writes must target the signed principal's own
 partition, even when that principal has write authority for a group.
 MCP and authenticated kernel HTTP operations accept an optional `onBehalfOf`
 target DID. The shared transport checks the corresponding live owner-grant or
 membership authority before minting a target-bound claim;
 the caller remains in signed provenance. Source ownership must match the target,
-and workspace writes remain principal-owned. Without an explicit target, existing
-own-DID, source-owner and granted-partition search behavior is preserved.
+and workspace writes remain principal-owned. Explicit `onBehalfOf` preserves
+the single-owner response and 403 refusal behavior rather than layered denial.
 Human organization context defaults to the verified acting DID while retaining
 the authenticated human for live role checks: acting as the org does not make a
 plain member a writer. A delegated agent additionally needs a live
@@ -87,8 +98,10 @@ alone is insufficient. Node-signed `corpus.access` authorization evidence and
 Record retain actor, org principal and delegated member after removal, without
 queries, documents or credentials; they are not proof of completed retrieval.
 Corpus-context remains opt-in and fail closed. The kernel's
-[auth spec](https://jin.imajin.ai/auth/api/spec) and the daemon's private `/spec`
-own the wire contracts; callers never forward their credentials to the daemon.
+[auth spec](https://jin.imajin.ai/auth/api/spec) and the daemon's `/spec`
+own the wire contracts. The public registry proxies that spec for discovery;
+it does not expose the private daemon or grant access. Callers never forward
+their own credentials to the daemon.
 
 Removing a source requires write authority and appends a signed
 `corpus.source.removed` tombstone. Threads, indexes, embeddings and ingestion
