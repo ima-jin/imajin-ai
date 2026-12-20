@@ -1,4 +1,5 @@
 import { ProfileWidgets } from '../ProfileWidgets';
+import Link from 'next/link';
 import { getForestConfig, getViewerMembership } from '../../lib/profile-data';
 import { formatMemberSince } from '../../lib/profile-utils';
 import { ScopeHeader } from '../ScopeHeader';
@@ -38,6 +39,12 @@ export async function BusinessProfile({ profile, identity, viewer, links, servic
 
         <div className="p-8">
         <ScopeHeader profile={profile} identity={identity} />
+        {viewerRole && (
+          <Link href={`/auth/agents/instances?orgDid=${encodeURIComponent(profile.did)}`}
+            className="mb-6 inline-block border border-violet-700 px-4 py-2 font-mono text-violet-300">
+            Agents
+          </Link>
+        )}
 
         {/* Bio / about */}
         {profile.bio && (
