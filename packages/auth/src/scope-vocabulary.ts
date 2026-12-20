@@ -28,7 +28,7 @@
 // ── Identity ──────────────────────────────────────────────────────────────────
 
 /** Connectors that can own scopes. */
-export type ConnectorId = 'mcp' | 'github' | 'discord' | 'gemini' | 'anthropic' | 'xai' | 'openai' | 'moonshot' | 'zai' | 'local' | 'openrouter' | 'gcp' | 'quickbooks' | 'warp' | 'stripe' | 'google' | 'typesafe';
+export type ConnectorId = 'mcp' | 'github' | 'discord' | 'gemini' | 'anthropic' | 'xai' | 'openai' | 'moonshot' | 'zai' | 'local' | 'openrouter' | 'gcp' | 'quickbooks' | 'warp' | 'stripe' | 'google' | 'typesafe' | 'tailscale';
 
 /**
  * Capability surfaces that can *carry* a scope in an access token.
@@ -41,6 +41,7 @@ export type CapabilitySurface = 'mcp';
 
 /** Connector app DIDs — the only place these strings are declared. */
 export const CONNECTOR_DIDS: Readonly<Record<ConnectorId, string>> = {
+  tailscale: 'did:imajin:tailscale-connector',
   mcp: 'did:imajin:mcp-connector',
   github: 'did:imajin:github-connector',
   discord: 'did:imajin:discord-connector',
@@ -62,6 +63,7 @@ export const CONNECTOR_DIDS: Readonly<Record<ConnectorId, string>> = {
 
 /** Channel label used in `auth.channel_links`. Currently always the id. */
 export const CONNECTOR_CHANNELS: Readonly<Record<ConnectorId, string>> = {
+  tailscale: 'tailscale',
   mcp: 'mcp',
   github: 'github',
   discord: 'discord',
@@ -661,6 +663,8 @@ export const SCOPE_VOCABULARY = [
   { scope: 'cloudflare:custom-hostnames', connector: null, label: 'Manage custom hostnames in delegated Cloudflare zones' },
   connectorBillingScope('warp', 'warp-billing-api', 'Use your Warp enterprise admin key for credit reconciliation'),
   connectorBillingScope('moonshot', 'moonshot-billing-api', 'Use your Kimi Admin API key for billed usage reconciliation'),
+  { scope: 'tailscale:read', connector: 'tailscale', verb: 'read', surface: 'tailnet-inventory', classification: SELF_SENSITIVE, surfaces: MCP_TOKENS,
+    label: 'Sync and read only your explicitly opted-in tagged Tailscale devices' },
 ] as const satisfies readonly ScopeVocabularyEntry[];
 
 /** Every scope string in the vocabulary, as a literal union. */

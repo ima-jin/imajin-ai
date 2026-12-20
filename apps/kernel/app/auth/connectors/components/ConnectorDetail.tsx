@@ -44,6 +44,7 @@ import { ConnectorModeContext, ORG_PROVIDER_PARITY_URL, ProviderSectionNotice, s
 import { OrgCredentialSection } from './OrgCredentialSection';
 import type { GoogleSetupView } from '@/src/lib/google/setup-content';
 import { OfferedModels } from './OfferedModels';
+import { TailscaleConnectorCard } from './TailscaleConnectorCard';
 
 // ── Types ─────────────────────────────────────────────────────
 
@@ -2414,7 +2415,8 @@ function ConnectorCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {
     case 'native':
       return <NativeConnectorCard entry={entry} />;
     case 'credential-paste':
-      return <CredentialPasteConnectorCard entry={entry} />;
+      return entry.credentialUi?.form === 'tailscale-oauth'
+        ? <TailscaleConnectorCard /> : <CredentialPasteConnectorCard entry={entry} />;
     case 'oauth': {
       const OAuthCard = OAUTH_CARDS[entry.id];
       return OAuthCard ? (

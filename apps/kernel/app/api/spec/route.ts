@@ -70,10 +70,15 @@ paths:
 export function GET() {
   const root = parse(spec);
   const warp = parse(readFileSync(join(process.cwd(), "api-spec/warp.yaml"), "utf8"));
+  const tailscale = parse(readFileSync(join(process.cwd(), "api-spec/tailscale.yaml"), "utf8"));
   return new NextResponse(stringify({
     ...root,
-    paths: { ...root.paths, ...warp.paths },
-    components: warp.components,
+    paths: { ...root.paths, ...warp.paths, ...tailscale.paths },
+    components: {
+      ...warp.components,
+      schemas: { ...warp.components?.schemas, ...tailscale.components?.schemas },
+      securitySchemes: { ...warp.components?.securitySchemes, ...tailscale.components?.securitySchemes },
+    },
     "x-imajin-cards": {
       version: 1,
       state: "Resolved live under the viewer session; never supplied by a placement or stored as step state.",
