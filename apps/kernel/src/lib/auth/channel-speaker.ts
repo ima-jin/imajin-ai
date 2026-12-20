@@ -15,7 +15,7 @@ function agentCredential(request: Request) {
   return request.headers.get('x-api-key');
 }
 
-/** Personal admission is ownership, not command control or a general delegation. */
+/** Personal admission is stored ownership, not command control or a general delegation. */
 export async function requirePersonalChannelOwner(
   botDid: string, ownerDid: string, reader: Pick<typeof db, 'select'> = db,
 ) {
