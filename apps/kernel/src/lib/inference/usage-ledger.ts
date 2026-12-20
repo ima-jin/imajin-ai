@@ -1,5 +1,5 @@
 /**
- * Per-turn metering ledger writer (#1923, Phase 3 of #1922).
+ * Per-turn metering ledger writer (#1923, Phase 3 of #1922); balance debits remain inline (#3263).
  *
  * Called once per completions-passthrough call (`POST /infer/v1/chat/completions`,
  * #1925), regardless of adapter (Anthropic via the AI SDK, or the
