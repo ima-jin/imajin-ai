@@ -8,6 +8,8 @@ export interface CorpusCallContext {
   actorDid?: string;
   /** Verified agent principal; its scoped delegation is checked at the owner boundary. */
   memberDid?: string;
+  /** Internal layered-search marker: source is a filter, not an owner selector. */
+  searchLayer?: boolean;
 }
 
 /** Optional argument tuple preserves existing personal dashboard call shapes. */

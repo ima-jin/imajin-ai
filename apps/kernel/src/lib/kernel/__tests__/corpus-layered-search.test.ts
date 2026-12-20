@@ -110,7 +110,7 @@ describe('layered corpus search', () => {
     expect(memberCorpusOwners).toHaveBeenCalledWith(SELF);
     for (const owner of [ORG, SELF]) {
       expect(corpusRequest).toHaveBeenCalledWith(
-        'POST', 'did:imajin:agent', 'corpus:read', '/search', { query: 'ruling' }, owner, context,
+        'POST', 'did:imajin:agent', 'corpus:read', '/search', { query: 'ruling' }, owner, { ...context, searchLayer: true },
       );
     }
   });

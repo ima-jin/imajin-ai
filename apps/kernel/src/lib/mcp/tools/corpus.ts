@@ -59,8 +59,8 @@ async function searchCorpusRequest(
   did: string, params: CorpusSearchParams,
   context?: CorpusCallContext & { targetDid?: string; tool: string; ownerDids?: string[] },
 ) {
-  // Explicit legacy targets and source-pinned calls keep their single-owner contract.
-  if (!context?.ownerDids && (context?.targetDid !== undefined || params.source)) {
+  // An explicit legacy target keeps its single-owner contract.
+  if (context?.targetDid !== undefined) {
     return searchCorpus(did, params, context);
   }
   return searchLayeredCorpus(did, params, context, context?.ownerDids);
@@ -118,7 +118,7 @@ const searchTool: McpTool = {
       onBehalfOf: targetSchema,
       ownerDids: {
         type: 'array', minItems: 1, maxItems: 20, items: targetSchema,
-        description: 'Ordered corpus owner DIDs; duplicates collapse. Mutually exclusive with onBehalfOf. Omit for member orgs, granted corpora, then the acting principal. Source-pinned calls without this list remain single-owner.',
+        description: 'Ordered corpus owner DIDs; duplicates collapse. Mutually exclusive with onBehalfOf. Omit for member orgs, granted corpora, then the acting principal. Source filters apply within every authorized layer.',
       },
       query: { type: 'string', description: 'Search query text.' },
       kind: { type: 'string', enum: ['decision'], description: 'Return projected DECISION cards and rulings with verbatim evidence and provenance.' },

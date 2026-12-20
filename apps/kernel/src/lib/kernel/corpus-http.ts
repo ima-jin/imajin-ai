@@ -40,6 +40,10 @@ async function githubCredentialHeaders(principalDid: string, ownerDid: string, p
   }
 }
 
+function sourceIsSearchFilter(path: string, scope: CorpusAccessScope, context?: CorpusCallContext): boolean {
+  return context?.searchLayer === true && path === '/search' && scope === 'corpus:read';
+}
+
 function sourceOwnerError(sources: string[], owners: string[], principalDid: string, ownerDid: string, scope: CorpusAccessScope): CorpusHttpResult | undefined {
   if (scope === 'corpus:write' && ownerDid !== principalDid && owners.every(owner => owner === principalDid)
     && sources.some(source => source.startsWith('local:'))) {
@@ -55,7 +59,8 @@ export function corpusServiceUrl(): string {
   return process.env.CORPUS_SERVICE_URL || 'http://localhost:8003';
 }
 
-function corpusRequestSources(body: unknown): string[] {
+function corpusRequestSources(body: unknown, filterOnly = false): string[] {
+  if (filterOnly) return [];
   const records = Array.isArray(body) ? body : [body];
   return [...new Set(records.flatMap(value =>
     value !== null && typeof value === 'object' && typeof value.source === 'string' ? [value.source] : []))];
@@ -85,7 +90,7 @@ export async function corpusHttpRequest(
   const context = typeof operation === 'string' ? { tool: operation } : operation;
   const principalDid = context?.memberDid ?? did;
   const actorDid = context?.actorDid ?? did;
-  const sources = corpusRequestSources(body);
+  const sources = corpusRequestSources(body, sourceIsSearchFilter(path, scope, context));
   const owners = await Promise.all(sources.map(source => resolveCorpusDid(source, principalDid)));
   const ownerDid = targetDid ?? owners[0] ?? principalDid;
   const ownerError = sourceOwnerError(sources, owners, principalDid, ownerDid, scope);

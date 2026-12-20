@@ -39,6 +39,25 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('corpus GitHub credential transport', () => {
+  it('a layered source filter does not select an owner, but the explicit layer still requires authority', async () => {
+    const group = 'did:imajin:group';
+    await corpusHttpRequest('POST', did, 'corpus:read', '/search', { source }, group, { searchLayer: true });
+    expect(resolveOwner).not.toHaveBeenCalled();
+    expect(authorizeOwner).toHaveBeenCalledWith(did, group, 'corpus:read');
+    expect(claim).toHaveBeenCalledWith(group, 'corpus:read', did);
+    authorizeOwner.mockResolvedValue(false);
+    fetchMock.mockClear();
+    claim.mockClear();
+    expect((await corpusHttpRequest('POST', did, 'corpus:read', '/search', { source }, group, { searchLayer: true })).status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(claim).not.toHaveBeenCalled();
+  });
+  it.each([['corpus:write', '/search'], ['corpus:read', '/status']] as const)('a layered marker never disables ownership matching for %s %s', async (scope, path) => {
+    const result = await corpusHttpRequest('POST', did, scope, path, { source }, 'did:imajin:other', { searchLayer: true });
+    expect(result.status).toBe(400);
+    expect(resolveOwner).toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   it('returns a visible connection removed state without sending sync or trying another connector', async () => {
     resolveCredential.mockRejectedValueOnce(new ConnectionRemovedError());
     const result = await corpusHttpRequest('POST', did, 'corpus:write', '/sync', { source, credentialRef: 'github:primary' });

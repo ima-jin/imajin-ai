@@ -83,9 +83,9 @@ components:
         corpus:read/corpus:write delegation, with audience covering the target.
         An assignment or OAuth scope alone is not delegation authority; agents
         cannot exceed their member principal. Explicit owner grants remain valid
-        independently of membership. Source ownership must match the target.
+        independently of membership. For explicit onBehalfOf, source ownership must match the target.
         Explicit onBehalfOf preserves single-owner behavior. Search without an
-        explicit target or source uses layered org/principal discovery.
+        explicit target uses layered org/principal discovery.
     CorpusSearch:
       type: object
       additionalProperties: false
@@ -1497,7 +1497,7 @@ paths:
       description: |
         Layered MCP corpus_search and POST /auth/api/corpus/search accept
         ownerDids, an ordered list of 1-20 owner DIDs, with duplicates collapsed.
-        Without ownerDids, onBehalfOf or source, discover the verified principal's
+        Without ownerDids or onBehalfOf, discover the verified principal's
         member orgs in DID order, then explicit granted owners, then its own DID.
         Discovery never lists other members' personal corpora. Org candidates
         with no indexed sources/hits are omitted. Retained removed memberships
@@ -1516,9 +1516,10 @@ paths:
         indexes are not comparable), with earlier owners first at equal rank:
         org best, own best, org second, own second. Original scores are preserved.
         Apply one global limit and evidence budget after owner/source/id dedup.
-        Explicit onBehalfOf and source-pinned calls without ownerDids retain their
-        single-owner response and explicit 403 semantics; source must match each
-        selected owner's partition. ownerDids and onBehalfOf together return 400.
+        Source is a filter inside each authorized layer, not a different owner
+        selector. Explicit onBehalfOf retains its single-owner response, source
+        owner matching and explicit 403 semantics. ownerDids and onBehalfOf
+        together return 400.
         Example layered body: {"query":"corpus owner","ownerDids":["did:imajin:org","did:imajin:member"]}.
         Layered results follow LayeredCorpusSearchResult; single-owner results
         retain the corpus service response.

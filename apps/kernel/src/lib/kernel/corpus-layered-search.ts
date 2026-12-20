@@ -48,7 +48,9 @@ export async function searchLayeredCorpus(
   const responses: { ownerDid: string; value: CorpusSearchResult }[] = [];
   await forEachSequential(owners, async ownerDid => {
     try {
-      const value = await corpusRequest('POST', did, 'corpus:read', '/search', params, ownerDid, context) as CorpusSearchResult;
+      const value = await corpusRequest('POST', did, 'corpus:read', '/search', params, ownerDid, {
+        ...context, searchLayer: true,
+      }) as CorpusSearchResult;
       // Default discovery includes only existing corpora, not empty group stubs.
       if (ownerDids || ownerDid === principalDid || value.results.length || value.freshness?.length) {
         responses.push({ ownerDid, value });

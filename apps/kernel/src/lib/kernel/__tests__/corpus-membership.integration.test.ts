@@ -166,6 +166,20 @@ describe('layered corpus search through real membership storage and MCP', () => 
     expect(mocks.fetch).toHaveBeenCalledTimes(2);
     expect(await harness.db.select().from(auth.delegationGrants)).toEqual([]);
   });
+  it('applies source filters inside authorized layers without switching to the source owner or admitting a stranger', async () => {
+    await add();
+    partitionedResults();
+    const args = { source: 'github:example/repo', ownerDids: [ORG, STRANGER, MEMBER] };
+    const result = payload(await layered(args));
+    expect(result.results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([ORG, MEMBER]);
+    expect(result.layers[1].status).toBe('denied');
+    for (const [, init] of mocks.fetch.mock.calls) {
+      expect(JSON.parse(init.body)).toEqual({ query: 'known org ruling', source: args.source });
+    }
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    await remove();
+    expect(payload(await layered(args)).results.map((hit: { ownerDid: string }) => hit.ownerDid)).toEqual([MEMBER]);
+  });
   it.each([false, true])('next identical call hides the removed org and reports denied, explicit owners=%s', async explicit => {
     await add();
     partitionedResults();
