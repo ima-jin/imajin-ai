@@ -44,8 +44,12 @@ import Page from '@/app/auth/channel-link/[token]/page';
 import { resolveTurnSpeaker } from '@/src/lib/inference/turn-speaker';
 import { prepareInstanceEvent } from '../instance-event-signing';
 import { instanceEventProof } from '../instance-events';
-import { generateKeypair } from '@imajin/auth';
+import { crypto, generateKeypair } from '@imajin/auth';
 import { _resetSealingCache } from '@/src/lib/vault/sealing';
+import { POST as ownerBinding } from '@/app/auth/api/agents/owner-binding/route';
+import { ownerBindingContent, type OwnerBindingIntent } from '../agent-owner-binding-contract';
+import { countersignedMessage } from '@/src/lib/notify/operator-countersign-fields';
+import { resolveStoredAgentOwner } from '../agent-owner';
 
 const BOT = 'did:imajin:bot';
 const OTHER_BOT = 'did:imajin:other-bot';
@@ -218,6 +222,175 @@ describe('presence personal owner from signed instance history', () => {
       expect(await database.select().from(channelLinkTokens)).toEqual([]);
     },
   );
+});
+
+describe('owner-signed existing agent binding through the public route', () => {
+  const humanKeys = generateKeypair();
+  const bindingRequest = (body: unknown) => new Request('https://kernel.test/auth/api/agents/owner-binding', {
+    method: 'POST', body: JSON.stringify(body),
+  });
+  function wish(ownerDid = HUMAN, action: OwnerBindingIntent['action'] = 'bind', overrides = {}) {
+    const intent: OwnerBindingIntent = { action, agentDid: BOT, ownerDid, harness: 'openclaw' };
+    const decidedAt = new Date().toISOString();
+    return { action, agentDid: BOT, harness: 'openclaw', decidedAt, operatorSignature: {
+      keyId: humanKeys.publicKey, alg: 'ed25519',
+      sig: crypto.signSync(countersignedMessage({ contentHash: ownerBindingContent(intent), decision: 'approve', decidedAt }), humanKeys.privateKey),
+    }, ...overrides };
+  }
+  async function bind(ownerDid = HUMAN, action: OwnerBindingIntent['action'] = 'bind') {
+    return ownerBinding(bindingRequest(wish(ownerDid, action)));
+  }
+  async function organization() {
+    h.session.mockResolvedValue({ identity: { id: HUMAN, scope: 'actor', subtype: 'human', actingAs: ORG, actingAsRole: 'owner' } });
+    await database.update(identityMembers).set({ memberDid: ORG }).where(eq(identityMembers.identityDid, BOT));
+    await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', allowedServices: ['auth'] });
+  }
+  beforeEach(async () => {
+    vi.stubEnv('AUTH_PRIVATE_KEY', generateKeypair().privateKey);
+    _resetSealingCache();
+    await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
+    await database.insert(identityMembers).values([
+      { identityDid: BOT, memberDid: HUMAN, role: 'owner' },
+      { identityDid: HUMAN, memberDid: BOT, role: 'agent', allowedServices: ['infer'] },
+    ]);
+  });
+  afterEach(() => { _resetSealingCache(); });
+  it.each(['agent', 'presence'])('binds %s through signed genesis, enables approval, then revokes without deleting history', async subtype => {
+    await database.update(identities).set({ subtype }).where(eq(identities.id, BOT));
+    const personal = (body: unknown = INPUT) => request(body, { 'x-acting-as': HUMAN });
+    expect((await mint(personal())).status).toBe(403);
+    const response = await bind();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ agentDid: BOT, ownerDid: HUMAN, state: 'bound' });
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(await resolveStoredAgentOwner(BOT)).toEqual({ ownerDid: HUMAN, employeeDid: null });
+    expect(await database.select().from(agentProvisions)).toEqual([]);
+    const [genesis] = await database.select().from(attestations);
+    expect(genesis).toMatchObject({ type: 'instance.created', subjectDid: BOT, contextType: 'agent.instance',
+      payload: { sequence: 0, previousEventId: null, ownerDid: HUMAN, actorDid: HUMAN,
+        ownerBinding: { action: 'bind', operatorSignature: { keyId: humanKeys.publicKey } } } });
+    expect(JSON.stringify(genesis)).not.toContain(humanKeys.privateKey);
+    const minted = await mint(personal());
+    expect(minted.status).toBe(201);
+    const { linkToken, url } = await minted.json();
+    expect(url).toContain(`/auth/channel-link/${linkToken}`);
+    expect((await approve(personal({ token: linkToken }))).status).toBe(201);
+    expect((await speaker(personal())).status).toBe(200);
+    expect((await bind()).status).toBe(409);
+    expect((await bind(HUMAN, 'revoke')).status).toBe(200);
+    expect(await resolveStoredAgentOwner(BOT)).toBeNull();
+    expect((await mint(personal())).status).toBe(403);
+    expect((await speaker(personal())).status).toBe(403);
+    expect((await bind()).status).toBe(409);
+    expect((await bind(HUMAN, 'revoke')).status).toBe(409);
+    const history = await database.select().from(attestations).where(eq(attestations.contextType, 'agent.instance'));
+    expect(history.map(row => row.type).sort()).toEqual(['instance.created', 'instance.destroyed']);
+    expect(history.find(row => row.type === 'instance.destroyed')?.payload).toMatchObject({
+      sequence: 1, previousEventId: genesis.payload.eventId, ownerBinding: { action: 'revoke' },
+    });
+    expect((await database.select().from(identities).where(eq(identities.id, BOT)))[0].suspendedAt).toBeNull();
+  });
+  it('uses the acting organization as owner and retains the real signing human', async () => {
+    await organization();
+    expect((await bind(ORG)).status).toBe(200);
+    expect(await resolveStoredAgentOwner(BOT)).toEqual({ ownerDid: ORG, employeeDid: null });
+    expect((await database.select().from(attestations))[0].payload).toMatchObject({ ownerDid: ORG, actorDid: HUMAN });
+    expect((await bind(ORG, 'revoke')).status).toBe(200);
+  });
+  it('does not fall back to personal ownership or a personal signature when acting as an org', async () => {
+    await organization();
+    expect((await bind()).status).toBe(403);
+    expect(await database.select().from(attestations)).toEqual([]);
+  });
+  it.each(['admin', 'removed', 'excluded-service', 'suspended-org', 'missing'])('rechecks live org ownership: %s', async boundary => {
+    await organization();
+    if (boundary === 'admin') await database.update(identityMembers).set({ role: 'admin' }).where(eq(identityMembers.memberDid, HUMAN));
+    if (boundary === 'removed') await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.memberDid, HUMAN));
+    if (boundary === 'excluded-service') await database.update(identityMembers).set({ allowedServices: [] }).where(eq(identityMembers.memberDid, HUMAN));
+    if (boundary === 'missing') await database.update(identityMembers).set({ memberDid: OTHER_ORG }).where(eq(identityMembers.memberDid, HUMAN));
+    if (boundary === 'suspended-org') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, ORG));
+    expect((await bind(ORG)).status).toBe(403);
+    expect(await database.select().from(attestations)).toEqual([]);
+  });
+  it.each(['missing', 'grant-only', 'admin', 'removed', 'other-owner', 'ambiguous', 'excluded-service'])('refuses target ownership boundary: %s', async boundary => {
+    if (boundary === 'admin') await database.update(identityMembers).set({ role: 'admin' }).where(eq(identityMembers.identityDid, BOT));
+    if (['missing', 'grant-only', 'other-owner'].includes(boundary)) await database.update(identityMembers).set({ memberDid: OTHER_ORG }).where(eq(identityMembers.identityDid, BOT));
+    if (boundary === 'removed') await database.update(identityMembers).set({ removedAt: new Date() }).where(eq(identityMembers.identityDid, BOT));
+    if (boundary === 'excluded-service') await database.update(identityMembers).set({ allowedServices: [] }).where(eq(identityMembers.identityDid, BOT));
+    if (boundary === 'ambiguous') await database.insert(identityMembers).values({ identityDid: BOT, memberDid: OTHER_ORG, role: 'owner' });
+    if (boundary === 'grant-only') await database.insert(delegationGrants).values({
+      id: randomUUID(), agentDid: BOT, delegatorDid: HUMAN, status: 'active', audience: { type: 'all' },
+      issuedAt: new Date(), expiresAt: new Date(Date.now() + 60_000),
+    });
+    expect((await bind()).status).toBe(403);
+    expect(await database.select().from(attestations)).toEqual([]);
+  });
+  it.each([{ subtype: 'human' }, { subtype: 'device' }, { subtype: null }, { scope: 'business' }, { suspendedAt: new Date() }])(
+    'rejects ineligible target %j', async patch => {
+      await database.update(identities).set(patch).where(eq(identities.id, BOT));
+      expect((await bind()).status).toBe(404);
+    },
+  );
+  it.each([{ subtype: 'agent' }, { subtype: 'presence' }, { scope: 'business' }, { suspendedAt: new Date() }])(
+    'rejects ineligible signing human %j', async patch => {
+      await database.update(identities).set(patch).where(eq(identities.id, HUMAN));
+      expect((await bind()).status).toBe(403);
+    },
+  );
+  it.each(['unauthenticated', 'delegated', 'agent', 'org-member'])('rejects principal %s', async boundary => {
+    h.session.mockResolvedValue(boundary === 'unauthenticated' ? { error: 'Unauthorized', status: 401 } : {
+      identity: { id: HUMAN, scope: 'actor', subtype: boundary === 'agent' ? 'agent' : 'human',
+        ...(boundary === 'delegated' ? { actingFor: ORG } : {}),
+        ...(boundary === 'org-member' ? { actingAs: ORG, actingAsRole: 'member' } : {}) },
+    });
+    expect((await bind()).status).toBe(boundary === 'unauthenticated' ? 401 : 403);
+  });
+  it.each([
+    null, [], { extra: true }, { action: 'replace' }, { agentDid: 'invalid' }, { agentDid: 42 },
+    { agentDid: `did:imajin:${'a'.repeat(129)}` }, { harness: 'shell' }, { decidedAt: 'invalid' },
+    { decidedAt: new Date(0).toISOString() }, { decidedAt: new Date(Date.now() + 120_000).toISOString() },
+    { operatorSignature: undefined }, { operatorSignature: {} },
+  ])('validates input before persistence: %j', async patch => {
+    const body = patch === null || Array.isArray(patch) ? patch : wish(HUMAN, 'bind', patch);
+    expect((await ownerBinding(bindingRequest(body))).status).toBe(400);
+    expect(await database.select().from(attestations)).toEqual([]);
+  });
+  it('rejects malformed JSON and signatures over a changed target, harness, action or key', async () => {
+    expect((await ownerBinding(new Request('https://kernel.test', { method: 'POST', body: '{' }))).status).toBe(400);
+    for (const patch of [{ agentDid: OTHER_BOT }, { harness: 'nanoclaw' }, { action: 'revoke' }]) {
+      if (patch.agentDid) await database.insert(identityMembers).values({ identityDid: OTHER_BOT, memberDid: HUMAN, role: 'owner' });
+      expect((await ownerBinding(bindingRequest(wish(HUMAN, 'bind', patch)))).status).toBe(403);
+    }
+    const body = wish();
+    body.operatorSignature.keyId = generateKeypair().publicKey;
+    expect((await ownerBinding(bindingRequest(body))).status).toBe(403);
+    expect(await database.select().from(attestations)).toEqual([]);
+  });
+  it.each(['accepted', 'pending', 'revoked'])('never overrides an existing %s provision', async status => {
+    await database.insert(agentProvisions).values({ id: randomUUID(), agentDid: BOT, servingDid: HUMAN,
+      delegatorDid: HUMAN, handle: 'existing', harness: 'openclaw', placement: 'local', status, bindingStatus: status });
+    expect((await bind()).status).toBe(409);
+    expect(await database.select().from(attestations)).toEqual([]);
+  });
+  it('serializes concurrent first-bind attempts and preserves one genesis', async () => {
+    const results = await Promise.all([bind(), bind()]);
+    expect(results.map(response => response.status).sort()).toEqual([200, 409]);
+    expect(await database.select().from(attestations)).toHaveLength(1);
+  });
+  it('fails closed without node signing custody and never returns internal error text', async () => {
+    vi.stubEnv('AUTH_PRIVATE_KEY', '');
+    _resetSealingCache();
+    const response = await bind();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'Owner binding unavailable' });
+    expect(await database.select().from(attestations)).toEqual([]);
+  });
+  it('reports absent revocation and retains committed history when bus delivery fails', async () => {
+    expect((await bind(HUMAN, 'revoke')).status).toBe(404);
+    h.publish.mockRejectedValue(new Error('unavailable'));
+    expect((await bind()).status).toBe(200);
+    expect(await resolveStoredAgentOwner(BOT)).toMatchObject({ ownerDid: HUMAN });
+  });
 });
 
 afterAll(async () => { await client.close(); });

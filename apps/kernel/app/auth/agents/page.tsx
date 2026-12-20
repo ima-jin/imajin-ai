@@ -17,6 +17,7 @@ import AgentConnections, { type AgentConnectionsData } from './agent-connections
 import GrantCapabilityConnection from './grant-capability-connection';
 import { MyAgentsPanel } from '@/app/jin/my-agents-panel';
 import { EmployeeRebind } from './employee-rebind';
+import OwnerBinding from './owner-binding';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
 const CHAT_BASE_URL = buildPublicUrlAbsolute('chat');
@@ -1302,6 +1303,7 @@ export default function AgentsPage() {
           />
         </section>
 
+        {delegator && <OwnerBinding key={delegator.did} ownerDid={delegator.did} />}
         {delegator?.isOrganization && <AdoptAgent orgDid={delegator.did} onAdopted={loadData} />}
         <MyAgentsPanel />
 

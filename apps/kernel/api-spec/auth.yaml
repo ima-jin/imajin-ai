@@ -1678,6 +1678,67 @@ paths:
                 onBehalfOf: { $ref: "#/components/schemas/CorpusTarget" }
                 source: { type: string }
       responses: *corpusResponses
+  /api/agents/owner-binding:
+    post:
+      tags: [auth]
+      summary: Bind an existing agent or presence to its verified owner, or revoke that binding
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: |
+        Private/no-store. Requires a live human and exactly one live owner
+        membership on the target matching the verified effective acting DID.
+        Acting organizations additionally require the human's live owner role
+        and auth service access; admin, grants and actAs selectors are not ownership.
+        The human signs countersignedMessage({contentHash, decision: approve, decidedAt}),
+        where contentHash is canonical JSON of purpose=agent.owner-binding:v1,
+        action, agentDid, ownerDid (effective identity) and harness.
+        The timestamp must be within 60 seconds and the key must be current.
+        Bind refuses all prior provisions or agent.instance history, including
+        revoked history. Writes instance.created using the existing node-signed
+        chain, with the human proof in payload.ownerBinding. The existing-agent
+        template marker denotes ownership only, not runtime provisioning or key custody.
+        Revoke appends instance.destroyed only for this binding-only chain;
+        it retains history and prevents subsequent rebinding. It does not revoke
+        the agent identity, credentials, assignments or separate grants.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, agentDid, harness, decidedAt, operatorSignature]
+              properties:
+                action: { type: string, enum: [bind, revoke] }
+                agentDid: { type: string, pattern: '^did:imajin:[A-Za-z0-9_-]{1,128}$' }
+                harness: { type: string, enum: [openclaw, nanoclaw] }
+                decidedAt: { type: string, format: date-time }
+                operatorSignature:
+                  type: object
+                  required: [keyId, alg, sig]
+                  properties:
+                    keyId: { type: string, pattern: '^[a-fA-F0-9]{64}$' }
+                    alg: { type: string, enum: [ed25519] }
+                    sig: { type: string, pattern: '^[a-fA-F0-9]{128}$' }
+      responses:
+        "200":
+          description: Binding event committed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agentDid, ownerDid, instanceId, state, eventId]
+                properties:
+                  agentDid: { type: string }
+                  ownerDid: { type: string }
+                  instanceId: { type: string }
+                  state: { type: string, enum: [bound, revoked] }
+                  eventId: { type: string }
+        "400": { description: Invalid JSON, fields, signature shape or timestamp }
+        "401": { description: Authentication required }
+        "403": { description: Current owner authority or human signature required }
+        "404": { description: Active eligible target or binding not found }
+        "409": { description: Existing provision, retained instance history or revoked binding }
+        "503": { description: Binding operation unavailable; fails closed }
   /api/channel-link/speaker:
     post:
       tags: [auth]

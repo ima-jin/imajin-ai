@@ -74,7 +74,7 @@ export function instanceView(event: InstanceEvent) {
     state: event.type.slice('instance.'.length), sequence };
 }
 
-async function announce(event: InstanceEvent) {
+export async function announceInstanceEvent(event: InstanceEvent) {
   // The signed durable history is replayable if a subscriber/bus is unavailable.
   try { await publish(event.type, { issuer: event.issuer, subject: event.subject, scope: event.scope, payload: structuredClone(event.payload) }); }
   catch {
@@ -100,7 +100,7 @@ export async function createInstance(ownerDid: string, actorDid: string, input: 
     await tx.insert(attestations).values(prepared.row);
     return prepared.event;
   });
-  await announce(event);
+  await announceInstanceEvent(event);
   return { instance: instanceView(event), event };
 }
 
