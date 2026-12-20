@@ -1,7 +1,7 @@
 import { forEachSequential } from '../async/sequential';
 import type { CorpusCallContext } from './corpus-call-context';
 import {
-  corpusRequest, CorpusServiceError,
+  corpusRequest, CorpusServiceError, packCorpusEvidence,
   type CorpusSearchHit, type CorpusSearchParams, type CorpusSearchResult,
 } from './corpus-client';
 import { grantedCorpusOwners, memberCorpusOwners } from './corpus-owner';
@@ -78,19 +78,9 @@ function mergeLayers(
     const key = `${hit.ownerDid}\0${hit.source}\0${hit.id}`;
     if (!unique.has(key)) unique.set(key, hit);
   }
-  const limit = Math.max(1, Math.min(100, Math.floor(params.limit ?? 10) || 1));
-  const budget = Math.max(0, Math.min(100_000, Math.floor(params.budget ?? 4000) || 0));
-  let remaining = budget;
-  const results = [...unique.values()].slice(0, limit).map(hit => ({
-    ...hit,
-    evidence: hit.evidence.map(quote => {
-      const excerpt = quote.slice(0, remaining * 4);
-      remaining -= Math.ceil(excerpt.length / 4);
-      return excerpt;
-    }).filter(Boolean),
-  }));
   return {
-    results, layers, totalHits: unique.size, tokensUsed: budget - remaining,
+    ...(responses.length === 1 ? responses[0].value : {}),
+    ...packCorpusEvidence([...unique.values()], params), layers, totalHits: unique.size,
     freshness: responses.flatMap(({ ownerDid, value }) =>
       (value.freshness ?? []).map(source => ({ ...source, ownerDid }))),
     degraded: [...new Set(responses.flatMap(({ value }) => value.degraded ?? []))],

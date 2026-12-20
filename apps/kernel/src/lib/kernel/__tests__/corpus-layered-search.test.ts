@@ -57,6 +57,16 @@ describe('layered corpus search', () => {
     expect(grantedCorpusOwners).not.toHaveBeenCalled();
   });
 
+  it('preserves mode and ref provenance when there is only one searched partition', async () => {
+    vi.mocked(memberCorpusOwners).mockResolvedValue([]);
+    const provenance = { source: 'local:workspace', ref: 'commit-ref', chunks: [{ docId: 'same', contentHash: 'content-hash' }] };
+    vi.mocked(corpusRequest).mockResolvedValue({ ...response(), provenance });
+    const result = await searchLayeredCorpus(SELF, { query: 'ruling', source: provenance.source, ref: provenance.ref });
+    expect(result.mode).toBe('bm25');
+    expect(result.provenance).toEqual(provenance);
+    expect(result.results[0].ownerDid).toBe(SELF);
+  });
+
   it('reports a denied layer without leaking refusal payload or dropping own hits', async () => {
     vi.mocked(corpusRequest).mockRejectedValueOnce(new CorpusServiceError(403, 'private backend details'));
     const result = await searchLayeredCorpus(SELF, { query: 'ruling' });
