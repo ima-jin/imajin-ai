@@ -334,7 +334,7 @@ it('uses unique instance binding ownership only without provisions, never metada
   expect((await controllersOf(AGENT))?.controllers.size).toBe(0);
   h.bindings.mockResolvedValue([{ ownerDid: HUMAN }]);
   expect((await controllersOf(AGENT))?.controllers.get(HUMAN)).toBe('owner');
-  expect(h.bindings).toHaveBeenLastCalledWith({ agentDid: AGENT }, database);
+  expect(h.bindings).toHaveBeenLastCalledWith({ agentDid: AGENT }, database, true);
   h.bindings.mockResolvedValue([{ ownerDid: HUMAN }, { ownerDid: ORG }]);
   expect((await controllersOf(AGENT))?.controllers.size).toBe(0);
 });

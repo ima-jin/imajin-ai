@@ -15,13 +15,13 @@ function agentCredential(request: Request) {
   return request.headers.get('x-api-key');
 }
 
-/** Personal admission is ownership, not command control or a general delegation. */
+/** Personal admission is stored ownership, not command control or a general delegation. */
 export async function requirePersonalChannelOwner(
   botDid: string, ownerDid: string, reader: Pick<typeof db, 'select'> = db,
 ) {
   const [bot] = await reader.select().from(identities).where(eq(identities.id, botDid)).limit(1);
   const [owner] = await reader.select().from(identities).where(eq(identities.id, ownerDid)).limit(1);
-  if (bot?.scope !== 'actor' || bot.subtype !== 'agent' || bot.suspendedAt
+  if (bot?.scope !== 'actor' || !isAgentCapableSubtype(bot.subtype) || bot.suspendedAt
     || owner?.scope !== 'actor' || owner.subtype !== 'human' || owner.suspendedAt) throw forbidden();
   const binding = await resolveStoredAgentOwner(botDid, reader);
   if (binding?.ownerDid !== ownerDid) throw forbidden();

@@ -11,6 +11,6 @@ export async function resolveStoredAgentOwner(agentDid: string, reader: Pick<typ
       && (!provision.bindingStatus || provision.bindingStatus === 'accepted')
       ? { ownerDid: provision.servingDid, employeeDid: provision.employeeDid } : null;
   }
-  const bindings = await instanceBindings({ agentDid }, reader);
+  const bindings = await instanceBindings({ agentDid }, reader, true);
   return bindings.length === 1 ? { ownerDid: bindings[0].ownerDid, employeeDid: null } : null;
 }
