@@ -35,7 +35,10 @@ function nameOf(node) {
 function collectBindings(tree) {
   const constants = new Map();
   const fieldNames = new Set();
+  let connectorImport = false;
   function visit(node) {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)
+      && node.moduleSpecifier.text.includes('connector')) connectorImport = true;
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       // Only unambiguous module-local literal constants: not a global map of
       // shadowed parameter names, and never an evaluation of request values.
@@ -49,7 +52,7 @@ function collectBindings(tree) {
     ts.forEachChild(node, visit);
   }
   visit(tree);
-  return { constants, fieldNames };
+  return { constants, fieldNames, connectorImport };
 }
 
 function unwrap(node) {
@@ -152,9 +155,8 @@ export function scanConnectorSource(source, file) {
   if (file === GRAMMAR) return [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   if (tree.parseDiagnostics.length) throw new Error('source syntax failure');
-  const { constants, fieldNames } = collectBindings(tree);
-  const connectorContext = /connector|connection-slots/.test(file)
-    || /from ['"][^'"]*connector[^'"]*['"]/.test(source);
+  const { constants, fieldNames, connectorImport } = collectBindings(tree);
+  const connectorContext = /connector|connection-slots/.test(file) || connectorImport;
   const candidates = [];
   function add(node, kind, namespace) {
     const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
@@ -164,8 +166,9 @@ export function scanConnectorSource(source, file) {
     if (isTextContext(node) || ts.isTypeNode(node)) return;
     const parts = comparisonParts(node);
     const namespace = parts.map(part => namespaceOf(part, false, constants)).find(Boolean);
-    const builderComparison = parts.some(part => ts.isCallExpression(unwrap(part))
-      && FIELD.test(nameOf(unwrap(part).expression)));
+    const builderComparison = connectorContext && ts.isBinaryExpression(node)
+      && parts.some(part => ts.isCallExpression(unwrap(part))
+        && FIELD.test(nameOf(unwrap(part).expression)));
     if (parts.some(isFieldReference) && (namespace || builderComparison)) {
       add(node, 'provenance-by-field', namespace ?? NAMESPACES[4]);
       return;

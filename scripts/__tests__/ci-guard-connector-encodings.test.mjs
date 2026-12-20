@@ -101,6 +101,7 @@ it.each([
   'type Example = { field: "openai-api-key:example" };',
   'const accepted = row.ownerDid === actingAs && row.loadedByDid === actorDid;',
   'const missing = stringField(body, "clientSecret") !== null;',
+  'const allowed = brokerFieldsForPurpose(purpose).includes(field);',
   'const field = connectorField({ provider, holderDid: actingAs, slot }); sealAndStoreV2(field, input);',
   'const field = connectionVaultField("openai-api-key", ownerDid, slot);',
 ])('does not warn on non-construction, text or unrelated namespaces: %s', source => {
@@ -110,6 +111,11 @@ it.each([
 it('permits construction in the one grammar module, not another file named field-grammar', () => {
   expect(scanConnectorSource(SOURCE, GRAMMAR)).toEqual([]);
   expect(scanConnectorSource(SOURCE, 'apps/new/field-grammar.ts')).toHaveLength(1);
+});
+
+it('does not treat other vault namespaces as connector provenance', () => {
+  expect(scanConnectorSource('const allowed = importedKeyField(proposalId) !== field;', 'apps/kernel/src/lib/vault/import.ts')).toEqual([]);
+  expect(scanConnectorSource('// import { x } from "./connector";\nconst field = `${prefix}:${did}`;', 'apps/a/display.ts')).toEqual([]);
 });
 
 it.each(['personal', 'acting-as-org'])('inspects %s paths without treating a spelling as authority', context => {

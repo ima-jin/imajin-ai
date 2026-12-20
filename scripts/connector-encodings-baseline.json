@@ -27,6 +27,15 @@
     "reason": "Existing Discord bot-token writer/reader; runtime grammar migration belongs to the parent."
   },
   {
+    "file": "apps/kernel/src/lib/github/installation.ts",
+    "kind": "provenance-by-field",
+    "namespace": "<connector-prefix>",
+    "fingerprint": "ac3bdc740f8b611b9ed16b98b4e7cef8de2e6de14b781c3efce6443ef13d6a4d",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing installation credential binding supplements live registry provenance and custody; parent must preserve that binding, not infer authority from a renamed field."
+  },
+  {
     "file": "apps/kernel/src/lib/inference/agent-keys.ts",
     "kind": "hand-built-field",
     "namespace": "<provider>-api-key",
