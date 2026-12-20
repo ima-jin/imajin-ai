@@ -22,6 +22,7 @@ import type { CorpusCallContext } from '../../kernel/corpus-call-context';
 import { str, num, json } from './utils';
 import type { CorpusAccessScope } from '../../kernel/corpus-access-claim';
 import { corpusRequest as requestCorpus, searchCorpus, CorpusServiceError, type CorpusSearchParams } from '../../kernel/corpus-client';
+import { searchLayeredCorpus, validateCorpusOwners } from '../../kernel/corpus-layered-search';
 
 // ── HTTP proxy ─────────────────────────────────────────────────────────────
 
@@ -40,11 +41,11 @@ async function corpusRequest(
   scope: CorpusAccessScope,
   path: string,
   body?: unknown,
-  context?: CorpusCallContext & { targetDid?: string; tool: string },
+  context?: CorpusCallContext & { targetDid?: string; tool: string; ownerDids?: string[] },
 ): Promise<unknown> {
   try {
     return path === '/search'
-      ? await searchCorpus(did, body as CorpusSearchParams, context)
+      ? await searchCorpusRequest(did, body as CorpusSearchParams, context)
       : await requestCorpus(method, did, scope, path, body, context?.targetDid, context);
   } catch (error) {
     if (error instanceof CorpusServiceError) {
@@ -52,6 +53,17 @@ async function corpusRequest(
     }
     throw error;
   }
+}
+
+async function searchCorpusRequest(
+  did: string, params: CorpusSearchParams,
+  context?: CorpusCallContext & { targetDid?: string; tool: string; ownerDids?: string[] },
+) {
+  // An explicit legacy target keeps its single-owner contract.
+  if (context?.targetDid !== undefined) {
+    return searchCorpus(did, params, context);
+  }
+  return searchLayeredCorpus(did, params, context, context?.ownerDids);
 }
 
 // ── Arg helpers ─────────────────────────────────────────────────────────────
@@ -98,11 +110,16 @@ const searchTool: McpTool = {
   requiredScope: 'corpus:read',
   description:
     'Search your corpus for prior threads matching a query. Returns evidence (quotes ' +
-    '+ state + link), not conclusions. Requires corpus:read; org membership or an explicit owner grant authorizes the target.',
+    '+ state + link), not conclusions. Defaults to org corpora first, then your principal corpus; ' +
+    'ownerDids selects ordered layers with per-hit ownerDid and denied-layer reporting. Requires corpus:read on each layer.',
   inputSchema: {
     type: 'object',
     properties: {
       onBehalfOf: targetSchema,
+      ownerDids: {
+        type: 'array', minItems: 1, maxItems: 20, items: targetSchema,
+        description: 'Ordered corpus owner DIDs; duplicates collapse. Mutually exclusive with onBehalfOf. Omit for member orgs, granted corpora, then the acting principal. Source filters apply within every authorized layer.',
+      },
       query: { type: 'string', description: 'Search query text.' },
       kind: { type: 'string', enum: ['decision'], description: 'Return projected DECISION cards and rulings with verbatim evidence and provenance.' },
       sourceType: { type: 'string', description: 'Filter by source type, e.g. "github" or "discord".' },
@@ -135,6 +152,8 @@ const searchTool: McpTool = {
       throw new CorpusServiceError(400, 'kind must be decision');
     }
 
+    const context = operationContext(args, 'corpus_search', ctx);
+    const ownerDids = validateCorpusOwners(args.ownerDids, context.targetDid);
     const sourceType = str(args, 'sourceType');
     const source = str(args, 'source');
     const state = stringOrStringArray(args, 'state');
@@ -157,7 +176,7 @@ const searchTool: McpTool = {
       ...(limit === undefined ? {} : { limit }),
       ...(budget === undefined ? {} : { budget }),
       ...(ref === undefined ? {} : { ref }),
-    }, operationContext(args, 'corpus_search', ctx));
+    }, { ...context, ownerDids });
 
     return json(result);
   },

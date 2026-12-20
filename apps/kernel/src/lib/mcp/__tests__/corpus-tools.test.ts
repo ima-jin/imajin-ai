@@ -21,6 +21,7 @@ vi.mock('../../kernel/corpus-owner', () => ({
   resolveCorpusDid: vi.fn(async (_source: string, did: string) => did),
   authorizeCorpusOwner: vi.fn(async () => true),
   grantedCorpusOwners: vi.fn(async () => []),
+  memberCorpusOwners: vi.fn(async () => []),
 }));
 
 // Swap the registry for the real corpus tools only, so the scope gate in
@@ -315,7 +316,7 @@ describe('CorpusAccessClaim attachment', () => {
 // ─── corpus_search ───────────────────────────────────────────────────────────
 
 describe('corpus_search', () => {
-  it('uses the shared status-view owner discovery for unscoped searches', async () => {
+  it('searches discovered granted owners before the principal for unscoped searches', async () => {
     vi.mocked(grantedCorpusOwners).mockResolvedValue(['did:imajin:org']);
     fetchMock.mockImplementation(async (url: string) => jsonResponse(200, {
       results: url.includes(encodeURIComponent('did:imajin:org'))
@@ -325,7 +326,7 @@ describe('corpus_search', () => {
     const result = parseResult(await call('corpus_search', { query: 'ruling' }, ctxFor('did:imajin:alice', ['corpus:read'])));
     expect(result.results[0].id).toBe('3089');
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(decodeClaimHeader(fetchMock.mock.calls[1][1].headers.Authorization)).toMatchObject({
+    expect(decodeClaimHeader(fetchMock.mock.calls[0][1].headers.Authorization)).toMatchObject({
       did: 'did:imajin:org', onBehalfOf: 'did:imajin:alice', scope: 'corpus:read',
     });
   });
@@ -342,7 +343,10 @@ describe('corpus_search', () => {
     expect(url).toBe('http://localhost:8003/corpus/did%3Aimajin%3Aalice/search');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body)).toEqual({ query: 'flaky test' });
-    expect(out).toEqual({ results: [], totalHits: 0, freshness: [], tokensUsed: 0 });
+    expect(out).toEqual({
+      results: [], totalHits: 0, freshness: [], tokensUsed: 0, degraded: [],
+      layers: [{ ownerDid: ctx.did, status: 'searched' }],
+    });
   });
 
   it('forwards optional filters only when provided', async () => {

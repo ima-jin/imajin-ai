@@ -195,10 +195,19 @@ function mergeSearchResults(responses: CorpusSearchResult[], params: CorpusSearc
     const key = `${hit.source}\0${hit.id}`;
     if (!unique.has(key)) unique.set(key, hit);
   }
+  return {
+    ...responses[0], ...packCorpusEvidence([...unique.values()], params), totalHits: unique.size,
+    freshness: responses.flatMap(response => response.freshness ?? []),
+    degraded: [...new Set(responses.flatMap(response => response.degraded ?? []))],
+  };
+}
+
+/** One shared evidence budget and result cap, applied after ranking/dedup. */
+export function packCorpusEvidence<T extends CorpusSearchHit>(hits: T[], params: CorpusSearchParams) {
   const limit = Math.max(1, Math.min(100, Math.floor(params.limit ?? 10) || 1));
   let remaining = Math.max(0, Math.min(100_000, Math.floor(params.budget ?? 4000) || 0));
   const budget = remaining;
-  const results = [...unique.values()].slice(0, limit).map(hit => ({
+  const results = hits.slice(0, limit).map(hit => ({
     ...hit,
     evidence: hit.evidence.map(quote => {
       const excerpt = quote.slice(0, remaining * 4);
@@ -206,11 +215,7 @@ function mergeSearchResults(responses: CorpusSearchResult[], params: CorpusSearc
       return excerpt;
     }).filter(Boolean),
   }));
-  return {
-    ...responses[0], results, totalHits: unique.size, tokensUsed: budget - remaining,
-    freshness: responses.flatMap(response => response.freshness ?? []),
-    degraded: [...new Set(responses.flatMap(response => response.degraded ?? []))],
-  };
+  return { results, tokensUsed: budget - remaining };
 }
 
 /** `POST /corpus/:did/ingest` — load a new source into the corpus. */
