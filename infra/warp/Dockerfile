@@ -1,11 +1,14 @@
 # Node's official release supplies the pinned binary; the runtime stays Warp's
 # minimal base (not latest-agents). Update both digests deliberately; see README.
-FROM node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
+# Node 22.24.0 (bookworm-slim).
+FROM node@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
 
 FROM warpdotdev/dev-base@sha256:22b70e92fb14215545eb64bedac50acdd31d6a88661c0e30fbd03411428eaba5 AS toolchain
 COPY --from=node /usr/local/ /usr/local/
 COPY package.json /tmp/warp-package.json
-RUN node -e 'const p = require("/tmp/warp-package.json"); if (process.versions.node !== p.engines.node || !/^pnpm@\d+\.\d+\.\d+$/.test(p.packageManager)) process.exit(1)' \
+RUN node -e 'const p = require("/tmp/warp-package.json"); \
+    const validPnpm = /^pnpm@\d+\.\d+\.\d+$/.test(p.packageManager); \
+    if (process.versions.node !== p.engines.node || !validPnpm) process.exit(1)' \
     && npm install --global --ignore-scripts --force "$(node -p 'require("/tmp/warp-package.json").packageManager')" \
     && npm cache clean --force \
     && apt-get update \

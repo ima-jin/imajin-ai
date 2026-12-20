@@ -19,7 +19,7 @@ describe('Warp warm image contract', () => {
     ['22.24.0', 'npm@9.15.0', false],
     ['22.24.0', 'pnpm@9.15.0; unexpected-command', false],
   ])('toolchain validation: Node %s / %s allowed=%s', (node, packageManager, allowed) => {
-    const code = /RUN node -e '([^']+)'/.exec(dockerfile)[1];
+    const code = /RUN node -e '([^']+)'/.exec(dockerfile)[1].replace(/\\\n\s*/g, ' ');
     const check = () => runInNewContext(code, {
       require: () => ({ engines: { node: manifest.engines.node }, packageManager }),
       process: { versions: { node }, exit: () => { throw new Error('invalid toolchain'); } },
@@ -30,8 +30,8 @@ describe('Warp warm image contract', () => {
 
   it('pins both upstream indexes and matches the root Node and pnpm contracts', () => {
     expect(dockerfile).toMatch(/^FROM warpdotdev\/dev-base@sha256:[a-f0-9]{64} AS toolchain$/m);
-    expect(dockerfile).toContain(`FROM node:${manifest.engines.node}-bookworm-slim@sha256:`);
-    expect(dockerfile).toMatch(/^FROM node:[^\n]+@sha256:[a-f0-9]{64} AS node$/m);
+    expect(dockerfile).toContain(`# Node ${manifest.engines.node} (bookworm-slim).`);
+    expect(dockerfile).toMatch(/^FROM node@sha256:[a-f0-9]{64} AS node$/m);
     expect(dockerfile).toContain('process.versions.node !== p.engines.node');
     expect(dockerfile).toContain('require("/tmp/warp-package.json").packageManager');
     expect(dockerfile).toContain('USER agent');
