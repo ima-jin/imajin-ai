@@ -90,11 +90,11 @@ export function TailscaleConnectorCard() {
     {error && <p role="alert" className="text-red-400">{error}</p>}
     {!status && !error && <p>Loading connector…</p>}
     {status && <>
-      <p role="status" className="text-sm text-gray-300">
+      <output className="block text-sm text-gray-300">
         {sealed ? 'OAuth credential sealed — never shown again.' : 'Disconnected.'}
         {' '}{status.credentialPending ? 'Waiting for owner approval.' : ''}
         {' '}Inventory: {status.stale ? 'stale' : 'fresh'}.
-      </p>
+      </output>
       {sealed ? <>
         <p className="text-sm text-gray-400">{status.tailnet} · {status.tags.join(', ')} · {status.devices.length} tagged devices</p>
         <p className="text-xs text-gray-500">Last successful sync: {status.lastSuccessAt ?? 'never'}. Poll backstop: 15 minutes; stale after 3 missed intervals.</p>

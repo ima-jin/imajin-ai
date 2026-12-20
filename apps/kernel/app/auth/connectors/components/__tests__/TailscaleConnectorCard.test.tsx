@@ -59,6 +59,7 @@ describe('write-only Tailscale connector card', () => {
     const revoke = await screen.findByRole('button', { name: 'Revoke Tailscale' });
     expect(screen.queryByLabelText('OAuth client secret')).toBeNull();
     expect(screen.getByRole('status').textContent).toContain('credential sealed');
+    expect(screen.getByRole('status').tagName).toBe('OUTPUT');
     expect(mounted.container.textContent?.includes(input.clientSecret)).toBe(false);
     const post = fetchMock.mock.calls.find(([, options]) => options?.method === 'POST')!;
     expect(JSON.parse(post[1].body)).toMatchObject({ tags: ['tag:jin', 'tag:warp-worker'], tailnet: input.tailnet });
