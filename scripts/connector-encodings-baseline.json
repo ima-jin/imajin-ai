@@ -1,0 +1,137 @@
+[
+  {
+    "file": "apps/kernel/app/connections/api/connectors/[id]/connections/route.ts",
+    "kind": "provenance-by-field",
+    "namespace": "<connector-prefix>",
+    "fingerprint": "26b30cbb1fa10c0a78f866db60ffd29af92267abe07342c80ed2c02c41e78536",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing GitHub installation-kind projection compares a legacy field; custody is checked separately. Not a confirmed authorization defect."
+  },
+  {
+    "file": "apps/kernel/src/lib/buzz/connector.ts",
+    "kind": "hand-built-field",
+    "namespace": "<provider>-key",
+    "fingerprint": "4d52c68b23f300b04225425452176770364344786e8236981b80d000f6c973af",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing Nostr connector vaultField writer/reader; retain sealed rows until grammar cutover with read compatibility."
+  },
+  {
+    "file": "apps/kernel/src/lib/discord/connector.ts",
+    "kind": "hand-built-field",
+    "namespace": "<provider>-token",
+    "fingerprint": "ea7279effcaaf144f5e35d3fbdeca3445d80255ddbb2475a5798291264e122f0",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing Discord bot-token writer/reader; runtime grammar migration belongs to the parent."
+  },
+  {
+    "file": "apps/kernel/src/lib/github/installation.ts",
+    "kind": "provenance-by-field",
+    "namespace": "<connector-prefix>",
+    "fingerprint": "ac3bdc740f8b611b9ed16b98b4e7cef8de2e6de14b781c3efce6443ef13d6a4d",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing installation credential binding supplements live registry provenance and custody; parent must preserve that binding, not infer authority from a renamed field."
+  },
+  {
+    "file": "apps/kernel/src/lib/inference/agent-keys.ts",
+    "kind": "hand-built-field",
+    "namespace": "<provider>-api-key",
+    "fingerprint": "68546aaf1a32f4c859d175559cf1f424bdaf4852398ecf747864f201edbe3d45",
+    "count": 2,
+    "owner": "#3319",
+    "reason": "Existing agent key-status lookup and signed-tombstone field lookup share token-paste spelling; no credential or history change in this advisory."
+  },
+  {
+    "file": "apps/kernel/src/lib/kernel/connection-slots.ts",
+    "kind": "hand-built-field",
+    "namespace": "<connector-prefix>",
+    "fingerprint": "4293639976b5cf6387cc89f5bb7beb0df698b789669bc161485540a22ba85e5b",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing shared OAuth/billing slot builder appends a slot after a colon-bearing DID; parent owns unambiguous round-trip grammar."
+  },
+  {
+    "file": "apps/kernel/src/lib/kernel/connector-static-secret.ts",
+    "kind": "hand-built-field",
+    "namespace": "<connector-prefix>",
+    "fingerprint": "2ef99e6e86cebf60a0b6a57143d98e84844fd3d206d1dc472c6c7ceae5f6878a",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing shared static-secret principal field builder; preserve grants while the parent converges credential namespaces."
+  },
+  {
+    "file": "apps/kernel/src/lib/kernel/connector-token-paste.ts",
+    "kind": "hand-built-field",
+    "namespace": "<provider>-api-key",
+    "fingerprint": "b12aa1f2e7708e7dec2aa343b16756d0ef1784b9950e31d042465dc125181727",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing token-paste API-key builder shared by personal and organization sealing; parent owns runtime grammar/provenance convergence."
+  },
+  {
+    "file": "apps/kernel/src/lib/kernel/external-mcp.ts",
+    "kind": "hand-built-field",
+    "namespace": "external-mcp-key",
+    "fingerprint": "3231e3e26e488031092c7f77c153eb123c221f824417afe297a01537401e615c",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing immutable external-MCP credential writer uses private custody namespace; do not change fetch/export restrictions or historical reads."
+  },
+  {
+    "file": "apps/kernel/src/lib/kernel/org-held-connection-policy.ts",
+    "kind": "provenance-by-field",
+    "namespace": "<provider>-api-key",
+    "fingerprint": "aee5844f545405b9abe7e69113cdd93737d01f2e4727d34fa6feace884ce254d",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Confirmed parent seam: isOrgSealedAnthropicField accepts provenance by field equality; replacing it with registry provenance is runtime work, not a spelling rewrite."
+  },
+  {
+    "file": "apps/kernel/src/lib/kernel/org-held-connection.ts",
+    "kind": "hand-built-field",
+    "namespace": "external-mcp-key",
+    "fingerprint": "1351c2df40787f29df1cf1dd4ee5057035266c7994aaeccf5a805240f1a80dfa",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing organization-held writer shares a registry key with token-paste but uses private external-MCP custody; preserve both read paths until parent convergence."
+  },
+  {
+    "file": "apps/kernel/src/lib/local/connector.ts",
+    "kind": "hand-built-field",
+    "namespace": "<provider>-api-key",
+    "fingerprint": "bc0d7133cb3e61b7499a59ca21ea6ae72598bc4e248a8762b07267ba62cbdaa9",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing optional local-inference bearer credential field; endpoint/model preferences are deliberately outside the credential inventory."
+  },
+  {
+    "file": "apps/kernel/src/lib/stripe/connector-core.ts",
+    "kind": "hand-built-field",
+    "namespace": "<provider>-key",
+    "fingerprint": "af9b8fc9e035e8c8225673384cfd7534332ad4a4c4cfa2c6cff90482330565ba",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing Stripe publishable credential sibling uses the owner's connector field convention; parent owns inventory convergence, no authority inferred."
+  },
+  {
+    "file": "apps/kernel/src/lib/stripe/connector-core.ts",
+    "kind": "hand-built-field",
+    "namespace": "<connector-prefix>",
+    "fingerprint": "6669d06eaf0ab7e357e9876e79d92c3d91c7cd670a029fc56b1f0bfeae473b07",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing Stripe webhook credential sibling; leave existing custody and read compatibility unchanged."
+  },
+  {
+    "file": "apps/kernel/src/lib/tailscale/store.ts",
+    "kind": "hand-built-field",
+    "namespace": "<connector-prefix>",
+    "fingerprint": "3f0a00b03f7a401108ce4e6b29b585b8cfd4f550f6e39ff0f361209f5ed5c64b",
+    "count": 1,
+    "owner": "#3319",
+    "reason": "Existing static-secret credential prefix query enumerates custody grants; retain legacy read lookup, not an independent authority assertion."
+  }
+]
