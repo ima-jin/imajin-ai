@@ -81,7 +81,7 @@ export async function bindExistingAgentOwner(ownerDid: string, actorDid: string,
         type: row.type, issuer: row.issuerDid, subject: row.subjectDid, scope: 'instance', payload: row.payload,
       } as InstanceEvent));
       previous = projectInstance(events);
-      if (!previous || previous.payload.ownerDid !== ownerDid || previous.payload.template !== EXISTING_AGENT_TEMPLATE) {
+      if (previous?.payload.ownerDid !== ownerDid || previous.payload.template !== EXISTING_AGENT_TEMPLATE) {
         throw new InstanceError('Owner binding not found', 404);
       }
       if (previous.type === 'instance.destroyed') throw new InstanceError('Binding already revoked', 409);
