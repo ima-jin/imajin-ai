@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
 const mock = vi.hoisted(() => ({
   find: vi.fn(), read: vi.fn(), publish: vi.fn(), route: vi.fn(() => ({ GET: vi.fn(), POST: vi.fn(), OPTIONS: vi.fn() })),
   status: vi.fn(), owner: vi.fn(),
@@ -28,10 +29,20 @@ describe('shared signed scope rail', () => {
     expect(options.isOnConsent('tailscale:write')).toBe(false);
     expect(Object.keys(options.scopeDescriptors)).toEqual(['tailscale:read']);
   });
-  it('wires only the read scope and direct owner/org-admin management', () => {
+  it('wires only the read scope and direct owner/org-admin management', async () => {
     expect(mock.route).toHaveBeenCalledWith(expect.objectContaining({
-      provider: 'tailscale', validScopes: ['tailscale:read'], resolveOwner: mock.owner,
+      provider: 'tailscale', validScopes: ['tailscale:read'], resolveOwner: expect.any(Function),
       getExtraFields: mock.status,
     }));
+    const options = mock.route.mock.calls[0][0];
+    mock.owner.mockResolvedValueOnce({ ok: true, ownerDid: 'did:imajin:org' });
+    expect(await options.resolveOwner(new NextRequest('https://kernel.test/tailscale/api/scope-manifest')))
+      .toEqual({ ok: true, ownerDid: 'did:imajin:org' });
+    mock.owner.mockResolvedValueOnce({ ok: true, ownerDid: 'did:imajin:org' });
+    expect(await options.resolveOwner(new NextRequest('https://kernel.test/tailscale/api/scope-manifest?slot=other')))
+      .toMatchObject({ ok: false, status: 400 });
+    mock.owner.mockResolvedValueOnce({ ok: false, status: 403, error: 'Denied' });
+    expect(await options.resolveOwner(new NextRequest('https://kernel.test/tailscale/api/scope-manifest')))
+      .toMatchObject({ ok: false, status: 403 });
   });
 });

@@ -1,7 +1,8 @@
 import { and, eq, like, sql } from 'drizzle-orm';
-import { db, vaultDelegationGrants } from '@/src/db';
+import { attestations, db, vaultDelegationGrants } from '@/src/db';
 import { loadAndUnseal, sealAndStore } from '@/src/lib/vault';
 import { createConnectorStaticSecret } from '@/src/lib/kernel/connector-static-secret';
+import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import type { InventoryState } from './protocol';
 
 export const CONNECTOR_DID = 'did:imajin:tailscale-connector';
@@ -27,7 +28,19 @@ export async function readState(did: string): Promise<InventoryState | undefined
 
 /** Each replacement is signed and chained by the existing vault; history is retained. */
 export async function writeState(did: string, state: InventoryState): Promise<void> {
-  await sealAndStore(`${CONFIG_PREFIX}:${did}`, JSON.stringify(state));
+  const field = `${CONFIG_PREFIX}:${did}`;
+  // Sealing itself requires the node's signing authority before persistence.
+  const entry = await sealAndStore(field, JSON.stringify(state));
+  const audit = await prepareMechanicalAttestation({
+    subjectDid: did, type: 'connector.inventory.updated', contextId: field, contextType: 'tailscale',
+    payload: {
+      provider: 'tailscale', entryCid: entry.cid, connected: state.connected, tailnet: state.tailnet,
+      tags: state.tags, deviceCount: state.devices.length, lastSuccessAt: state.lastSuccessAt,
+    },
+  });
+  // The vault entry is itself signed, retained transition proof even if this
+  // searchable audit projection fails; retry must not claim the projection succeeded.
+  await db.insert(attestations).values(audit);
 }
 
 /** Custody grants are authoritative, not the best-effort connector registry. */

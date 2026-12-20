@@ -38,6 +38,20 @@ function transport(session: Record<string, unknown> = { scope: 'actor', subtype:
 }
 
 describe('connector detail acting identity', () => {
+  it('keeps the Tailscale structured form pinned to the acting org rather than generic service-key custody', async () => {
+    state.acting = 'did:imajin:tailnet-org';
+    const fetch = transport({ id: 'did:imajin:personal', handle: 'personal-handle', scope: 'actor', subtype: 'human' });
+    render(<ActingConnectorDetail entry={getConnector('tailscale')!} />);
+    await screen.findByText(`Org ${state.acting} tailscale human`);
+    expect(document.body.textContent).not.toMatch(/personal-handle|did:imajin:personal/);
+    expect(fetch.mock.calls.some(([url]) => url.includes('/org-held'))).toBe(false);
+  });
+  it('uses personal Tailscale mode only when no acting identity is selected', async () => {
+    const fetch = transport();
+    render(<ActingConnectorDetail entry={getConnector('tailscale')!} />);
+    await screen.findByText('Personal tailscale');
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it.each(['agent', 'personal'])('hides org UI for an acting %s identity through the real shared gate', async kind => {
     state.acting = `did:imajin:${kind}`;
     const fetch = transport({ scope: 'actor', subtype: 'human' }, 200, 'actor');

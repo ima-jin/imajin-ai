@@ -5,12 +5,15 @@ import { parse } from 'yaml';
 
 vi.mock('@/src/lib/cards', () => ({ cardRegistry: { describe: () => [] } }));
 vi.mock('../service', () => ({ readInventory: vi.fn() }));
+vi.mock('@/src/lib/mcp/agent-binding', () => ({
+  mcpCredentialContext: vi.fn(async (ctx: { did: string }) => ({ ownerDid: ctx.did })),
+}));
 import { GET } from '../../../../app/tailscale/api/spec/route';
 import { GET as rootSpec } from '../../../../app/spec/route';
 import { tailscaleTools } from '../../mcp/tools/tailscale';
 import { readInventory } from '../service';
 import { getConnector } from '../../kernel/connector-registry';
-import type { McpContext } from '../../mcp/types';
+import type { McpToolContext } from '../../mcp/types';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 afterEach(() => vi.restoreAllMocks());
@@ -34,9 +37,9 @@ describe('published spec and plugin contract', () => {
     expect(tailscaleTools).toHaveLength(1);
     expect(tool.requiredScope).toBe('tailscale:read');
     vi.mocked(readInventory).mockResolvedValueOnce({ devices: [], stale: true } as never);
-    await tool.handler({}, { did: 'did:imajin:org' } as McpContext);
+    await tool.handler({}, { did: 'did:imajin:org' } as McpToolContext);
     expect(readInventory).toHaveBeenCalledWith('did:imajin:org');
     vi.mocked(readInventory).mockRejectedValueOnce(new Error('no grant'));
-    await expect(tool.handler({}, { did: 'did:imajin:org' } as McpContext)).rejects.toThrow('no grant');
+    await expect(tool.handler({}, { did: 'did:imajin:org' } as McpToolContext)).rejects.toThrow('no grant');
   });
 });

@@ -12,6 +12,9 @@ info:
     never persisted or returned. No personal API tokens or node-env fallback.
     Principal config lives in the signed, chained tailscale-inventory:{did} vault
     field; replacement snapshots retain history, never DELETE rows.
+    Every snapshot also emits a private node-signed connector.inventory.updated
+    attestation referencing the signed vault entry CID; its payload contains
+    lifecycle state/counts, not credentials or raw provider/event data.
     kernel.vault_delegation_grants and auth.channel_links remain authoritative
     for custody and scope; kernel.connectors is only a status projection.
 servers:
@@ -104,7 +107,10 @@ paths:
         tailscale:read connector grant in either path. Uses verified effective
         identity (including acting-as-org); no principal/slot query selectors.
         Read-only plugin tool tailscale_inventory uses the same reader and
-        ctx.did, with MCP tailscale:read token scope plus the live connector grant.
+        the shared live assignment/consent binding to resolve the principal, with
+        MCP tailscale:read token scope plus that principal's live connector grant.
+        Agent or gateway DIDs are never substituted for a selected principal;
+        removing the assignment or authorization denies the next plugin read.
         Online is connectedToControl when supplied by Tailscale, otherwise null;
         lastSeen is not misrepresented as current online status.
         Webhooks refresh immediately; the boot-wired poller checks every minute
