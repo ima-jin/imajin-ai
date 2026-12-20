@@ -107,7 +107,7 @@ paths:
               schema: { $ref: '#/components/schemas/Run' }
         '400': { description: Invalid body or host }
         '401': { description: Authentication required }
-        '403': { description: Missing grant, denied acting identity, or unregistered worker; nothing dispatched }
+        '403': { description: 'Missing grant, denied acting identity, or unregistered worker; nothing dispatched' }
         '409': { description: No usable sealed key }
         '413': { description: Brief exceeds byte limit }
         '502': { description: Upstream unavailable; no hosted fallback }
@@ -159,7 +159,7 @@ paths:
               schema: { $ref: '#/components/schemas/Run' }
         '400': { description: Invalid run ID }
         '401': { description: Authentication required }
-        '403': { description: Missing receipt, grant or acting authority }
+        '403': { description: 'Missing receipt, grant or acting authority' }
         '409': { description: No usable sealed key }
   /warp/api/environments:
     get:

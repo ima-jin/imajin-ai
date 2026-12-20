@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
+import SwaggerParser from '@apidevtools/swagger-parser';
 import { classifySpec } from '../../cloudflare/classification-source';
 import { GET as rootSpec } from '../../../../app/spec/route';
 import { GET as apiSpec } from '../../../../app/api/spec/route';
@@ -13,6 +14,9 @@ const paths = ['/warp/api/environments', '/warp/api/environments/{id}'];
 afterEach(() => vi.restoreAllMocks());
 
 describe('environment discovery specifications', () => {
+  it('is a valid OpenAPI document, including host paths and response descriptions', async () => {
+    await expect(SwaggerParser.validate(structuredClone(spec))).resolves.toBeDefined();
+  });
   it.each(paths)('documents %s as a scoped read with acting identity and negative responses', path => {
     expect(Object.keys(spec.paths[path])).toEqual(['get']);
     const op = spec.paths[path].get;
