@@ -9,10 +9,25 @@
  * two routes can never disagree about what "drift" means for the same
  * window (#2030 acceptance criterion).
  */
-import { and, desc, eq, gte, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { db, usageIncurred, usageBilled, attestations } from '@/src/db';
 import { readReconciliation } from './reconciliation';
 import { buildUsageBudget, buildCostReport, type BudgetQuery, type MeterRow, type UsageBudgetResult, type CostReportQuery } from './budget';
+
+/** All-time OUR-meter totals for the selected owner's instances, never vendor bills. */
+export async function readInstanceSpend(ownerDid: string, agentDids: string[]) {
+  if (agentDids.length === 0) return new Map<string, { usd: number | null; unpriced: number }>();
+  const rows = await db.select({
+    agentDid: usageIncurred.agentDid,
+    usd: sql<string | null>`SUM(${usageIncurred.costUsd})`,
+    unpriced: sql<string>`COUNT(*) FILTER (WHERE ${usageIncurred.costUsd} IS NULL)`,
+  }).from(usageIncurred).where(and(
+    eq(usageIncurred.principalDid, ownerDid), inArray(usageIncurred.agentDid, agentDids),
+  )).groupBy(usageIncurred.agentDid);
+  return new Map(rows.map(row => [row.agentDid!, {
+    usd: row.usd === null ? null : Number(row.usd), unpriced: Number(row.unpriced),
+  }]));
+}
 
 export interface UsageSummaryQuery {
   principalDid: string;

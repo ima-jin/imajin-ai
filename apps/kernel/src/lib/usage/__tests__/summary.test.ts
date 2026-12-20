@@ -26,7 +26,7 @@ const { mockSelect, queue, mockReadReconciliation, whereCalls } = vi.hoisted(() 
 
 vi.mock('@/src/db', () => ({
   db: { select: mockSelect },
-  usageIncurred: { principalDid: 'principal_did', provider: 'provider', costUsd: 'cost_usd', createdAt: 'created_at', status: 'status' },
+  usageIncurred: { agentDid: 'agent_did', principalDid: 'principal_did', provider: 'provider', costUsd: 'cost_usd', createdAt: 'created_at', status: 'status' },
   usageBilled: {
     principalDid: 'principal_did', provider: 'provider', source: 'source', granularity: 'granularity',
     billedUsd: 'billed_usd', periodStart: 'period_start',
@@ -37,6 +37,7 @@ vi.mock('@/src/db', () => ({
 vi.mock('drizzle-orm', () => ({
   and: (...args: unknown[]) => ({ and: args }),
   eq: (...args: unknown[]) => ({ eq: args }),
+  inArray: (...args: unknown[]) => ({ inArray: args }),
   gte: (...args: unknown[]) => ({ gte: args }),
   lt: (...args: unknown[]) => ({ lt: args }),
   ne: (...args: unknown[]) => ({ ne: args }),
@@ -48,7 +49,7 @@ vi.mock('drizzle-orm', () => ({
 
 vi.mock('../reconciliation', () => ({ readReconciliation: mockReadReconciliation }));
 
-import { readUsageSummary } from '../summary';
+import { readInstanceSpend, readUsageSummary } from '../summary';
 
 const PRINCIPAL_DID = 'did:imajin:owner';
 const FROM = new Date('2026-08-01T00:00:00.000Z');
@@ -67,6 +68,27 @@ beforeEach(() => {
 function enqueue(incurred: unknown[], billed: unknown[], rollup: unknown[]) {
   queue.push(incurred, billed, rollup);
 }
+
+describe('readInstanceSpend', () => {
+  it('reads only incurred rows matching both the owning principal and selected agent DIDs, all time', async () => {
+    queue.push([{ agentDid: 'agent', usd: '2.25000000', unpriced: '1' }, { agentDid: 'unpriced', usd: null, unpriced: '3' }]);
+    const result = await readInstanceSpend(PRINCIPAL_DID, ['agent', 'unpriced']);
+    expect([...result]).toEqual([['agent', { usd: 2.25, unpriced: 1 }], ['unpriced', { usd: null, unpriced: 3 }]]);
+    expect(whereCalls).toEqual([{ and: [
+      { eq: ['principal_did', PRINCIPAL_DID] }, { inArray: ['agent_did', ['agent', 'unpriced']] },
+    ] }]);
+    expect(mockSelect).toHaveBeenCalledOnce();
+    expect(mockReadReconciliation).not.toHaveBeenCalled();
+  });
+  it('does not read usage for an empty instance list', async () => {
+    expect(await readInstanceSpend(PRINCIPAL_DID, [])).toEqual(new Map());
+    expect(mockSelect).not.toHaveBeenCalled();
+  });
+  it('does not invent zero spend on a failed meter read', async () => {
+    mockSelect.mockImplementationOnce(() => { throw new Error('meter unavailable'); });
+    await expect(readInstanceSpend(PRINCIPAL_DID, ['agent'])).rejects.toThrow('meter unavailable');
+  });
+});
 
 describe('readUsageSummary', () => {
   it.each(['did:imajin:owner', 'did:imajin:business'])('shows non-zero daily quantities for both boxes under %s, without unit mixing', async (principalDid) => {

@@ -12,6 +12,7 @@ interface Props {
   showSecurity: boolean;
   showMoney: boolean;
   showTax: boolean;
+  businessAgents?: boolean;
   /** Registry-driven extractable apps (coffee/dykil/links/learn/events/market) enabled for this identity (#2425). */
   apps: readonly NavApp[];
   landingService?: string | null;
@@ -78,6 +79,7 @@ export default function IdentityTabBar({
   showMoney,
   showTax,
   apps,
+  businessAgents = false,
 }: Readonly<Props>) {
   const pathname = usePathname();
   const badges = useSyncExternalStore(subscribeServiceBadges, getServiceBadges, getServiceBadges);
@@ -95,9 +97,13 @@ export default function IdentityTabBar({
 
   return (
     <div className="border-b border-zinc-800 flex gap-1 flex-wrap">
-      {tabs.map((tab) => (
+      {tabs.map((original) => {
+        const tab = businessAgents && original.href === '/auth/agents'
+          ? { ...original, href: '/auth/agents/instances' } : original;
+        return (
         <TabLink key={tab.href} tab={tab} pathname={pathname} />
-      ))}
+        );
+      })}
       {serviceTabs.length > 0 && (
         <div className="flex items-center mx-1">
           <div className="w-px h-5 bg-zinc-700" />

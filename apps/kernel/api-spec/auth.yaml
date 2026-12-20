@@ -1019,6 +1019,39 @@ paths:
         "401": { description: Short-lived app token required }
         "403": { description: Scope, acting identity, owner, consent or operator grant refused }
         "503": { description: Authorization unavailable; fail closed }
+  /api/agents/instances/overview:
+    get:
+      tags: [auth]
+      operationId: businessAgentInstanceOverview
+      summary: Member-readable business Agents page projection
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: orgDid, in: query, schema: { type: string }, description: Optional business selector; defaults to verified acting DID }
+        - { name: X-Acting-As, in: header, schema: { type: string } }
+      description: |
+        Backs /auth/agents/instances, the business profile Agents tab.
+        Direct active human and live owning-business membership required;
+        agent delegation, non-members, removed/suspended humans and denied
+        acting-as refuse. A selector is not authority. Personal-context members
+        may select orgDid for reads. All responses are private, no-store.
+        Returns ownerDid, canManage, currency USD and instances. Each instance
+        has the existing signed lifecycle projection (template, target, harness,
+        state, sequence, agentDid, handle, name); destroyed instances are hidden,
+        never deleted. State is requested lifecycle, not observed runtime health.
+        spend:{usd,unpriced} sums usage.incurred.cost_usd for BOTH this owner
+        principalDid and each agentDid, all time. Empty usage is zero; entirely
+        unpriced usage is null, and partially unpriced totals are incomplete.
+        No vendor-billed cost or another credential owner's usage is included.
+        canManage additionally requires verified acting business context and
+        live auth-enabled owner/admin role. Lifecycle writes continue through
+        POST /api/agents/instances and POST /api/agents/instances/{id}, each
+        enforcing requireGrantPrincipal and committing signed lifecycle events.
+        The page refreshes after writes and polls every five seconds.
+      responses:
+        "200": { description: Member-authorized instance list and metered spend }
+        "401": { description: Authentication required }
+        "403": { description: Business membership or acting identity refused }
+        "503": { description: Authorization, signed history or usage read unavailable }
   /api/agents/instances:
     description: |
       Business-DID instance registry. Uses requireGrantPrincipal with auth-scoped

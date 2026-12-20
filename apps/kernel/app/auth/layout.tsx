@@ -108,6 +108,7 @@ export default async function AuthLayout({ children }: Readonly<{ children: Reac
       showSecurity={showSecurity}
       showMoney={showMoney}
       showTax={showTax}
+      businessAgents={effectiveIdentity?.scope === 'business'}
       apps={navApps}
     />
   );

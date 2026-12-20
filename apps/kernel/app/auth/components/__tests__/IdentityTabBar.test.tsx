@@ -51,6 +51,14 @@ afterEach(() => {
   resetServiceBadges();
 });
 
+describe('IdentityTabBar — business Agents', () => {
+  it.each([true, false])('routes Agents by business context (%s)', businessAgents => {
+    render(<IdentityTabBar {...BASE_PROPS} businessAgents={businessAgents} />);
+    expect(screen.getByRole('link', { name: 'Agents' }).getAttribute('href'))
+      .toBe(businessAgents ? '/auth/agents/instances' : '/auth/agents');
+  });
+});
+
 describe('IdentityTabBar — Money tab', () => {
   it('renders the Money tab when showMoney is true', () => {
     render(<IdentityTabBar {...BASE_PROPS} showMoney />);

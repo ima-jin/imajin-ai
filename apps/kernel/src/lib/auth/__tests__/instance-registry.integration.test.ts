@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/auth'), ...await import('@/src/db/schemas/registry'),
   ...await import('@/src/db/schemas/vault'),
+  ...await import('@/src/db/schemas/usage'),
   get db() { return h.db; },
 }));
 vi.mock('@imajin/auth', async original => {
@@ -90,6 +91,8 @@ import { sshAccessRule } from '../../../../../../deploy/owner-box/access-contrac
 import { changeProfileSshKey } from '@/src/lib/profile/ssh-keys';
 import { GET as boxCards } from '@/app/auth/api/agents/instances/cards/route';
 import { boxClaimState } from '../box-claims';
+import { usageIncurred } from '@/src/db/schemas/usage';
+import { GET as overview } from '@/app/auth/api/agents/instances/overview/route';
 import { boxFixture } from '@/src/lib/cards/__tests__/owner-box-fixture';
 
 const HUMAN = 'did:imajin:instance-human';
@@ -98,7 +101,7 @@ const OTHER = 'did:imajin:instance-other';
 const nodeKeys = generateKeypair();
 const humanKeys = generateKeypair();
 const tables = [identities, identityMembers, attestations, channelLinks, registryApps,
-  delegationGrants, agentProvisions, vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests];
+  delegationGrants, agentProvisions, vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests, usageIncurred];
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let responses: unknown[];
@@ -140,7 +143,7 @@ function ddl(table: PgTable) {
 beforeAll(async () => {
   client = new PGlite();
   await client.waitReady;
-  await client.exec(`CREATE SCHEMA auth; CREATE SCHEMA kernel; CREATE SCHEMA registry;
+  await client.exec(`CREATE SCHEMA auth; CREATE SCHEMA kernel; CREATE SCHEMA registry; CREATE SCHEMA usage;
     CREATE FUNCTION pg_advisory_xact_lock(bigint) RETURNS void LANGUAGE SQL AS 'SELECT';`);
   for (const table of tables) await client.exec(ddl(table));
   await client.exec(`
@@ -188,6 +191,41 @@ afterEach(async () => {
 });
 
 describe('business agent instance registry', () => {
+  it('gives current members an event-backed overview with all-time owner-and-agent scoped spend', async () => {
+    const { instance } = await created();
+    await change(instance.instanceId, 'start');
+    await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'member' });
+    const usage = { principalDid: ORG, agentDid: instance.agentDid, provider: 'local', model: 'test', resource: 'model:local/test' };
+    await database.insert(usageIncurred).values([
+      { ...usage, id: 'meter-one', costUsd: '1.25', createdAt: new Date('2020-01-01') },
+      { ...usage, id: 'meter-two', costUsd: '2.5' },
+      { ...usage, id: 'meter-unpriced', costUsd: null },
+      { ...usage, id: 'foreign-owner', principalDid: OTHER, costUsd: '999' },
+      { ...usage, id: 'foreign-agent', agentDid: 'different-agent', costUsd: '888' },
+    ]);
+    h.auth = { identity: { id: HUMAN, subtype: 'human', actingAs: ORG, actingAsRole: 'member' } };
+    const read = () => overview(new Request(`https://kernel.test/auth/api/agents/instances/overview?orgDid=${ORG}`));
+    const result = await json(await read());
+    expect(result).toMatchObject({ ownerDid: ORG, canManage: false, currency: 'USD', instances: [{
+      template: input.template, target: input.target, state: 'started', spend: { usd: 3.75, unpriced: 1 },
+    }] });
+    for (const action of ['start', 'stop', 'destroy']) await change(instance.instanceId, action, 403);
+    expect((await create(request())).status).toBe(403);
+    h.auth = { identity: { id: HUMAN, subtype: 'human' } };
+    expect(await json(await read())).toMatchObject({ canManage: false });
+    await database.update(identityMembers).set({ removedAt: new Date() });
+    expect((await read()).status).toBe(403);
+  });
+  it.each(['owner', 'admin'])('enables lifecycle controls only for live auth-enabled %s membership', async role => {
+    await created();
+    await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role });
+    const read = () => overview(request(undefined, 'GET'));
+    expect(await json(await read())).toMatchObject({ canManage: true });
+    await database.update(identityMembers).set({ allowedServices: ['chat'] });
+    expect(await json(await read())).toMatchObject({ canManage: false });
+    await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, HUMAN));
+    expect((await read()).status).toBe(403);
+  });
   it('commits through the shared registry primitive', async () => {
     const result = await createInstance(ORG, HUMAN, validateInstanceInput(input));
     responses.push(result);
