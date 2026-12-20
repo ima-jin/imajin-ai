@@ -1,0 +1,5 @@
+# Allowlist: do not even send .git, .env, .npmrc, source or credentials to BuildKit.
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
