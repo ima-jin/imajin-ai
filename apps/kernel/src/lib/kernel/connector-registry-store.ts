@@ -72,6 +72,12 @@ export interface ConnectorRegistration {
   orgSealProvenance?: { loadedByDid: string; loadedAt: Date };
 }
 
+/** Statement billing exists independently of the optional card billing UI. */
+function connectorBillingScope(provider: string): string | undefined {
+  return getConnector(provider)?.billingCredential?.scope
+    ?? (provider === 'warp' || provider === 'moonshot' ? `${provider}:billing` : undefined);
+}
+
 /**
  * Connector identity as the static catalogue declares it.
  *
@@ -81,7 +87,7 @@ export interface ConnectorRegistration {
  */
 function connectorIdentity(provider: string, purpose: ConnectionPurpose = 'inference'): { channel: string; connectorDid: string } | undefined {
   const entry = getConnector(provider);
-  if (purpose === 'billing' && !entry?.billingCredential) return undefined;
+  if (purpose === 'billing' && !connectorBillingScope(provider)) return undefined;
   if (!entry) return undefined;
   return { channel: entry.channel, connectorDid: entry.connectorDid };
 }
@@ -198,8 +204,8 @@ export async function syncConnectorRegistrationScopes(
   purpose: ConnectionPurpose = 'inference',
 ): Promise<void> {
   const selected = connectionSlot(slot ?? currentConnectionSlot(provider, ownerDid));
-  const entry = getConnector(provider);
-  if (purpose === 'inference' && entry?.billingCredential) {
+  const billingScope = connectorBillingScope(provider);
+  if (purpose === 'inference' && billingScope) {
     // Both credentials share one scope manifest. Publishing it must update
     // the billing row too, including an empty snapshot on scope withdrawal.
     await syncConnectorRegistrationScopes(ownerDid, provider, scopes, selected, 'billing');
@@ -212,7 +218,7 @@ export async function syncConnectorRegistrationScopes(
 
   const now = new Date();
   const snapshot = purpose === 'billing'
-    ? scopes.filter(scope => scope === entry?.billingCredential?.scope)
+    ? scopes.filter(scope => scope === billingScope)
     : [...scopes];
   try {
     await db

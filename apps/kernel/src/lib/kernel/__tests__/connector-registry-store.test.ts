@@ -178,7 +178,7 @@ describe('recordConnectorRegistration', () => {
     expect(conflictSets[2]).not.toHaveProperty('accountLogin');
     expect(conflictSets[2]).not.toHaveProperty('installationId');
   });
-  it.each(['anthropic', 'openai'])('registers %s billing through the same vendor identity path', async vendor => {
+  it.each(['anthropic', 'openai', 'warp', 'moonshot'])('registers %s billing through the same vendor identity path', async vendor => {
     await recordConnectorRegistration({
       ownerDid: OWNER, provider: vendor, purpose: 'billing', sealedKeyField: `billing-reference:${OWNER}`,
     });
@@ -292,7 +292,7 @@ describe('revokeConnectorRegistration', () => {
 // ── syncConnectorRegistrationScopes ───────────────────────────────────────────
 
 describe('syncConnectorRegistrationScopes', () => {
-  it.each(['anthropic', 'openai'])('mirrors and withdraws %s billing scopes identically', async vendor => {
+  it.each(['anthropic', 'openai', 'warp', 'moonshot'])('mirrors and withdraws %s billing scopes identically', async vendor => {
     await syncConnectorRegistrationScopes(OWNER, vendor, [`${vendor}:infer`, `${vendor}:billing`], 'work');
     expect(insertValues).toEqual([
       expect.objectContaining({ provider: vendor, purpose: 'billing', scopes: [`${vendor}:billing`], slot: 'work' }),

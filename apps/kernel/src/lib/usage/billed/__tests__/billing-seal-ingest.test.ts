@@ -17,8 +17,13 @@ vi.mock('@/src/db', async () => {
     did: text('did'), channel: text('channel'), appDid: text('app_did'),
     status: text('status'), scopes: jsonb('scopes'),
   });
+  const connectors = pgSchema('kernel').table('connectors', {
+    ownerDid: text('owner_did'), provider: text('provider'), purpose: text('purpose'),
+    channel: text('channel'), connectorDid: text('connector_did'), slot: text('slot'),
+    status: text('status'), scopes: jsonb('scopes'),
+  });
   state.client = new PGlite();
-  return { db: drizzle(state.client), channelLinks, ...usage };
+  return { db: drizzle(state.client), channelLinks, connectors, ...usage };
 });
 
 vi.mock('@imajin/db', () => {
@@ -76,7 +81,11 @@ import { runBilledUsageIngestion } from '../ingest-job';
 
 beforeAll(async () => {
   await state.client.exec(`
-    CREATE SCHEMA auth; CREATE SCHEMA usage; CREATE SCHEMA registry;
+    CREATE SCHEMA auth; CREATE SCHEMA usage; CREATE SCHEMA registry; CREATE SCHEMA kernel;
+    CREATE TABLE kernel.connectors (
+      owner_did text, provider text, purpose text, channel text,
+      connector_did text, slot text, status text, scopes jsonb
+    );
     CREATE TABLE registry.node_config (key text, value jsonb);
     CREATE TABLE auth.channel_links (did text, channel text, app_did text, status text, scopes jsonb);
     CREATE TABLE usage.billed (
@@ -94,6 +103,9 @@ beforeAll(async () => {
     INSERT INTO auth.channel_links VALUES
       ('did:imajin:billing-owner', 'anthropic', 'did:imajin:anthropic-connector', 'active', '["anthropic:billing"]'),
       ('did:imajin:billing-owner', 'openai', 'did:imajin:openai-connector', 'active', '["openai:billing"]');
+    INSERT INTO kernel.connectors
+      SELECT did, channel, 'billing', channel, app_did, 'primary', status, scopes
+      FROM auth.channel_links;
   `);
 }, 30_000);
 afterAll(async () => { await state.client.close(); });
@@ -184,6 +196,10 @@ describe('Warp and Kimi last-full-month acceptance (#3137)', () => {
         for (const [provider, seal] of [['warp', sealWarp], ['moonshot', sealKimi]] as const) {
           await state.client.query('INSERT INTO auth.channel_links VALUES ($1, $2, $3, $4, $5)', [
             principal, provider, `did:imajin:${provider}-connector`, 'active', JSON.stringify([`${provider}:billing`]),
+          ]);
+          await state.client.query('INSERT INTO kernel.connectors VALUES ($1, $2, $3, $2, $4, $5, $6, $7)', [
+            principal, provider, 'billing', `did:imajin:${provider}-connector`,
+            'primary', 'active', JSON.stringify([`${provider}:billing`]),
           ]);
           // Active scope alone must never spend a dispatch/inference key.
           expect((await runBilledUsageIngestion(now)).results.filter(row =>
