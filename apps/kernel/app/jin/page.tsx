@@ -21,6 +21,7 @@ import { AgentIdentityPanel } from './agent-identity-panel';
 import { BoxProvisioningPanel } from './box-provisioning-panel';
 import { AlphaSubmissionsPanel } from './alpha-submissions-panel';
 import { MyAgentsPanel } from './my-agents-panel';
+import { PersonalJinScope } from './personal-jin-scope';
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 //
@@ -56,12 +57,12 @@ export default function JinPage() {
       <main className="flex flex-col gap-3 px-6 py-4 [&>section]:order-2 [&>section[data-needs-action=true]]:order-1">
         <OperatorApprovalsPanel />
         <RunsPanel />
-        <AgentIdentityPanel />
+        <PersonalJinScope notice><AgentIdentityPanel /></PersonalJinScope>
         <MyAgentsPanel />
-        <BoxProvisioningPanel />
+        <PersonalJinScope><BoxProvisioningPanel /></PersonalJinScope>
         <AlphaSubmissionsPanel />
         <DecisionsPanel />
-        <VaultKeysPanel />
+        <PersonalJinScope><VaultKeysPanel /></PersonalJinScope>
         <VaultImportPanel />
         <CloudflarePanel />
         <AccessBearersPanel />

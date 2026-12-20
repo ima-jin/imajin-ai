@@ -7,7 +7,7 @@
  * `POST /jin/api/vault-proposals`.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
 import { VaultKeysPanel } from '../vault-keys-panel';
 import { installIntervalSpy } from './panel-test-support';
 
@@ -402,6 +402,18 @@ describe('per-card proposal actions', () => {
 });
 
 describe('poll refresh', () => {
+  it.each([401, 403])('stops polling the node-admin cards endpoint after HTTP %s', async status => {
+    const callbacks = installIntervalSpy();
+    const spy = vi.fn().mockResolvedValue(new Response(null, { status }));
+    vi.stubGlobal('fetch', spy);
+    render(<VaultKeysPanel />);
+    await act(async () => {});
+    const calls = () => spy.mock.calls.filter(([url]) => url === '/api/vault/mint/cards');
+    expect(calls()).toHaveLength(1);
+    await act(async () => { callbacks.forEach(tick => { tick(); tick(); }); });
+    expect(calls()).toHaveLength(1);
+  });
+
   it('registers a poll interval and silently refetches on each tick', async () => {
     const callbacks = installIntervalSpy();
     const spy = installFetch({});
