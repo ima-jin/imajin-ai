@@ -43,6 +43,21 @@ of relying on a copied LAN address or model inventory in this guide.
 
 ## Owner-box runtime configuration
 
+The read-only Tailscale connector is separate from sealed box enrollment.
+Use the connector's write-only OAuth controls and explicit opted-in device tags,
+never a personal API token or node credential. Inventory sync uses signed
+webhooks plus a fifteen-minute polling backstop; after three missed intervals
+it reports stale, immediately so on revoke. Device presence and freshness are
+not deployment or ingress authority. See the [Tailscale spec](https://jin.imajin.ai/tailscale/api/spec).
+
+Warp `host` is a per-dispatch exact worker selector, independent of the
+environment ID or image. A direct human owner/org-admin registers allowed IDs
+under the effective principal through the [Warp contract](https://jin.imajin.ai/warp/api/spec);
+there is no environment-variable host override or hosted retry on refusal.
+Provider permissions and actual host ownership still need independent verification.
+The [image runbook](../infra/warp/README.md) separately owns prewarmed toolchain,
+store and image-visibility setup; no image rollout is implied by source support.
+
 Business owner-box runtime bootstrap is separate from the kernel ecosystem and
 Local bundle installer. Its [runbook](../deploy/owner-box/README.md) owns the
 checksum-pinned tooling, non-root runner, private state and systemd timer.

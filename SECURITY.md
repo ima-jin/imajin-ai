@@ -220,6 +220,10 @@ close them as the work lands. As of this writing:
   Membership removal/suspension applies on the next membership-authorized call,
   while independent explicit grants retain their own lifecycle. Record retains
   actor/principal/member authorization evidence, not queries or documents.
+  Layered search checks each owner before transport. Denied layers disclose only
+  owner/scope/status, never hits or freshness; another member's personal corpus
+  is not a membership discovery candidate. Labels come from the authorized
+  partition, not document metadata. Source filters and ordering confer no access.
   The source owner's granted OAuth connector
   is resolved server-side per operation; no node-wide token, CLI credential or
   personal-connector fallback exists. The private kernel-to-corpus credential
@@ -303,6 +307,21 @@ close them as the work lands. As of this writing:
   HTTPS egress refuses redirects and private addresses. Local revocation commits
   before optional provider revocation; new calls refuse, but an already-admitted
   exchange may finish. See [remote MCP](docs/remote-mcp-connectors.md).
+  Admitted calls sign requested/outcome metadata with original JSON arguments:
+  never send secrets as tool arguments. Responses retain exact-byte hash/size,
+  not content. Failed recording blocks egress or withholds the result without
+  retrying; outcome failure cannot undo remote execution. These are node-observed
+  records, not remote-server signatures. Outside-log witnessing instead requires
+  the observing org's purpose-bound key and asserts observed, never authored.
+  Metadata-only chains pause on changed/missing/reordered history until the
+  original prefix returns; no historical record is overwritten.
+- **Worker selection and business status are not runtime proof.** Explicit Warp
+  hosts must be registered for the effective principal and never fall back to
+  hosted compute. Registration is an owner declaration, not provider permission.
+  A host mismatch can accompany an already-accepted run; inspect it without
+  retrying dispatch. Business Agents members can read/chat, while live authorized
+  owners/admins publish lifecycle requests. Requested state and incurred spend
+  are not runtime health or a complete bill; unpriced usage is disclosed.
 - **Hosted chat admission is live, not inherited from a thread.** Each send to an
   org-owned registered instance checks current owning-org membership, preserving
   the human member separately from the effective sender. Non-members/removals
@@ -311,6 +330,9 @@ close them as the work lands. As of this writing:
   bot-bound link approved as the stored personal human owner and recheck that
   ownership/binding per message; org/acting-for approval cannot substitute the
   raw session human. Controller grants and channel allowlists are not ownership.
+  A presence-subtype bot may link to its stored human owner under the same
+  checks; presence identities are still refused as human senders. Provision
+  history takes precedence over fallback signed instance bindings.
   See the [kernel channel guide](apps/kernel/README.md#personal-owner-channel-linking).
 - **Speaker attribution is not key authority or billing ownership.** Inference
   verifies recent human message/channel references or live audience-bound
