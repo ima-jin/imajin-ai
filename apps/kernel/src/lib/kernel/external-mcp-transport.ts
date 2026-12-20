@@ -3,6 +3,7 @@ import {
 } from './external-mcp-policy';
 import { egressSafeFetch } from './egress-fetch';
 import { parseUpstream, upstreamCallInput, upstreamCallUrl, type AppUpstream, type AppUpstreamCall } from './app-upstream-policy';
+import type { RemoteCallEvidence } from './remote-mcp-audit';
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const upstreamFailure = () => new ExternalMcpError(502, 'External MCP upstream unavailable');
@@ -66,10 +67,22 @@ function isMatchingMessage(value: unknown, id: number): boolean {
   return !!value && typeof value === 'object' && 'id' in value && value.id === id;
 }
 
-async function readBounded(response: Response, id: number, parseSse = true): Promise<string> {
+/** Byte offset, not a decoded/re-encoded JSON digest; ignore post-result SSE traffic. */
+function sseResponseEnd(bytes: Buffer, id: number): number | undefined {
+  const delimiters = bytes.toString('latin1').matchAll(/\r?\n\r?\n/g);
+  let start = 0;
+  for (const delimiter of delimiters) {
+    const end = delimiter.index! + delimiter[0].length;
+    if (sseMessages(bytes.subarray(start, end).toString('utf8')).some(message => isMatchingMessage(message, id))) return end;
+    start = end;
+  }
+}
+
+async function readBounded(response: Response, id: number, parseSse = true, evidence?: RemoteCallEvidence): Promise<string> {
   if (!response.body) throw upstreamFailure();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
+  let responseEnd: number | undefined;
   let size = 0;
   const sse = parseSse && response.headers.get('content-type')?.includes('text/event-stream');
   let timedOut = false;
@@ -77,23 +90,28 @@ async function readBounded(response: Response, id: number, parseSse = true): Pro
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) { if (!timedOut) evidence?.complete(); break; }
       size += value.byteLength;
-      if (size > MAX_RESPONSE_BYTES) throw upstreamFailure();
       chunks.push(value);
-      if (sse && sseMessages(Buffer.concat(chunks).toString('utf8')).some(message => isMatchingMessage(message, id))) break;
+      if (size > MAX_RESPONSE_BYTES) throw upstreamFailure();
+      if (sse) responseEnd = sseResponseEnd(Buffer.concat(chunks), id);
+      if (responseEnd !== undefined) {
+        evidence?.complete();
+        break;
+      }
     }
     if (timedOut) throw upstreamFailure();
-    return Buffer.concat(chunks).toString('utf8');
+    return Buffer.concat(chunks).subarray(0, responseEnd).toString('utf8');
   } finally {
+    evidence?.chunk(Buffer.concat(chunks).subarray(0, responseEnd));
     clearTimeout(timer);
     await reader.cancel();
   }
 }
 
 /** Streamable HTTP may return either JSON or SSE; neither is streamed to callers. */
-export async function readRpc(response: Response, id: number) {
-  const text = await readBounded(response, id);
+export async function readRpc(response: Response, id: number, evidence?: RemoteCallEvidence) {
+  const text = await readBounded(response, id, true, evidence);
   const messages: unknown[] = response.headers.get('content-type')?.includes('text/event-stream')
     ? sseMessages(text)
     : [JSON.parse(text)];

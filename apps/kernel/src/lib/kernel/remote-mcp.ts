@@ -7,10 +7,13 @@ import { authorizeExternalMcp, disconnectExternalMcp, sealExternalMcpBundle } fr
 import { ExternalMcpError } from './external-mcp-policy';
 import { checkMemberStanding, isLiveConnection } from './member-connection-gate';
 import { reserveExternalMcpCall } from './external-mcp-limits';
+import { auditedRemoteMcpCall } from './remote-mcp-audit';
+import { containsCredential } from './external-mcp-transport';
 import {
   discoverRemoteOAuth, registerRemoteClient, remotePkce, remoteAuthorizeUrl, requestedScopes,
   remoteTokenExchange, remoteTools, remoteRpc, revokeRemoteTokens, remoteUrl,
   type RemoteOAuth, type RemoteTokens, type RemoteTool,
+  REMOTE_CLIENT_NAME,
 } from './remote-mcp-protocol';
 
 export const REMOTE_READ = 'remote-mcp:read';
@@ -137,7 +140,8 @@ async function requireAgent(ownerDid: string, agentDid: string, write: boolean) 
   const result = await introspectGrant({
     agentDid, delegatorDid: ownerDid, targetDid: ownerDid, capability: write ? REMOTE_WRITE : REMOTE_READ,
   });
-  if (!result.authorized) throw refused();
+  if (!result.authorized || !result.grantId) throw refused();
+  return result.grantId;
 }
 async function freshBundle(ownerDid: string, id: string, agentDid: string) {
   let current = await load(ownerDid, id);
@@ -160,17 +164,23 @@ async function freshBundle(ownerDid: string, id: string, agentDid: string) {
 export async function invokeRemoteMcp(ownerDid: string, agentDid: string, id: string, name: string, args: Record<string, unknown>) {
   const release = reserveExternalMcpCall(ownerDid, agentDid);
   try {
-    await requireAgent(ownerDid, agentDid, false);
+    const readGrantId = await requireAgent(ownerDid, agentDid, false);
     const { bundle } = await freshBundle(ownerDid, id, agentDid);
     const tool = bundle.tools.find(item => item.name === name);
     if (!tool || !bundle.approved.includes(name)) throw refused();
     const write = !tool.readOnlyHint;
     if (write && !bundle.scopes.some(scope => scope !== bundle.oauth.readScope)) throw refused();
-    await requireAgent(ownerDid, agentDid, write);
+    const grantId = await requireAgent(ownerDid, agentDid, write);
     // Refresh is not admission: re-read approval/custody immediately before egress.
     const latest = await load(ownerDid, id);
     if (latest.bundle.phase !== 'approved' || reviewBinding(latest.bundle) !== reviewBinding(bundle)
       || !latest.bundle.approved.includes(name)) throw refused();
-    return remoteRpc(bundle.oauth, bundle.tokens!, 'tools/call', { name, arguments: args });
+    // Never persist an injected custody credential, even if a caller somehow echoes it.
+    if ([bundle.tokens!.accessToken, bundle.tokens!.refreshToken]
+      .some(token => token && containsCredential(args, token))) throw refused();
+    return await auditedRemoteMcpCall({
+      agentDid, actingForDid: ownerDid, grantId, readGrantId, connectionId: id,
+      connectionName: REMOTE_CLIENT_NAME, server: bundle.oauth.resource, tool: name, arguments: args,
+    }, evidence => remoteRpc(bundle.oauth, bundle.tokens!, 'tools/call', { name, arguments: args }, evidence));
   } finally { release(); }
 }
