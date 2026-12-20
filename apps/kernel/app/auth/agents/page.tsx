@@ -794,10 +794,10 @@ export default function AgentsPage() {
   const handleError = agentHandleError(handle);
   const handleValid = !handleError;
 
-  function showStatus(type: 'success' | 'error', text: string) {
+  const showStatus = useCallback((type: 'success' | 'error', text: string) => {
     setStatusMessage({ type, text });
     scheduleStatusClear(() => setStatusMessage(null), 5000);
-  }
+  }, [scheduleStatusClear]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -855,7 +855,7 @@ export default function AgentsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showStatus]);
 
   useEffect(() => {
     loadData();
