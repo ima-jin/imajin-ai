@@ -259,6 +259,78 @@ components:
         error: { type: string }
 
 paths:
+  /spec/search:
+    get:
+      operationId: spec_search
+      summary: Search every service's OpenAPI operations
+      servers: [{ url: / }]
+      security: []
+      description: |
+        Public, case-insensitive literal keyword search over shipped kernel and
+        connector specs, root /spec and standalone HTTP services from SERVICES.
+        No credentials are forwarded and no operation is invoked. Discovery is
+        not permission to invoke the returned routes.
+        Returns method, service-spec path, summary and matching operation fields
+        as JSON Pointer/value pairs, including shared path parameters.
+        x-ui is copied verbatim when present; page/control population is independent.
+        With reach, search only the three recipient-bound operations projected by
+        /reach/{handle}/openapi.json after the same public reach eligibility checks.
+        Missing or disabled reach never falls back to the general catalogue.
+        Standalone requests time out after three seconds; unavailable, malformed
+        or oversized specs are named in unavailableServices, not silently omitted.
+        No semantic, corpus or decision-history search. Responses are no-store.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Literal substring, trimmed before validating; not a regular expression.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: reach
+          in: query
+          required: false
+          description: Recipient handle or DID; trimmed, independent of session or x-acting-as.
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        "200":
+          description: Matching operations; empty results means no matches in available specs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [query, count, results, unavailableServices]
+                additionalProperties: false
+                properties:
+                  query: { type: string }
+                  count: { type: integer, minimum: 0 }
+                  unavailableServices: { type: array, items: { type: string } }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [service, endpoint, method, path, summary, matchingFields]
+                      additionalProperties: false
+                      properties:
+                        service: { type: string }
+                        endpoint: { type: string, description: Public spec location for this service. }
+                        method: { type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, TRACE] }
+                        path: { type: string, description: Operation path as documented in its service spec. }
+                        summary: { type: [string, "null"] }
+                        matchingFields:
+                          type: array
+                          items:
+                            type: object
+                            required: [field, value]
+                            additionalProperties: false
+                            properties:
+                              field: { type: string, description: JSON Pointer into the operation or its method/path/pathParameters projection. }
+                              value: { type: string }
+                        x-ui: { description: Verbatim optional page/control extension from the operation. }
+        "400":
+          description: q must contain 1 to 200 characters; reach, when supplied, must contain 1 to 256 characters.
+        "404":
+          description: Reach recipient not found, disabled or ineligible.
+        "503":
+          description: Spec search unavailable; no internal errors are disclosed.
   /api/registry/apps:
     # Unlike the service APIs below, app registration is rooted at /api.
     servers:
