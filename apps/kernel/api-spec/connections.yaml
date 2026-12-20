@@ -439,7 +439,7 @@ paths:
         "413": { description: Body exceeds 16 KiB }
         "429": { description: Shared per-member or per-agent rate limit }
         "502": { description: Remote exchange failed or credential echo refused }
-        "503": { description: Capacity, kernel custody or signed call record unavailable; no automatic replay }
+        "503": { description: "Capacity, kernel custody or signed call record unavailable; no automatic replay" }
   /api/org-held/{provider}/{section}:
     parameters:
       - { name: provider, in: path, required: true, schema: { type: string, enum: [anthropic, warp] } }
