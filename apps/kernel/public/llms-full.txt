@@ -125,11 +125,11 @@ Personal `/jin` agent/Keys/owner-box cards pause under another acting identity. 
 
 Owner-box keys use business-subject Tier 0 custody, never a Local download or generic vault export. The current human business owner approves a ten-minute box-bound code; only that box decrypts the one-time exchange. The runner commits to OpenClaw's local store before polling; templates receive opaque SecretRefs, not keys. SQLite store values are not encrypted at rest: protect disk/backups. Loss before custody commit has no second export.
 
-Installation uses full-SHA templates under PAT-bound GitHub grants. The template owns unprivileged steps; signed observations bind selection/request/run. Unchanged selections do not rerun; explicit redeploy/ref changes do. `/jin` readiness uses declared checks and fresh current observations: missing/stale/future/failed checks stay Pending, never stored Ready bits. Public discovery exposes kinds, not private state or action authority.
+Full-SHA PAT-bound templates own unprivileged steps; signed observations bind each run. Only changed refs or explicit redeploy rerun them. `/jin` readiness requires fresh declared checks, never stored progress; public discovery confers no action authority.
 
-Redeploy replaces the exact profile SSH key set, retaining history. Enrollment is sealed before claim, box-encrypted and used through a private temporary file, not argv/env. No tailnet policy edits occur. Fresh signed access observations and expiring owner confirmation are required; local listening is not ingress. Non-login shell, closed public port 22 and absent SSH certificates remain limits. See the [owner-box runbook](https://github.com/ima-jin/imajin-ai/blob/main/deploy/owner-box/README.md).
+Redeploy replaces profile SSH keys with retained history. Enrollment uses pre-claim sealed box custody and a private temporary file, never argv/env or tailnet policy edits. Access needs fresh signed observations and expiring owner confirmation, not local listening. See the [owner-box runbook](https://github.com/ima-jin/imajin-ai/blob/main/deploy/owner-box/README.md) for shell/port/certificate limits.
 
-The separate [Control UI proxy](https://github.com/ima-jin/imajin-ai/blob/main/deploy/openclaw/README.md) requires Imajin sign-in, live owner/scoped runtime authority, active consent and device pairing. HTTPS alone is public; gateway ports stay loopback. Attribution headers are rebuilt; local processes remain trusted. HTTP rechecks per request and WebSockets every fifteen seconds with ten-second timeout, refusing revocation/outage. This installer still uses a protected key file, not the claimed box SecretRef: do not export an instance key to bridge them.
+The separate [Control UI proxy](https://github.com/ima-jin/imajin-ai/blob/main/deploy/openclaw/README.md) requires sign-in, live owner/scoped runtime authority, consent and device pairing. Gateways stay loopback; rebuilt attribution still trusts local processes. HTTP/WebSocket rechecks refuse revocation/outage. Its protected key file is not box SecretRef support; never export an instance key to bridge them.
 
 ### Build an app
 
@@ -181,13 +181,11 @@ The [corpus runbook](https://github.com/ima-jin/imajin-ai/blob/main/apps/corpus/
 
 These links derive from checked-in service definitions and their spec handlers, not deployment inventory or permission. Substitute your node's origin. Specs are the route catalogue, not this guide. The git transport's dedicated runbook supplements the GitHub OAuth spec.
 
-[Spec search](https://jin.imajin.ai/spec/search?q=capability) performs public
-case-insensitive literal operation search across root/connector/registered HTTP
-service specs. Results retain service/spec source, method/path, matching JSON
-Pointer fields and existing `x-ui`; unavailable services remain explicit.
-Caller credentials are neither needed nor forwarded. Reach selection is limited
-to the eligible recipient's public contract with no general-catalogue fallback.
-No page/control labels or external plugin delivery are inferred.
+[Spec search](https://jin.imajin.ai/spec/search?q=capability) searches public
+root/connector/service operations literally, returning source links, matching
+fields, existing `x-ui` and unavailable services. No caller credentials are
+forwarded. Reach selection stays recipient-bound with no catalogue fallback;
+page/control population and external plugin delivery remain separate.
 
 - [Auth API](https://jin.imajin.ai/auth/api/spec).
 - [Calendar API](https://jin.imajin.ai/calendar/api/spec).
