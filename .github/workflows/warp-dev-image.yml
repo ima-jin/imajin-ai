@@ -1,0 +1,83 @@
+name: Warp Dev Image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'infra/warp/**'
+      - '.github/workflows/warp-dev-image.yml'
+      - 'scripts/__tests__/warp-dev-image.test.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/warp/**'
+      - '.github/workflows/warp-dev-image.yml'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warp-dev-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build pinned toolchain and warm image
+        run: |
+          docker build --target toolchain -t warp-dev:toolchain -f infra/warp/Dockerfile .
+          docker build -t warp-dev:verify -f infra/warp/Dockerfile .
+      - name: Compare cold install and network-disabled warm install
+        run: |
+          bash infra/warp/verify.sh warp-dev:verify | tee warp-verification.log
+          cat warp-verification.log >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Log in to GHCR
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish immutable and main tags
+        uses: docker/build-push-action@ee4ca427a2f43b6a16632044ca514c076267da23 # v6.19.0
+        with:
+          context: .
+          file: infra/warp/Dockerfile
+          platforms: linux/amd64
+          push: true
+          labels: org.opencontainers.image.source=https://github.com/ima-jin/imajin-ai
+          tags: |
+            ghcr.io/ima-jin/warp-dev:${{ github.sha }}
+            ghcr.io/ima-jin/warp-dev:main
+      - name: Require anonymous pull access
+        env:
+          IMAGE: ghcr.io/ima-jin/warp-dev:${{ github.sha }}
+        run: |
+          # Fresh client config: the preceding authenticated login cannot mask
+          # private visibility. This fails until the package owner makes it public.
+          docker --config "$(mktemp -d)" manifest inspect "$IMAGE" > /dev/null

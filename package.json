@@ -58,6 +58,9 @@
     "vitest": "2.1.9",
     "yaml": "^2.8.3"
   },
+  "engines": {
+    "node": "22.24.0"
+  },
   "packageManager": "pnpm@9.15.0",
   "pnpm": {
     "overrides": {
