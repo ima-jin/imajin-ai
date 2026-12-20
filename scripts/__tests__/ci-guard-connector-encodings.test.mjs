@@ -73,6 +73,8 @@ it.each([
   'field.endsWith("nostr-key:")',
   'field.includes("openai-api-key:")',
   'field === connectorField({ provider, holderDid: actingAs })',
+  'field === connectorVaultField({ provider, holderDid: actingAs })',
+  'row.sealedKeyField === vaultField(actingAs)',
   'row.sealedKeyField === connectionVaultField(prefix, ownerDid, slot)',
 ])('warns on a field-spelling/provenance check, even with a central builder: %s', expression => {
   expect(scanConnectorSource(`const accepted = ${expression};`, FILE)).toEqual([

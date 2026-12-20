@@ -165,7 +165,7 @@ export function scanConnectorSource(source, file) {
     const parts = comparisonParts(node);
     const namespace = parts.map(part => namespaceOf(part, false, constants)).find(Boolean);
     const builderComparison = parts.some(part => ts.isCallExpression(unwrap(part))
-      && /(?:connectionVaultField|connectorField)/i.test(nameOf(unwrap(part).expression)));
+      && FIELD.test(nameOf(unwrap(part).expression)));
     if (parts.some(isFieldReference) && (namespace || builderComparison)) {
       add(node, 'provenance-by-field', namespace ?? NAMESPACES[4]);
       return;
