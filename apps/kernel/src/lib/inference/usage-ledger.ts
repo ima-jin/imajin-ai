@@ -1,17 +1,18 @@
 /**
- * Per-turn metering ledger writer (#1923, Phase 3 of #1922).
+ * Per-turn metering ledger writer (#1923, Phase 3 of #1922); balance debits remain inline (#3263).
  *
  * Called once per completions-passthrough call (`POST /infer/v1/chat/completions`,
  * #1925), regardless of adapter (Anthropic via the AI SDK, or the
- * OpenAI-compatible raw passthrough). Writes to three places, each owning a
+ * OpenAI-compatible raw passthrough). Records three slices, each owning a
  * distinct slice of the same event — see migrations/0119_usage_incurred.sql
  * for the full division-of-responsibility note:
  *
- *   usage.incurred      — the granular, token-level record. This module is
+ *   usage.incurred      — projected by the usage-projection reactor from the
+ *                         signed receipt, never inserted here. This module is
  *                         emitter #1 (#1147/#1148/#1151): every row carries
  *                         `source = 'inference-passthrough'` and
  *                         `resource = 'model:{provider}/{model}'`. Always
- *                         written, even when tokens/cost are unknown (a
+ *                         published, even when tokens/cost are unknown (a
  *                         degraded row beats a missing one — some providers
  *                         omit `usage` from their response despite it being
  *                         requested).
@@ -32,7 +33,7 @@
 import { createLogger } from '@imajin/logger';
 import { sql } from 'drizzle-orm';
 import { publish } from '@imajin/bus';
-import { db, usageIncurred, transactions, balanceRollups } from '@/src/db';
+import { db, transactions, balanceRollups } from '@/src/db';
 import { generateId } from '@/src/lib/kernel/id';
 import { getConnector } from '@/src/lib/kernel/connector-registry';
 import { connectorRegistryId } from '@/src/lib/kernel/connector-registry-store';
@@ -129,39 +130,10 @@ export async function recordInferenceUsage(params: RecordInferenceUsageParams): 
       transactionId = await recordSpend({ principalDid, provider, model, sessionId, turnId, connectorId, costUsd });
     }
 
-    await db.insert(usageIncurred).values({
-      id: usageId,
-      sessionId: sessionId ?? null,
-      turnId: turnId ?? null,
-      principalDid,
-      agentDid: agentDid ?? null,
-      speakerDid: params.speakerDid ?? null,
-      keySource: params.keySource ?? null,
-      speakerReferenceId: params.speakerReferenceId ?? null,
-      // #1147 emitter/resource discriminators. This module is always the same
-      // emitter, writing the same resource shape — no per-call branching.
-      source: 'inference-passthrough',
-      resource,
-      provider,
-      connectorId,
-      model,
-      tokensIn: tokensIn ?? null,
-      tokensOut: tokensOut ?? null,
-      costUsd: costUsd === undefined ? null : costUsd.toFixed(8),
-      quantity: quantity === undefined ? null : quantity.toFixed(6),
-      unit: quantity === undefined ? null : 'tokens',
-      transactionId: transactionId ?? null,
-      status: status ?? null,
-      externalId: externalId ?? null,
-    });
-
-    // #1148: publish the usage.incurred bus event — turns the row into a
-    // signed system-class fact via the `attestation` + `emit` chain
-    // (migrations/0120_usage_incurred_quantity.sql). Deliberately NOT
-    // awaited: this is inside the hot completions-passthrough path and the
-    // row is already durably written above, so a slow or failed bus publish
-    // must never add latency to (or fail) an already-served completion —
-    // same fail-open contract as the rest of this function.
+    // The signed receipt is the sole source of the usage projection.
+    // Keep the debit above inline; replaying usage must never debit again.
+    // Publishing remains fire-and-forget so a slow or failed bus cannot
+    // hold up an already-served completion. There is no unsigned row fallback.
     publishUsageIncurred({
       usageId,
       principalDid,
@@ -187,8 +159,8 @@ export async function recordInferenceUsage(params: RecordInferenceUsageParams): 
       speakerReferenceId: params.speakerReferenceId,
     }).catch((err: unknown) => {
       log.error(
-        { err: String(err), usageId, principalDid, resource },
-        'usage.incurred bus publish failed — row already written',
+        { event: 'usage_publish_failed', source: 'inference-passthrough', err: String(err), usageId, principalDid, resource },
+        'usage.incurred receipt publish failed — usage projection unavailable',
       );
     });
   } catch (err) {
@@ -250,12 +222,12 @@ export interface PublishUsageIncurredParams extends TurnAttribution {
 }
 
 /**
- * Publish the `usage.incurred` bus event for one written row (#1148).
+ * Publish the `usage.incurred` receipt that the usage reactor projects (#1148).
  * `issuer` is this node's own DID (the meter/agent signing the fact);
  * `subject` is the principal the usage is attributed to — same
  * issuer/actingFor shape #1147 specifies for every emitter.
  *
- * Exported (#1151) so every emitter that writes a `usage.incurred` row — not
+ * Exported (#1151) so every emitter that records `usage.incurred` — not
  * just this module's own completions passthrough — publishes through the
  * same chain/attestation contract rather than each hand-rolling its own
  * `publish('usage.incurred', ...)` call.

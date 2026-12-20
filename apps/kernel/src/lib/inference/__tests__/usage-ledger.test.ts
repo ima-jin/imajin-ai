@@ -52,8 +52,9 @@ vi.mock('@/src/lib/kernel/connector-registry-store', () => ({
   connectorRegistryId: (ownerDid: string, provider: string) => `conn_${ownerDid}_${provider}`,
 }));
 
+const { logError } = vi.hoisted(() => ({ logError: vi.fn() }));
 vi.mock('@imajin/logger', () => ({
-  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: logError }),
 }));
 
 const { mockPublish } = vi.hoisted(() => ({ mockPublish: vi.fn(() => Promise.resolve()) }));
@@ -63,7 +64,7 @@ vi.mock('@/src/lib/kernel/node-identity', () => ({
   getNodeDid: vi.fn(async () => 'did:imajin:testnode'),
 }));
 
-import { recordInferenceUsage, publishUsageIncurred } from '../usage-ledger';
+import { recordInferenceUsage, publishUsageIncurred, type RecordInferenceUsageParams } from '../usage-ledger';
 import { recordTypesafeUsage } from '../../typesafe/usage';
 import { recordPresenceQueryUsage } from '../presence-query-usage';
 import { usageProjectionReactor } from '../../../../../../packages/bus/src/reactors/usage-projection';
@@ -78,6 +79,7 @@ beforeEach(() => {
   insertCalls.length = 0;
   conflictSets.length = 0;
   insertMock.mockClear();
+  logError.mockClear();
   mockPublish.mockClear();
   mockPublish.mockResolvedValue(undefined);
 });
@@ -87,311 +89,149 @@ function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
+function publishedPayload(): Record<string, unknown> {
+  expect(mockPublish).toHaveBeenCalledTimes(1);
+  expect(insertCalls.some(call => call.table === 'usageIncurred')).toBe(false);
+  return mockPublish.mock.calls[0][1].payload;
+}
+
 describe('recordInferenceUsage', () => {
   it.each(['speaker_personal', 'agent_own', 'speaker_org_grant', 'org'] as const)(
-    'persists %s speaker evidence while billing only the credential owner', async keySource => {
+    'publishes %s speaker evidence while billing only the credential owner', async keySource => {
       await recordInferenceUsage({
         principalDid: OWNER, agentDid: 'did:imajin:bot', provider: 'xai', model: 'grok-4',
         speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
         tokensIn: 1_000_000, tokensOut: 1_000_000,
       });
-      await flushMicrotasks();
-      expect(insertCalls.find(call => call.table === 'usageIncurred')?.values).toMatchObject({
-        principalDid: OWNER, speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
+      expect(publishedPayload()).toMatchObject({
+        actingFor: OWNER, agentDid: 'did:imajin:bot',
+        speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
       });
-      expect(insertCalls.find(call => call.table === 'transactions')?.values.fromDid).toBe(OWNER);
-      expect(insertCalls.find(call => call.table === 'balanceRollups')?.values.did).toBe(OWNER);
-      expect(mockPublish).toHaveBeenCalledWith('usage.incurred', expect.objectContaining({
-        subject: OWNER, payload: expect.objectContaining({
-          speakerDid: 'did:imajin:speaker', speakerReferenceId: 'msg_prompt', keySource,
-        }),
-      }));
+      expect(insertCalls.map(call => call.table)).toEqual(['transactions', 'balanceRollups']);
+      expect(insertCalls[0].values.fromDid).toBe(OWNER);
+      expect(insertCalls[1].values.did).toBe(OWNER);
     },
   );
-  it('charges embedding input tokens to the same model ledger, connector budget and signed usage chain as chat', async () => {
+
+  it('publishes complete computed-cost projection data after the synchronous debit', async () => {
+    await recordInferenceUsage({
+      principalDid: OWNER, agentDid: 'did:imajin:openclaw-app', provider: 'xai', model: 'grok-4',
+      sessionId: 'sess_1', turnId: 'turn_1', externalId: 'upstream', warpRunId: 'run',
+      tokensIn: 1_000_000, tokensOut: 1_000_000,
+    });
+    expect(publishedPayload()).toMatchObject({
+      attestationClass: 'system', issuerDid: 'did:imajin:testnode', actingFor: OWNER,
+      usageId: 'usage_test', context_id: 'usage_test', context_type: 'usage',
+      sessionId: 'sess_1', turnId: 'turn_1', externalId: 'upstream', warpRunId: 'run',
+      agentDid: 'did:imajin:openclaw-app', source: 'inference-passthrough',
+      resource: 'model:xai/grok-4', provider: 'xai', model: 'grok-4',
+      connectorId: `conn_${OWNER}_xai`, tokensIn: 1_000_000, tokensOut: 1_000_000,
+      costEstimateUsd: 18, quantity: 2_000_000, unit: 'tokens', transactionId: 'tx_test',
+    });
+    expect(insertCalls[0].values).toMatchObject({
+      id: 'tx_test', service: 'inference', type: 'query', fromDid: OWNER,
+      toDid: 'did:imajin:xai-connector', amount: '18.00000000', currency: 'USD',
+      status: 'completed', source: 'credit',
+      metadata: { provider: 'xai', model: 'grok-4', connectorId: `conn_${OWNER}_xai`, sessionId: 'sess_1', turnId: 'turn_1' },
+    });
+    expect(insertCalls[0].values.metadata).not.toHaveProperty('tokensIn');
+    expect(insertCalls[0].values.metadata).not.toHaveProperty('tokensOut');
+    expect(insertCalls[1].values).toMatchObject({
+      did: OWNER, service: 'inference', spent: '18.00000000', earned: '0', txCount: 1,
+    });
+    expect(conflictSets).toEqual([{
+      spent: { sql: '? + ?', values: ['spent', '18.00000000'] },
+      txCount: { sql: '? + 1', values: ['tx_count'] },
+    }]);
+  });
+
+  it('meters embeddings and preserves upstream explicit cost instead of local pricing', async () => {
     await recordInferenceUsage({
       principalDid: OWNER, agentDid: 'did:imajin:box', provider: 'openrouter',
       model: 'provider/embedding-model', tokensIn: 100, tokensOut: 0, explicitCostUsd: 0.001,
       metadata: { format: 'embeddings' },
     });
-    await flushMicrotasks();
-    expect(insertCalls.map(call => call.table)).toEqual(['transactions', 'balanceRollups', 'usageIncurred']);
-    expect(insertCalls.find(call => call.table === 'usageIncurred')?.values).toMatchObject({
-      principalDid: OWNER, agentDid: 'did:imajin:box', source: 'inference-passthrough',
+    expect(publishedPayload()).toMatchObject({
+      actingFor: OWNER, agentDid: 'did:imajin:box', metadata: { format: 'embeddings' },
       resource: 'model:openrouter/provider/embedding-model', connectorId: `conn_${OWNER}_openrouter`,
-      tokensIn: 100, tokensOut: 0, quantity: '100.000000', costUsd: '0.00100000', transactionId: 'tx_test',
+      tokensIn: 100, tokensOut: 0, quantity: 100, costEstimateUsd: 0.001, transactionId: 'tx_test',
     });
-    expect(insertCalls.find(call => call.table === 'transactions')?.values).toMatchObject({
-      fromDid: OWNER, service: 'inference', amount: '0.00100000',
-    });
-    expect(mockPublish).toHaveBeenCalledWith('usage.incurred', expect.objectContaining({
-      subject: OWNER, payload: expect.objectContaining({
-        actingFor: OWNER, agentDid: 'did:imajin:box', metadata: { format: 'embeddings' },
-        resource: 'model:openrouter/provider/embedding-model', costEstimateUsd: 0.001,
-      }),
-    }));
+    expect(insertCalls[0].values.amount).toBe('0.00100000');
   });
 
-  it('meters Moonshot tokens with our rate card as incurred, never a billed statement', async () => {
+  it('meters Moonshot from the rate card without inventing billed costs', async () => {
     await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'moonshot',
-      model: 'kimi-k2-0711-preview',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
-      externalId: 'moonshot-completion',
-    });
-    const usage = insertCalls.find((call) => call.table === 'usageIncurred')?.values;
-    expect(usage).toMatchObject({
-      principalDid: OWNER, provider: 'moonshot', source: 'inference-passthrough',
-      resource: 'model:moonshot/kimi-k2-0711-preview', costUsd: '3.10000000',
+      principalDid: OWNER, provider: 'moonshot', model: 'kimi-k2-0711-preview',
       tokensIn: 1_000_000, tokensOut: 1_000_000, externalId: 'moonshot-completion',
     });
-    expect(insertCalls.map((call) => call.table)).toEqual(['transactions', 'balanceRollups', 'usageIncurred']);
+    expect(publishedPayload()).toMatchObject({
+      provider: 'moonshot', resource: 'model:moonshot/kimi-k2-0711-preview',
+      costEstimateUsd: 3.1, externalId: 'moonshot-completion',
+    });
   });
 
-  it('keeps missing Moonshot token usage unpriced rather than inventing a zero cost', async () => {
-    await recordInferenceUsage({ principalDid: OWNER, provider: 'moonshot', model: 'kimi-k2-0711-preview' });
-    expect(insertCalls).toHaveLength(1);
-    expect(insertCalls[0].values).toMatchObject({ provider: 'moonshot', costUsd: null, tokensIn: null, tokensOut: null });
+  it.each(['xai', 'moonshot'] as const)('publishes unknown %s usage without inventing cost or debiting', async provider => {
+    await recordInferenceUsage({ principalDid: OWNER, provider, model: 'unknown' });
+    expect(publishedPayload()).toMatchObject({
+      provider, costEstimateUsd: null, quantity: null, unit: null, transactionId: null,
+    });
+    expect(publishedPayload()).not.toHaveProperty('tokensIn');
+    expect(publishedPayload()).not.toHaveProperty('tokensOut');
+    expect(insertCalls).toHaveLength(0);
   });
-  it('writes a usage.incurred row with computed cost, tokens, a linked transaction id, and the #1147 emitter/resource discriminators', async () => {
+
+  it('publishes zero local cost without writing a transaction', async () => {
+    await recordInferenceUsage({ principalDid: OWNER, provider: 'local', model: 'llama3', tokensIn: 500, tokensOut: 500 });
+    expect(publishedPayload()).toMatchObject({
+      resource: 'model:local/llama3', tokensIn: 500, tokensOut: 500,
+      costEstimateUsd: 0, quantity: 1000, transactionId: null,
+    });
+    expect(insertCalls).toHaveLength(0);
+  });
+
+  it('publishes upstream errors as unpriced even with tokens and an explicit cost', async () => {
     await recordInferenceUsage({
-      sessionId: 'sess_1',
-      turnId: 'turn_1',
-      principalDid: OWNER,
-      agentDid: 'did:imajin:openclaw-app',
-      provider: 'xai',
-      model: 'grok-4',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
+      principalDid: OWNER, provider: 'xai', model: 'grok-4', tokensIn: 1_000_000,
+      tokensOut: 1_000_000, explicitCostUsd: 10, status: 'error',
     });
-
-    const usageInsert = insertCalls.find((c) => c.table === 'usageIncurred');
-    expect(usageInsert?.values).toMatchObject({
-      id: 'usage_test',
-      sessionId: 'sess_1',
-      turnId: 'turn_1',
-      principalDid: OWNER,
-      agentDid: 'did:imajin:openclaw-app',
-      source: 'inference-passthrough',
-      resource: 'model:xai/grok-4',
-      provider: 'xai',
-      connectorId: `conn_${OWNER}_xai`,
-      model: 'grok-4',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
-    });
-    expect(usageInsert?.values.costUsd).toBe('18.00000000');
-    expect(usageInsert?.values.transactionId).toBe('tx_test');
-    // #1148 emitter-agnostic quantity/unit — sum of both token directions.
-    expect(usageInsert?.values.quantity).toBe('2000000.000000');
-    expect(usageInsert?.values.unit).toBe('tokens');
+    expect(publishedPayload()).toMatchObject({ status: 'error', costEstimateUsd: null, transactionId: null });
+    expect(insertCalls).toHaveLength(0);
   });
 
-  it('publishes usage.incurred on the bus after the row is written (#1148)', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'xai',
-      model: 'grok-4',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
-    });
-    await flushMicrotasks();
-
-    expect(mockPublish).toHaveBeenCalledWith(
-      'usage.incurred',
-      expect.objectContaining({
-        issuer: 'did:imajin:testnode',
-        subject: OWNER,
-        scope: 'usage',
-        payload: expect.objectContaining({
-          attestationClass: 'system',
-          issuerDid: 'did:imajin:testnode',
-          actingFor: OWNER,
-          resource: 'model:xai/grok-4',
-          quantity: 2_000_000,
-          unit: 'tokens',
-          costEstimateUsd: 18,
-          source: 'inference-passthrough',
-          usageId: 'usage_test',
-          context_id: 'usage_test',
-          context_type: 'usage',
-        }),
-      }),
-    );
+  it('omits an error marker for normal calls', async () => {
+    await recordInferenceUsage({ principalDid: OWNER, provider: 'local', model: 'llama3' });
+    expect(publishedPayload()).not.toHaveProperty('status');
   });
 
-  it('never throws when the bus publish fails \u2014 the row is already written', async () => {
+  it('uses a synthesized connector DID for providers outside the static registry', async () => {
+    await recordInferenceUsage({ principalDid: OWNER, provider: 'openai', model: 'gpt-4o', tokensIn: 1, tokensOut: 1 });
+    expect(insertCalls[0].values.toDid).toBe('did:imajin:openai-connector');
+  });
+
+  it('fails open on bus rejection without an unsigned usage fallback or another debit', async () => {
     mockPublish.mockRejectedValueOnce(new Error('bus unavailable'));
-
-    await expect(
-      recordInferenceUsage({ principalDid: OWNER, provider: 'xai', model: 'grok-4', tokensIn: 1, tokensOut: 1 }),
-    ).resolves.toBeUndefined();
+    await expect(recordInferenceUsage({
+      principalDid: OWNER, provider: 'xai', model: 'grok-4', tokensIn: 1, tokensOut: 1,
+    })).resolves.toBeUndefined();
     await flushMicrotasks();
+    expect(insertCalls.map(call => call.table)).toEqual(['transactions', 'balanceRollups']);
+    expect(logError).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'usage_publish_failed', source: 'inference-passthrough', usageId: 'usage_test',
+    }), expect.any(String));
   });
 
-  it('writes pay.transactions with service=inference and the connector DID as toDid', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'xai',
-      model: 'grok-4',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
-    });
-
-    const txInsert = insertCalls.find((c) => c.table === 'transactions');
-    expect(txInsert?.values).toMatchObject({
-      service: 'inference',
-      type: 'query',
-      fromDid: OWNER,
-      toDid: 'did:imajin:xai-connector',
-      currency: 'USD',
-      status: 'completed',
-    });
-    // Never crams token counts into pay.transactions.metadata (issue's explicit constraint).
-    expect(txInsert?.values.metadata).not.toHaveProperty('tokensIn');
-    expect(txInsert?.values.metadata).not.toHaveProperty('tokensOut');
+  it('does not wait for bus latency after completing the debit', async () => {
+    mockPublish.mockReturnValueOnce(new Promise(() => {}));
+    await recordInferenceUsage({ principalDid: OWNER, provider: 'xai', model: 'grok-4', tokensIn: 1, tokensOut: 1 });
+    expect(insertCalls.map(call => call.table)).toEqual(['transactions', 'balanceRollups']);
   });
 
-  it('increments the daily pay.balance_rollups spend for service=inference', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'xai',
-      model: 'grok-4',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
-    });
-
-    expect(conflictSets[0]).toMatchObject({});
-    const rollupInsert = insertCalls.find((c) => c.table === 'balanceRollups');
-    expect(rollupInsert?.values).toMatchObject({ did: OWNER, service: 'inference', spent: '18.00000000', txCount: 1 });
-  });
-
-  it('writes a local (#1957) usage.incurred row with resource=model:local/<id> and costUsd exactly 0, and no transaction row', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'local',
-      model: 'llama3',
-      tokensIn: 500,
-      tokensOut: 500,
-    });
-
-    const usageInsert = insertCalls.find((c) => c.table === 'usageIncurred');
-    expect(usageInsert?.values).toMatchObject({
-      source: 'inference-passthrough',
-      resource: 'model:local/llama3',
-      provider: 'local',
-      model: 'llama3',
-      tokensIn: 500,
-      tokensOut: 500,
-    });
-    // costUsd is exactly 0 (a real, computed number) — not null/undefined,
-    // and not billed: local inference has no provider invoice behind it.
-    expect(usageInsert?.values.costUsd).toBe('0.00000000');
-    expect(usageInsert?.values.transactionId).toBeNull();
-    expect(insertCalls.find((c) => c.table === 'transactions')).toBeUndefined();
-  });
-
-  it('writes only the usage row (null cost, no transaction) when tokens are unknown', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'xai',
-      model: 'grok-4',
-    });
-
-    expect(insertCalls.map((c) => c.table)).toEqual(['usageIncurred']);
-    const usageInsert = insertCalls[0];
-    expect(usageInsert.values.costUsd).toBeNull();
-    expect(usageInsert.values.tokensIn).toBeNull();
-    expect(usageInsert.values.transactionId).toBeNull();
-    expect(usageInsert.values.quantity).toBeNull();
-    expect(usageInsert.values.unit).toBeNull();
-  });
-
-  it('#2202: writes status=error and null cost/no transaction for a failed upstream attempt, even when a cost happened to be computable', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'xai',
-      model: 'grok-4',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
-      status: 'error',
-    });
-
-    const usageInsert = insertCalls.find((c) => c.table === 'usageIncurred');
-    expect(usageInsert?.values.status).toBe('error');
-    expect(usageInsert?.values.costUsd).toBeNull();
-    expect(usageInsert?.values.transactionId).toBeNull();
-    expect(insertCalls.find((c) => c.table === 'transactions')).toBeUndefined();
-  });
-
-  it('#2202: writes status=null for every normal call, unchanged from before the status field existed', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'xai',
-      model: 'grok-4',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
-    });
-
-    const usageInsert = insertCalls.find((c) => c.table === 'usageIncurred');
-    expect(usageInsert?.values.status).toBeNull();
-  });
-
-  it('never throws when the DB write fails \u2014 a metering failure must not fail an already-served completion', async () => {
-    insertMock.mockImplementationOnce(() => {
-      throw new Error('relation "usage.incurred" does not exist');
-    });
-
-    await expect(
-      recordInferenceUsage({ principalDid: OWNER, provider: 'xai', model: 'grok-4', tokensIn: 1, tokensOut: 1 }),
-    ).resolves.toBeUndefined();
-  });
-
-  it('uses explicitCostUsd from the upstream provider instead of computeCostUsd when present (#2188)', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'openrouter',
-      model: 'typesafe/jev-1.13',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
-      // Deliberately different from what pricing.ts would compute for this
-      // model (0.042) — proves the explicit figure wins, not a coincidence.
-      explicitCostUsd: 1.23,
-    });
-
-    const usageInsert = insertCalls.find((c) => c.table === 'usageIncurred');
-    expect(usageInsert?.values.costUsd).toBe('1.23000000');
-
-    const txInsert = insertCalls.find((c) => c.table === 'transactions');
-    expect(txInsert?.values.amount).toBe('1.23000000');
-  });
-
-  it('falls back to computeCostUsd when explicitCostUsd is not given, unchanged from before #2188', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'xai',
-      model: 'grok-4',
-      tokensIn: 1_000_000,
-      tokensOut: 1_000_000,
-    });
-
-    const usageInsert = insertCalls.find((c) => c.table === 'usageIncurred');
-    expect(usageInsert?.values.costUsd).toBe('18.00000000');
-  });
-
-  it('falls back to a synthesized connector DID when the static registry does not know the provider', async () => {
-    await recordInferenceUsage({
-      principalDid: OWNER,
-      provider: 'openai',
-      model: 'gpt-4o',
-      tokensIn: 1,
-      tokensOut: 1,
-    });
-
-    const txInsert = insertCalls.find((c) => c.table === 'transactions');
-    expect(txInsert?.values.toDid).toBe('did:imajin:openai-connector');
+  it('preserves fail-open behavior on synchronous debit failure without publishing a false transaction link', async () => {
+    insertMock.mockImplementationOnce(() => { throw new Error('debit unavailable'); });
+    await expect(recordInferenceUsage({
+      principalDid: OWNER, provider: 'xai', model: 'grok-4', tokensIn: 1, tokensOut: 1,
+    })).resolves.toBeUndefined();
+    expect(mockPublish).not.toHaveBeenCalled();
   });
 });
 
@@ -491,39 +331,81 @@ describe('receipt projection SQL integration', () => {
     }
   }, 30_000);
 
-  it('a recordInferenceUsage direct row plus its own full receipt remains one unchanged row', async () => {
-    const pg = new PGlite();
-    try {
-      const baseline = readFileSync(new URL('../../../../../../migrations/0001_kernel_baseline.sql', import.meta.url), 'utf8');
-      const table = baseline.match(/CREATE TABLE usage\.incurred \([\s\S]*?\n\);/)?.[0];
-      await pg.exec(`CREATE SCHEMA usage; ${table} ALTER TABLE usage.incurred ADD PRIMARY KEY (id);`);
-      const migration = readFileSync(new URL('../../../../../../migrations/0247_inference_turn_speaker.sql', import.meta.url), 'utf8');
-      await pg.exec(migration);
-      await pg.exec(migration); // Forward migration is safe to repeat.
-      await recordInferenceUsage({
-        principalDid: OWNER, agentDid: 'did:imajin:delegated', provider: 'xai', model: 'grok-4',
-        tokensIn: 100, tokensOut: 50,
-      });
-      await flushMicrotasks();
-      const row = insertCalls.find(call => call.table === 'usageIncurred')!.values;
-      await pg.query(`INSERT INTO usage.incurred
-        (id, principal_did, source, resource, provider, model, agent_did, cost_usd)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [row.id, row.principalDid, row.source, row.resource, row.provider, row.model, row.agentDid, row.costUsd]);
-      const before = await pg.query('SELECT * FROM usage.incurred');
-      projectionSql.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-        const text = strings.reduce((result, part, index) => result + (index ? `$${index}` : '') + part, '');
-        return (await pg.query(text, values)).rows;
-      });
-      const [type, published] = mockPublish.mock.calls[0];
-      await usageProjectionReactor({ ...published, type } as BusEvent, {});
-      expect(await pg.query('SELECT * FROM usage.incurred')).toEqual(before);
-      expect(before.rows).toHaveLength(1);
-      expect(insertCalls.map(call => call.table)).toEqual(['transactions', 'balanceRollups', 'usageIncurred']);
-    } finally {
-      await pg.close();
-    }
-  }, 30_000);
+  const passthroughCases: Array<{
+    name: string;
+    params: Pick<RecordInferenceUsageParams, 'provider' | 'model' | 'tokensIn' | 'tokensOut' | 'explicitCostUsd' | 'status' | 'metadata'>;
+    expected: Record<string, unknown>;
+    charged: boolean;
+  }> = [
+    { name: 'completions', params: { provider: 'xai', model: 'grok-4', tokensIn: 100, tokensOut: 50 },
+      expected: { cost_usd: '0.00105000', tokens_in: 100, tokens_out: 50, quantity: '150.000000', unit: 'tokens', status: null }, charged: true },
+    { name: 'anthropic-messages', params: { provider: 'anthropic', model: 'claude-sonnet-4-20250514', tokensIn: 10, tokensOut: 5,
+      explicitCostUsd: 0.03, metadata: { format: 'anthropic-messages', cacheReadInputTokens: 7 } },
+      expected: { cost_usd: '0.03000000', tokens_in: 10, tokens_out: 5, quantity: '15.000000', unit: 'tokens', status: null }, charged: true },
+    { name: 'unknown usage', params: { provider: 'xai', model: 'grok-4' },
+      expected: { cost_usd: null, tokens_in: null, tokens_out: null, quantity: null, unit: null, status: null }, charged: false },
+    { name: 'local zero cost', params: { provider: 'local', model: 'llama3', tokensIn: 0, tokensOut: 0 },
+      expected: { cost_usd: '0.00000000', tokens_in: 0, tokens_out: 0, quantity: '0.000000', unit: 'tokens', status: null }, charged: false },
+    { name: 'upstream error', params: { provider: 'xai', model: 'grok-4', tokensIn: 100, tokensOut: 50, status: 'error' },
+      expected: { cost_usd: null, tokens_in: 100, tokens_out: 50, quantity: '150.000000', unit: 'tokens', status: 'error' }, charged: false },
+  ];
+
+  describe.each([OWNER, 'did:imajin:business'])('passthrough principal %s', principalDid => {
+    it.each(passthroughCases)('$name projects only from its system receipt, replays idempotently and rebuilds identically', async ({ params, expected, charged }) => {
+      const pg = await createProjectionDatabase();
+      const rebuilt = await createProjectionDatabase();
+      try {
+        await recordInferenceUsage({
+          principalDid, agentDid: 'did:imajin:delegated', sessionId: 'session', turnId: 'turn',
+          externalId: 'upstream', warpRunId: 'run', speakerDid: 'did:imajin:speaker',
+          speakerReferenceId: 'msg_prompt', keySource: principalDid === OWNER ? 'speaker_personal' : 'org',
+          ...params,
+        });
+        await flushMicrotasks();
+        const expectedWrites = charged ? ['transactions', 'balanceRollups'] : [];
+        expect(insertCalls.map(call => call.table)).toEqual(expectedWrites);
+        const debitBefore = structuredClone(insertCalls);
+        const rollupBefore = structuredClone(conflictSets);
+        const [type, published] = mockPublish.mock.calls[0];
+        expect(type).toBe('usage.incurred');
+        expect(published).toMatchObject({
+          issuer: 'did:imajin:testnode', subject: principalDid, scope: 'usage',
+          payload: { attestationClass: 'system', actingFor: principalDid, warpRunId: 'run' },
+        });
+        if (params.metadata) expect(published.payload.metadata).toEqual(params.metadata);
+        expect((await pg.query('SELECT * FROM usage.incurred')).rows).toHaveLength(0);
+
+        const event = { ...published, type } as BusEvent;
+        bindProjectionDatabase(pg);
+        await usageProjectionReactor(event, {});
+        const projected = await pg.query('SELECT * FROM usage.incurred');
+        expect(projected.rows).toHaveLength(1);
+        expect(projected.rows[0]).toEqual({
+          id: 'usage_test', principal_did: principalDid, agent_did: 'did:imajin:delegated',
+          session_id: 'session', turn_id: 'turn', external_id: 'upstream',
+          source: 'inference-passthrough', resource: `model:${params.provider}/${params.model}`,
+          provider: params.provider, model: params.model, connector_id: `conn_${principalDid}_${params.provider}`,
+          transaction_id: charged ? 'tx_test' : null, pricing: null,
+          speaker_did: 'did:imajin:speaker', speaker_reference_id: 'msg_prompt',
+          key_source: principalDid === OWNER ? 'speaker_personal' : 'org',
+          created_at: new Date(published.payload.ts), ...expected,
+        });
+        await usageProjectionReactor(event, {});
+        await usageProjectionReactor({ ...event, id: 'redelivery', timestamp: '2099-01-01T00:00:00Z' }, {});
+        expect(await pg.query('SELECT * FROM usage.incurred')).toEqual(projected);
+
+        // Rebuild into a fresh store; never delete retained ledger history.
+        bindProjectionDatabase(rebuilt);
+        await usageProjectionReactor(event, {});
+        expect(await rebuilt.query('SELECT * FROM usage.incurred')).toEqual(projected);
+        expect(insertCalls).toEqual(debitBefore);
+        expect(conflictSets).toEqual(rollupBefore);
+      } finally {
+        await pg.close();
+        await rebuilt.close();
+      }
+    }, 30_000);
+  });
 });
 
 describe('publishUsageIncurred — optional metadata passthrough (#1956)', () => {
@@ -580,3 +462,20 @@ describe('publishUsageIncurred — optional metadata passthrough (#1956)', () =>
     }
   });
 });
+
+
+async function createProjectionDatabase(): Promise<PGlite> {
+  const pg = new PGlite();
+  const baseline = readFileSync(new URL('../../../../../../migrations/0001_kernel_baseline.sql', import.meta.url), 'utf8');
+  const table = baseline.match(/CREATE TABLE usage\.incurred \([\s\S]*?\n\);/)?.[0];
+  await pg.exec(`CREATE SCHEMA usage; ${table} ALTER TABLE usage.incurred ADD PRIMARY KEY (id);`);
+  await pg.exec(readFileSync(new URL('../../../../../../migrations/0247_inference_turn_speaker.sql', import.meta.url), 'utf8'));
+  return pg;
+}
+
+function bindProjectionDatabase(pg: PGlite): void {
+  projectionSql.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const text = strings.reduce((result, part, index) => result + (index ? `$${index}` : '') + part, '');
+    return (await pg.query(text, values)).rows;
+  });
+}
