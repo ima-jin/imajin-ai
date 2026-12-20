@@ -6,7 +6,7 @@ export default async function BusinessAgentsPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<{ orgDid?: string }> }>) {
   const { orgDid } = await searchParams;
-  const url = new URL('http://kernel.local/auth/agents/instances');
+  const url = new URL('https://kernel.local/auth/agents/instances');
   if (orgDid) url.searchParams.set('orgDid', orgDid);
   const viewer = await requireBusinessViewer(new Request(url, { headers: await headers() }));
   if ('error' in viewer) return <p role="alert" className="p-8 text-red-400">{viewer.error}</p>;
