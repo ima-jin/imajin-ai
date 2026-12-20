@@ -58,7 +58,8 @@ export async function GET(request: NextRequest, props: { params: Promise<{ servi
   const internalUrl = `http://localhost:${port}`;
 
   try {
-    const res = await fetch(`${internalUrl}/${service}/api/spec`, {
+    const specPath = service === "corpus" ? "/spec" : `/${service}/api/spec`;
+    const res = await fetch(`${internalUrl}${specPath}`, {
       next: { revalidate: 60 },
     });
 

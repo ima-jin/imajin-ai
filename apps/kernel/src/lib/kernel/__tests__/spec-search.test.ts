@@ -100,6 +100,7 @@ describe('spec catalogue loading', () => {
     expect(fetch).toHaveBeenCalledWith('http://localhost:8013/spec', expect.objectContaining({
       redirect: 'error', cache: 'no-store', signal: expect.any(AbortSignal),
     }));
+    expect(sources.find((source) => source.service === 'corpus')?.endpoint).toBe('/registry/api/specs/corpus');
     for (const [url, init] of vi.mocked(fetch).mock.calls) {
       expect(String(url)).toMatch(/^http:\/\/localhost:\d+\//);
       expect(init).not.toHaveProperty('headers');

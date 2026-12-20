@@ -75,7 +75,7 @@ function parseSpec(text: string): unknown {
 
 /** Only manifest-selected loopback destinations; never forward caller credentials. */
 async function remoteSpec(service: string, port: number): Promise<SpecSource> {
-  const endpoint = service === 'corpus' ? '/corpus/spec' : `/${service}/api/spec`;
+  const endpoint = service === 'corpus' ? '/registry/api/specs/corpus' : `/${service}/api/spec`;
   const path = service === 'corpus' ? '/spec' : endpoint;
   const response = await fetch(`http://localhost:${port}${path}`, {
     signal: AbortSignal.timeout(3000), redirect: 'error', cache: 'no-store',
