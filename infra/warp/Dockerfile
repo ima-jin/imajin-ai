@@ -22,6 +22,9 @@ RUN node -e 'const p = require("/tmp/warp-package.json"); if (process.versions.n
 # One path for root and the runtime user; never a BuildKit cache mount, whose
 # contents would disappear from the exported image. No credentials or repo source.
 ENV npm_config_store_dir=/opt/pnpm/store
+# Hardlinking lower image-layer files can trigger costly overlay copy-up.
+# Copy directly into the checkout instead; keep cold/warm settings identical.
+ENV npm_config_package_import_method=copy
 USER agent
 WORKDIR /home/agent
 

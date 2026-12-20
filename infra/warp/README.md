@@ -33,6 +33,8 @@ Keep the setup install as
 `pnpm install --frozen-lockfile --prefer-offline --loglevel=error`.
 Do not override `npm_config_store_dir` or mount an empty volume at
 `/opt/pnpm/store`: the warm content lives there and is writable by `agent`.
+The image sets `npm_config_package_import_method=copy` to avoid hardlinking
+lower image-layer files and triggering overlay copy-up on each new checkout.
 Other checked-out repositories or a newer lockfile can download their missing
 packages normally; the image does not promise an offline store for those repos.
 

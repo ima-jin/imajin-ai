@@ -22,6 +22,7 @@ run_install() {
         exit 1
       }
       printf "install_ms=%s\n" "$(( $(date +%s%3N) - start ))"
+      grep -E "Progress:|Done in" /tmp/install.log
     ' > "$logs/warp-${name}.log"
   printf '%s: ' "$name"
   cat "$logs/warp-${name}.log"
@@ -37,6 +38,7 @@ docker run --rm --network=none "$image" bash -euc '
   test "$(sudo -n id -u)" = 0
   test -w "$npm_config_store_dir"
   test "$(pnpm store path)" = /opt/pnpm/store/v3
+  test "$(pnpm config get package-import-method)" = copy
   node -e "const p = require(\"/opt/warp-lockfile/package.json\"); if (process.versions.node !== p.engines.node) process.exit(1)"
   test "pnpm@$(pnpm --version)" = "$(node -p "require(\"/opt/warp-lockfile/package.json\").packageManager")"
 '

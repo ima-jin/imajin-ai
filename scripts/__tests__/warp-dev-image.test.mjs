@@ -39,6 +39,7 @@ describe('Warp warm image contract', () => {
 
   it('exports a shared writable store with dev dependencies and no lifecycle execution', () => {
     expect(dockerfile).toContain('ENV npm_config_store_dir=/opt/pnpm/store');
+    expect(dockerfile).toContain('ENV npm_config_package_import_method=copy');
     expect(dockerfile).toContain('COPY --chown=agent:agent package.json pnpm-lock.yaml pnpm-workspace.yaml ./');
     expect(dockerfile).toContain('pnpm fetch --frozen-lockfile --ignore-scripts');
     expect(dockerfile).toContain('chown -R agent:agent /opt/pnpm');
@@ -108,6 +109,7 @@ describe('Warp warm image contract', () => {
     expect(verify).toContain('pnpm install --frozen-lockfile --ignore-scripts "$INSTALL_MODE"');
     expect(verify).toContain('install_ms=');
     expect(verify).toContain('test -w "$npm_config_store_dir"');
+    expect(verify).toContain('pnpm config get package-import-method');
     expect(verify).toContain('process.versions.node !== p.engines.node');
     expect(workflow.jobs.verify.steps.at(-1).run).toContain('GITHUB_STEP_SUMMARY');
   });
