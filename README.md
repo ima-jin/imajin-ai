@@ -1,3 +1,4 @@
+# Documentation replay checkpoint
 # Imajin
 
 **identity and authority for AI agents.**
