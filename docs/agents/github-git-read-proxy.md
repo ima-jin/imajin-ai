@@ -264,7 +264,30 @@ and the existing `imajin-infer` service account. The script generates per-box
 TLS material locally (private key `root:imajin-infer`, mode 0640), trusts its
 public certificate, and enables `imajin-github-box.service` at `127.0.0.2:443`.
 The setup records the agent's numeric UID in root-owned
-`/etc/imajin/github-box/agent-uid`. Before forwarding each request, the TLS
+`/etc/imajin/github-box/agent-uid`. It also atomically writes root-owned
+`/etc/imajin/github-box/channel.json` (group `imajin-infer`, mode 0640),
+with port 8789 and `pluginUid = agentUid = id -u AGENT_UNIX_USER`. It resolves
+`bridgeUid` from `systemctl show -p User --value infer-passthrough.service`
+and that user's numeric UID. If the installed unit/user cannot be resolved,
+setup refuses before installation; supply `--bridge-uid UID` explicitly
+instead of guessing. The service account must be able to read the file
+through the existing `imajin-infer` group.
+Reruns preserve an identical channel file; differing or malformed contents
+are refused unless `--replace` is supplied. Existing symlinks (including
+parent directories) are refused, even with `--replace`.
+
+Setup installs this runbook at
+`/usr/share/imajin/docs/github-git-read-proxy.md` (root-owned, mode 0644),
+outside both updaters' replacement paths and readable by the agent without
+GitHub access. It prints numbered remaining steps: operator connection and
+grant binding, agent self-consent, then a `githubLocalChannel` block with
+this box's port and passthrough UID filled in. Grant fields must come from
+the live grant; setup does not write plugin configuration or create authority.
+After configuring it, restart the plugin (which owns the listener on 8789)
+and `infer-passthrough.service` (which reads channel.json at startup and
+continues listening on 8787). Setup does not restart or modify inference.
+
+Before forwarding each request, the TLS
 bridge checks the exact reverse established IPv4 loopback socket tuple in
 Linux's `/proc/net/tcp` against that UID. Other local users are refused with
 403; absent/unreadable/ambiguous peer evidence is a refusal, never permission.
@@ -429,8 +452,9 @@ plugin's existing `AgentGithubAuth` cache mints/refreshes. Stopping/replacing
 the plugin closes the listener and clears its cache. A pending mint cannot
 publish a credential after disposal. No tool or gateway RPC returns it.
 
-Create root-owned `/etc/imajin/github-box/channel.json`, mode 0640 with group
-`imajin-infer`, containing this non-secret configuration:
+`setup.sh` writes root-owned `/etc/imajin/github-box/channel.json`, mode 0640
+with group `imajin-infer`, containing this non-secret configuration
+(example UIDs only):
 
 ```json
 { "port": 8789, "pluginUid": 1000, "agentUid": 1000, "bridgeUid": 991 }

@@ -182,6 +182,10 @@ it('keeps the separate TLS unit outside both passthrough updater replacement set
   }
   const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
   for (const text of ['setup.sh AGENT_UNIX_USER', 'Jin', 'ryan-artifact-jin', 'workflow', 'fine-grained PAT']) expect(doc).toContain(text);
+  const boxSetup = doc.split('## One-time box setup for stock gh and git')[1].split('## Runtime credentials')[0];
+  for (const text of ['atomically writes root-owned', '/etc/imajin/github-box/channel.json',
+    '/usr/share/imajin/docs/github-git-read-proxy.md', 'mode 0644', '--bridge-uid UID', '--replace',
+    'pluginUid = agentUid', 'does not restart or modify inference']) expect(boxSetup).toContain(text);
 });
 it('documents the bounded minter and messenger-only ordinary-turn delivery', () => {
   const doc = readFileSync(new URL('../../docs/agents/github-git-read-proxy.md', import.meta.url), 'utf8');
