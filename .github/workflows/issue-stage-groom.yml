@@ -1,0 +1,30 @@
+name: Default issue stage
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: issue-stage-groom-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  stage-groom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Add stage:groom only to untriaged issues
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7
+        with:
+          script: |
+            const issue = { ...context.repo, issue_number: context.issue.number };
+            // Read current labels, not the possibly stale opened-event snapshot.
+            const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+              ...issue,
+              per_page: 100,
+            });
+            if (labels.some(label => label.name.startsWith('stage:'))) return;
+            await github.rest.issues.addLabels({ ...issue, labels: ['stage:groom'] });
