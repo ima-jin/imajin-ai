@@ -18,6 +18,7 @@ import GrantCapabilityConnection from './grant-capability-connection';
 import { MyAgentsPanel } from '@/app/jin/my-agents-panel';
 import { EmployeeRebind } from './employee-rebind';
 import OwnerBinding from './owner-binding';
+import ClaimAgent from './claim-agent';
 import { useCancellableTimeout } from '@/app/jin/use-cancellable-timeout';
 
 const NODE_URL = buildPublicUrlAbsolute('kernel');
@@ -1305,6 +1306,7 @@ export default function AgentsPage() {
           />
         </section>
 
+        {delegator && <ClaimAgent key={`${delegator.did}:${delegator.actorDid}`} ownerDid={delegator.did} actorDid={delegator.actorDid} />}
         {delegator && <OwnerBinding key={delegator.did} ownerDid={delegator.did} />}
         {delegator?.isOrganization && <AdoptAgent orgDid={delegator.did} onAdopted={loadData} />}
         <MyAgentsPanel />

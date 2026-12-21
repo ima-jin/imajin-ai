@@ -1,4 +1,4 @@
-import { and, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import {
   db, identities, identityMembers, agentProvisions, attestations, identityChains,
@@ -19,7 +19,7 @@ export function revokedAgentHandle(did: string): string {
 
 async function ownedAgent(tx: Transaction, did: string, ownerDid: string) {
   const [agent] = await tx.select().from(identities).where(and(
-    eq(identities.id, did), eq(identities.scope, 'actor'), eq(identities.subtype, 'agent'),
+    eq(identities.id, did), eq(identities.scope, 'actor'), inArray(identities.subtype, ['agent', 'presence']),
   )).limit(1).for('update');
   if (!agent) throw new AgentLifecycleError('Agent not found', 404);
   // Provisions are canonical for org agents; a membership must not override them.

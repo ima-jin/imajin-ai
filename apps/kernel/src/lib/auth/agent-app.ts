@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { canonicalize, crypto as authCrypto } from '@imajin/auth';
 import { SCOPE_VOCABULARY } from '@imajin/auth/scope-vocabulary';
@@ -138,7 +138,7 @@ async function backfillAgentAppScopes(app: typeof registryApps.$inferSelect, pri
 /** Server-attested consent, like /api/auth/authorize; no agent private keys are loaded. */
 export async function backfillAgentApps(privateKey: string) {
   const agents = await db.select().from(identities)
-    .where(and(eq(identities.scope, 'actor'), eq(identities.subtype, 'agent')));
+    .where(and(eq(identities.scope, 'actor'), inArray(identities.subtype, ['agent', 'presence'])));
   const results: Array<{ agentDid: string; status: 'registered' | 'skipped'; reason?: string }> = [];
   await forEachSequential(agents, async agent => {
     const result = await db.transaction(tx => backfillAgent(agent, privateKey, tx));

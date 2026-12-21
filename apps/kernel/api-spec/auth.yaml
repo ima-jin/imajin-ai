@@ -1678,6 +1678,80 @@ paths:
                 onBehalfOf: { $ref: "#/components/schemas/CorpusTarget" }
                 source: { type: string }
       responses: *corpusResponses
+  /api/agents/claim:
+    post:
+      tags: [auth]
+      summary: Claim a self-owned agent or presence with human and agent consent
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: x-acting-as, in: header, schema: { type: string }, description: Verified effective owner; never ownership evidence by itself. }
+      description: |
+        Private/no-store. A direct active human session requests action=challenge.
+        The target must be an active actor of subtype agent or presence, with
+        exactly one live owner membership pointing to itself, no provision
+        (even retired), no agent.instance history, adoption or prior owner transfer.
+        Acting business/community/family contexts require the signing human's
+        live owner membership with auth service access, not admin or delegated authority.
+        The kernel returns a five-minute one-use JSON message containing purpose
+        agent.owner.claim:v1, challengeId, agentDid, ownerDid (effective acting DID),
+        actorDid (authenticated human), nonce and expiresAt.
+        Both parties review and sign the exact UTF-8 message with their current
+        identities.publicKey Ed25519 key. Send action=claim with both hex signatures;
+        no private key is ever sent. Challenge, actor and acting owner must match.
+        Consumption, removal of the retained self-owner membership, activation of
+        the effective owner's membership and node-signed identity.owner.transferred
+        attestation commit atomically. The signed record retains both proofs and
+        previous memberships. No rows or history are deleted; DID/key remain unchanged.
+        This is a membership transfer, not a new instance chain or delegation.
+        Personal channel admission still requires the separate owner-binding action
+        and live infer authority. Claim grants no capabilities and creates no runtime.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, agentDid]
+                  properties:
+                    action: { type: string, enum: [challenge] }
+                    agentDid: { type: string, pattern: '^did:imajin:[A-Za-z0-9_-]{1,128}$' }
+                - type: object
+                  additionalProperties: false
+                  required: [action, challengeId, humanSignature, agentSignature]
+                  properties:
+                    action: { type: string, enum: [claim] }
+                    challengeId: { type: string, pattern: '^agentclaim_[A-Za-z0-9_-]{1,128}$' }
+                    humanSignature: { type: string, pattern: '^[a-fA-F0-9]{128}$' }
+                    agentSignature: { type: string, pattern: '^[a-fA-F0-9]{128}$' }
+      responses:
+        "200":
+          description: Challenge issued or audited membership claim committed
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [challengeId, message, actorDid, expiresAt]
+                    properties:
+                      challengeId: { type: string }
+                      message: { type: string }
+                      actorDid: { type: string }
+                      expiresAt: { type: string, format: date-time }
+                  - type: object
+                    required: [agentDid, ownerDid, state, attestationId]
+                    properties:
+                      agentDid: { type: string }
+                      ownerDid: { type: string }
+                      state: { type: string, enum: [claimed] }
+                      attestationId: { type: string }
+        "400": { description: "Invalid JSON, unknown fields, DID or missing/malformed signatures" }
+        "401": { description: Authentication required }
+        "403": { description: "Human/org authority, current key signature, challenge principal or freshness refused" }
+        "404": { description: Active eligible agent or presence not found }
+        "409": { description: "Not exclusively self-owned, ambiguous recipient, provision or prior ownership history" }
+        "503": { description: Claim unavailable; transaction fails closed }
   /api/agents/owner-binding:
     post:
       tags: [auth]
