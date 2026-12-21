@@ -11,6 +11,11 @@ type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type ClaimInput = { action: 'challenge'; agentDid: string }
   | { action: 'claim'; challengeId: string; humanSignature: string; agentSignature: string };
 
+/** Sign the same JSON timestamp values that the attestation store will retain. */
+function membershipSnapshot(row?: typeof identityMembers.$inferSelect) {
+  return row ? { ...row, addedAt: row.addedAt?.toISOString() ?? null, removedAt: row.removedAt?.toISOString() ?? null } : null;
+}
+
 function claimInput(raw: unknown): ClaimInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new InstanceError('JSON object required', 400);
   const input = raw as Record<string, unknown>;
@@ -77,7 +82,7 @@ async function completeClaim(
   tx: Transaction, ownerDid: string, actorDid: string, input: Extract<ClaimInput, { action: 'claim' }>,
 ) {
   const [proof] = await tx.select().from(challenges).where(eq(challenges.id, input.challengeId)).for('update');
-  if (!proof || proof.identityId !== null || proof.usedAt || proof.expiresAt <= new Date()) {
+  if (proof?.identityId !== null || proof.usedAt || proof.expiresAt <= new Date()) {
     throw new InstanceError('Claim challenge missing, expired or already used', 403);
   }
   const intent = JSON.parse(proof.challenge);
@@ -102,8 +107,8 @@ async function completeClaim(
     type: 'identity.owner.transferred', subjectDid: agent.id, contextId: agent.id, contextType: 'identity',
     payload: {
       source: AGENT_CLAIM_PURPOSE, from: agent.id, to: ownerDid, actorDid,
-      previousOwnerMembership: JSON.parse(JSON.stringify(selfOwner)),
-      previousRecipientMembership: JSON.parse(JSON.stringify(memberships[0] ?? null)),
+      previousOwnerMembership: membershipSnapshot(selfOwner),
+      previousRecipientMembership: membershipSnapshot(memberships[0]),
       proof: { ...challenge, humanPublicKey: human.publicKey, agentPublicKey: agent.publicKey,
         humanSignature: input.humanSignature, agentSignature: input.agentSignature },
     },

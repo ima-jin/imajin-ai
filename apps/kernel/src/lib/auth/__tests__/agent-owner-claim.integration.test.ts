@@ -205,10 +205,10 @@ describe('one audited membership claim, no new instance chain', () => {
     expect((await mintSelf()).status).toBe(200);
   });
   it.each([null, ['auth']])('retains prior removed recipient membership and its snapshot: %j', async allowedServices => {
-    await database.insert(schema.identityMembers).values({ identityDid: AGENT, memberDid: HUMAN, role: 'member', removedAt: new Date(), allowedServices });
+    await database.insert(schema.identityMembers).values({ identityDid: AGENT, memberDid: HUMAN, role: 'member', addedAt: null, removedAt: new Date(), allowedServices });
     expect((await POST(request(await signed()))).status).toBe(200);
     const [audit] = await database.select().from(schema.attestations);
-    expect(audit.payload).toMatchObject({ previousRecipientMembership: { role: 'member', removedAt: expect.any(String), allowedServices } });
+    expect(audit.payload).toMatchObject({ previousRecipientMembership: { role: 'member', addedAt: null, removedAt: expect.any(String), allowedServices } });
   });
   it('serializes competing fresh challenges and rejects replay without another audit', async () => {
     const first = await signed();
