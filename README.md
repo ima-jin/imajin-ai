@@ -115,16 +115,15 @@ Rows are generated from workspace manifests, with source-grounded summaries wher
 | [`@imajin/input`](packages/input/package.json) | Composable text, voice, location and attachment inputs | Workspace-only (not on public npm) |
 | [`@imajin/llm`](packages/llm/package.json) | Provider adapters, tool contracts and usage-cost calculation | Workspace-only (not on public npm) |
 | [`@imajin/logger`](packages/logger/package.json) | Structured logging and request middleware | [npm metadata](https://registry.npmjs.org/@ima-jin/logger/latest) |
-| [`@imajin/media`](packages/media/package.json) | identity and authority for AI agents. Media browser, asset display and reference resolution for Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/media/latest) |
+| [`@imajin/media`](packages/media/package.json) | Media browser, asset display and reference resolution for Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/media/latest) |
 | [`@imajin/money`](packages/money/package.json) | Currency-safe amounts, signed FX snapshots and rate caching | Workspace-only (not on public npm) |
 | [`@imajin/notify`](packages/notify/package.json) | Credential-provider-backed notification and broadcast client | Workspace-only (not on public npm) |
-| [`@imajin/onboard`](packages/onboard/package.json) | identity and authority for AI agents. React onboarding gate for handle and identity setup in Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/onboard/latest) |
+| [`@imajin/onboard`](packages/onboard/package.json) | React onboarding gate for handle and identity setup in Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/onboard/latest) |
 | [`@imajin/provision-bootstrap`](packages/provision-bootstrap/package.json) | Compiled service-bootstrap provisioning entrypoint | Workspace-only (not on public npm) |
 | [`@imajin/tokens`](packages/tokens/package.json) | Design tokens | [npm metadata](https://registry.npmjs.org/@ima-jin/tokens/latest) |
 | [`@imajin/trust-graph`](packages/trust-graph/package.json) | Pod membership traversal and trust-graph queries | Workspace-only (not on public npm) |
-| [`@imajin/ui`](packages/ui/package.json) | identity and authority for AI agents. Shared UI components and theming for Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/ui/latest) |
+| [`@imajin/ui`](packages/ui/package.json) | Shared UI components and theming for Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/ui/latest) |
 | [`@imajin/vault-core`](packages/vault-core/package.json) | Vault models, integrity verification, sealing and delegation | [npm metadata](https://registry.npmjs.org/@ima-jin/vault-core/latest) |
-
 
 ### Plugin and harness surface
 
