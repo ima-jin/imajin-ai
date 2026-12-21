@@ -81,7 +81,7 @@ interface SigningKeyResponseBody {
   error?: unknown;
 }
 class SigningKeyFetchError extends Error {
-  constructor(message: string, readonly transient: boolean) {
+  constructor(message: string, readonly status?: number) {
     super(message);
   }
 }
@@ -103,14 +103,14 @@ async function postForSigningKey(
       body: JSON.stringify(body),
     });
   } catch {
-    throw new SigningKeyFetchError('loadAppSigningKey: could not reach the kernel', true);
+    throw new SigningKeyFetchError('loadAppSigningKey: could not reach the kernel');
   }
 
   if (!res.ok) {
     // Provider messages are untrusted and may contain secret material.
     throw new SigningKeyFetchError(
       `loadAppSigningKey: ${failureContext} failed (status ${res.status})`,
-      res.status >= 500 && res.status <= 599,
+      res.status,
     );
   }
   const responseBody = (await res.json().catch(() => null)) as SigningKeyResponseBody | null;
@@ -177,7 +177,7 @@ async function fetchBootstrapAttempt(params: BootstrapFetchParams, timeoutMs: nu
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new SigningKeyFetchError('loadAppSigningKey: bootstrap-key fetch timed out', true));
+      reject(new SigningKeyFetchError('loadAppSigningKey: bootstrap-key fetch timed out'));
     }, timeoutMs);
   });
   try {
@@ -228,10 +228,15 @@ async function fetchBootstrapWithRetry(
     try {
       return await fetchBootstrapAttempt(params, Math.min(retry.requestTimeoutMs, attemptBudgetMs));
     } catch (error) {
-      if (!(error instanceof SigningKeyFetchError)) throw error;
-      const message = `${error.message} for app ${params.appDid}`;
-      if (!error.transient || params.fetchOptions?.signal?.aborted) throw new Error(message);
-      lastFailure = message;
+      // Only an explicit HTTP 4xx is permanent. No-status failures include
+      // aborted requests, unreadable bodies and malformed success responses.
+      // Never reflect an arbitrary thrown value: it may contain key material.
+      const knownFailure = error instanceof SigningKeyFetchError ? error : null;
+      const reason = knownFailure?.message ?? 'loadAppSigningKey: bootstrap-key fetch failed (unreadable or malformed response)';
+      lastFailure = `${reason} for app ${params.appDid}`;
+      if (knownFailure?.status && knownFailure.status >= 400 && knownFailure.status < 500) {
+        throw new Error(lastFailure);
+      }
     }
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) return exhausted();
