@@ -31,6 +31,15 @@ custody, pinned-template install and live readiness card on `/jin`.
 That lane never downloads an agent private key or hands a key file to a template.
 The Local bundle/download instructions below do not apply to it.
 
+An existing agent or presence DID can instead use the owner-signed
+[binding control](../../apps/kernel/README.md#identity-and-app-integration)
+on `/auth/agents`, without minting another identity, keypair, bundle or runtime.
+It requires the target's single live owner membership, the verified effective
+personal/org owner and the current human's signing key; org admin or runtime
+authority alone is insufficient. Any provision or prior instance history blocks
+binding. Signed revocation retains history and permanently blocks rebinding of
+that DID without destroying the agent or withdrawing unrelated grants.
+
 ### Choose the handle
 
 Create and Provision use the acting owner's stored handle: `@<owner>-jin`

@@ -333,6 +333,14 @@ close them as the work lands. As of this writing:
   A presence-subtype bot may link to its stored human owner under the same
   checks; presence identities are still refused as human senders. Provision
   history takes precedence over fallback signed instance bindings.
+  Existing agent/presence owner binding requires the target's unique live owner
+  membership, verified effective personal/org owner and current human-key
+  countersignature. Org contexts additionally require a live human owner with
+  auth access, not an admin, employee, runtime grantee or acting label alone.
+  A node-signed genesis retains that human proof without replacing the DID/key.
+  Any provision or prior instance history blocks binding, including retired
+  history. Binding revocation appends signed retirement, prevents rebinding and
+  does not destroy the agent or revoke unrelated grants/credentials.
   See the [kernel channel guide](apps/kernel/README.md#personal-owner-channel-linking).
 - **Speaker attribution is not key authority or billing ownership.** Inference
   verifies recent human message/channel references or live audience-bound

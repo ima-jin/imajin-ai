@@ -22,6 +22,23 @@ App sign-in starts in the app's login handler, preserves callback state and exch
 
 An agent has its own DID and credentials. Organization agents use provisioning rather than the personal create flow. Orphan adoption checks live human administrator authority and original-key proof without changing the agent DID or key. Assignment describes whom an agent serves; current grants and per-operation checks determine its authority.
 
+For an existing agent or presence DID without a provision or any instance history,
+use **Bind an existing agent or presence DID** on `/auth/agents`. Select the
+verified personal owner or owning org, enter the full DID, choose OpenClaw or
+NanoClaw, then **Sign & bind owner** with the current human login key. The target
+must have exactly one live owner membership matching that effective owner;
+org context additionally requires a live human org owner with auth access,
+not merely an admin, employee, controller or grantee. The human proof is retained
+inside node-signed `instance.created` history. This records ownership only:
+the DID and keypair stay unchanged, and no runtime, bundle or grants are created.
+Any prior provision or instance history, including retired history, refuses
+binding with 409. **Sign & revoke binding** appends owner-countersigned
+`instance.destroyed` history; it does not destroy the agent or revoke unrelated
+credentials/grants, and that DID cannot be rebound. Binding-only records are
+excluded from business runtime management. The [auth spec](https://jin.imajin.ai/auth/api/spec)
+owns the request and refusal contract; live bot approval and message delivery
+still need separate operator verification.
+
 New organization provisions default `employeeDid` to the authenticated active human member, never the serving org. Owners/admins may assign another active human member: that binding starts pending, with a suspended identity and no grants, bundle or wake preparation. On `/jin` or `/auth/agents`, **My agents** lists the session human's bindings across orgs regardless of selected acting context. Only that employee may accept/decline the current assignment version or revoke their accepted binding. Each decision commits with a node-signed witness record, not an employee-device signature; signing failure rolls back activation and grants. Decline revokes the provision; self-revoke, member removal and account suspension retain and suspend the agent, without releasing its handle or deleting history. An org owner/admin can rebind on the existing agent page, always requiring new acceptance. Restoring membership/account never auto-resumes agents. Personal provisions may leave the binding null; legacy bindings are not guessed or backfilled, and idempotent retries cannot rebind them. See the auth spec for `/api/agents/mine` and `/api/agents/provision/{id}/binding`.
 
 Agent controller lookup uses fresh stored provision ownership, or a unique signed live instance binding only when no provision exists. It admits the personal owner, bound live human employee, auth-enabled org owners/admins and audience-authorized `runtime:operate` grantees, in that precedence order. The serving org DID itself is never a controller. Only the agent itself without acting selectors, or a current controller, can query the metadata-only `{controller, via}` result. Verified acting-for must name a controller; acting-as, chat membership and config owner metadata confer no command authority. Removal, suspension, demotion and grant revocation/expiry take effect on the next read. The same resolver supplies sorted, deduplicated box SSH keys, including org admins and bound employees but excluding the org DID's own keys. The [auth spec](https://jin.imajin.ai/auth/api/spec) owns the wire contract; lookup support does not prove a runtime consumes it.
