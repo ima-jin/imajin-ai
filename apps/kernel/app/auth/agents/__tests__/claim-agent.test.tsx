@@ -25,6 +25,17 @@ beforeEach(() => {
   localStorage.setItem('imajin_did', HUMAN);
   localStorage.setItem('imajin_keypair', JSON.stringify(humanKeys));
 });
+it('accepts an existing PKCS8-encoded current human key without sending key material', async () => {
+  localStorage.setItem('imajin_keypair', JSON.stringify({ ...humanKeys,
+    privateKey: `302e020100300506032b657004220420${humanKeys.privateKey}` }));
+  const proof = issued();
+  const fetch = await prepare(HUMAN, proof);
+  await consent(proof);
+  await screen.findByText(/Ownership claimed/);
+  const body = JSON.parse(fetch.mock.calls[1][1].body);
+  expect(crypto.verifySync(body.humanSignature, proof.message, humanKeys.publicKey)).toBe(true);
+  expect(fetch.mock.calls[1][1].body).not.toContain(humanKeys.privateKey);
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
 async function prepare(ownerDid = HUMAN, proof = issued(ownerDid)) {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(proof))

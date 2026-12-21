@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { crypto } from '@imajin/auth';
 import { getActingAsHeaders } from '@imajin/ui/server';
 import { sign } from '@/src/lib/auth/browser-keys';
 import { IMAJIN_AGENT_DID, matchesAgentClaim, type AgentClaimChallenge } from '@/src/lib/auth/agent-owner-claim-contract';
@@ -38,10 +39,10 @@ export default function ClaimAgent({ ownerDid, actorDid }: Readonly<{ ownerDid: 
           || Date.parse(proof.expiresAt) <= Date.now()) throw new Error('Request a fresh challenge for this owner and agent.');
         if (localStorage.getItem('imajin_did') !== actorDid) throw new Error('Sign in with the authenticated human’s current signing key.');
         const keys = JSON.parse(localStorage.getItem('imajin_keypair') ?? 'null');
-        if (typeof keys?.privateKey !== 'string' || !/^[a-f0-9]{64}$/i.test(keys.privateKey)) {
+        if (typeof keys?.privateKey !== 'string' || !crypto.isValidPrivateKey(keys.privateKey)) {
           throw new Error('Your current human signing key is unavailable.');
         }
-        const humanSignature = await sign(proof.message, keys.privateKey);
+        const humanSignature = await sign(proof.message, crypto.extractPrivateKeySeed(keys.privateKey));
         await claimRequest({ action: 'claim', challengeId: proof.challengeId, humanSignature, agentSignature });
         setProof(null); setAgentSignature('');
         setNotice('Ownership claimed. DID and keypair unchanged; history retained. Use “Sign & bind owner” below for the stored channel binding. Existing infer authority is still required.');
