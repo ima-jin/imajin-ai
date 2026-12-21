@@ -42,7 +42,7 @@
 - **[Domain ownership](./domain-ownership.md#domain-scoped-credentials)** — verified bindings and grantee-visible Cloudflare zone grants.
 - **[Vault SSH deploy](../deploy/vault-ssh-deploy.md)** — purpose-scoped certificates, GitHub OIDC and host/runner requirements.
 - **[Inference release deployment](../../deploy/infer-passthrough/README.md)** — exact-SHA production evidence, mint-backed health and rollback.
-- **[Agent provisioning](../agents/envelope-provisioner.md#choose-the-handle)** — owner-prefixed handles, blocking Local key download/acknowledgment, revocation and bootstrap-only deletion limits.
+- **[Agent provisioning](../agents/envelope-provisioner.md)** — owner-prefixed handles, blocking Local key download/acknowledgment, owner-signed existing-DID binding, retained revocation and bootstrap-only deletion limits.
 - **[Staff workspaces and memory](../agents/envelope-provisioner.md#staff-workspaces-and-semantic-memory)** — pinned owner-authorized templates, manifest ownership, semantic embeddings and workspace-only degraded recall.
 - **[Agent grants and connections](../../apps/kernel/README.md#identity-and-app-integration)** — signed provider-wide re-pinning and explicit owner-signed connections between controlled agents.
 - **[Agent controllers and employee binding](../agents/envelope-provisioner.md#organization-employee-and-controller-authority)** — versioned employee acceptance and My agents, live command/SSH authority and distinct org/human evidence.

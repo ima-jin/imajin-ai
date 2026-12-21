@@ -38,6 +38,20 @@ For business-owned instances, the binding is projected from the verified
 identity, encrypted key and signed history remain retained. This path adds no
 membership rows and is not consulted by `resolveAgentAuthority()`.
 
+Existing agent/presence DIDs can also record an owner-countersigned
+`existing-agent` genesis from `/auth/agents`, using the canonical
+`bindExistingAgentOwner` writer rather than creating membership or instance
+rows manually. This lane requires the target's unique live owner membership
+and current human-key proof under the verified personal/org owner; org contexts
+require a live auth-enabled owner, not admin/controller/grant authority alone.
+Any provision or retained instance history blocks binding. Signed retirement
+retains the DID/key and history, withdraws this binding and permanently prevents
+rebinding without revoking unrelated credentials/grants. These binding-only
+records are excluded from business runtime list/detail/transition management;
+they do not create or start a runtime. See the
+[kernel identity guide](../../apps/kernel/README.md#identity-and-app-integration)
+and auth spec for the owner-binding contract.
+
 `POST /auth/api/agents/instances` accepts `name`, optional full `handle`, `template`
 (`owner/repo@ref:path`), `target` (`imajin-ml` or `owner-box`) and `harness`
 (`nanoclaw` or `openclaw`). Authenticate as a business or use verified

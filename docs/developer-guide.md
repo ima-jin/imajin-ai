@@ -30,6 +30,15 @@ For a human acting as a business or organization, preserve the selected `x-actin
 
 An agent authenticates with its own identity and credentials. Assignment establishes whom it serves; capability grants and live checks establish authority. Personal create, org provisioning and orphan adoption have distinct proof requirements. See the [auth spec](https://jin.imajin.ai/auth/api/spec).
 
+Existing agent/presence DIDs without a provision or instance history can use
+**Sign & bind owner** on `/auth/agents`, under the verified personal/org owner.
+The target's unique live owner membership and current human owner-key signature
+are required; org context needs a live org owner with auth access, not an admin
+or grant alone. Binding preserves the DID/key and creates no runtime or grants.
+Revocation retains signed history and prevents rebinding, without deleting the
+agent or unrelated authority. Follow the [kernel identity guide](../apps/kernel/README.md#identity-and-app-integration)
+and auth spec rather than writing ownership records manually.
+
 Native Imajin MCP management requires a direct human session and preserves the selected personal/org owner on status, scope changes and revoke-all, with live org owner/admin connections checks and no personal fallback. Agent OAuth is separate and projects channel grants under the agent DID. OpenClaw bundles declare the canonical MCP resource disabled and credential-free because trusted host caller binding is still blocked; a probe or org toggle is not authenticated runtime tools. See the [MCP runbook](ops/openclaw-mcp.md) before enabling a verified isolated one-agent OAuth profile.
 
 Org provisions default the employee to the authenticated active human, separately from the acting org. Owners/admins may assign another active human, but that version stays suspended without grants, bundle or wake preparation until the employee accepts in **My agents** on `/jin` or `/auth/agents`. The session human sees their assignments across orgs in either personal or authorized acting-org context; only that employee decides the current version. Decline revokes, self-revoke/removal/suspension retain suspended agents and history, and admin rebind needs new acceptance. Legacy nulls are not guessed. Fresh controller lookup admits only the stored personal owner, accepted live employee, auth-enabled org owners/admins or audience-authorized runtime operators. Agent self or an existing controller can query it; acting-as, ordinary membership and config labels are not command authority. The org DID itself is excluded. Box SSH keys share the resolver. See the [kernel identity guide](../apps/kernel/README.md#identity-and-app-integration) for precedence and refusal details.
