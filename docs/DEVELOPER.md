@@ -6,6 +6,11 @@ This guide sets up the kernel monorepo for contributors. Public integrations use
 [positioning](POSITIONING.md). Imajin is alpha, not an unattended self-serve
 service. Local source setup is not evidence of production readiness.
 
+New GitHub issues without a current `stage:` label receive `stage:groom`
+automatically. Existing stages, including stages added after the opened-event
+snapshot, are preserved; the workflow does not assign owners or milestones,
+derive epic stages, backfill old issues, or run on edits/reopens or PRs.
+
 ## Prerequisites and isolated workspace
 
 Use Node.js 22.24.0 as pinned in root `package.json`, its pinned pnpm release, Bash and

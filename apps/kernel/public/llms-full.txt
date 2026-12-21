@@ -97,6 +97,10 @@ Anonymous alpha, newsletter, profile-registration and Email Updates intake share
 
 Give the agent its own DID and signing key through the [auth contract](https://jin.imajin.ai/auth/api/spec). A person grants scoped delegation for the capabilities and audience it needs, with expiry and revocation. Keep the agent signer distinct from the principal it serves.
 
+Existing agent/presence binding needs unique live ownership and human-key proof,
+not org admin/grant authority. Prior provision/history refuses; retirement blocks
+rebind. DID/key, runtime and grants stay unchanged.
+
 Provision creates identity, selected grants and a harness bundle; personal Create makes a bare identity/key. Fresh Local creation returns `{provision,keypair}` once, even after a later partial failure. The blocking dialog requires **Download Keypair JSON**, saved-file acknowledgment and **Finish provisioning**; Escape/backdrop cannot dismiss it. Protect `.agent-<handle>.json` with mode 0600, seal plugin custody via stdin and retain the separate updater file. The keyless bundle downloads separately; reads, retries and reload cannot recover the key, and acknowledgment is not storage proof. Hosted custody is separate. Names/defaults follow the verified acting owner. The [provisioner guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/envelope-provisioner.md) owns handoff and recovery limits.
 
 An authenticated agent can inspect only its own grants across personal/org issuers with `GET /auth/api/agents/me/grants`; acting selectors cannot change the grantee. Metadata includes issuer, capabilities, audience, expiry/status and issuer-controlled renewability, never secrets. Default results exclude expired/revoked grants; `?include=expired` adds labelled history, still excluding revoked capabilities. Human sessions, service tokens and borrowed subjects refuse. Reads are fresh and private/no-store; a listing never replaces operation-time checks. The [auth spec](https://jin.imajin.ai/auth/api/spec) owns the complete response schema.
