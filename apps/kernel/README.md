@@ -22,6 +22,23 @@ App sign-in starts in the app's login handler, preserves callback state and exch
 
 An agent has its own DID and credentials. Organization agents use provisioning rather than the personal create flow. Orphan adoption checks live human administrator authority and original-key proof without changing the agent DID or key. Assignment describes whom an agent serves; current grants and per-operation checks determine its authority.
 
+If an existing agent or presence identity owns itself, first select the intended
+personal or organization owner on `/auth/agents` and use **Claim a self-owned
+agent or presence**. Request a challenge, have the agent review its target DID,
+new owner and signing human, and sign the exact UTF-8 challenge using its current
+key without an added newline. Paste only the agent's Ed25519 hex countersignature,
+then **Sign & claim ownership** with the current human login key before the
+five-minute challenge expires. The kernel verifies both current keys, the
+authenticated human and effective owner; org context requires a live auth-enabled
+org owner, not an admin or grantee. No private key is sent.
+The claim atomically consumes the one-use challenge, retains the self-owner row
+as removed, establishes the selected owner's membership and records both proofs
+in node-signed `identity.owner.transferred` history. Prior provisions, instance
+chains, adoption/ownership history and non-exclusive self-ownership are refused.
+The DID, keys, credentials and unrelated grants are unchanged. This membership
+transfer does not create an instance binding or grant inference authority;
+continue with the explicit binding below and retain the bot's live infer assignment.
+
 For an existing agent or presence DID without a provision or any instance history,
 use **Bind an existing agent or presence DID** on `/auth/agents`. Select the
 verified personal owner or owning org, enter the full DID, choose OpenClaw or
