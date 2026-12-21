@@ -189,7 +189,8 @@ it('documents the bounded minter and messenger-only ordinary-turn delivery', () 
     'github_pin_mismatch', 'github_installation_read_only', '60 seconds before expiry',
     'AgentGithubAuth', 'never rewrites a live consent', 'messenger, never a principal',
     'githubLocalChannel', '/proc/net/tcp', 'The kernel is the system of record',
-    'oauth_token: default', 'outcome']) {
+    'oauth_token: default', 'outcome', 'src/agent-plugin.test.ts',
+    'github-ordinary-cli.test.ts', 'before any wake event']) {
     expect(doc).toContain(text);
   }
   expect(doc).not.toContain('export GH_TOKEN=');
