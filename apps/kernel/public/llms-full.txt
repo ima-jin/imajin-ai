@@ -95,13 +95,17 @@ Anonymous alpha, newsletter, profile-registration and Email Updates intake share
 
 ### Connect an agent
 
-Give the agent its own DID and signing key through the [auth contract](https://jin.imajin.ai/auth/api/spec). A person grants scoped delegation for the capabilities and audience it needs, with expiry and revocation. Keep the agent signer distinct from the principal it serves.
+Use the [auth contract](https://jin.imajin.ai/auth/api/spec) for the agent's own DID/key and scoped delegation with expiry/revocation, distinct from its principal.
 
-Existing agent/presence binding needs unique live ownership and human-key proof,
-not org admin/grant authority. Prior provision/history refuses; retirement blocks
-rebind. DID/key, runtime and grants stay unchanged.
+Self-owned agent/presence claims need both current human and agent signatures
+on one five-minute, one-use target/owner/actor-bound challenge. Org claims need
+an auth-enabled human owner, not admin/grant authority. Atomic signed transfer
+retains removed self-ownership and both proofs; prior provision/ownership
+history refuses. DID/key/self-mint survive. Claim creates no runtime, binding
+or grant: explicit binding still needs unique live ownership and human proof;
+retirement blocks rebind.
 
-Provision creates identity, selected grants and a harness bundle; personal Create makes a bare identity/key. Fresh Local creation returns `{provision,keypair}` once, even after a later partial failure. The blocking dialog requires **Download Keypair JSON**, saved-file acknowledgment and **Finish provisioning**; Escape/backdrop cannot dismiss it. Protect `.agent-<handle>.json` with mode 0600, seal plugin custody via stdin and retain the separate updater file. The keyless bundle downloads separately; reads, retries and reload cannot recover the key, and acknowledgment is not storage proof. Hosted custody is separate. Names/defaults follow the verified acting owner. The [provisioner guide](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/envelope-provisioner.md) owns handoff and recovery limits.
+Provision creates identity/grants/bundle; personal Create makes identity/key only. Local keys return once, even on later partial failure: **Download Keypair JSON**, acknowledge saving, then **Finish provisioning**; Escape/backdrop cannot dismiss. Keep mode 0600, stdin-sealed plugin custody and the separate updater file. Bundles are keyless; reads/retries/reload cannot recover keys. Acknowledgment is not storage proof. Hosted custody differs; names follow the acting owner. See [provisioning](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/envelope-provisioner.md).
 
 An authenticated agent can inspect only its own grants across personal/org issuers with `GET /auth/api/agents/me/grants`; acting selectors cannot change the grantee. Metadata includes issuer, capabilities, audience, expiry/status and issuer-controlled renewability, never secrets. Default results exclude expired/revoked grants; `?include=expired` adds labelled history, still excluding revoked capabilities. Human sessions, service tokens and borrowed subjects refuse. Reads are fresh and private/no-store; a listing never replaces operation-time checks. The [auth spec](https://jin.imajin.ai/auth/api/spec) owns the complete response schema.
 
@@ -137,9 +141,13 @@ The separate [Control UI proxy](https://github.com/ima-jin/imajin-ai/blob/main/d
 
 ### Build an app
 
-Start with the [registered-app contract](https://github.com/ima-jin/imajin-ai/blob/main/docs/REGISTRATION.md) and [app template](https://github.com/ima-jin/imajin-app-template). Use published `@ima-jin/*` SDKs externally; `@imajin/*` is the workspace scope, and `private: true` is not publication evidence.
+Start with the [registered-app contract](https://github.com/ima-jin/imajin-ai/blob/main/docs/REGISTRATION.md) and [app template](https://github.com/ima-jin/imajin-app-template). External SDK scope is `@ima-jin/*`, workspace scope `@imajin/*`; private flags do not prove publication.
 
-Begin sign-in in the app's own handler, preserve isolated callback state and exchange the short-lived single-use code with proof of the app's signing key. Trust the kernel-returned subject, not client profile fields. Keep app cookies isolated from the kernel and other apps. The [auth-client README](https://github.com/ima-jin/imajin-ai/blob/main/packages/auth-client/README.md) owns the SDK contract.
+App sign-in preserves callback state, exchanges a single-use code with app-key proof and trusts only the kernel-returned subject. Isolate app cookies; the [SDK guide](https://github.com/ima-jin/imajin-ai/blob/main/packages/auth-client/README.md) owns boot and sign-in.
+
+Await bootstrap before serving: existing-keystore non-4xx failures retry within
+120 seconds including requests, then exit 1. HTTP 4xx fails fast; first-boot claims
+never auto-retry. Consumers need a published SDK upgrade and rebuild/restart.
 
 Use user-delegated tokens for consented user operations and operator-approved app-service tokens only for their documented machine operations. Neither substitutes for a human session where required. Manifest secret sync creates slots only: signed Generate or masked Set plus countersignature activates approved material. The operator's App secrets card on `/jin` stays discoverable; available Sync actions expand it even when existing secrets are healthy. Metadata errors show a generic alert without stale mutation controls and retry by polling; unauthorized sessions see no card. Load vault credentials into typed server-only memory before DB/server imports, never into client bundles or `process.env`.
 

@@ -96,6 +96,17 @@ response or confuse the claim code with the private signing key.
 5. Later boots sign a fresh nonce/timestamp challenge with the bootstrap key to
    fetch the app's signing key. Stale timestamps and nonce replay are refused.
 
+Await `loadAppSigningKey()` before serving requests. Only existing-keystore
+fetches retry: every non-4xx failure, including network errors, aborts and
+unreadable/malformed responses, uses bounded exponential backoff with equal
+jitter. The default 120-second budget includes requests/body reads, with a
+ten-second per-attempt cap; exhaustion exits with code 1 for supervisor restart.
+Explicit HTTP 400–499 responses, including 429, fail immediately without retries;
+missing configuration also throws. Never auto-replay a first-boot claim.
+The [SDK bootstrap guide](../packages/auth-client/README.md)
+owns configuration and safe diagnostics. Extracted apps must adopt the published
+package and rebuild/restart; a kernel deployment alone cannot update them.
+
 A lost keystore needs a new operator-approved `reissueClaim: true` proposal for
 the same slug. This preserves repo, app DID and signing key; redeeming the new
 code replaces the prior bootstrap binding. Reissue must omit `signInAudience`:

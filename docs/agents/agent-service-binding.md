@@ -38,7 +38,18 @@ For business-owned instances, the binding is projected from the verified
 identity, encrypted key and signed history remain retained. This path adds no
 membership rows and is not consulted by `resolveAgentAuthority()`.
 
-Existing agent/presence DIDs can also record an owner-countersigned
+An exclusively self-owned active agent/presence must first use **Claim a
+self-owned agent or presence** on `/auth/agents`. The current human and target
+agent sign the same five-minute, one-use kernel challenge bound to the target,
+effective personal/org owner and human actor. Org claims require a live human
+owner with auth access, not admin/controller/grant authority. The atomic
+membership transfer retains the removed self-owner row and both proofs in
+node-signed `identity.owner.transferred` history. Prior provisions, instance,
+adoption or ownership-transfer history refuse claiming. Claim preserves the
+DID/key and existing registration/self-consent; it creates no instance binding,
+runtime or capability. Continue with explicit owner binding and separate grants.
+
+Existing agent/presence DIDs can then record an owner-countersigned
 `existing-agent` genesis from `/auth/agents`, using the canonical
 `bindExistingAgentOwner` writer rather than creating membership or instance
 rows manually. This lane requires the target's unique live owner membership
