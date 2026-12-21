@@ -468,6 +468,24 @@ parameters/exec env maps, enable `github_identity_settings`, use native
 GitHub login, or persist a JWT in config, logs, files or a gateway environment.
 Existing api_host/insteadOf routing remains the complete gh/git-side setup.
 
+### Ordinary-turn regression evidence
+
+The companion plugin's `src/agent-plugin.test.ts` starts the registered
+service and calls its real private channel before any wake event. It uses
+the real `AgentGithubAuth` producer with a synthetic kernel mint response,
+checking signed grant selection, personal and acting-org contexts, employee
+writes, installation reads, pre-expiry refresh and a value-free mint refusal.
+No inference credential is repurposed.
+
+`packages/openclaw-infer-passthrough/tests/github-ordinary-cli.test.ts`
+runs stock `gh api user`, `gh pr list` and `git ls-remote` through the real
+UID-gated TLS bridge and passthrough into a local kernel HTTP fixture.
+It checks private-channel-only Authorization, next-request token replacement,
+no kernel call after channel refusal, credential-free command output and
+absence of token/config writes. Its `default` gh preflight sentinel is inert.
+The channel and kernel are fixtures in this transport test, not deployed
+authority; neither test substitutes for the operator checks below.
+
 ### Operator rollout after merge
 
 After both kernel/passthrough and companion plugin changes merge, Jin's host
