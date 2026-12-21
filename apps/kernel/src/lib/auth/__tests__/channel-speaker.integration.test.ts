@@ -899,6 +899,89 @@ describe('personal-owner channel admission', () => {
       method: 'POST', body: new URLSearchParams({ token: linkToken, returnTo: `/auth/channel-link/${linkToken}?approved=1`, ...extra }),
     }));
   }
+  describe.each([
+    { name: 'Caddy with APP_URL', appUrl: 'https://public.test/node', baseUrl: 'https://other.test', forwarded: true, origin: 'https://public.test' },
+    { name: 'Caddy with NEXT_PUBLIC_BASE_URL', appUrl: '', baseUrl: 'https://public.test', forwarded: true, origin: 'https://public.test' },
+    { name: 'configured origin without proxy headers', appUrl: 'https://public.test', baseUrl: '', forwarded: false, origin: 'https://public.test' },
+    { name: 'direct local development', appUrl: '', baseUrl: '', forwarded: false, origin: 'http://localhost:3000' },
+  ])('$name approval redirects', ({ appUrl, baseUrl, forwarded, origin }) => {
+    beforeEach(() => {
+      vi.stubEnv('APP_URL', appUrl);
+      vi.stubEnv('NEXT_PUBLIC_BASE_URL', baseUrl);
+    });
+    const scenarios: {
+      branch: string; org?: boolean; personal?: boolean; unauthenticated?: boolean; bindAs?: string;
+      missing?: boolean; expired?: boolean; refused?: boolean; storeFailure?: 'personal' | 'org'; error?: string;
+    }[] = [
+      { branch: 'personal-success', personal: true },
+      { branch: 'org-success', org: true, bindAs: 'org' },
+      { branch: 'unauthenticated', unauthenticated: true },
+      { branch: 'invalid-binding', bindAs: 'invalid', error: 'invalid bindAs' },
+      { branch: 'org-binding-refused', bindAs: 'org', error: 'bindAs=org requires acting as an org' },
+      { branch: 'missing-token', missing: true, error: 'missing token' },
+      { branch: 'expired-token', expired: true, error: 'link expired or used' },
+      { branch: 'personal-refused', personal: true, refused: true, error: 'Approve as the personal owner of this bot' },
+      { branch: 'personal-store-error', personal: true, storeFailure: 'personal', error: 'Channel link unavailable' },
+      { branch: 'org-store-error', org: true, bindAs: 'org', storeFailure: 'org', error: 'server error' },
+    ];
+    async function expectRedirect(response: Response, linkToken: string, scenario: typeof scenarios[number]) {
+      const { personal, unauthenticated, error } = scenario;
+      const path = personal ? `/auth/channel-link/${linkToken}` : '/auth/settings';
+      const expected = new URL(unauthenticated ? '/auth/login?next=/auth/settings' : path, origin);
+      if (error) expected.searchParams.set('error', error);
+      else if (personal) expected.searchParams.set('approved', '1');
+      expect(response.status).toBe(personal ? 303 : 307);
+      expect(response.headers.get('location')).toBe(expected.href);
+      if (personal) expect(response.headers.get('cache-control')).toBe('private, no-store');
+      if (error) expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+    }
+    it.each(scenarios)('keeps $branch on the public origin', async scenario => {
+      const { org, unauthenticated, bindAs, missing, expired, refused, storeFailure } = scenario;
+      const { linkToken } = await mintOwner();
+      const fields: Record<string, string> = { token: linkToken, returnTo: '/auth/settings' };
+      if (org) await database.update(channelLinkTokens).set({ expectedOwnerDid: null });
+      if (org || refused) {
+        h.session.mockResolvedValue({ identity: { id: HUMAN, scope: 'actor', subtype: 'human', actingAs: ORG } });
+      }
+      if (unauthenticated) h.session.mockResolvedValue({ error: 'Unauthorized', status: 401 });
+      if (bindAs) fields.bindAs = bindAs;
+      if (missing) delete fields.token;
+      if (expired) await database.update(channelLinkTokens).set({ expiresAt: new Date(0) });
+      const transactionFailure = storeFailure === 'personal'
+        ? vi.spyOn(database, 'transaction').mockRejectedValueOnce(new Error('synthetic store failure')) : undefined;
+      const insertFailure = storeFailure === 'org'
+        ? vi.spyOn(database, 'insert').mockImplementationOnce(() => { throw new Error('synthetic store failure'); }) : undefined;
+      try {
+        const response = await approveForm(new NextRequest('http://localhost:3000/auth/api/channel-link/approve-redirect', {
+          method: 'POST', body: new URLSearchParams(fields),
+          headers: forwarded ? { 'x-forwarded-host': 'public.test', 'x-forwarded-proto': 'https' } : {},
+        }));
+        await expectRedirect(response, linkToken, scenario);
+      } finally {
+        transactionFailure?.mockRestore();
+        insertFailure?.mockRestore();
+      }
+    });
+  });
+  describe.each(['json', 'form'])('%s same-origin return paths', transport => {
+    it.each(['https://external.test/path', '//external.test/path', '/\\external.test/path',
+      '/\t/external.test', '/auth/\nsettings', 'auth/settings', ''])('rejects returnTo=%j', async returnTo => {
+      vi.stubEnv('APP_URL', 'https://public.test');
+      const { linkToken } = await mintOwner();
+      await database.update(channelLinkTokens).set({ expectedOwnerDid: null });
+      for (const token of ['', linkToken]) {
+        const fields = { token, returnTo };
+        const response = await approveForm(new NextRequest('http://localhost:3000/auth/api/channel-link/approve-redirect', {
+          method: 'POST',
+          headers: { 'x-forwarded-host': 'public.test', 'x-forwarded-proto': 'https',
+            ...(transport === 'json' ? { 'content-type': 'application/json' } : {}) },
+          body: transport === 'json' ? JSON.stringify(fields) : new URLSearchParams(fields),
+        }));
+        expect(response.status).toBe(307);
+        expect(response.headers.get('location')).toBe(`https://public.test/auth/settings${token ? '' : '?error=missing+token'}`);
+      }
+    });
+  });
   it.each(['json', 'form'])('mints in the own bot namespace and admits only after %s human approval', async transport => {
     await check({ did: null, admitted: false, reason: 'unknown_sender' });
     const { linkToken, url } = await mintOwner();
