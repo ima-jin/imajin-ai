@@ -15,6 +15,7 @@ the agent box. The kernel mints short-lived GitHub-scoped Imajin `app+jwt`
 tokens, proving the agent DID. The plugin supplies them privately to the
 passthrough per request; ordinary gh/git processes receive no credential.
 Routing setup alone does not provide authentication.
+The private plugin channel serves ordinary DM turns as well as wake turns.
 
 ## Organization installation (operator workstation only)
 
