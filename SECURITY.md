@@ -333,6 +333,15 @@ close them as the work lands. As of this writing:
   A presence-subtype bot may link to its stored human owner under the same
   checks; presence identities are still refused as human senders. Provision
   history takes precedence over fallback signed instance bindings.
+  Exclusively self-owned agent/presence claims require both the current human
+  signature and agent countersignature over the same five-minute, one-use,
+  purpose-separated target/effective-owner/human-bound kernel challenge.
+  Org claims require a live auth-enabled human owner, not admin/grant authority.
+  The atomic membership transfer retains the removed self-owner row and both
+  proofs in node-signed history; prior provision, instance or ownership history
+  refuses. Claim preserves the DID/key and existing self-mint, but does not create
+  an instance binding, infer grant or bot link. Explicit binding and live infer
+  assignment remain necessary for personal channel admission.
   Existing agent/presence owner binding requires the target's unique live owner
   membership, verified effective personal/org owner and current human-key
   countersignature. Org contexts additionally require a live human owner with

@@ -30,7 +30,16 @@ For a human acting as a business or organization, preserve the selected `x-actin
 
 An agent authenticates with its own identity and credentials. Assignment establishes whom it serves; capability grants and live checks establish authority. Personal create, org provisioning and orphan adoption have distinct proof requirements. See the [auth spec](https://jin.imajin.ai/auth/api/spec).
 
-Existing agent/presence DIDs without a provision or instance history can use
+An exclusively self-owned agent/presence first uses **Claim a self-owned agent
+or presence** on `/auth/agents`. The current human and agent sign the same
+five-minute, one-use kernel challenge bound to target, effective personal/org
+owner and human actor. Org claims need a live auth-enabled human owner, not
+admin/grant authority. The atomic membership transfer retains both proofs and
+the removed self-owner row; prior provision, instance or ownership history
+refuses. Claim preserves DID/key and existing self-mint but creates no binding,
+runtime or capability.
+
+Existing agent/presence DIDs without a provision or instance history can then use
 **Sign & bind owner** on `/auth/agents`, under the verified personal/org owner.
 The target's unique live owner membership and current human owner-key signature
 are required; org context needs a live org owner with auth access, not an admin
@@ -54,6 +63,13 @@ Agent Create and Provision use the acting owner's stored `@<owner>-jin` prefix w
 Start with the [app template](https://github.com/ima-jin/imajin-app-template) and [registration contract](REGISTRATION.md). Declare only required scopes. App discovery visibility and sign-in audience are independent: a private app can let anyone consent without making those people organization members. The owner controls widening that audience; a delegate cannot silently widen it.
 
 Use the published [auth-client SDK](../packages/auth-client/README.md). External packages use `@ima-jin/*`; workspace imports use `@imajin/*`. A package's private manifest flag is not evidence of publication status.
+
+Await signing-key bootstrap before serving requests. With an existing keystore,
+non-4xx fetch failures retry within a request-inclusive 120-second budget, then
+exit with code 1 for supervisor restart. Explicit HTTP 4xx fails immediately;
+first-boot one-time claims never auto-retry. The SDK owns timeout/backoff details.
+Extracted apps need the published SDK upgrade and rebuild/restart; kernel source
+support does not update an installed consumer.
 
 1. Configure the app's registry ID, DID, kernel URL and full public URL, including its basePath.
 2. Begin login at the app's own handler so it creates isolated state before kernel consent.
