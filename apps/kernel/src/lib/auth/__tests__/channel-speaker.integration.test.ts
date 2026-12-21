@@ -902,6 +902,7 @@ describe('personal-owner channel admission', () => {
   describe.each([
     { name: 'Caddy with APP_URL', appUrl: 'https://public.test/node', baseUrl: 'https://other.test', forwarded: true, origin: 'https://public.test' },
     { name: 'Caddy with NEXT_PUBLIC_BASE_URL', appUrl: '', baseUrl: 'https://public.test', forwarded: true, origin: 'https://public.test' },
+    { name: 'trusted config overrides forwarded host', appUrl: 'https://configured.test', baseUrl: '', forwarded: true, origin: 'https://configured.test' },
     { name: 'configured origin without proxy headers', appUrl: 'https://public.test', baseUrl: '', forwarded: false, origin: 'https://public.test' },
     { name: 'direct local development', appUrl: '', baseUrl: '', forwarded: false, origin: 'http://localhost:3000' },
   ])('$name approval redirects', ({ appUrl, baseUrl, forwarded, origin }) => {
@@ -934,6 +935,9 @@ describe('personal-owner channel admission', () => {
       expect(response.headers.get('location')).toBe(expected.href);
       if (personal) expect(response.headers.get('cache-control')).toBe('private, no-store');
       if (error) expect((await database.select().from(channelLinkTokens))[0].consumedAt).toBeNull();
+      if (!error && !unauthenticated) {
+        expect((await database.select().from(channelLinks))[0].did).toBe(scenario.org ? ORG : HUMAN);
+      }
     }
     it.each(scenarios)('keeps $branch on the public origin', async scenario => {
       const { org, unauthenticated, bindAs, missing, expired, refused, storeFailure } = scenario;
