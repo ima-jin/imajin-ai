@@ -251,6 +251,7 @@ creates authority or overrides a consent-bound owner.
 
 ## One-time box setup for stock gh and git
 
+Box setup installs local routing; operator grants and agent self-consent remain required.
 On a Debian box already running agent-mode passthrough at `127.0.0.1:8787`,
 from the trusted release checkout, run one step (substitute the agent's Unix user):
 
