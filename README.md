@@ -1,4 +1,5 @@
 # Imajin
+<!-- Docs replay: current-state documentation checked against the release source. -->
 
 **identity and authority for AI agents.**
 
