@@ -128,6 +128,19 @@ async function bindClaim(ownerDid: string) {
     operatorSignature: { keyId: humanKeys.publicKey, alg: 'ed25519',
       sig: crypto.signSync(countersignedMessage({ contentHash, decision: 'approve', decidedAt }), humanKeys.privateKey) } }));
 }
+async function mintSelf() {
+  const nonce = crypto.generateKeypair().publicKey;
+  const timestamp = new Date().toISOString();
+  const previous = process.env.AUTH_PRIVATE_KEY;
+  // JWT's development fixture uses its ephemeral PKCS8 pair; audit signing uses the seed.
+  vi.stubEnv('AUTH_PRIVATE_KEY', '');
+  try {
+    return await mint(new NextRequest('https://kernel.test/auth/api/apps/token', {
+      method: 'POST', body: JSON.stringify({ appDid: AGENT, principalDid: AGENT, scope: 'infer:completions', nonce, timestamp,
+        signature: crypto.signSync(`${AGENT}:${AGENT}:${nonce}:${timestamp}`, agentKeys.privateKey) }),
+    }));
+  } finally { vi.stubEnv('AUTH_PRIVATE_KEY', previous); }
+}
 
 describe('one audited membership claim, no new instance chain', () => {
   it.each([
@@ -175,18 +188,21 @@ describe('one audited membership claim, no new instance chain', () => {
     expect(await backfillAgentApps(nodeKeys.privateKey)).toEqual([{ agentDid: AGENT, status: 'registered' }]);
     const [app] = await database.select().from(registry.registryApps);
     expect(app).toMatchObject({ appDid: AGENT, publicKey: agentKeys.publicKey, ownerDid, visibility: 'internal' });
-    const body = { appDid: AGENT, principalDid: AGENT, scope: 'infer:completions',
-      nonce: crypto.generateKeypair().publicKey, timestamp: new Date().toISOString() };
-    // JWT's development fixture uses its ephemeral PKCS8 pair; audit signing uses the seed.
-    vi.stubEnv('AUTH_PRIVATE_KEY', '');
-    const response = await mint(new NextRequest('https://kernel.test/auth/api/apps/token', {
-      method: 'POST', body: JSON.stringify({ ...body,
-        signature: crypto.signSync(`${AGENT}:${AGENT}:${body.nonce}:${body.timestamp}`, agentKeys.privateKey) }),
-    }));
+    const response = await mintSelf();
     expect(response.status).toBe(200);
     expect(await verifyAppToken((await response.json()).token)).toMatchObject({ sub: AGENT, azp: AGENT, scope: 'infer:completions' });
-    vi.stubEnv('AUTH_PRIVATE_KEY', nodeKeys.privateKey);
     expect((await bindClaim(ownerDid)).status).toBe(200);
+  });
+  it('keeps an already-registered presence app and self-consent mint working without rewriting their history', async () => {
+    await backfillAgentApps(nodeKeys.privateKey);
+    const apps = await database.select().from(registry.registryApps);
+    const history = await database.select().from(schema.attestations);
+    expect((await mintSelf()).status).toBe(200);
+    expect((await POST(request(await signed()))).status).toBe(200);
+    await backfillAgentApps(nodeKeys.privateKey);
+    expect(await database.select().from(registry.registryApps)).toEqual(apps);
+    expect(await database.select().from(schema.attestations)).toEqual(expect.arrayContaining(history));
+    expect((await mintSelf()).status).toBe(200);
   });
   it.each([null, ['auth']])('retains prior removed recipient membership and its snapshot: %j', async allowedServices => {
     await database.insert(schema.identityMembers).values({ identityDid: AGENT, memberDid: HUMAN, role: 'member', removedAt: new Date(), allowedServices });
@@ -215,6 +231,15 @@ describe('one audited membership claim, no new instance chain', () => {
 });
 
 describe('fail-closed claim boundaries', () => {
+  it.each(['humanSignature', 'agentSignature'])('refuses another key signing the correct message: %s', async field => {
+    const issued = await challenge();
+    const input = { action: 'claim', challengeId: issued.challengeId,
+      humanSignature: crypto.signSync(issued.message, humanKeys.privateKey),
+      agentSignature: crypto.signSync(issued.message, agentKeys.privateKey),
+      [field]: crypto.signSync(issued.message, crypto.generateKeypair().privateKey) };
+    expect((await POST(request(input))).status).toBe(403);
+    await unchanged();
+  });
   it.each(['humanSignature', 'agentSignature'])('requires %s and refuses malformed/wrong signatures', async field => {
     const input = await signed();
     for (const value of [undefined, null, 1, '', 'not-hex', 'ab'.repeat(63), 'ab'.repeat(65)]) {

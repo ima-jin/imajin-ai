@@ -130,7 +130,7 @@ async function completeClaim(
 /** No mutation until both current keys approve one fresh, principal-bound challenge. */
 export function claimSelfOwnedAgent(ownerDid: string, actorDid: string, raw: unknown) {
   const input = claimInput(raw);
-  return db.transaction(tx => input.action === 'challenge'
+  return db.transaction(async tx => input.action === 'challenge'
     ? prepareClaim(tx, ownerDid, actorDid, input.agentDid)
     : completeClaim(tx, ownerDid, actorDid, input));
 }
