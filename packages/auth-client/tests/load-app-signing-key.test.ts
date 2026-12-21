@@ -163,7 +163,7 @@ describe('loadAppSigningKey — bootstrap startup retries', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
 
-  it.each([500, 502, 503, 504, 599])('recovers from %i then 200 using a fresh signed challenge', async (status) => {
+  it.each([302, 500, 502, 503, 504, 599])('recovers from %i then 200 using a fresh signed challenge', async (status) => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status }))
       .mockImplementation(healthyResponse);
@@ -182,7 +182,7 @@ describe('loadAppSigningKey — bootstrap startup retries', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each(['ECONNREFUSED', 'ECONNRESET', 'TypeError'])('retries a fetch rejection (%s)', async (code) => {
+  it.each(['ECONNREFUSED', 'ECONNRESET', 'TypeError', 'AbortError'])('retries a fetch rejection (%s)', async (code) => {
     vi.stubGlobal('fetch', vi.fn()
       .mockRejectedValueOnce(new TypeError('fetch failed', { cause: { code } }))
       .mockImplementation(healthyResponse));
@@ -191,6 +191,7 @@ describe('loadAppSigningKey — bootstrap startup retries', () => {
     await expect(result).resolves.toEqual(healthyKey);
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(exit).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('exits once at the default two-minute deadline after persistent 502s, without caching failure', async () => {
@@ -206,6 +207,19 @@ describe('loadAppSigningKey — bootstrap startup retries', () => {
     expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('untrusted-provider-body'));
     vi.stubGlobal('fetch', vi.fn(healthyResponse));
     await expect(start()).resolves.toEqual(healthyKey);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('exits after persistent no-status fetch failures without exposing the original error', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Failed to fetch signing key')));
+    const failure = expect(start({ retry: { maxElapsedMs: 2500 } }))
+      .rejects.toThrow(/could not reach the kernel.*exhausted/);
+    await vi.runAllTimersAsync();
+    await failure;
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('Failed to fetch signing key'));
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -256,7 +270,7 @@ describe('loadAppSigningKey — bootstrap startup retries', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each([400, 401, 403, 404, 410, 429])('fails fast on %i without retry, exit, or provider message leakage', async (status) => {
+  it.each([400, 401, 403, 404, 410, 429, 499])('fails fast on %i without retry, exit, or provider message leakage', async (status) => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('untrusted-provider-body', { status }))));
     await expect(start()).rejects.toThrow(
       `loadAppSigningKey: bootstrap-key fetch failed (status ${status}) for app ${appDid}`,
@@ -267,23 +281,59 @@ describe('loadAppSigningKey — bootstrap startup retries', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('fails fast on malformed success rather than retrying or exiting', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('{}'))));
-    await expect(start()).rejects.toThrow(/malformed/);
-    expect(fetch).toHaveBeenCalledTimes(1);
+  it.each(['{}', 'null', 'not-json'])('retries an unreadable or malformed success (%s) then recovers', async (body) => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(body))
+      .mockImplementation(healthyResponse));
+    const result = start();
+    await vi.runAllTimersAsync();
+    await expect(result).resolves.toEqual(healthyKey);
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(exit).not.toHaveBeenCalled();
   });
 
-  it('preserves a caller abort signal and does not retry cancellation', async () => {
+  it('retries a rejected body read then recovers without exposing its error', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.reject(new Error('untrusted-body-error')) })
+      .mockImplementation(healthyResponse));
+    const result = start();
+    await vi.runAllTimersAsync();
+    await expect(result).resolves.toEqual(healthyKey);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('preserves a caller abort signal but retries cancellation until the startup deadline', async () => {
     const controller = new AbortController();
     controller.abort();
     vi.stubGlobal('fetch', vi.fn((_url, request) => {
       expect(request.signal.aborted).toBe(true);
       throw new TypeError('aborted');
     }));
-    await expect(start({ fetchOptions: { signal: controller.signal } })).rejects.toThrow(/could not reach/);
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(exit).not.toHaveBeenCalled();
+    const failure = expect(start({
+      fetchOptions: { signal: controller.signal },
+      retry: { maxElapsedMs: 2500 },
+    })).rejects.toThrow(/could not reach.*exhausted/);
+    await vi.runAllTimersAsync();
+    await failure;
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['{}', 'not-json'])('exits on persistent malformed responses (%s) with a sanitized diagnostic', async (body) => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(body))));
+    const failure = expect(start({ retry: { maxElapsedMs: 2500 } }))
+      .rejects.toThrow(/unreadable or malformed response.*exhausted/);
+    await vi.runAllTimersAsync();
+    await failure;
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(console.error).toHaveBeenCalledTimes(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('unreadable or malformed response'));
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each(['maxElapsedMs', 'initialDelayMs', 'maxDelayMs', 'requestTimeoutMs'])(

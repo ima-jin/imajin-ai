@@ -216,8 +216,9 @@ claim code, so no operator action is needed on an ordinary restart.
 
 Await `loadAppSigningKey()` in the server's startup/instrumentation hook
 before serving requests. With an existing keystore, bootstrap fetches retry
-HTTP 5xx and network failures (including connection refused/reset and fetch
-TypeError) using exponential backoff with equal jitter. Every attempt signs
+every non-4xx failure, including HTTP 5xx, connection refused/reset, fetch
+TypeError, aborts, and unreadable/malformed responses, using exponential backoff
+with equal jitter. Every attempt signs
 a new nonce and timestamp; failures are not cached by the loader.
 Defaults: a **120,000ms total budget** including requests, **10,000ms per
 request**, and delay windows starting at **1,000ms**, doubling up to
@@ -234,8 +235,9 @@ online with a rejected instrumentation promise. Tests can inject
 Do not override the fatal hook in production.
 
 HTTP 4xx (including 401/403/404/410) fail immediately with the app DID and
-status, without retries. Missing configuration, malformed success responses,
-and caller cancellation also throw rather than degrading silently.
+status, without retries. Missing configuration also throws immediately.
+An already-aborted caller signal remains aborted on each attempt, but still
+uses the bounded retry/exit path rather than leaving startup permanently rejected.
 Provider response/error text and key material are never included in diagnostics.
 First-boot claim exchanges remain single-shot: automatically replaying a
 one-time claim could consume it without safely persisting its bootstrap key.
