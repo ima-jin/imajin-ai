@@ -31,7 +31,15 @@ custody, pinned-template install and live readiness card on `/jin`.
 That lane never downloads an agent private key or hands a key file to a template.
 The Local bundle/download instructions below do not apply to it.
 
-An existing agent or presence DID can instead use the owner-signed
+An exclusively self-owned agent/presence first uses **Claim a self-owned agent
+or presence** on `/auth/agents`: the current human and agent both sign the same
+five-minute, one-use kernel challenge for the verified personal/org owner.
+Org claims require a live auth-enabled human owner, not an admin or grantee.
+The signed membership transfer retains both proofs and the removed self-owner
+row; prior provision, instance or ownership history refuses. No DID/key,
+runtime or grants are created, and claim alone does not enable a bot channel.
+
+An existing agent or presence DID can then use the owner-signed
 [binding control](../../apps/kernel/README.md#identity-and-app-integration)
 on `/auth/agents`, without minting another identity, keypair, bundle or runtime.
 It requires the target's single live owner membership, the verified effective

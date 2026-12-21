@@ -20,6 +20,14 @@ Registered apps use user-delegated tokens or operator-approved app-service crede
 
 App sign-in starts in the app's login handler, preserves callback state and exchanges a short-lived single-use code with proof of the app's signing key. The app session uses only the kernel-returned subject and attestation, with its own isolated cookie. See the [SDK](../../packages/auth-client/README.md).
 
+Await `loadAppSigningKey()` before serving. Existing-keystore bootstrap retries
+every non-4xx fetch failure, including aborts and unreadable/malformed responses,
+within the default request-inclusive 120-second budget, then exits with code 1
+for supervisor restart. Explicit HTTP 4xx fails fast; first-boot claims never
+auto-retry. The [SDK failure policy](../../packages/auth-client/README.md)
+owns backoff and timeout options. Extracted apps need a published dependency
+upgrade and rebuild/restart; kernel source support alone does not update them.
+
 An agent has its own DID and credentials. Organization agents use provisioning rather than the personal create flow. Orphan adoption checks live human administrator authority and original-key proof without changing the agent DID or key. Assignment describes whom an agent serves; current grants and per-operation checks determine its authority.
 
 If an existing agent or presence identity owns itself, first select the intended
@@ -35,7 +43,10 @@ The claim atomically consumes the one-use challenge, retains the self-owner row
 as removed, establishes the selected owner's membership and records both proofs
 in node-signed `identity.owner.transferred` history. Prior provisions, instance
 chains, adoption/ownership history and non-exclusive self-ownership are refused.
-The DID, keys, credentials and unrelated grants are unchanged. This membership
+The DID, keys, credentials and unrelated grants are unchanged. Existing app
+registration/self-consent remains usable; an unregistered claimed presence
+without a provision can register and mint as itself under its new membership
+owner. This membership
 transfer does not create an instance binding or grant inference authority;
 continue with the explicit binding below and retain the bot's live infer assignment.
 

@@ -1,5 +1,4 @@
 # Imajin
-<!-- Docs replay: current-state documentation checked against the release source. -->
 
 **identity and authority for AI agents.**
 
@@ -43,7 +42,7 @@ Revocation withdraws authority while retaining tombstones and provenance. Erasin
 ## What you can do
 
 - Compose identity, profile, connection, messaging and media services through their scoped public contracts.
-- Provision under a verified personal or organization owner, with employee acceptance, live controllers and a blocking one-time Local key download; existing agent/presence DIDs can use owner-signed binding without replacement keys or a runtime. The [kernel identity guide](apps/kernel/README.md#identity-and-app-integration) owns binding, grants, DM membership and retained-DID revocation.
+- Provision under a verified personal or organization owner, with employee acceptance, live controllers and a blocking one-time Local key download; self-owned agent/presence DIDs can use a human-and-agent-signed claim before separate owner binding, without replacement keys or a runtime. The [kernel identity guide](apps/kernel/README.md#identity-and-app-integration) owns claim, binding, grants, DM membership and retained-DID revocation.
 - Open a business profile's **Agents** page to inspect requested lifecycle and incurred/unpriced spend; live members read/chat and authorized owners/admins publish lifecycle changes. This is not runtime execution. Personal `/jin` cards pause under org context; see [business instances](apps/kernel/README.md#business-instances-and-owner-boxes).
 - Claim owner boxes or install full-SHA staff templates with separate custody and readiness evidence. Follow the [provisioner guide](docs/agents/envelope-provisioner.md), [owner-box runbook](deploy/owner-box/README.md) and [first boot](docs/agents/openclaw-first-boot.md); installation is not proof of ingress or real notification delivery.
 - Curate provider/model choices and inspect sealed-key metadata with separate personal/org authority. Use [connectors and inference](apps/kernel/README.md#connectors-and-inference) for exact GitHub audiences, UID-gated messenger transport, native MCP limits and stored-human-owner bot links, including presence bots.
@@ -83,7 +82,7 @@ Source extraction is not operational acceptance or proof of a legacy import. App
 
 ## Build an app
 
-Start from the [app template](https://github.com/ima-jin/imajin-app-template/blob/main/README.md) and [registration contract](docs/REGISTRATION.md). Use [auth-client](packages/auth-client/README.md) for app-owned sign-in and isolated session handlers; add other published SDKs only as needed.
+Start from the [app template](https://github.com/ima-jin/imajin-app-template/blob/main/README.md) and [registration contract](docs/REGISTRATION.md). Use [auth-client](packages/auth-client/README.md) for app-owned sign-in, isolated session handlers and bounded signing-key bootstrap retries; extracted apps need a published dependency upgrade and rebuild/restart, not just a kernel deploy. Add other published SDKs only as needed.
 
 ```bash
 npm install @ima-jin/auth-client

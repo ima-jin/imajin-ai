@@ -84,6 +84,12 @@ SDK, installing typed server-only configuration before dynamic DB/server imports
 Do not assign fetched values to `process.env`. See
 [app author boot ordering](app-self-secrets-author.md#pre-import-boot-boundary-for-database-consumers).
 Adoption and restart are per app/environment; SDK support does not migrate a host.
+Await signing-key loading before serving. Existing-keystore fetches retry all
+non-4xx failures, including aborts and malformed responses, within the default
+request-inclusive 120-second budget, then exit with code 1 for supervisor restart.
+Explicit HTTP 4xx fails fast; first-boot claims remain single-shot. See the
+[SDK failure policy](../packages/auth-client/README.md);
+consumer dependency upgrades and rebuild/restart remain separate from kernel rollout.
 
 ## Database and migrations
 
