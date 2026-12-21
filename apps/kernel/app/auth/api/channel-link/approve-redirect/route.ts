@@ -11,6 +11,7 @@ import { channelLinkError, CHANNEL_LINK_HEADERS } from '@/src/lib/auth/channel-s
 
 const log = createLogger('kernel');
 
+// Approval failures return the browser to the channel-link flow.
 function approvalFailureRedirect(
   request: NextRequest, returnTo: string, challenge: typeof channelLinkTokens.$inferSelect, error: unknown,
 ) {
