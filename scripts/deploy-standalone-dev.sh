@@ -11,9 +11,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 main() {
-  [[ $# -eq 2 && "$2" =~ ^dev-[a-z0-9-]+$ ]] || { deploy_error 'Expected REPO dev-NAME'; return 2; }
-  local root name="$2" sha previous="" install=true stage="" log
-  root="$(cd "$1" && pwd -P)"
+  local repo="${1:-}" name="${2:-}"
+  [[ $# -eq 2 && "$name" =~ ^dev-[a-z0-9-]+$ ]] || { deploy_error 'Expected REPO dev-NAME'; return 2; }
+  local root sha previous="" install=true stage="" log
+  root="$(cd "$repo" && pwd -P)"
   cd "$root"
   check_deploy_lockfiles npm
   sha="$(git rev-parse HEAD)"
