@@ -14,7 +14,8 @@ vi.mock('drizzle-orm', () => ({
   and: (...and: unknown[]) => ({ and }),
   desc: (...desc: unknown[]) => ({ desc }),
 }));
-vi.mock('@imajin/auth', () => ({
+vi.mock('@imajin/auth', async () => ({
+  authErrorResponse: (await import('../../../../../../../packages/auth/src/require-auth')).authErrorResponse,
   requireAuth: h.auth,
   resolveActingDid: (identity: { id: string; actingAs?: string }) => identity.actingAs ?? identity.id,
 }));
