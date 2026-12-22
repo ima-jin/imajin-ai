@@ -116,6 +116,9 @@ run_build_sh_scenario() {
 if [[ "${FAKE_PNPM_FAIL_BUILD:-}" = "true" && "$*" = "run build" ]]; then
   exit 1
 fi
+if [[ "${FAKE_PNPM_FAIL_PACKAGES:-}" = "true" && "$1" = "-r" ]]; then
+  exit 1
+fi
 exit 0
 EOF
   chmod +x "$fake_bin/pnpm"
@@ -207,6 +210,10 @@ OUTPUT_2="$(echo "$RESULT_2" | tail -n +2)"
 
 assert_eq "a build FAILED still exits 1 (unchanged by #2382's fix)" "1" "$EXIT_2"
 assert_contains "summary names the app that failed to build" "$OUTPUT_2" "Failed: brokenapp"
+
+RESULT_PACKAGES="$(FAKE_PNPM_FAIL_PACKAGES=true run_build_sh_scenario svc false false 0)"
+assert_eq "dev workspace package build failure exits 1" "1" "${RESULT_PACKAGES%%$'\n'*}"
+assert_contains "dev package failure reports skipped restarts" "$RESULT_PACKAGES" "app builds/restarts skipped"
 
 # --- Scenario 3 (#2572): a failing pm2-reconcile.sh is not masked by the ----
 # --- cold-start fallback. ---------------------------------------------------

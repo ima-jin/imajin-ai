@@ -96,6 +96,11 @@ echo "=== Building workspace packages ==="  | tee -a "$REPORT"
 if pnpm -r --filter './packages/**' build >> "$REPORT" 2>&1; then
   echo "✅ Packages built" | tee -a "$REPORT"
 else
+  if [[ "$ENV" == dev ]]; then
+    source "$REPO_ROOT/scripts/lib/deploy-safety.sh"
+    deploy_error "Workspace package build failed; app builds/restarts skipped; see $REPORT"
+    exit 1
+  fi
   echo "⚠️  Package build had errors (non-fatal, some packages may lack build scripts)" | tee -a "$REPORT"
 fi
 echo "" >> "$REPORT"
