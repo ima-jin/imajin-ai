@@ -7,6 +7,7 @@
 # changed → all apps that import it), then calls build.sh with the list.
 #
 # First run (no .last-build-sha): builds all apps.
+# Deploy contract: validate lockfiles and dependencies before replacing a running build.
 
 set -euo pipefail
 export NODE_ENV=production
