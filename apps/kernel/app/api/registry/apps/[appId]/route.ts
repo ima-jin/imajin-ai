@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db, registryApps } from '@/src/db';
 import { and, eq } from 'drizzle-orm';
-import { requireAuth, resolveActingDid, approvedScopeCeiling, type AppDependency } from '@imajin/auth';
+import { requireAuth, authErrorResponse, resolveActingDid, approvedScopeCeiling, type AppDependency } from '@imajin/auth';
 import { validateAppDeclarations, DEPENDS_ON_OPERATOR_ONLY_ERROR } from '@/src/lib/kernel/app-declarations';
 import { EMITTABLE_EVENTS_OPERATOR_ONLY_ERROR } from '@/src/lib/kernel/emittable-events';
 import { validateTemplateLineage } from '@/src/lib/apps/template-lineage';
@@ -46,7 +46,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ appId
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
   if (app.visibility === 'private' || app.visibility === 'internal') {
-    const auth = await requireAuth(request);
+    const auth = await requireAuth(request, { allowMemberActAs: true });
     if ('error' in auth) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     const did = resolveActingDid(auth.identity);
     const visible = app.visibility === 'internal'
@@ -156,7 +156,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ app
   const params = await props.params;
   const authResult = await requireAuth(request);
   if ('error' in authResult) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return authErrorResponse(authResult);
   }
   const { identity } = authResult;
 
@@ -251,7 +251,7 @@ export async function DELETE(request: NextRequest, props: { params: Promise<{ ap
   const params = await props.params;
   const authResult = await requireAuth(request);
   if ('error' in authResult) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return authErrorResponse(authResult);
   }
   const { identity } = authResult;
   const delegationDenied = enforceRoutePolicy(identity, 'kernel.registry-app.delete', { resourceId: params.appId });

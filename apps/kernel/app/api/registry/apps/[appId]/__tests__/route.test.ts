@@ -171,6 +171,7 @@ vi.mock('@imajin/auth', async () => {
   const actual = await vi.importActual<typeof import('@imajin/auth')>('@imajin/auth');
   return {
     approvedScopeCeiling: actual.approvedScopeCeiling,
+    authErrorResponse: actual.authErrorResponse,
     requireAuth: mocks.requireAuthMock,
     resolveActingDid: (identity: { id: string; actingFor?: string; actingAs?: string }) =>
       identity.actingFor ?? identity.actingAs ?? identity.id,

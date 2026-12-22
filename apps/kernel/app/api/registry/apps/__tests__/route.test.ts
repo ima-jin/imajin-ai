@@ -73,7 +73,8 @@ vi.mock('drizzle-orm', () => ({
   and: (...args: unknown[]) => ({ and: args }),
 }));
 
-vi.mock('@imajin/auth', () => ({
+vi.mock('@imajin/auth', async () => ({
+  authErrorResponse: (await import('../../../../../../../packages/auth/src/require-auth')).authErrorResponse,
   requireAuth: mockRequireAuth,
   generateKeypair: mockGenerateKeypair,
   isValidPublicKey: () => true,

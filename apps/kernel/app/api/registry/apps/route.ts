@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { nanoid } from 'nanoid';
 import { db, registryApps } from '@/src/db';
 import { eq, desc, and } from 'drizzle-orm';
-import { requireAuth, generateKeypair, isValidPublicKey, resolveActingDid } from '@imajin/auth';
+import { requireAuth, authErrorResponse, generateKeypair, isValidPublicKey, resolveActingDid } from '@imajin/auth';
 import { didFromPublicKey } from '@/src/lib/auth/crypto';
 import { validateAppDeclarations, DEPENDS_ON_OPERATOR_ONLY_ERROR, type AppDeclarations } from '@/src/lib/kernel/app-declarations';
 import { EMITTABLE_EVENTS_OPERATOR_ONLY_ERROR } from '@/src/lib/kernel/emittable-events';
@@ -63,7 +63,7 @@ function resolveAppKey(
 export const POST = withLogger('kernel', async (request: NextRequest) => {
   const authResult = await requireAuth(request);
   if ('error' in authResult) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return authErrorResponse(authResult);
   }
   const { identity } = authResult;
 
@@ -177,9 +177,9 @@ export const GET = withLogger('kernel', async (request: NextRequest) => {
 
   let ownerDid: string | null = null;
   if (owner === 'me') {
-    const authResult = await requireAuth(request);
+    const authResult = await requireAuth(request, { allowMemberActAs: true });
     if ('error' in authResult) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return authErrorResponse(authResult);
     }
     ownerDid = resolveActingDid(authResult.identity);
   }
