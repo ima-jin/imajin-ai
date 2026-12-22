@@ -26,7 +26,8 @@ vi.mock('@imajin/logger', () => ({ createLogger: () => ({ warn: vi.fn(), error: 
 import { removeConnectorConnection as removeConnection } from '../connector-removal';
 import { createDisconnectHandler } from '../connector-oauth-routes';
 import { assertConnectionNotRemoved } from '../connector-connection-status';
-import { recordConnectorRegistration, revokeConnectorRegistration, syncConnectorRegistrationScopes, renameConnectorConnection, createConnectorConnection } from '../connector-registry-store';
+import { connectorRegistryId, recordConnectorRegistration, revokeConnectorRegistration, syncConnectorRegistrationScopes, renameConnectorConnection, createConnectorConnection, setConnectorSpendCap } from '../connector-registry-store';
+import { tombstoneName } from '@/src/lib/tombstone-name';
 import { connectors } from '@/src/db/schemas/connectors';
 import { attestations, channelLinks, identityMembers } from '@/src/db/schemas/auth';
 
@@ -77,7 +78,7 @@ beforeEach(async () => {
 
 async function seed(provider = 'github', did = owner, slot = 'work') {
   await database.insert(connectors).values({
-    id: `${did}-${provider}-${slot}`, ownerDid: did, provider, slot, label: 'Company',
+    id: connectorRegistryId(did, provider, slot), ownerDid: did, provider, slot, label: 'Company',
     channel: provider, connectorDid: `did:imajin:${provider}-connector`, status: 'active',
   });
   await database.insert(channelLinks).values({
@@ -100,7 +101,9 @@ describe('per-slot attested removal', () => {
     expect(h.destroy.mock.calls.map(([field]) => field)).toEqual(prefixes.map(prefix => `${prefix}:${owner}:work`));
     const rows = await database.select().from(connectors);
     expect(rows).toHaveLength(3);
-    expect(rows.find(row => row.ownerDid === owner && row.slot === 'work')?.status).toBe('removed');
+    expect(rows.find(row => row.id === connectorRegistryId(owner, provider, 'work'))).toMatchObject({
+      slot: tombstoneName('removed', connectorRegistryId(owner, provider, 'work')), status: 'removed',
+    });
     expect(rows.filter(row => row.status === 'active')).toHaveLength(2);
     const grants = await database.select().from(channelLinks);
     expect(grants.filter(row => row.did === owner && row.slot === 'work').every(row => row.status === 'revoked')).toBe(true);
@@ -110,6 +113,7 @@ describe('per-slot attested removal', () => {
       ownerDid: owner, connector: provider, slot: 'work', action: 'removed',
       actorDid: owner, delegateDid: null, actingFor: null, authorityBasis: 'self', groupRole: null,
     } });
+    expect(audit.contextId).toBe(connectorRegistryId(owner, provider, 'work'));
     const canonical = canonicalize({
       subject_did: owner, type: audit.type, context_id: audit.contextId, context_type: audit.contextType,
       payload: audit.payload, issued_at: audit.issuedAt.getTime(),
@@ -159,12 +163,78 @@ describe('per-slot attested removal', () => {
     await recordConnectorRegistration({ ownerDid: owner, provider: 'github', slot: 'work' });
     await syncConnectorRegistrationScopes(owner, 'github', ['github:read'], 'work');
     await revokeConnectorRegistration(owner, 'github', 'work');
+    await setConnectorSpendCap(owner, 'github', { amountUsd: 10 }, 'work');
     expect(await renameConnectorConnection(owner, 'github', 'work', 'Renamed')).toBeUndefined();
-    await expect(createConnectorConnection(owner, 'github', 'work', 'Reused')).rejects.toThrow('connection_exists');
-    const [row] = await database.select().from(connectors).where(eq(connectors.slot, 'work'));
+    const [row] = await database.select().from(connectors);
     expect(row.status).toBe('removed');
+    expect(row.slot).toBe(tombstoneName('removed', row.id));
     expect(row.label).toBe('Company');
     expect(row.scopes).toEqual([]);
+    expect(row.spendCap).toBeNull();
+    expect(await database.select().from(connectors)).toHaveLength(1);
+  });
+
+  it.each([owner, 'did:imajin:org'])('reuses a removed name repeatedly with fresh ids and untouched history for %s', async did => {
+    const first = await createConnectorConnection(did, 'github', 'work', 'Original');
+    const ids = new Set([first.id]);
+    for (let generation = 0; generation < 3; generation++) {
+      const current = (await database.select().from(connectors).where(eq(connectors.slot, 'work')))[0];
+      await removeConnectorConnection(did, 'github', 'work', ['github-oauth']);
+      const [retained] = await database.select().from(connectors).where(eq(connectors.id, current.id));
+      const history = await database.select().from(attestations);
+      const next = await createConnectorConnection(did, 'github', 'work', 'Replacement');
+      expect(ids.has(next.id)).toBe(false);
+      ids.add(next.id);
+      expect(next).toMatchObject({ slot: 'work', status: 'active', sealedKeyField: null, scopes: [] });
+      await recordConnectorRegistration({ ownerDid: did, provider: 'github', slot: 'work', accountLogin: 'replacement' });
+      await syncConnectorRegistrationScopes(did, 'github', ['github:read'], 'work');
+      expect((await database.select().from(connectors).where(eq(connectors.id, next.id)))[0])
+        .toMatchObject({ accountLogin: 'replacement', scopes: ['github:read'] });
+      expect(await database.select().from(connectors).where(eq(connectors.id, current.id))).toEqual([retained]);
+      expect(await database.select().from(attestations)).toEqual(history);
+      await expect(createConnectorConnection(did, 'github', 'work')).rejects.toThrow('connection_exists');
+    }
+    expect(await database.select().from(connectors)).toHaveLength(4);
+    const audits = await database.select().from(attestations);
+    expect(audits).toHaveLength(3);
+    expect(audits.every(audit => (audit.payload as { slot: string }).slot === 'work')).toBe(true);
+  });
+
+  it('fences in-flight connect and scope writes by the original id even after a replacement exists', async () => {
+    const original = await createConnectorConnection(owner, 'github', 'work');
+    await removeConnectorConnection(owner, 'github', 'work', []);
+    const replacement = await createConnectorConnection(owner, 'github', 'work');
+    const before = await database.select().from(connectors);
+    for (const write of [
+      () => recordConnectorRegistration({ ownerDid: owner, provider: 'github', slot: 'work', label: 'Stale' }),
+      () => syncConnectorRegistrationScopes(owner, 'github', ['github:read'], 'work'),
+    ]) {
+      // The operation resolved its row before removal, then resumed after reuse.
+      vi.spyOn(database, 'select').mockReturnValueOnce({
+        from: () => ({ where: async () => [original] }),
+      } as unknown as ReturnType<typeof database.select>);
+      await write();
+      expect(await database.select().from(connectors)).toEqual(before);
+    }
+    expect(replacement.id).not.toBe(original.id);
+  });
+
+  it('does not backfill an already-removed row or release its spent name', async () => {
+    await seed();
+    await database.update(connectors).set({ status: 'removed' }).where(eq(connectors.slot, 'work'));
+    const before = await database.select().from(connectors);
+    await removeConnectorConnection(owner, 'github', 'work', ['github-oauth']);
+    await expect(createConnectorConnection(owner, 'github', 'work')).rejects.toThrow('connection_exists');
+    expect(await database.select().from(connectors)).toEqual(before);
+    expect(await database.select().from(attestations)).toHaveLength(0);
+    expect(h.destroy).not.toHaveBeenCalled();
+  });
+
+  it.each(['~', '~removed-forged', '~revoked-forged'])('rejects reserved user slot %s before any write', async slot => {
+    await expect(createConnectorConnection(owner, 'github', slot)).rejects.toThrow('invalid_connection');
+    await expect(recordConnectorRegistration({ ownerDid: owner, provider: 'github', slot })).rejects.toThrow('invalid_connection');
+    await expect(syncConnectorRegistrationScopes(owner, 'github', [], slot)).rejects.toThrow('invalid_connection');
+    expect(await database.select().from(connectors)).toHaveLength(0);
   });
 });
 

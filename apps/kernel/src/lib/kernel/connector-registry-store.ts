@@ -25,8 +25,8 @@
  * — the static catalogue it reads connector identity from — is client-safe and
  * stays that way; the dependency runs in this direction only.
  */
-import { and, eq, ne } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
+import { and, eq, ne, or } from 'drizzle-orm';
+import { createHash, randomUUID } from 'node:crypto';
 import { createLogger } from '@imajin/logger';
 import { db, connectors, type ConnectorRow } from '@/src/db';
 import { getConnector } from './connector-registry';
@@ -43,12 +43,14 @@ const log = createLogger('kernel');
  * write two rows for the same installation: both land on the same primary key
  * and the unique `(owner_did, provider, purpose, slot)` index, whichever runs first.
  * Inference keeps historical digests; billing purpose and non-primary slots are distinct.
+ * Explicit replacement after removal adds a fresh generation; existing IDs never change.
  */
-export function connectorRegistryId(ownerDid: string, provider: string, slot?: string, purpose: ConnectionPurpose = 'inference'): string {
+export function connectorRegistryId(ownerDid: string, provider: string, slot?: string, purpose: ConnectionPurpose = 'inference', generation?: string): string {
   const selected = connectionSlot(slot ?? currentConnectionSlot(provider, ownerDid));
   const suffix = selected === 'primary' ? '' : `|${selected}`;
   const purposeSuffix = purpose === 'inference' ? '' : `|${purpose}`;
-  const digest = createHash('sha256').update(`${ownerDid}|${provider}${purposeSuffix}${suffix}`).digest('hex');
+  const generationSuffix = generation ? `|generation:${generation}` : '';
+  const digest = createHash('sha256').update(`${ownerDid}|${provider}${purposeSuffix}${suffix}${generationSuffix}`).digest('hex');
   return `conn_${digest.slice(0, 24)}`;
 }
 
@@ -114,10 +116,11 @@ export async function recordConnectorRegistration(reg: ConnectorRegistration, sl
 
   const now = new Date();
   try {
+    const existing = await readConnectorRegistration(reg.ownerDid, reg.provider, selected, purpose);
     await db
       .insert(connectors)
       .values({
-        id: connectorRegistryId(reg.ownerDid, reg.provider, selected, purpose),
+        id: existing?.id ?? connectorRegistryId(reg.ownerDid, reg.provider, selected, purpose),
         ownerDid: reg.ownerDid,
         provider: reg.provider,
         purpose,
@@ -136,7 +139,7 @@ export async function recordConnectorRegistration(reg: ConnectorRegistration, sl
         ...reg.orgSealProvenance,
       })
       .onConflictDoUpdate({
-        target: [connectors.ownerDid, connectors.provider, connectors.purpose, connectors.slot],
+        target: connectors.id,
         set: {
           channel: identity.channel,
           connectorDid: identity.connectorDid,
@@ -150,7 +153,7 @@ export async function recordConnectorRegistration(reg: ConnectorRegistration, sl
           revokedAt: null,
           ...reg.orgSealProvenance,
         },
-        setWhere: ne(connectors.status, 'removed'),
+        setWhere: and(ne(connectors.status, 'removed'), eq(connectors.slot, selected)),
       });
   } catch (err) {
     log.warn(
@@ -221,10 +224,11 @@ export async function syncConnectorRegistrationScopes(
     ? scopes.filter(scope => scope === billingScope)
     : [...scopes];
   try {
+    const existing = await readConnectorRegistration(ownerDid, provider, selected, purpose);
     await db
       .insert(connectors)
       .values({
-        id: connectorRegistryId(ownerDid, provider, selected, purpose),
+        id: existing?.id ?? connectorRegistryId(ownerDid, provider, selected, purpose),
         ownerDid,
         provider,
         purpose,
@@ -238,9 +242,9 @@ export async function syncConnectorRegistrationScopes(
         updatedAt: now,
       })
       .onConflictDoUpdate({
-        target: [connectors.ownerDid, connectors.provider, connectors.purpose, connectors.slot],
+        target: connectors.id,
         set: { scopes: snapshot, updatedAt: now },
-        setWhere: ne(connectors.status, 'removed'),
+        setWhere: and(ne(connectors.status, 'removed'), eq(connectors.slot, selected)),
       });
   } catch (err) {
     log.warn(
@@ -262,7 +266,10 @@ export function listConnectorRegistrations(ownerDid: string): Promise<ConnectorR
   return db.select().from(connectors).where(eq(connectors.ownerDid, ownerDid));
 }
 
-/** One registered connector, or undefined when this owner has never had it. */
+/**
+ * Resolve the current name first. Without one, the retained original row
+ * fences late legacy writes until the owner explicitly creates a replacement.
+ */
 export async function readConnectorRegistration(
   ownerDid: string,
   provider: string,
@@ -276,8 +283,12 @@ export async function readConnectorRegistration(
     .from(connectors)
     .where(and(eq(connectors.ownerDid, ownerDid),
       eq(connectors.provider, provider), eq(connectors.purpose, purpose),
-      eq(connectors.slot, selected)));
-  return rows.find(row => isHeldBy(row, ownerDid) && row.provider === provider);
+      or(eq(connectors.slot, selected), and(
+        eq(connectors.id, connectorRegistryId(ownerDid, provider, selected, purpose)),
+        eq(connectors.status, 'removed'),
+      ))));
+  const held = rows.filter(row => isHeldBy(row, ownerDid) && row.provider === provider);
+  return held.find(row => row.slot === selected) ?? held.find(row => row.status === 'removed');
 }
 
 /**
@@ -305,10 +316,11 @@ export async function setConnectorSpendCap(
   }
 
   const now = new Date();
+  const existing = await readConnectorRegistration(ownerDid, provider, selected);
   await db
     .insert(connectors)
     .values({
-      id: connectorRegistryId(ownerDid, provider, selected),
+      id: existing?.id ?? connectorRegistryId(ownerDid, provider, selected),
       ownerDid,
       provider,
       purpose: 'inference',
@@ -322,8 +334,9 @@ export async function setConnectorSpendCap(
       updatedAt: now,
     })
     .onConflictDoUpdate({
-      target: [connectors.ownerDid, connectors.provider, connectors.purpose, connectors.slot],
+      target: connectors.id,
       set: { spendCap: cap, updatedAt: now },
+      setWhere: and(ne(connectors.status, 'removed'), eq(connectors.slot, selected)),
     });
 }
 
@@ -337,8 +350,11 @@ export async function createConnectorConnection(
   const selected = connectionSlot(slot);
   const identity = connectorIdentity(provider);
   if (!identity) throw new Error(`Unknown connector: ${provider}`);
+  const existing = await readConnectorRegistration(ownerDid, provider, selected);
+  // Old removals are deliberately not backfilled. Their names remain spent.
+  const generation = existing?.status === 'removed' && existing.slot !== selected ? randomUUID() : undefined;
   const [row] = await db.insert(connectors).values({
-    id: connectorRegistryId(ownerDid, provider, selected),
+    id: connectorRegistryId(ownerDid, provider, selected, 'inference', generation),
     ownerDid, provider, purpose: 'inference', slot: selected, label: label ?? selected,
     channel: identity.channel, connectorDid: identity.connectorDid,
     status: 'active',

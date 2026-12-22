@@ -11,7 +11,7 @@ describe('connection slots', () => {
     expect(connectionVaultField('google-oauth', 'did:imajin:alice', 'artifact')).toBe('google-oauth:did:imajin:alice:artifact');
   });
 
-  it.each(['', '../primary', 'org:example', 'Artifact', 'a b', 'x'.repeat(65)])(
+  it.each(['', '../primary', 'org:example', 'Artifact', 'a b', 'x'.repeat(65), '~', '~removed-name', '~revoked-name'])(
     'rejects invalid or unsupported connection selector %s',
     (value) => expect(() => connectionSlot(value)).toThrow('invalid_connection'),
   );
