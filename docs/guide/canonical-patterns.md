@@ -89,6 +89,16 @@ for its current implementation. External apps use published SDKs and the
 or direct SQL against another service's tables.
 
 ## Connector lifecycle and app-facing invocation
+Removed connector names and revoked agent handles use `tombstoneName` in
+`apps/kernel/src/lib/tombstone-name.ts`. Public selectors forbid `~`; removal
+retains the row ID and signs the original name before replacing it with the
+reserved tombstone. `createConnectorConnection` alone permits a fresh connector
+generation after removal; legacy removed rows are not backfilled. Resolve
+existing installations through `readConnectorRegistration` rather than deriving
+their IDs again: `connectorRegistryId` without a generation denotes the original
+installation, not a replacement. Lifecycle writes target the resolved immutable
+ID and refuse removed rows, including operations resumed after removal.
+
 Token-paste, static-secret and OAuth factory grant gates share
 `resolveConnectorRegistryGrant` in
 `apps/kernel/src/lib/kernel/connector-grant-store.ts`. It reads the active

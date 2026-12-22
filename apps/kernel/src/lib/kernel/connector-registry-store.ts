@@ -178,10 +178,12 @@ export async function revokeConnectorRegistration(
   const selected = connectionSlot(slot ?? currentConnectionSlot(provider, ownerDid));
   const now = new Date();
   try {
+    const existing = await readConnectorRegistration(ownerDid, provider, selected, purpose);
     await db
       .update(connectors)
       .set({ status: 'revoked', scopes: [], revokedAt: now, updatedAt: now })
       .where(and(eq(connectors.ownerDid, ownerDid), eq(connectors.provider, provider),
+        eq(connectors.id, existing?.id ?? connectorRegistryId(ownerDid, provider, selected, purpose)),
         eq(connectors.purpose, purpose), eq(connectors.slot, selected), ne(connectors.status, 'removed')));
   } catch (err) {
     log.warn(
@@ -352,7 +354,8 @@ export async function createConnectorConnection(
   if (!identity) throw new Error(`Unknown connector: ${provider}`);
   const existing = await readConnectorRegistration(ownerDid, provider, selected);
   // Old removals are deliberately not backfilled. Their names remain spent.
-  const generation = existing?.status === 'removed' && existing.slot !== selected ? randomUUID() : undefined;
+  if (existing?.slot === selected) throw new Error('connection_exists');
+  const generation = existing?.status === 'removed' ? randomUUID() : undefined;
   const [row] = await db.insert(connectors).values({
     id: connectorRegistryId(ownerDid, provider, selected, 'inference', generation),
     ownerDid, provider, purpose: 'inference', slot: selected, label: label ?? selected,
@@ -372,9 +375,11 @@ export async function renameConnectorConnection(
   label: string,
 ): Promise<ConnectorRow | undefined> {
   const selected = connectionSlot(slot);
+  const existing = await readConnectorRegistration(ownerDid, provider, selected);
   const [row] = await db.update(connectors).set({ label, updatedAt: new Date() })
     .where(and(
       eq(connectors.ownerDid, ownerDid), eq(connectors.provider, provider),
+      eq(connectors.id, existing?.id ?? connectorRegistryId(ownerDid, provider, selected)),
       eq(connectors.purpose, 'inference'),
       eq(connectors.slot, selected),
       ne(connectors.status, 'removed'),

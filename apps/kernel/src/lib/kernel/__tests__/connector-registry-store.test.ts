@@ -137,6 +137,14 @@ beforeEach(() => {
 // ── Identity ──────────────────────────────────────────────────────────────────
 
 describe('connectorRegistryId', () => {
+  it('separates explicit replacement generations without changing historical ids', () => {
+    const original = connectorRegistryId(OWNER, 'github', 'work');
+    const replacement = connectorRegistryId(OWNER, 'github', 'work', 'inference', 'generation-a');
+    expect(replacement).not.toBe(original);
+    expect(replacement).toBe(connectorRegistryId(OWNER, 'github', 'work', 'inference', 'generation-a'));
+    expect(replacement).not.toBe(connectorRegistryId(OWNER, 'github', 'work', 'inference', 'generation-b'));
+  });
+
   it('preserves historical primary IDs and separates slots, including request context', () => {
     const legacy = `conn_${createHash('sha256').update(`${OWNER}|google`).digest('hex').slice(0, 24)}`;
     expect(connectorRegistryId(OWNER, 'google')).toBe(legacy);

@@ -25,6 +25,7 @@ vi.mock('@imajin/logger', () => ({ createLogger: () => ({ warn: vi.fn(), error: 
 
 import { removeConnectorConnection as removeConnection } from '../connector-removal';
 import { createDisconnectHandler } from '../connector-oauth-routes';
+import { POST as createConnection } from '../../../../app/connections/api/connectors/[id]/connections/route';
 import { assertConnectionNotRemoved } from '../connector-connection-status';
 import { connectorRegistryId, recordConnectorRegistration, revokeConnectorRegistration, syncConnectorRegistrationScopes, renameConnectorConnection, createConnectorConnection, setConnectorSpendCap } from '../connector-registry-store';
 import { tombstoneName } from '@/src/lib/tombstone-name';
@@ -200,7 +201,7 @@ describe('per-slot attested removal', () => {
     expect(audits.every(audit => (audit.payload as { slot: string }).slot === 'work')).toBe(true);
   });
 
-  it('fences in-flight connect and scope writes by the original id even after a replacement exists', async () => {
+  it('fences in-flight connect, scope, disconnect and rename writes by the original id even after reuse', async () => {
     const original = await createConnectorConnection(owner, 'github', 'work');
     await removeConnectorConnection(owner, 'github', 'work', []);
     const replacement = await createConnectorConnection(owner, 'github', 'work');
@@ -208,6 +209,8 @@ describe('per-slot attested removal', () => {
     for (const write of [
       () => recordConnectorRegistration({ ownerDid: owner, provider: 'github', slot: 'work', label: 'Stale' }),
       () => syncConnectorRegistrationScopes(owner, 'github', ['github:read'], 'work'),
+      () => revokeConnectorRegistration(owner, 'github', 'work'),
+      () => renameConnectorConnection(owner, 'github', 'work', 'Stale'),
     ]) {
       // The operation resolved its row before removal, then resumed after reuse.
       vi.spyOn(database, 'select').mockReturnValueOnce({
@@ -217,6 +220,20 @@ describe('per-slot attested removal', () => {
       expect(await database.select().from(connectors)).toEqual(before);
     }
     expect(replacement.id).not.toBe(original.id);
+  });
+
+  it('permits only one concurrent replacement of a removed name', async () => {
+    await createConnectorConnection(owner, 'github', 'work');
+    await removeConnectorConnection(owner, 'github', 'work', []);
+    const results = await Promise.allSettled([
+      createConnectorConnection(owner, 'github', 'work'),
+      createConnectorConnection(owner, 'github', 'work'),
+    ]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter(result => result.status === 'rejected')).toEqual([
+      expect.objectContaining({ reason: expect.objectContaining({ message: 'connection_exists' }) }),
+    ]);
+    expect(await database.select().from(connectors)).toHaveLength(2);
   });
 
   it('does not backfill an already-removed row or release its spent name', async () => {
@@ -276,6 +293,33 @@ describe('removal authority through the real requireAuth and policy rails', () =
     expect(await snapshot()).toEqual(before);
     expect(await database.select().from(attestations)).toHaveLength(0);
   }
+
+  it.each([false, true])('creates and reuses a name through real session auth (acting-as-org=%s)', async asOrg => {
+    const did = asOrg ? group : person;
+    if (asOrg) await database.insert(identityMembers).values({
+      identityDid: group, memberDid: person, role: 'owner', allowedServices: null,
+    });
+    authenticate();
+    const headers = {
+      cookie: 'imajin_session=local-session-fixture',
+      ...(asOrg ? { 'x-acting-as': group } : {}),
+    };
+    const create = () => createConnection(new NextRequest('https://kernel.test/connections/api/connectors/github/connections', {
+      method: 'POST', headers, body: JSON.stringify({ slot: 'work', label: 'Work', ownerDid: 'did:forged' }),
+    }), { params: Promise.resolve({ id: 'github' }) });
+    expect((await create()).status).toBe(201);
+    const [first] = await database.select().from(connectors);
+    expect(first.ownerDid).toBe(did);
+    expect((await create()).status).toBe(409);
+    expect((await handler(request(asOrg ? { 'x-acting-as': group } : {}))).status).toBe(200);
+    expect((await create()).status).toBe(201);
+    const rows = await database.select().from(connectors);
+    expect(rows).toHaveLength(2);
+    expect(rows.every(row => row.ownerDid === did)).toBe(true);
+    expect(rows.find(row => row.slot === 'work')?.id).not.toBe(first.id);
+    const [audit] = await database.select().from(attestations);
+    expect(audit).toMatchObject({ contextId: first.id, payload: { ownerDid: did, actorDid: person, slot: 'work' } });
+  });
 
   it.each(['github', 'google', 'quickbooks'])('refuses a coarse X-Acting-For agent on %s without destroying anything', async provider => {
     await seed(provider);
