@@ -98,6 +98,62 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe.each(['quickbooks', 'mcp', 'warp', 'gemini'])('%s shared card slots', id => {
+  it('mounts exactly one selected card and remounts it when the picker changes', async () => {
+    navigation.query = 'slot=work';
+    const { fetch, entry } = setup(id);
+    const selector = await screen.findByRole('combobox', { name: 'Selected connection' });
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url === `${entry.statusEndpoint}?slot=work`)).toBe(true));
+    expect(screen.getAllByRole('heading', { name: entry.name, exact: true })).toHaveLength(1);
+    expect(fetch.mock.calls.some(([url]) => url === entry.statusEndpoint)).toBe(false);
+    fireEvent.change(selector, { target: { value: 'primary' } });
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url === entry.statusEndpoint)).toBe(true));
+    expect(screen.getAllByRole('heading', { name: entry.name, exact: true })).toHaveLength(1);
+    expect(window.location.search).toBe('?slot=primary');
+  });
+
+  it('renames and removes only the selected slot, then reuses its freed name', async () => {
+    navigation.query = 'slot=work';
+    const { fetch, endpoint } = setup(id);
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    const label = await screen.findByRole('textbox', { name: 'Connection label' });
+    fireEvent.change(label, { target: { value: 'Renamed' } });
+    fireEvent.submit(label.closest('form')!);
+    await screen.findByRole('option', { name: /Renamed/ });
+    expect(fetch).toHaveBeenCalledWith(`${endpoint}?slot=work`, expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ label: 'Renamed' }),
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Renamed (work)' }));
+    await screen.findByRole('status');
+    expect(fetch).toHaveBeenCalledWith(`/${id}/api/disconnect?slot=work&remove=true`, { method: 'POST' });
+    expect(screen.queryByRole('heading', { name: getConnector(id)!.name, exact: true })).toBeNull();
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('work');
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }));
+    fireEvent.change(screen.getByLabelText('New connection slot'), { target: { value: 'work' } });
+    fireEvent.change(screen.getByLabelText('New connection label'), { target: { value: 'Reused name' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Add connection' }));
+    await screen.findByRole('option', { name: /Reused name/ });
+    expect(fetch).toHaveBeenCalledWith(endpoint, expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ slot: 'work', label: 'Reused name' }),
+    }));
+    expect(screen.getAllByRole('heading', { name: getConnector(id)!.name, exact: true })).toHaveLength(1);
+  });
+
+  it.each(['missing', '../invalid'])('does not mount primary controls for selector %s', async slot => {
+    navigation.query = new URLSearchParams({ slot }).toString();
+    const { fetch, entry } = setup(id);
+    await screen.findByRole('alert');
+    expect(fetch.mock.calls.some(([url]) => String(url).startsWith(entry.statusEndpoint!))).toBe(false);
+    expect(screen.queryByRole('heading', { name: entry.name, exact: true })).toBeNull();
+  });
+
+  it('does not mount the card when listing fails', async () => {
+    const { fetch, entry } = setup(id, { failList: true });
+    await screen.findByRole('alert');
+    expect(fetch.mock.calls.some(([url]) => String(url).startsWith(entry.statusEndpoint!))).toBe(false);
+  });
+});
+
 describe('labelled OAuth connections', () => {
   it.each(['github', 'google', 'quickbooks'])('removes only the confirmed %s slot and never selects primary implicitly', async id => {
     navigation.query = 'slot=work';

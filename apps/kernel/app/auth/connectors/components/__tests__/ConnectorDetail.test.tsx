@@ -28,6 +28,17 @@ vi.mock('next/navigation', () => ({
 
 type StatusBody = Record<string, unknown>;
 
+function slotMetadata(input: RequestInfo | URL): Response | null {
+  const url = String(input);
+  if (url.startsWith('/connections/api/connectors/')) return jsonResponse({
+    ownerDid: 'did:fixture-owner', connections: [],
+  });
+  if (url.startsWith('/auth/api/grants/slot-references')) return jsonResponse({
+    ownerDid: 'did:fixture-owner', grants: [],
+  });
+  return null;
+}
+
 function jsonResponse(body: StatusBody, ok = true): Response {
   return {
     ok,
@@ -226,6 +237,8 @@ describe('Anthropic model-list rejection', () => {
   it('renders the actionable invalid-key response instead of a bare gateway error', async () => {
     const message = 'Anthropic rejected this key (invalid or wrong key type) — re-seal a Console API key';
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const metadata = slotMetadata(input);
+      if (metadata) return metadata;
       if (String(input) === '/anthropic/api/models') {
         return { ...jsonResponse({ error: `anthropic_invalid_key: ${message}`, code: 'anthropic_invalid_key', message }, false), status: 400 };
       }
@@ -339,7 +352,7 @@ describe('sealed credential status', () => {
   });
 
   it('reports an unreachable status endpoint', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({}, false)));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => slotMetadata(input) ?? jsonResponse({}, false)));
 
     render(<ConnectorDetail entry={entryFor('gemini')} />);
 
@@ -557,6 +570,8 @@ describe('disconnect', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     let disconnected = false;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const metadata = slotMetadata(input);
+      if (metadata) return metadata;
       if (String(input) === '/gemini/api/disconnect') {
         disconnected = true;
         return jsonResponse({ connected: false, revoked: true });
@@ -591,6 +606,8 @@ describe('disconnect', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     let disconnected = false;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const metadata = slotMetadata(input);
+      if (metadata) return metadata;
       if (String(input) === '/gemini/api/disconnect') {
         disconnected = true;
         return jsonResponse({ connected: false, revoked: true });
@@ -695,6 +712,8 @@ describe('native connector revoke-all', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     let revoked = false;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const metadata = slotMetadata(input);
+      if (metadata) return metadata;
       if (String(input) === '/mcp/api/disconnect') {
         revoked = true;
         return jsonResponse({ connected: false, activeScopes: [], manifestAssetId: 'asset_mcp' });
@@ -734,6 +753,8 @@ describe('native connector revoke-all', () => {
   it('keeps the grants on screen and shows the error when the revoke fails', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const metadata = slotMetadata(input);
+      if (metadata) return metadata;
       if (String(input) === '/mcp/api/disconnect') {
         return jsonResponse({ error: 'Some mcp grants are still active after the revoke' }, false);
       }
@@ -778,7 +799,8 @@ describe('dispatch by ingestion pattern', () => {
     render(<ConnectorDetail entry={entryFor('mcp')} />);
 
     expect(await screen.findByText('media:read')).toBeDefined();
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getAllByRole('textbox')).toHaveLength(1);
+    expect(screen.getByRole('textbox', { name: 'Connection label' })).toBeDefined();
     expect(screen.queryByText(/Seal/)).toBeNull();
   });
 

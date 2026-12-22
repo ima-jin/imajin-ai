@@ -2409,6 +2409,29 @@ export function ConnectorDetail({ entry, mode = { kind: 'personal' } }: Readonly
 }
 
 function ConnectorCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {
+  const mode = useConnectorMode();
+  const kind = connectorCardKind(entry);
+  if (kind === 'pending'
+    || entry.credentialUi?.form === 'tailscale-oauth'
+    || (kind === 'oauth' && !OAUTH_CARDS[entry.id])
+    || (mode.kind === 'org' && kind !== 'oauth')) {
+    return <ConnectorCardContent entry={entry} />;
+  }
+  return (
+    <Suspense fallback={<p className="text-sm text-gray-400">Loading connections…</p>}>
+      <ConnectionSlots connectorId={entry.id}>
+        {(slot) => <ConnectorCardContent entry={{
+          ...entry,
+          statusEndpoint: entry.statusEndpoint ? slotRoute(entry.statusEndpoint, slot) : null,
+          disconnectRoute: entry.disconnectRoute ? slotRoute(entry.disconnectRoute, slot) : null,
+          connectRoute: entry.connectRoute ? slotRoute(entry.connectRoute, slot) : null,
+        }} />}
+      </ConnectionSlots>
+    </Suspense>
+  );
+}
+
+function ConnectorCardContent({ entry }: Readonly<{ entry: ConnectorEntry }>) {
   switch (connectorCardKind(entry)) {
     case 'pending':
       return <PendingConnectorCard entry={entry} />;
@@ -2419,18 +2442,7 @@ function ConnectorCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {
         ? <TailscaleConnectorCard /> : <CredentialPasteConnectorCard entry={entry} />;
     case 'oauth': {
       const OAuthCard = OAUTH_CARDS[entry.id];
-      return OAuthCard ? (
-        <Suspense fallback={<p className="text-sm text-gray-400">Loading connections…</p>}>
-          <ConnectionSlots connectorId={entry.id}>
-            {(slot) => <OAuthCard entry={{
-              ...entry,
-              statusEndpoint: entry.statusEndpoint ? slotRoute(entry.statusEndpoint, slot) : null,
-              disconnectRoute: entry.disconnectRoute ? slotRoute(entry.disconnectRoute, slot) : null,
-              connectRoute: entry.connectRoute ? slotRoute(entry.connectRoute, slot) : null,
-            }} />}
-          </ConnectionSlots>
-        </Suspense>
-      ) : <PendingConnectorCard entry={entry} />;
+      return OAuthCard ? <OAuthCard entry={entry} /> : <PendingConnectorCard entry={entry} />;
     }
   }
 }
