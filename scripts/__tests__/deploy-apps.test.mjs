@@ -39,8 +39,10 @@ function fixture() {
   }
   for (const file of [
     'scripts/build-changed.sh', 'scripts/lib/deploy-apps.mjs',
+    'scripts/lib/deploy-safety.sh', 'scripts/lib/alert-webhook.sh',
     'deploy/ecosystem.dev.config.js', 'deploy/ecosystem.prod.config.js',
   ]) copyFileSync(join(ROOT, file), join(root, file));
+  writeFileSync(join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9');
   for (const app of ['kernel', 'events', 'corpus']) {
     writeFileSync(join(root, 'apps', app, 'package.json'), '{}');
   }
@@ -240,6 +242,7 @@ describe('kernel deploy workflow ownership wiring', () => {
   ])('real build.sh forwards $env migration args $expected', ({ env, flags, expected }) => {
     const root = fixture();
     copyFileSync(join(ROOT, 'scripts/build.sh'), join(root, 'scripts/build.sh'));
+    copyFileSync(join(ROOT, 'scripts/lib/staged-next-build.sh'), join(root, 'scripts/lib/staged-next-build.sh'));
     // Stop at migration invocation, before metadata/build/restart. The failure
     // is intentional and verifies the real command without any DB or pm2 use.
     writeFileSync(join(root, 'bin/node'), `#!/bin/bash

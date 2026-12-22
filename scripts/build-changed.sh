@@ -54,6 +54,10 @@ done
 # source directory. Retained extraction source must not remain a deploy target.
 OWNED_APPS=""
 if [[ -n "$DEPLOY_ENV" ]]; then
+  if [[ "$DEPLOY_ENV" == dev ]]; then
+    source scripts/lib/deploy-safety.sh
+    check_deploy_lockfiles pnpm
+  fi
   OWNED_APPS=$(node scripts/lib/deploy-apps.mjs "$DEPLOY_ENV")
   BUILD_FLAGS=("--$DEPLOY_ENV" "--migration-owner=kernel")
 fi

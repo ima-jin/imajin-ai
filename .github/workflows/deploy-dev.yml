@@ -69,6 +69,9 @@ jobs:
           cp deploy/ecosystem.dev.config.js "$ECOSYSTEM_FILE"
           echo "✅ Synced ecosystem config to $ECOSYSTEM_FILE"
 
+      - name: Refuse foreign lockfiles
+        run: bash scripts/check-deploy-lockfiles.sh pnpm
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 

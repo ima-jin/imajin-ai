@@ -77,6 +77,9 @@ run_build_sh_scenario() {
   cp "$SCRIPT_DIR/lib/pm2-deploy-state.cjs" "$repo/scripts/lib/pm2-deploy-state.cjs"
   cp "$SCRIPT_DIR/lib/deploy-skip.sh" "$repo/scripts/lib/deploy-skip.sh"
   cp "$SCRIPT_DIR/lib/reap-port.sh" "$repo/scripts/lib/reap-port.sh"
+  cp "$SCRIPT_DIR/lib/staged-next-build.sh" "$repo/scripts/lib/staged-next-build.sh"
+  cp "$SCRIPT_DIR/lib/deploy-safety.sh" "$repo/scripts/lib/deploy-safety.sh"
+  cp "$SCRIPT_DIR/lib/alert-webhook.sh" "$repo/scripts/lib/alert-webhook.sh"
   echo '{"name":"fake-repo","version":"0.0.0-test"}' > "$repo/package.json"
 
   if [[ "$has_next_config" = true ]]; then

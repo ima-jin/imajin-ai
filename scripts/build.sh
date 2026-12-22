@@ -11,6 +11,7 @@ set -e
 export NODE_ENV=production
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$REPO_ROOT/scripts/lib/staged-next-build.sh"
 
 # Parse environment flag
 ENV="auto"
@@ -145,18 +146,20 @@ for app in "${APPS[@]}"; do
     continue
   fi
 
-  rm -rf .next || true
-
   # `pnpm run build` (not `npx next build`): every Next.js app here declares
   # its own pinned `next` dependency and a `build` script that runs `next
   # build`, so this resolves the locally installed binary instead of letting
   # npx install an on-demand, unpinned copy of Next.js.
-  if pnpm run build >> "$REPORT" 2>&1; then
+  if staged_next_build >> "$REPORT" 2>&1; then
     SUCCEEDED+=("$app")
     echo "✅ $app" | tee -a "$REPORT"
   else
     FAILED+=("$app")
     echo "❌ $app — FAILED" | tee -a "$REPORT"
+    if [[ "$ENV" == dev ]]; then
+      source "$REPO_ROOT/scripts/lib/deploy-safety.sh"
+      deploy_error "$app build failed; previous .next/process untouched; see $REPORT"
+    fi
   fi
 
   cd "$BASE_DIR"
