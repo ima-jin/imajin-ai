@@ -57,6 +57,7 @@ describe('native MCP selected identity', () => {
     await screen.findByText('media:read');
     expect(toggle().checked).toBe(did === ORG);
     if (did) expect(screen.getByText(/Managing Imajin MCP for/).textContent).toContain(ORG);
+    expect(screen.queryByRole('combobox', { name: 'Selected connection' }) !== null).toBe(!did);
     fireEvent.click(toggle());
     await waitFor(() => expect(toggle().checked).toBe(did !== ORG));
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect Imajin MCP' }));

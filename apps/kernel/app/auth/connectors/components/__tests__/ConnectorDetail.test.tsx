@@ -832,6 +832,7 @@ describe('dispatch by ingestion pattern', () => {
     render(<ConnectorDetail entry={pending} />);
 
     expect(screen.getByText('Coming soon')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Add connection' })).toBeNull();
     expect(spy).not.toHaveBeenCalled();
   });
 

@@ -155,6 +155,13 @@ describe.each(['quickbooks', 'mcp', 'warp', 'gemini'])('%s shared card slots', i
 });
 
 describe('labelled OAuth connections', () => {
+  it('preserves the existing OAuth card markup', async () => {
+    setup('quickbooks');
+    await screen.findByRole('link', { name: 'Reconnect' });
+    await waitFor(() => expect(screen.getAllByText('No live grants use this slot.')).toHaveLength(2));
+    expect(document.body.innerHTML).toMatchSnapshot();
+  });
+
   it.each(['github', 'google', 'quickbooks'])('removes only the confirmed %s slot and never selects primary implicitly', async id => {
     navigation.query = 'slot=work';
     const { fetch } = setup(id);
