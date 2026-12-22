@@ -8,6 +8,8 @@ import { createLogger } from '@imajin/logger';
 import { resolveApprovalDid } from '@/src/lib/auth/channel-link-approval';
 import { approvePersonalChannelLink } from '@/src/lib/auth/personal-channel-link';
 import { channelLinkError, CHANNEL_LINK_HEADERS } from '@/src/lib/auth/channel-speaker';
+import { publicOrigin } from '@/src/lib/http/public-origin';
+import { sanitizeReturnTo } from '@/src/lib/kernel/oauth-return-to';
 
 const log = createLogger('kernel');
 
@@ -15,12 +17,12 @@ function approvalFailureRedirect(
   request: NextRequest, returnTo: string, challenge: typeof channelLinkTokens.$inferSelect, error: unknown,
 ) {
   if (challenge.expectedOwnerDid) {
-    const target = new URL(`/auth/channel-link/${encodeURIComponent(challenge.token)}`, request.url);
+    const target = new URL(`/auth/channel-link/${encodeURIComponent(challenge.token)}`, publicOrigin(request));
     target.searchParams.set('error', channelLinkError(error).error);
     return NextResponse.redirect(target, { status: 303, headers: CHANNEL_LINK_HEADERS });
   }
   log.error({ err: String(error) }, 'Failed to approve channel link');
-  return NextResponse.redirect(new URL(`${returnTo}?error=server+error`, request.url));
+  return NextResponse.redirect(new URL(`${returnTo}?error=server+error`, publicOrigin(request)));
 }
 
 /**
@@ -37,7 +39,7 @@ export async function POST(request: NextRequest) {
     // /auth/login only reads `next=`, and `/auth` (the Identity Hub) never
     // consumed `redirect=` — this stranded the user on the homepage instead
     // of returning them to the approval flow (#1797).
-    return NextResponse.redirect(new URL('/auth/login?next=/auth/settings', request.url));
+    return NextResponse.redirect(new URL('/auth/login?next=/auth/settings', publicOrigin(request)));
   }
   let tokenValue: string | null = null;
   let returnTo = '/auth/settings';
@@ -55,17 +57,18 @@ export async function POST(request: NextRequest) {
     returnTo = form?.get('returnTo')?.toString() ?? returnTo;
     bindAs = form?.get('bindAs') ?? undefined;
   }
+  returnTo = sanitizeReturnTo(returnTo) ?? '/auth/settings';
 
   const binding = resolveApprovalDid(authResult.identity, bindAs);
   if ('error' in binding) {
-    const target = new URL(returnTo, request.url);
+    const target = new URL(returnTo, publicOrigin(request));
     target.searchParams.set('error', binding.error);
     return NextResponse.redirect(target);
   }
   const { did } = binding;
 
   if (!tokenValue) {
-    return NextResponse.redirect(new URL(`${returnTo}?error=missing+token`, request.url));
+    return NextResponse.redirect(new URL(`${returnTo}?error=missing+token`, publicOrigin(request)));
   }
 
   const [linkToken] = await db
@@ -81,7 +84,7 @@ export async function POST(request: NextRequest) {
     .limit(1);
 
   if (!linkToken) {
-    return NextResponse.redirect(new URL(`${returnTo}?error=link+expired+or+used`, request.url));
+    return NextResponse.redirect(new URL(`${returnTo}?error=link+expired+or+used`, publicOrigin(request)));
   }
 
   const requestedScopes = (linkToken.requestedScopes as string[]) ?? [];
@@ -126,9 +129,9 @@ export async function POST(request: NextRequest) {
   }
 
   if (linkToken.expectedOwnerDid) {
-    return NextResponse.redirect(new URL(`/auth/channel-link/${encodeURIComponent(tokenValue)}?approved=1`, request.url), {
+    return NextResponse.redirect(new URL(`/auth/channel-link/${encodeURIComponent(tokenValue)}?approved=1`, publicOrigin(request)), {
       status: 303, headers: CHANNEL_LINK_HEADERS,
     });
   }
-  return NextResponse.redirect(new URL(returnTo, request.url));
+  return NextResponse.redirect(new URL(returnTo, publicOrigin(request)));
 }
