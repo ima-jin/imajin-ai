@@ -97,6 +97,22 @@ describe('connection metadata API', () => {
     expect(body.connections.map((row: { slot: string }) => row.slot)).toEqual(['primary']);
     expect(h.status).not.toHaveBeenCalledWith(`${id}-oauth:did:owner:work`);
   });
+  it.each(['github', 'google', 'quickbooks'])('hides tombstones and stale %s state but lists a reused name', async id => {
+    h.list.mockResolvedValue([
+      { provider: id, slot: '~removed-retained', status: 'removed', label: 'History' },
+    ]);
+    h.googleRows = [{ slot: 'work', accountEmail: 'stale@example.test' }];
+    expect((await (await GET(request(), context(id))).json()).connections.map((row: { slot: string }) => row.slot))
+      .toEqual(['primary']);
+    h.googleRows = [];
+    h.list.mockResolvedValue([
+      { provider: id, slot: '~removed-retained', status: 'removed', label: 'History' },
+      { provider: id, slot: 'work', status: 'active', label: 'Replacement' },
+    ]);
+    const body = await (await GET(request(), context(id))).json();
+    expect(body.connections.map((row: { slot: string }) => row.slot)).toEqual(['primary', 'work']);
+    expect(body.connections[1]).toMatchObject({ label: 'Replacement', connected: false, scopes: [] });
+  });
   it('rejects unknown providers and unauthenticated callers without reading rows', async () => {
     expect((await GET(request(), context('unknown'))).status).toBe(404);
     h.auth.mockResolvedValue({ ok: false, error: 'Unauthorized', status: 401 });
@@ -155,20 +171,22 @@ describe('connection metadata API', () => {
     expect(h.status).not.toHaveBeenCalled();
   });
 
-  it('creates only metadata for the authenticated owner and defaults label to slot in the store', async () => {
-    expect((await POST(request('POST', { slot: 'work', label: ' Work ' }), context())).status).toBe(201);
-    expect(h.create).toHaveBeenCalledWith('did:owner', 'google', 'work', 'Work');
+  it.each(['did:human', 'did:org'])('creates only metadata for the verified acting owner %s and ignores body ownership', async ownerDid => {
+    h.auth.mockResolvedValue({ ok: true, ownerDid });
+    expect((await POST(request('POST', { slot: 'work', label: ' Work ', ownerDid: 'did:forged' }), context())).status).toBe(201);
+    expect(h.create).toHaveBeenCalledWith(ownerDid, 'google', 'work', 'Work');
     expect(h.status).not.toHaveBeenCalled();
     expect(h.scopes).not.toHaveBeenCalled();
     await POST(request('POST', {}), context());
-    expect(h.create).toHaveBeenLastCalledWith('did:owner', 'google', 'primary', undefined);
+    expect(h.create).toHaveBeenLastCalledWith(ownerDid, 'google', 'primary', undefined);
   });
 
   it('validates selectors and labels, including non-string values', async () => {
-    for (const body of [{ slot: 'Bad' }, { slot: ['work'] }, { label: '' }, { label: 'x'.repeat(101) }]) {
+    for (const body of [{ slot: 'Bad' }, { slot: '~removed-forged' }, { slot: '~' }, { slot: ['work'] }, { label: '' }, { label: 'x'.repeat(101) }]) {
       expect((await POST(request('POST', body), context())).status).toBe(400);
     }
     expect((await PATCH(request('PATCH', {}, '?slot=work'), context())).status).toBe(400);
+    expect((await PATCH(request('PATCH', { label: 'Forged' }, '?slot=~removed-forged'), context())).status).toBe(400);
     expect(h.create).not.toHaveBeenCalled();
   });
 
@@ -192,7 +210,9 @@ describe('connection metadata API', () => {
 
   it('reports conflicts and fails closed on read/write outages', async () => {
     h.create.mockRejectedValue(new Error('connection_exists'));
-    expect((await POST(request('POST', { slot: 'work' }), context())).status).toBe(409);
+    const conflict = await POST(request('POST', { slot: 'work' }), context());
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ error: 'Connection already exists' });
     h.create.mockRejectedValue(new Error('database unavailable'));
     expect((await POST(request('POST', { slot: 'work' }), context())).status).toBe(500);
     h.list.mockRejectedValue(new Error('database unavailable'));

@@ -1,5 +1,4 @@
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
 import {
   db, identities, identityMembers, agentProvisions, attestations, identityChains,
   tokens, registryApps, oauthRefreshTokens, delegationGrants, challenges,
@@ -8,13 +7,14 @@ import { prepareMechanicalAttestation } from './emit-mechanical-attestation';
 import { revokeGrant } from './grants';
 import { AgentLifecycleError } from './agent-lifecycle-error';
 import { forEachSequential } from '@/src/lib/async/sequential';
+import { tombstoneName } from '@/src/lib/tombstone-name';
 export { AgentLifecycleError } from './agent-lifecycle-error';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** '~' is forbidden in public handles; the full DID digest makes retries deterministic. */
 export function revokedAgentHandle(did: string): string {
-  return `~revoked-${createHash('sha256').update(did).digest('hex')}`;
+  return tombstoneName('revoked', did);
 }
 
 async function ownedAgent(tx: Transaction, did: string, ownerDid: string) {

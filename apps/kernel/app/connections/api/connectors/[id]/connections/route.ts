@@ -45,7 +45,8 @@ export async function GET(request: NextRequest, context: Context) {
     const googleState = connector.id === 'google'
       ? await db.select().from(googleWorkspaceState).where(eq(googleWorkspaceState.ownerDid, ownerDid))
       : [];
-    for (const row of googleState) if (!removed.has(row.slot)) slots.add(row.slot);
+    // Non-primary slots must have live registry metadata. Retained Google
+    // account state must not bring a tombstoned name back into the live list.
     const connections = await Promise.all([...slots].sort((a, b) => a.localeCompare(b, 'en')).map(async (slot) => {
       const registration = rows.find((row) => row.slot === slot);
       const state = googleState.find((row) => row.slot === slot);

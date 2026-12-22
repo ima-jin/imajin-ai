@@ -5,6 +5,8 @@ import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-att
 import { deleteSecretAndRevokeGrants } from '@/src/lib/vault/delete-secret';
 import { forEachSequential } from '@/src/lib/async/sequential';
 import { connectionSlot, connectionVaultField } from './connection-slots';
+import { readConnectorRegistration } from './connector-registry-store';
+import { tombstoneName } from '@/src/lib/tombstone-name';
 
 export class ConnectionRemovalError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -49,10 +51,9 @@ export function removeConnectorConnection(
   }
   return db.transaction(async tx => {
     const authority = await removalAuthority(tx, ownerDid, provider, actor);
-    const tuple = and(
-      eq(connectors.ownerDid, ownerDid), eq(connectors.provider, provider), eq(connectors.slot, selected),
-      eq(connectors.purpose, 'inference'),
-    );
+    const installation = await readConnectorRegistration(ownerDid, provider, selected, 'inference', tx);
+    if (!installation) throw new ConnectionRemovalError(404, 'Connection not found.');
+    const tuple = eq(connectors.id, installation.id);
     const [row] = await tx.select().from(connectors).where(tuple).for('update');
     if (!row) throw new ConnectionRemovalError(404, 'Connection not found.');
     if (row.status === 'removed') return { removed: true, slot: selected };
@@ -74,7 +75,7 @@ export function removeConnectorConnection(
     ));
     await tx.insert(attestations).values(audit);
     await tx.update(connectors).set({
-      status: 'removed', scopes: [], revokedAt: now, updatedAt: now,
+      slot: tombstoneName('removed', row.id), status: 'removed', scopes: [], revokedAt: now, updatedAt: now,
     }).where(tuple);
     return { removed: true, slot: selected };
   });

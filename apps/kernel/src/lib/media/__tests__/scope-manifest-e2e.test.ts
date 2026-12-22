@@ -33,7 +33,7 @@ const h = vi.hoisted(() => {
   };
 
   const F = {
-    connectors: Object.fromEntries(['ownerDid', 'provider', 'purpose', 'channel', 'connectorDid', 'slot', 'status', 'scopes'].map(key => [key, key])),
+    connectors: Object.fromEntries(['id', 'ownerDid', 'provider', 'purpose', 'channel', 'connectorDid', 'slot', 'status', 'scopes'].map(key => [key, key])),
     assets: { id: 'id', metadata: 'metadata' },
     channelLinks: {
       id: 'id',
@@ -59,6 +59,8 @@ const h = vi.hoisted(() => {
         return row[pred.col as string] !== pred.val;
       case 'and':
         return (pred.preds ?? []).every((p) => match(row, p));
+      case 'or':
+        return (pred.preds ?? []).some((p) => match(row, p));
       case 'like': {
         const pre = String(pred.val).replace(/%$/, '');
         const v = row[pred.col as string];
@@ -78,9 +80,11 @@ const h = vi.hoisted(() => {
     return [];
   };
 
-  const upsertRegistry = (v: Row, set: Row) => {
-    const existing = state.registryRows.find(row => row.ownerDid === v.ownerDid && row.provider === v.provider && row.purpose === v.purpose && row.slot === v.slot);
-    if (existing) Object.assign(existing, set);
+  const upsertRegistry = (v: Row, set: Row, setWhere?: Pred) => {
+    const existing = state.registryRows.find(row => row.id === v.id);
+    if (existing) {
+      if (match(existing, setWhere)) Object.assign(existing, set);
+    }
     else state.registryRows.push({ ...v });
   };
 
@@ -95,8 +99,8 @@ const h = vi.hoisted(() => {
     }),
     insert: (table: unknown) => ({
       values: (v: Row) => ({
-        onConflictDoUpdate: ({ set }: { set: Row }) => {
-          if (table === F.connectors) upsertRegistry(v, set);
+        onConflictDoUpdate: ({ set, setWhere }: { set: Row; setWhere?: Pred }) => {
+          if (table === F.connectors) upsertRegistry(v, set, setWhere);
           if (table === F.channelLinks) {
             const key = `${v.channel}|${v.channelUid}|${v.appDid}`;
             const existing = state.channelRows.find(
@@ -132,6 +136,7 @@ vi.mock('drizzle-orm', () => ({
   eq: (col: unknown, val: unknown) => ({ op: 'eq', col, val }),
   ne: (col: unknown, val: unknown) => ({ op: 'ne', col, val }),
   and: (...preds: unknown[]) => ({ op: 'and', preds }),
+  or: (...preds: unknown[]) => ({ op: 'or', preds }),
   like: (col: unknown, val: unknown) => ({ op: 'like', col, val }),
   inArray: (col: unknown, vals: unknown[]) => ({ op: 'in', col, vals }),
 }));
