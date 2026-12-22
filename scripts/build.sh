@@ -11,6 +11,7 @@ set -e
 export NODE_ENV=production
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$REPO_ROOT/scripts/lib/staged-next-build.sh"
 
 # Parse environment flag
 ENV="auto"
@@ -95,6 +96,11 @@ echo "=== Building workspace packages ==="  | tee -a "$REPORT"
 if pnpm -r --filter './packages/**' build >> "$REPORT" 2>&1; then
   echo "✅ Packages built" | tee -a "$REPORT"
 else
+  if [[ "$ENV" == dev ]]; then
+    source "$REPO_ROOT/scripts/lib/deploy-safety.sh"
+    deploy_error "Workspace package build failed; app builds/restarts skipped; see $REPORT"
+    exit 1
+  fi
   echo "⚠️  Package build had errors (non-fatal, some packages may lack build scripts)" | tee -a "$REPORT"
 fi
 echo "" >> "$REPORT"
@@ -145,18 +151,20 @@ for app in "${APPS[@]}"; do
     continue
   fi
 
-  rm -rf .next || true
-
   # `pnpm run build` (not `npx next build`): every Next.js app here declares
   # its own pinned `next` dependency and a `build` script that runs `next
   # build`, so this resolves the locally installed binary instead of letting
   # npx install an on-demand, unpinned copy of Next.js.
-  if pnpm run build >> "$REPORT" 2>&1; then
+  if staged_next_build >> "$REPORT" 2>&1; then
     SUCCEEDED+=("$app")
     echo "✅ $app" | tee -a "$REPORT"
   else
     FAILED+=("$app")
     echo "❌ $app — FAILED" | tee -a "$REPORT"
+    if [[ "$ENV" == dev ]]; then
+      source "$REPO_ROOT/scripts/lib/deploy-safety.sh"
+      deploy_error "$app build failed; previous .next/process untouched; see $REPORT"
+    fi
   fi
 
   cd "$BASE_DIR"

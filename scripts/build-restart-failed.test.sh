@@ -77,6 +77,9 @@ run_build_sh_scenario() {
   cp "$SCRIPT_DIR/lib/pm2-deploy-state.cjs" "$repo/scripts/lib/pm2-deploy-state.cjs"
   cp "$SCRIPT_DIR/lib/deploy-skip.sh" "$repo/scripts/lib/deploy-skip.sh"
   cp "$SCRIPT_DIR/lib/reap-port.sh" "$repo/scripts/lib/reap-port.sh"
+  cp "$SCRIPT_DIR/lib/staged-next-build.sh" "$repo/scripts/lib/staged-next-build.sh"
+  cp "$SCRIPT_DIR/lib/deploy-safety.sh" "$repo/scripts/lib/deploy-safety.sh"
+  cp "$SCRIPT_DIR/lib/alert-webhook.sh" "$repo/scripts/lib/alert-webhook.sh"
   echo '{"name":"fake-repo","version":"0.0.0-test"}' > "$repo/package.json"
 
   if [[ "$has_next_config" = true ]]; then
@@ -111,6 +114,9 @@ run_build_sh_scenario() {
   cat > "$fake_bin/pnpm" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${FAKE_PNPM_FAIL_BUILD:-}" = "true" && "$*" = "run build" ]]; then
+  exit 1
+fi
+if [[ "${FAKE_PNPM_FAIL_PACKAGES:-}" = "true" && "$1" = "-r" ]]; then
   exit 1
 fi
 exit 0
@@ -204,6 +210,10 @@ OUTPUT_2="$(echo "$RESULT_2" | tail -n +2)"
 
 assert_eq "a build FAILED still exits 1 (unchanged by #2382's fix)" "1" "$EXIT_2"
 assert_contains "summary names the app that failed to build" "$OUTPUT_2" "Failed: brokenapp"
+
+RESULT_PACKAGES="$(FAKE_PNPM_FAIL_PACKAGES=true run_build_sh_scenario svc false false 0)"
+assert_eq "dev workspace package build failure exits 1" "1" "${RESULT_PACKAGES%%$'\n'*}"
+assert_contains "dev package failure reports skipped restarts" "$RESULT_PACKAGES" "app builds/restarts skipped"
 
 # --- Scenario 3 (#2572): a failing pm2-reconcile.sh is not masked by the ----
 # --- cold-start fallback. ---------------------------------------------------
