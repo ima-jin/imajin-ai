@@ -30,7 +30,7 @@ export interface PaymentRequestContentFields {
 }
 
 /** Compute the canonical content hash bound by this payment_request's attestations. */
-export async function computePaymentRequestContentHash(
+export function computePaymentRequestContentHash(
   fields: PaymentRequestContentFields,
 ): Promise<string> {
   return computeCid({
