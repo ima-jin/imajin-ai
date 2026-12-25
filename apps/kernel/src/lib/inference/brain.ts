@@ -641,21 +641,28 @@ export async function resolveBrain(
   return resolveCredentialBrain(context, options);
 }
 
+async function resolveCallerBrain(
+  caller: ConnectionCaller,
+  context: BrainCredentialContext,
+  options?: ResolveBrainOptions,
+): Promise<ResolvedBrain> {
+  const { hostedInferenceInstance } = await import('./hosted-instance');
+  if (await hostedInferenceInstance(caller)) {
+    // Non-turn endpoints must not bypass the hosted org-only policy.
+    return resolveBrain({ ...context, turn: { reference: null } }, options);
+  }
+  const principal = await callerPrincipal(caller);
+  const brain = await resolveBrain({ ...principal, exclusive: true }, options);
+  return { ...brain, actorDid: principal.actorDid };
+}
+
 /** Shared sealed-card walk; turn relationship priority is handled before entering it. */
 async function resolveCredentialBrain(
   context: string | BrainCredentialContext,
   options?: ResolveBrainOptions,
 ): Promise<ResolvedBrain> {
   if (typeof context !== 'string' && context.caller) {
-    const { hostedInferenceInstance } = await import('./hosted-instance');
-    if (await hostedInferenceInstance(context.caller)) {
-      // Embeddings and token-count/model endpoints must not bypass the same
-      // org-only policy simply because they have no turn-speaker reference.
-      return resolveBrain({ ...context, turn: { reference: null } }, options);
-    }
-    const principal = await callerPrincipal(context.caller);
-    const brain = await resolveBrain({ ...principal, exclusive: true }, options);
-    return { ...brain, actorDid: principal.actorDid };
+    return resolveCallerBrain(context.caller, context, options);
   }
   if (typeof context !== 'string' && context.orgContext) return resolveOrgBrain(context.orgContext, options);
   const dids = await resolveCandidateDids(context);

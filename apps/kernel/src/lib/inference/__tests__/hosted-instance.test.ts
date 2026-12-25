@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ rows: vi.fn(), get: vi.fn() }));
+const h = vi.hoisted(() => ({ rows: vi.fn(), get: vi.fn(), history: vi.fn(), project: vi.fn() }));
 vi.mock('@/src/db', () => ({
   attestations: { subjectDid: 'subject', contextType: 'context', type: 'type', payload: 'payload' },
   db: { select: () => ({ from: () => ({ where: h.rows }) }) },
 }));
-vi.mock('@/src/lib/auth/instance-registry', () => ({ getInstance: h.get }));
+vi.mock('@/src/lib/auth/instance-registry', () => ({ getInstance: h.get, instanceHistory: h.history }));
+vi.mock('@/src/lib/auth/instance-events', () => ({ projectInstance: h.project }));
 
 import { hostedInferenceInstance } from '../hosted-instance';
 
@@ -19,6 +20,28 @@ beforeEach(() => {
 });
 
 describe('hosted inference registry admission', () => {
+  it('only exempts binding-only events after signed history verification', async () => {
+    h.rows.mockResolvedValue([{ payload: { ownerDid, instanceId, template: 'existing-agent' } }]);
+    h.history.mockResolvedValue([]);
+    h.project.mockReturnValue({ payload: { template: 'existing-agent', agentDid: actorDid } });
+    expect(await hostedInferenceInstance({ actorDid })).toBeUndefined();
+    expect(h.history).toHaveBeenCalledWith(ownerDid, expect.anything(), instanceId);
+    expect(h.project).toHaveBeenCalledWith([]);
+    expect(h.get).not.toHaveBeenCalled();
+  });
+  it.each([null, { payload: { template: 'hosted-template', agentDid: actorDid } },
+    { payload: { template: 'existing-agent', agentDid: 'did:imajin:other' } }])(
+    'refuses an invalid binding-only projection %j', async projection => {
+      h.rows.mockResolvedValue([{ payload: { ownerDid, instanceId, template: 'existing-agent' } }]);
+      h.project.mockReturnValue(projection);
+      await expect(hostedInferenceInstance({ actorDid })).rejects.toMatchObject({ status: 403 });
+    },
+  );
+  it('does not exempt a tampered binding-only signature', async () => {
+    h.rows.mockResolvedValue([{ payload: { ownerDid, instanceId, template: 'existing-agent' } }]);
+    h.project.mockImplementation(() => { throw new Error('Invalid instance signature'); });
+    await expect(hostedInferenceInstance({ actorDid })).rejects.toMatchObject({ status: 403 });
+  });
   it('discovers the owner from verified registry history without a request selector', async () => {
     expect(await hostedInferenceInstance({ actorDid })).toMatchObject({ ownerDid, instanceId });
     expect(h.get).toHaveBeenCalledWith(ownerDid, instanceId);

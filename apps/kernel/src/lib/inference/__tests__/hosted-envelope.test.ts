@@ -14,7 +14,7 @@ describe('hosted instance envelope inference boundary', () => {
     });
     const envelope = generateEnvelope({
       agentDid: 'did:imajin:hosted-agent', ownerDid: 'did:imajin:business', handle: 'business-jin',
-      intent: { scopes: ['inference:write'], purpose: 'Organization hosted instance', busRoutes: [],
+      intent: { scopes: ['messages:read'], purpose: 'Organization hosted instance', busRoutes: [],
         brain: { placement: 'hosted', provider: 'anthropic:chosen', via: 'kernel-passthrough' } },
     });
     const rendered = renderNanoClaw(envelope);
