@@ -9,6 +9,7 @@ const allocations: Record<string, number[]> = {
   'kernel listener': [1, 5, 1, 5, 10],
   'kernel cron shared client': [1, 1, 1, 1, 2],
   'independent reaper': [1, 1, 1, 1, 2],
+  'listener diagnostic sample': [1, 1, 1, 1, 2],
   ...Object.fromEntries(['scorecard', 'fixready', 'karaoke', 'coffee', 'dykil', 'events', 'learn', 'links', 'market',
     'corpus optional DB log sink', 'broker optional DB log sink'].map(name => [name, [1, 1, 1, 1, 2]])),
   'concurrent build workers (host-wide)': [4, 1, 0, 1, 4],
@@ -27,10 +28,17 @@ it('documents every process and keeps the combined worst case below 80% of usabl
     expect(prodCount * prodMax + devCount * devMax).toBe(subtotal);
     total += subtotal;
   }
-  expect(total).toBe(60);
+  expect(total).toBe(62);
   expect(total).toBeLessThanOrEqual(Math.floor((100 - 3) * 0.8));
   expect(DEFAULT_POOL_MAX).toBe(1);
   expect(MAX_POOL_MAX).toBe(5);
+});
+
+it('documents the internal split without multiplying or reducing listener pools', () => {
+  expect(document).toContain('3 request-only reserved slots');
+  expect(document).toContain('2 shared background slots total');
+  expect(document).toContain('1 per named background lane');
+  expect(document).toContain('listener maximum remains **5**');
 });
 
 it.each(['dev', 'prod'])('enforces the documented %s kernel process defaults through PM2', env => {
@@ -43,6 +51,7 @@ it.each(['dev', 'prod'])('enforces the documented %s kernel process defaults thr
     const app = config.apps.find((entry: { name: string }) => entry.name === `${env}-${suffix}`);
     expect(app.instances ?? 1).toBe(1);
     expect(poolMax(app.env)).toBe(max);
+    expect(app.env.DB_POOL_APPLICATION_NAME).toBe(suffix === 'jin' ? 'kernel' : 'kernel-cron');
   }
   delete require.cache[file];
 });

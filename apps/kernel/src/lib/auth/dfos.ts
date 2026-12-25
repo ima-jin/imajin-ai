@@ -3,17 +3,20 @@ import { verifyChain, createSigner } from '@imajin/dfos';
 import { signContentOperation, dagCborCanonicalEncode } from '@metalabel/dfos-protocol';
 import { db, identities, identityChains, credentials } from '@/src/db';
 import { eq } from 'drizzle-orm';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { verifyChainLog } from './chain-providers';
 import { getNodeDid } from '@/src/lib/kernel/node-identity';
 import { createLogger } from '@imajin/logger';
 import { forEachSequential } from '@/src/lib/async/sequential';
 import { registryServiceUrl, hasRegistryServiceUrl } from '@imajin/config';
 import { deferAfterCommit } from '@imajin/db';
+import { withDatabaseLane } from '@imajin/db/server';
+import { RetryBudget } from '@/src/lib/async/retry-budget';
 import { internalFetch } from '../../../../../packages/auth/src/internal-fetch.cjs';
 import { recordChainEmitResult } from './chain-emit-health';
 
 const log = createLogger('kernel');
+const emissionRetries = new RetryBudget();
 
 /**
  * Ingest a DFOS chain log into the relay.
@@ -304,7 +307,9 @@ export async function createAttestationEntry(params: {
   if (deferAfterCommit(() => createAttestationEntry(params))) return true;
   let ok = false;
   try {
-    ok = await appendAttestationEntry(params);
+    const append = () => withDatabaseLane('dfos-emit', () => appendAttestationEntry(params));
+    const key = createHash('sha256').update(JSON.stringify(params)).digest('hex');
+    ok = process.env.DB_POOL_APPLICATION_NAME === 'kernel' ? await emissionRetries.run(key, append) : await append();
     return ok;
   } catch {
     log.error({}, 'createAttestationEntry: preflight failed');

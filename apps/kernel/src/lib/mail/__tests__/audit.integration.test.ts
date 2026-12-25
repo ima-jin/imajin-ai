@@ -62,7 +62,7 @@ describe('delivered mail audit persistence', () => {
     expect(JSON.stringify(pending)).not.toContain('token=');
     const [signed] = await database.select().from(attestations);
     expect(signed.id).toBe(pending.attestation.id);
-    // A later tick reloads persisted work; repeated failures never cap retries.
+    // A later tick reloads persisted work within the bounded retry budget.
     await database.update(mailAuditOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(mailAuditOutbox.id, pending.id));
     expect(await retryMailAudits()).toEqual({ attempted: 1, chained: 0 });
     state.chain.mockResolvedValue(true);
@@ -95,6 +95,20 @@ describe('delivered mail audit persistence', () => {
     const [pending] = await database.select().from(mailAuditOutbox).where(eq(mailAuditOutbox.id, 'throws'));
     expect(pending.chainedAt).toBeNull();
     expect(pending.attempts).toBe(1);
+    expect(state.send).toHaveBeenCalledOnce();
+  });
+  it('stops at eight durable attempts without deleting the failed audit or resending mail', async () => {
+    const [existing] = await database.select().from(mailAuditOutbox);
+    await database.insert(mailAuditOutbox).values({
+      id: 'exhausted', attestation: existing.attestation, deliveredAt: new Date(),
+      attempts: 8, nextAttemptAt: new Date(0),
+    });
+    const count = state.chain.mock.calls.length;
+    expect(await chainMailAudit('exhausted')).toBe(false);
+    expect(await retryMailAudits()).toEqual({ attempted: 0, chained: 0 });
+    expect(state.chain).toHaveBeenCalledTimes(count);
+    const [row] = await database.select().from(mailAuditOutbox).where(eq(mailAuditOutbox.id, 'exhausted'));
+    expect(row).toMatchObject({ attempts: 8, chainedAt: null, deliveredAt: expect.any(Date) });
     expect(state.send).toHaveBeenCalledOnce();
   });
 });

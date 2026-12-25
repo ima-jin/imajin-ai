@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeAgentRun } from './run-fixture';
 
 const { sql, meter, getRun, list, log } = vi.hoisted(() => ({
@@ -15,6 +15,7 @@ vi.mock('../../usage/warp-incurred', () => ({
 import { sweepWarpIncurredUsage } from '../usage-sweep';
 
 const OWNER = 'did:imajin:owner';
+afterEach(() => vi.unstubAllEnvs());
 const root = makeAgentRun({ runId: 'root', createdAt: '2026-10-19T12:00:00Z' });
 const child = makeAgentRun({ runId: 'child', parentRunId: 'root', environmentId: null,
   createdAt: '2026-10-19T12:00:00Z', requestUsage: { inferenceCost: 12, computeCost: null, platformCost: null } });
@@ -27,6 +28,15 @@ beforeEach(() => {
 });
 
 describe('Warp incurred lifecycle recovery', () => {
+  it('backs off failed root observations when the kernel retry circuit is enabled', async () => {
+    vi.stubEnv('DB_POOL_APPLICATION_NAME', 'kernel');
+    sql.mockImplementation(async (strings: TemplateStringsArray) => strings.join('').includes('WITH roots')
+      ? [{ principalDid: OWNER, runId: 'circuit-root' }] : []);
+    getRun.mockRejectedValue(new Error('unavailable'));
+    await sweepWarpIncurredUsage();
+    await sweepWarpIncurredUsage();
+    expect(getRun).toHaveBeenCalledOnce();
+  });
   it('replays own durable terminal records on every pass even with no in-flight roots', async () => {
     sql.mockImplementation(async (strings: TemplateStringsArray) => strings.join('').includes('ORDER BY occurred_at')
       ? [{ principalDid: OWNER, payload: child }] : []);

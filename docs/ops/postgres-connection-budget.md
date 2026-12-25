@@ -26,6 +26,7 @@ sink is disabled. Reaper sockets are separate from the scheduler's shared pool.
 | kernel listener | 1 | 5 | 1 | 5 | 10 |
 | kernel cron shared client | 1 | 1 | 1 | 1 | 2 |
 | independent reaper | 1 | 1 | 1 | 1 | 2 |
+| listener diagnostic sample | 1 | 1 | 1 | 1 | 2 |
 | scorecard | 1 | 1 | 1 | 1 | 2 |
 | fixready | 1 | 1 | 1 | 1 | 2 |
 | karaoke | 1 | 1 | 1 | 1 | 2 |
@@ -40,8 +41,8 @@ sink is disabled. Reaper sockets are separate from the scheduler's shared pool.
 | concurrent build workers (host-wide) | 4 | 1 | 0 | 1 | 4 |
 | concurrent maintenance tools (host-wide) | 2 | 10 | 0 | 10 | 20 |
 
-**Total worst case: 60 / 97 = 61.86%**, below the 77-connection ceiling.
-This leaves 17 slots within the 80% budget and another 20 usable slots outside
+**Total worst case: 62 / 97 = 63.92%**, below the 77-connection ceiling.
+This leaves 15 slots within the 80% budget and another 20 usable slots outside
 it for recovery/headroom; the 3 reserved slots are never application capacity.
 The maintenance allowance deliberately counts the old tools' driver default
 of 10, even though many explicitly use one and run SQL sequentially. Disposable
@@ -76,9 +77,68 @@ Existing bounds are unchanged: `idle_timeout=20s`, `connect_timeout=10s`,
 acquire deadline 10s, total query deadline 40s, server statement timeout 30s,
 and idle-in-transaction timeout 60s. Existing `DB_*_TIMEOUT_MS` overrides
 retain their semantics, including explicit zero where previously supported.
+The kernel listener's lane policy requires a nonzero acquire deadline of at
+least 2ms; disabling the deadline would invalidate its hold-bound invariant.
 The reaper deliberately uses `createReaperClient`, not `getClient`: one
 short-lived socket, no prepared statements, 5s connect/idle/statement timeouts
 and the scheduler's existing 10s deadline. It cannot borrow an exhausted pool.
+
+### Kernel listener lane split (#3765)
+
+The listener maximum remains **5**, not five per lane. Admission happens before
+a background operation asks the existing physical pool for a socket:
+
+- **3 request-only reserved slots**; requests can use all five when available.
+- **2 shared background slots total**, at most **1 per named background lane**.
+- `request` and `run-history` are foreground. Run-history is an authenticated
+  operator HTTP read, not a scheduled reader; its existing acting-DID authority
+  is unchanged.
+- Background names: `warp-meter-replay`, `dfos-emit`, `mail-audit`, `cron`
+  (all other manifest routes), `warp-watch` (including fire-and-forget watches),
+  `tailnet-poll`, `relay-index`, `relay-sync`, and `log-sink` (including opportunistic cleanup).
+- Names on the wire are `kernel:<lane>:<pid>`. The scheduler's separate socket
+  is `kernel:cron:<pid>`; recovery/diagnostics use `kernel:reaper:<pid>`.
+
+For smaller explicit maxima, the shared background budget is
+`min(2, max - 1)`: a one-slot process cannot run background DB work, rather
+than silently borrowing the last request slot. Each lane's admission queue is
+bounded by the acquire deadline, with at most 100 waiting operations globally.
+Overflow and expired admission never enter the driver's connection queue.
+
+Background statements and idle transactions are bounded by
+`min(2000ms, floor(acquire_timeout / 2))`, **2s by default**, with session
+settings restored before releasing standalone checkouts and transaction-local
+settings for explicit transactions. No socket is held during retry backoff or
+relay/network calls outside an explicit transaction. Background manual
+reservations are rejected; use bounded transactions instead.
+
+Acquire wait and physical query hold totals/counts are measured by lane. A wait
+over 1s (or the acquire deadline if shorter) produces at most one diagnostic
+snapshot per minute, including timeout-triggered snapshots. It reports the ten
+oldest holders with digest-only query fingerprints and a same-database,
+same-user `pg_stat_activity` sample restricted to `kernel:%`. Raw query text,
+parameters, exception messages and credentials are not logged. The sample uses
+one separately budgeted short-lived recovery socket; diagnostics cannot queue
+behind or recursively log through the exhausted listener pool.
+
+Mail audit's existing durable `attempts`/`nextAttemptAt` fields stop selection
+at 8 attempts; exhausted rows remain unaudited and visible, never deleted.
+Warp meter snapshots, DFOS emissions, relay projection and peer sync have process-lifetime
+8-attempt circuits with exponential half-to-full jitter (30–60s initially,
+capped at 1h). Exhausted circuits remain closed until an operator restart;
+the 10,000-entry circuit map refuses new entries rather than evicting exhausted
+ones and silently retrying forever. A changed Warp usage snapshot is new work,
+not an attempt to replay the same failed observation.
+
+Post-merge dev verification (no signed-in or acting identity): send
+`GET http://127.0.0.1:3000/api/health?liveness=1`, expect HTTP 200 and
+`status: "alive"`, `database: true`, and `pool.max: 5`. During the next scheduled `/api/cron/warp-run-watch` and
+`/api/cron/mail-audit-retry` ticks, query
+`SELECT application_name, state FROM pg_stat_activity WHERE application_name LIKE 'kernel:%'`;
+expect `kernel:<lane>:<pid>` names and no more than two simultaneous background
+checkouts. After production deployment, record a burst window and the following
+24h `DB_ACQUIRE_TIMEOUT` count on #3765: zero, or named-holder attribution for
+every remaining timeout. These live checks are intentionally not run from CI.
 
 ## Rollout and operational limits
 

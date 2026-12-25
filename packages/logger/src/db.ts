@@ -25,6 +25,7 @@
  *   }
  */
 import { getClient } from '@imajin/db';
+import { inDatabaseLane } from '@imajin/db/server';
 import { nanoid } from 'nanoid';
 import { randomUUID } from 'node:crypto';
 import { registerLogSink } from './sink';
@@ -109,8 +110,8 @@ function writeAppLog(entry: AppLogEntry): void {
 }
 
 export const dbSink: LogSink = {
-  writeRequestLog,
-  writeAppLog,
+  writeRequestLog: inDatabaseLane('log-sink', writeRequestLog),
+  writeAppLog: inDatabaseLane('log-sink', writeAppLog),
 };
 
 registerLogSink(dbSink);

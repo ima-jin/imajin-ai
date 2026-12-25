@@ -1,3 +1,4 @@
+import { inDatabaseLane } from '@imajin/db/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLogger } from '@imajin/logger';
 import { sweepInFlightWarpRuns } from '@/src/lib/warp/run-watch-sweep';
@@ -27,7 +28,7 @@ export const dynamic = 'force-dynamic';
  * why this sweep reuses the in-request watch's own publish functions rather
  * than duplicating them.
  */
-export async function GET(request: NextRequest) {
+async function handleGet(request: NextRequest) {
   // Fail closed (#2550): 503 when CRON_SECRET is unset, 401 on a wrong bearer.
   const denied = await requireCronAuth(request);
   if (denied) return denied;
@@ -41,3 +42,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
+
+export const GET = inDatabaseLane('warp-watch', handleGet);

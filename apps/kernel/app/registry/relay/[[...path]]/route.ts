@@ -15,6 +15,8 @@ import type { DfosWriteAuthDeps } from '@/src/lib/registry/relay/dfos-write-auth
 import { db } from '@/src/db';
 import { relayConfig, relayPeers } from '@/src/db/schemas/relay';
 import { createLogger } from '@imajin/logger';
+import { withDatabaseLane } from '@imajin/db/server';
+import { RetryBudget } from '@/src/lib/async/retry-budget';
 
 const log = createLogger('kernel');
 
@@ -31,6 +33,8 @@ let relayApp: Hono | null = null;
 let relayInitPromise: Promise<Hono> | null = null;
 let relaySyncFromPeers: (() => Promise<void>) | null = null;
 let syncIntervalId: ReturnType<typeof setInterval> | null = null;
+let syncing = false;
+const syncRetries = new RetryBudget();
 
 const SYNC_INTERVAL_MS = 60_000; // 60 seconds
 
@@ -51,12 +55,17 @@ async function loadPeersFromDB(): Promise<PeerConfig[]> {
 function startSyncInterval() {
   if (syncIntervalId) return;
   syncIntervalId = setInterval(async () => {
-    if (!relaySyncFromPeers) return;
+    if (!relaySyncFromPeers || syncing) return;
+    const sync = relaySyncFromPeers;
+    syncing = true;
     try {
-      await relaySyncFromPeers();
+      await syncRetries.run('peers', async () => {
+        await withDatabaseLane('relay-sync', sync);
+        return true;
+      });
     } catch (err) {
       log.error({ err }, '[relay] Peer sync failed');
-    }
+    } finally { syncing = false; }
   }, SYNC_INTERVAL_MS);
 }
 

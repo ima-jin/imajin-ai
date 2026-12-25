@@ -3,6 +3,9 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { boundSql, getPoolHealth, timeoutSetting, type PoolHealth } from './bounds';
 import { poolMax } from './pool';
+import { laneSql } from './lane-pool';
+import { LaneObserver } from './lane-observer';
+import { sampleKernelActivity } from './lane-activity';
 
 const CLIENT = Symbol.for('imajin.db.client');
 const CLIENT_URL = Symbol.for('imajin.db.client-url');
@@ -16,6 +19,11 @@ export interface DatabaseOptions {
   url: string;
   /** Owning process's documented allocation, not a pool-size override. */
   allocation?: number;
+}
+
+function processApplicationName(env: NodeJS.ProcessEnv): string {
+  const role = env.DB_POOL_APPLICATION_NAME;
+  return role === 'kernel-cron' ? `kernel:cron:${process.pid}` : `${role ?? 'imajin'}:request:${process.pid}`;
 }
 
 function getClient(options?: DatabaseOptions) {
@@ -38,6 +46,7 @@ function getClient(options?: DatabaseOptions) {
     const acquireMs = timeoutSetting(env, 'DB_ACQUIRE_TIMEOUT_MS', 10_000);
     const queryMs = timeoutSetting(env, 'DB_QUERY_TIMEOUT_MS', 40_000);
     const connection = {
+      application_name: processApplicationName(env),
       statement_timeout: timeoutSetting(env, 'DB_STATEMENT_TIMEOUT_MS', 30_000),
       idle_in_transaction_session_timeout: timeoutSetting(env, 'DB_IDLE_TRANSACTION_TIMEOUT_MS', 60_000),
     };
@@ -50,10 +59,14 @@ function getClient(options?: DatabaseOptions) {
     // postgres.js gives URL startup parameters precedence over connection.
     // Explicit runtime policy must win even when an old URL contains zero.
     Object.assign(client.options.connection, connection);
-    shared[CLIENT] = boundSql(client, {
+    const bounds = {
       acquireMs,
       queryMs,
-    });
+    };
+    const observed = env.DB_POOL_APPLICATION_NAME === 'kernel'
+      ? laneSql(client, bounds, new LaneObserver(() => sampleKernelActivity(url)))
+      : client;
+    shared[CLIENT] = boundSql(observed, bounds);
     shared[CLIENT_URL] = url;
   }
   return shared[CLIENT];

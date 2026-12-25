@@ -50,6 +50,7 @@ module.exports = {
         "NODE_ENV": "production",
         "RELAY_AUTHORITY": "registry.imajin.ai",
         "DB_POOL_MAX": process.env.KERNEL_DB_POOL_MAX ?? "5",
+        "DB_POOL_APPLICATION_NAME": "kernel",
         "VAULT_PATH": "~/.imajin/vault.prod.json"
       },
       "max_restarts": 10,
@@ -87,6 +88,7 @@ module.exports = {
       "env": {
         "NODE_ENV": "production",
         "DB_POOL_MAX": process.env.KERNEL_CRON_DB_POOL_MAX ?? "1",
+        "DB_POOL_APPLICATION_NAME": "kernel-cron",
         "CRON_BASE_URL": "http://127.0.0.1:7000"
       },
       "max_restarts": 10,

@@ -10,6 +10,14 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for('imajin.db.client-url'));
   vi.unstubAllEnvs(); vi.resetModules(); create.mockClear();
 });
+
+it('attributes the scheduler process without enabling listener admission on its one-slot pool', async () => {
+  vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
+  vi.stubEnv('DB_POOL_APPLICATION_NAME', 'kernel-cron');
+  vi.stubEnv('DB_POOL_MAX', '1');
+  const { getClient } = await import('../src/client');
+  expect(getClient().options.connection.application_name).toBe(`kernel:cron:${process.pid}`);
+});
 it('shares the raw pool with every Drizzle schema handle', async () => {
   vi.stubEnv('DATABASE_URL', 'postgres://localhost/runtime_test');
   const { createDb, getClient } = await import('../src/client');
@@ -48,7 +56,7 @@ it('configures bounded singleton pools with a conservative default of one', asyn
   expect(create).toHaveBeenCalledOnce();
   expect(create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
     max: 1, idle_timeout: 20, connect_timeout: 10,
-    connection: { statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000 },
+    connection: { application_name: `imajin:request:${process.pid}`, statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000 },
   }));
 });
 it('uses explicit server timeout overrides including zero for dedicated jobs', async () => {
@@ -58,7 +66,7 @@ it('uses explicit server timeout overrides including zero for dedicated jobs', a
   const { getClient } = await import('../src/client');
   getClient();
   expect(create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-    connection: { statement_timeout: 0, idle_in_transaction_session_timeout: 120000 },
+    connection: { application_name: `imajin:request:${process.pid}`, statement_timeout: 0, idle_in_transaction_session_timeout: 120000 },
   }));
 });
 it('rejects missing connection configuration', async () => {

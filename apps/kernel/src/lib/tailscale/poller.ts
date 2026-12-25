@@ -1,5 +1,6 @@
 import { createLogger } from '@imajin/logger';
 import { pollInventory } from './service';
+import { withDatabaseLane } from '@imajin/db/server';
 
 const log = createLogger('kernel');
 const runtime = globalThis as typeof globalThis & { tailscalePoller?: ReturnType<typeof setInterval> };
@@ -11,7 +12,7 @@ export function startTailnetPoller(poll = pollInventory): void {
   const tick = async () => {
     if (busy) return;
     busy = true;
-    try { await poll(); } catch { log.warn({}, 'Tailscale poll unavailable'); }
+    try { await withDatabaseLane('tailnet-poll', poll); } catch { log.warn({}, 'Tailscale poll unavailable'); }
     finally { busy = false; }
   };
   runtime.tailscalePoller = setInterval(() => { void tick(); }, 60_000);

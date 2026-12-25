@@ -1,3 +1,4 @@
+import { inDatabaseLane } from '@imajin/db/server';
 import { NextResponse, type NextRequest } from 'next/server';
 import { createLogger } from '@imajin/logger';
 import { corsHeaders } from '@/src/lib/kernel/cors';
@@ -8,7 +9,7 @@ import { resolveSessionCommandTarget } from '@/src/lib/jin/session-command-autho
 const log = createLogger('kernel');
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: NextRequest, props: { params: Promise<{ loopId: string }> }) {
+async function GETWork(request: NextRequest, props: { params: Promise<{ loopId: string }> }) {
   const cors = { ...corsHeaders(request), 'Cache-Control': 'no-store' };
   const gate = await gateOperator(request, cors, { detail: null });
   if ('response' in gate) return gate.response;
@@ -33,3 +34,5 @@ export async function GET(request: NextRequest, props: { params: Promise<{ loopI
 }
 
 export { corsOptions as OPTIONS } from '@/src/lib/kernel/cors';
+
+export const GET = inDatabaseLane('run-history', GETWork);

@@ -12,13 +12,16 @@
  * normal in-flight watch work; no arbitrary key-wide history is scanned.
  */
 import { getClient } from '@imajin/db';
+import { inDatabaseLane } from '@imajin/db/server';
 import { createLogger } from '@imajin/logger';
 import { forEachSequential } from '../async/sequential';
 import { redactLoopText } from '../loops/output-redaction';
 import { getAgentRun, listAgentRuns } from './dispatch';
 import { recordWarpRunUsage, WARP_INCURRED_SOURCE, WARP_INCURRED_SINCE, type WarpUsageObservation } from '../usage/warp-incurred';
+import { RetryBudget } from '../async/retry-budget';
 
 const log = createLogger('kernel:warp:usage-sweep');
+const rootRetries = new RetryBudget();
 export const WARP_USAGE_SETTLE_MS = 24 * 60 * 60 * 1000;
 
 function errorContext(err: unknown) {
@@ -27,6 +30,7 @@ function errorContext(err: unknown) {
     errorMessage: err instanceof Error ? redactLoopText(err.message).slice(0, 300) : '[redacted]',
   };
 }
+export const sweepWarpIncurredUsage = inDatabaseLane('warp-meter-replay', sweepWarpIncurredUsageWork);
 
 function observation(value: unknown): WarpUsageObservation | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -119,7 +123,10 @@ async function observeKernelRoots(now: Date): Promise<void> {
   await forEachSequential(rows, async (row) => {
     if (typeof row.principalDid !== 'string' || typeof row.runId !== 'string') return;
     try {
-      await observeRoot(row.principalDid, row.runId);
+      const observe = async () => { await observeRoot(row.principalDid, row.runId); return true; };
+      if (process.env.DB_POOL_APPLICATION_NAME === 'kernel') {
+        await rootRetries.run(JSON.stringify([row.principalDid, row.runId]), observe);
+      } else await observe();
     } catch (err) {
       log.warn({ ...errorContext(err), principalDid: row.principalDid, runId: row.runId }, 'Warp lifecycle usage observation unavailable; next sweep will retry');
     }
@@ -127,7 +134,7 @@ async function observeKernelRoots(now: Date): Promise<void> {
 }
 
 /** Recovery is independent of normal watch candidate/terminal-publish status. */
-export async function sweepWarpIncurredUsage(now: Date = new Date()): Promise<void> {
+async function sweepWarpIncurredUsageWork(now: Date = new Date()): Promise<void> {
   try {
     await replayTerminalObservations();
   } catch (err) {
