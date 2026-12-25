@@ -123,7 +123,8 @@ export async function getInstance(ownerDid: string, instanceId: string) {
   const latest = projectInstance(events);
   if (!latest || latest.payload.template === EXISTING_AGENT_TEMPLATE) throw new InstanceError('Instance not found', 404);
   events.sort((a, b) => a.payload.sequence - b.payload.sequence);
-  return { instance: instanceView(latest), events };
+  const { instanceRuntimeHistory } = await import('./instance-runtime');
+  return { instance: instanceView(latest), events, runtimeEvents: await instanceRuntimeHistory(instanceId) };
 }
 
 export async function transitionInstance(ownerDid: string, actorDid: string, instanceId: string, state: Exclude<InstanceState, 'created'>) {

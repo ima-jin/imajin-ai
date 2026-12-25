@@ -6,6 +6,8 @@
 
 export const ATTESTATION_TYPES = [
   'chat.instance.refused',
+  'instance.runtime.succeeded',
+  'instance.runtime.failed',
   'agent.employee.binding',
   'profile.ssh-key.added',
   'profile.ssh-key.removed',
@@ -382,6 +384,8 @@ export const MECHANICAL_ATTESTATION_TYPES = [
   'chat.instance.refused',
   'channel.link.requested',
   'channel.link.created',
+  'instance.runtime.succeeded',
+  'instance.runtime.failed',
   'connector.agent-key',
   'agent.employee.binding',
   'inference.channel-speaker',
