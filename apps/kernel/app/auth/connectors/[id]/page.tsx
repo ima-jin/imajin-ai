@@ -17,6 +17,7 @@ import { ActingConnectorDetail } from '../components/ActingConnectorDetail';
 import { ConnectorUsage } from '../components/ConnectorUsage';
 import { ConnectorSpendBurnDown } from '../components/ConnectorSpendBurnDown';
 import { AgentKeysSection } from '../components/AgentKeysSection';
+import { GithubPatSection } from '../components/GithubPatSection';
 
 export default function ConnectorDetailPage(props: Readonly<{ params: Promise<{ id: string }> }>) {
   const params = use(props.params);
@@ -54,6 +55,7 @@ export default function ConnectorDetailPage(props: Readonly<{ params: Promise<{ 
       </div>
 
       <ActingConnectorDetail entry={entry} />
+      {entry.id === 'github' && <GithubPatSection />}
 
       {/* Usage rollup (#1799) — attestations + signed connector actions, scoped
           to this connector's registered scope(s). Renders nothing until the
