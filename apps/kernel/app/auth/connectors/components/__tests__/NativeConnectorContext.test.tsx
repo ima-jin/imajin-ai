@@ -21,6 +21,12 @@ function status(scopes: string[]) {
 function transport() {
   return vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/auth/api/session') return Response.json(session);
+    if (url.startsWith('/connections/api/connectors/')) return Response.json({
+      ownerDid: 'did:personal', connections: [],
+    });
+    if (url.startsWith('/auth/api/grants/slot-references')) return Response.json({
+      ownerDid: 'did:personal', grants: [],
+    });
     const did = new Headers(options?.headers).get('x-acting-as');
     if (url === DISCONNECT) grants.set(did, []);
     else if (options?.method === 'POST') grants.set(did, JSON.parse(String(options.body)).scopes);
@@ -51,11 +57,12 @@ describe('native MCP selected identity', () => {
     await screen.findByText('media:read');
     expect(toggle().checked).toBe(did === ORG);
     if (did) expect(screen.getByText(/Managing Imajin MCP for/).textContent).toContain(ORG);
+    expect(screen.queryByRole('combobox', { name: 'Selected connection' }) !== null).toBe(!did);
     fireEvent.click(toggle());
     await waitFor(() => expect(toggle().checked).toBe(did !== ORG));
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect Imajin MCP' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Disconnect Imajin MCP' })).toBeNull());
-    const calls = fetch.mock.calls.filter(([url]) => url !== '/auth/api/session');
+    const calls = fetch.mock.calls.filter(([url]) => url.startsWith('/mcp/api/'));
     expect(calls.map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
       [STATUS, 'GET'], [STATUS, 'POST'], [DISCONNECT, 'POST'], [STATUS, 'GET'],
     ]);
@@ -117,7 +124,13 @@ describe('native MCP selected identity', () => {
     vi.stubGlobal('fetch', fetch);
     render(<ActingConnectorDetail entry={entry} />);
     await screen.findByText('media:read');
-    fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const respond = transport();
+    fetch.mockImplementation((url, init) => {
+      if ((url === STATUS && init?.method === 'POST') || url === DISCONNECT) {
+        return new Promise(resolve => { finish = resolve; });
+      }
+      return respond(url, init);
+    });
     if (operation === 'toggle') fireEvent.click(toggle());
     else fireEvent.click(screen.getByRole('button', { name: 'Disconnect Imajin MCP' }));
     await waitFor(() => expect(finish).toBeTypeOf('function'));

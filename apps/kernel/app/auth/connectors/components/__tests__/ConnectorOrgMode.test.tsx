@@ -92,6 +92,8 @@ describe('shared provider parity in org mode', () => {
       const fetch = providerTransport();
       render(<ConnectorDetail entry={entry} mode={mode()} />);
       await screen.findByRole('article', { name: `${entry.name} org service key` });
+      expect(screen.queryByRole('combobox', { name: 'Selected connection' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Add connection' })).toBeNull();
       if (entry.modelsRoute) expect(await screen.findByRole('combobox', { name: 'Default model' })).toBeDefined();
       if (entry.billingCredential) expect(screen.getByRole('region', { name: 'Billing (admin) key' })).toBeDefined();
       if (entry.settings) expect(await screen.findByLabelText(entry.settings.fields[0].label)).toBeDefined();
