@@ -5,7 +5,7 @@ import { createConnectorConnection, listConnectorRegistrations, readConnectorReg
 import { vaultFieldStatus } from '@/src/lib/vault/field-status';
 
 async function requireOwner(request: Request) {
-  const auth = await requireAuth(request, { service: 'github', allowMemberActAs: true });
+  const auth = await requireAuth(request, { service: 'github' });
   if ('error' in auth) return Response.json({ error: 'Authentication required' }, { status: auth.status });
   if (auth.identity.subtype !== 'human' || auth.identity.actingFor) {
     return Response.json({ error: 'A direct human owner session is required' }, { status: 403 });

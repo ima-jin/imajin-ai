@@ -46,6 +46,26 @@ it.each([null, 'did:imajin:org'])('seals a masked uncontrolled token and shows o
   expect(screen.getAllByRole('listitem')).toHaveLength(2);
 });
 
+it('pins removal to the verified acting org and ignores a late result after switching', async () => {
+  state.acting = 'did:imajin:org';
+  const fetch = await mount();
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  let finish!: (response: Response) => void;
+  fetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove PAT writer' }));
+  expect(fetch).toHaveBeenLastCalledWith('/github/api/disconnect?slot=writer&remove=true', {
+    method: 'POST', headers: { 'X-Acting-As': 'did:imajin:org' },
+  });
+  fetch.mockResolvedValueOnce(Response.json({ pats: [pat('personal')] }));
+  await act(async () => {
+    state.acting = null;
+    globalThis.dispatchEvent(new Event('imajin:acting-as-changed'));
+  });
+  await act(async () => { finish(Response.json({ connected: false })); });
+  expect(screen.getByText('personal')).toBeDefined();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
 it.each(['../bad', '', 'UPPER', 'x'.repeat(65)])('validates label %s before sending custody input', async label => {
   const fetch = await mount([]);
   const { form, token } = fill(label);

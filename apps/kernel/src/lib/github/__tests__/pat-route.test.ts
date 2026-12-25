@@ -25,13 +25,14 @@ it.each([undefined, 'did:imajin:org'])('seals a second labelled PAT under the ve
   const token = randomBytes(32).toString('hex');
   const response = await POST(request({ label: 'agent-two', token }));
   expect(response.status).toBe(201);
+  expect(auth).toHaveBeenCalledWith(expect.any(Request), { service: 'github' });
   expect(seal).toHaveBeenCalledWith(actingAs ?? 'did:imajin:human', token, 'agent-two');
   expect(create).toHaveBeenCalledWith(actingAs ?? 'did:imajin:human', 'github', 'agent-two', 'agent-two');
   expect(record).toHaveBeenCalledWith({
     ownerDid: actingAs ?? 'did:imajin:human', provider: 'github', slot: 'agent-two',
     sealedKeyField: `github-pat:${actingAs ?? 'did:imajin:human'}:agent-two`,
   });
-  expect(await response.text()).not.toContain(token);
+  expect(await response.json()).toEqual({ label: 'agent-two', audienceDid: 'did:imajin:github-pat:agent-two' });
 });
 it.each([
   { error: 'denied', status: 401 },
@@ -46,6 +47,8 @@ it.each([
   {}, { label: 'writer', token: '' }, { label: 1, token: 'synthetic' },
   { label: '../other', token: 'synthetic' }, { label: '', token: 'synthetic' },
   { label: 'writer', token: 'x'.repeat(4097) },
+  { label: 'UPPER', token: 'synthetic' }, { label: 'a'.repeat(65), token: 'synthetic' },
+  { label: 'writer', token: 1 }, { label: 'writer', token: null },
 ])('refuses invalid custody input %#', async body => {
   expect((await POST(request(body))).status).toBe(400);
   expect(seal).not.toHaveBeenCalled();
@@ -123,4 +126,11 @@ it('returns an empty list and a generic error on failed metadata reads', async (
   const response = await GET(request({}));
   expect(response.status).toBe(503);
   expect(await response.text()).not.toContain('internal details');
+});
+
+it('accepts label and token length boundaries and rejects malformed JSON', async () => {
+  const label = 'a'.repeat(64);
+  const token = randomBytes(2048).toString('hex');
+  expect((await POST(request({ label, token }))).status).toBe(201);
+  expect((await POST(new Request('https://kernel.test/github/api/pats', { method: 'POST', body: '{' }))).status).toBe(400);
 });
