@@ -3,7 +3,8 @@ info:
   title: imajin github
   version: "1.0.0"
   description: >-
-    GitHub OAuth connections. Omitted slot selectors mean primary; BYO config,
+    GitHub OAuth connections, labelled PATs and organization App installations.
+    Omitted slot selectors mean primary; BYO config,
     tokens and grants are isolated per slot. App-owned configuration is shared
     from primary without sharing its token or grants. Connection labels and
     account emails are listed and edited through the connections service.
@@ -25,6 +26,11 @@ components:
       schema: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$", default: primary }
       description: Stable connection slot, never a display label.
   schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
     ScopeStatus:
       type: object
       properties:
@@ -36,9 +42,176 @@ components:
         credentialPending: { type: boolean }
         flow: { type: [string, "null"], enum: [device, authorization_code, null] }
 paths:
+  /api/pats:
+    post:
+      operationId: githubSealPat
+      summary: Seal a labelled fine-grained PAT under the caller's DID
+      description: >-
+        Requires a direct human owner session; non-human and acting-for callers
+        receive 403. The PAT is sealed under the caller's verified acting DID:
+        the personal DID in personal context, or the authorized org DID selected
+        by x-acting-as in org context, never the raw personal session DID instead.
+        The token is never returned. The label is supplied in the JSON body,
+        not a slot query parameter.
+        Bind an agent grant with github:read and/or github:write to exactly one
+        PAT using audience {"type":"dids","values":["did:imajin:github-pat:<label>"]}.
+        The fine-grained PAT is the permission set; use a separate PAT for finer
+        control, not grant-side permission lists. GitHub enforces what the PAT
+        allows. github:actions is a never-class scope and cannot take effect;
+        it does not enable workflow access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, token]
+              properties:
+                label:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  pattern: "^[a-z0-9][a-z0-9_-]{0,63}$"
+                  description: 1–64 lowercase letters, digits, hyphens or underscores; must start with a letter or digit.
+                token: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
+      responses:
+        "201":
+          description: PAT sealed; identifiers only, never the token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [label, audienceDid]
+                additionalProperties: false
+                properties:
+                  label: { type: string }
+                  audienceDid:
+                    type: string
+                    description: "did:imajin:github-pat:<label>, using the submitted label."
+                    example: did:imajin:github-pat:agent-two
+        "400":
+          description: >-
+            label and token are required (missing/non-string fields, empty token
+            or token over 4096 characters); Invalid PAT label (label violates the
+            pattern); PAT storage unavailable (malformed JSON, storage or other
+            unexpected failure). Exceptions do not expose credentials.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: A direct human owner session is required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/installations:
+    get:
+      operationId: githubInstallationStatus
+      summary: Read non-secret status for an organization App installation
+      description: >-
+        Requires a direct human session acting as an organization with current
+        owner/admin membership and github service authority. Personal,
+        non-human, acting-for and Authorization-header callers are refused.
+        Status uses the verified acting org DID, never the personal session DID,
+        and never unseals credentials.
+      parameters:
+        - $ref: "#/components/parameters/slot"
+      responses:
+        "200":
+          description: Organization and exact-slot status only
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ownerDid, slot, credentialStatus, activeScopes, canManage]
+                additionalProperties: false
+                properties:
+                  ownerDid: { type: string }
+                  slot: { type: string }
+                  credentialStatus: { type: string, enum: [absent, ready, pending-grant, unverifiable] }
+                  activeScopes: { type: array, items: { type: string } }
+                  canManage: { type: boolean, const: true }
+        "400": { description: Installation status unavailable (including invalid slot or unexpected failure) }
+        "401": { description: Authentication required }
+        "403": { description: "Human session required, or act as an organization with a current owner or admin session" }
+        default: { description: Authentication required; other shared auth refusal statuses are preserved }
+    post:
+      operationId: githubSealInstallation
+      summary: Seal GitHub App credentials for the verified acting organization
+      description: >-
+        Uses the same direct human org owner/admin gate as GET; personal,
+        non-human, acting-for and Authorization-header callers are refused.
+        Validates the App's live, unsuspended Organization installation before
+        sealing under the verified acting org DID. Records a requested
+        connector.org-held attestation and connector registration with the
+        loading human's provenance, never the private key. The slot comes from
+        the JSON body and defaults to primary, not from the query string.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appId, installationId, privateKeyPem]
+              properties:
+                appId: { type: string, pattern: "^[1-9]\\d{0,19}$" }
+                installationId: { type: string, pattern: "^[1-9]\\d{0,19}$" }
+                privateKeyPem:
+                  type: string
+                  maxLength: 16384
+                  writeOnly: true
+                  description: Parseable RSA private key with a modulus of at least 2048 bits.
+                slot: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$", default: primary }
+      responses:
+        "201":
+          description: Organization installation sealed; identifiers only
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [slot, audienceDid]
+                additionalProperties: false
+                properties:
+                  slot: { type: string }
+                  audienceDid:
+                    type: string
+                    description: "did:imajin:github-installation:<slot>, using the selected slot."
+        "400":
+          description: >-
+            Valid appId, installationId, privateKeyPem and slot required (invalid
+            credential or non-string slot); Invalid connection slot; GitHub
+            installation setup unavailable (malformed JSON, audit, provider,
+            storage or registration failure). Exceptions do not expose credentials.
+        "401": { description: Authentication required }
+        "403": { description: "Human session required, or act as an organization with a current owner or admin session" }
+        default: { description: Authentication required; other shared auth refusal statuses are preserved }
+  /api/spec:
+    get:
+      security: []
+      operationId: githubSpec
+      summary: Read this GitHub service OpenAPI specification without authentication
+      responses:
+        "200":
+          description: GitHub service specification
+          content:
+            text/yaml:
+              schema: { type: string }
   /api/configure:
     parameters:
       - $ref: "#/components/parameters/slot"
+    options:
+      security: []
+      operationId: githubConfigurePreflight
+      summary: CORS preflight for GitHub configuration
+      responses:
+        "204": { description: Empty CORS preflight response }
     post:
       operationId: githubConfigure
       summary: Seal BYO OAuth config for the selected connection
@@ -158,12 +331,18 @@ paths:
         "400": { description: Invalid slot }
         "401": { description: Not authenticated }
         "404": { description: Connection not found for the authenticated owner }
-        "403": { description: Owner countersign required for agents, or insufficient current group/service authority }
+        "403": { description: "Owner countersign required for agents, or insufficient current group/service authority" }
         "409": { description: Primary connection cannot be removed }
         "503": { description: Removal unavailable; safe to retry }
   /api/scope-manifest:
     parameters:
       - $ref: "#/components/parameters/slot"
+    options:
+      security: []
+      operationId: githubScopeManifestPreflight
+      summary: CORS preflight for the GitHub scope manifest
+      responses:
+        "204": { description: Empty CORS preflight response }
     get:
       operationId: githubScopeManifestStatus
       summary: Read credential and scope status for this slot only
