@@ -137,6 +137,39 @@ describe('#1604 — live connectors render a setable card, not "Coming soon"', (
   });
 });
 
+describe('GitHub OAuth workflow permission notice', () => {
+  function renderGithub(oauthWorkflowPermission: string | null) {
+    installFetch({
+      '/github/api/scope-manifest': {
+        manifestAssetId: null, activeScopes: ['github:read', 'github:write'],
+        validScopes: ['github:read', 'github:write'], configSealed: true,
+        tokenSealed: true, flow: 'authorization_code', oauthWorkflowPermission,
+      },
+    });
+    render(<ConnectorDetail entry={entryFor('github')} />);
+  }
+
+  it('warns on repo-only OAuth without blocking existing grants or reconnect', async () => {
+    renderGithub('missing');
+    expect(await screen.findByText(/missing GitHub's workflow permission/)).toBeDefined();
+    expect(screen.getByText(/Existing repository access still works/)).toBeDefined();
+    expect(screen.getByRole('link', { name: 'Reconnect' }).getAttribute('href')).toContain('/github/api/connect');
+    expect((screen.getByRole('checkbox', { name: /Read/ }) as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('reports unverifiable legacy scope metadata without claiming permission is missing', async () => {
+    renderGithub('unknown');
+    expect(await screen.findByText(/workflow permission could not be verified/)).toBeDefined();
+    expect(screen.queryByText(/missing GitHub's workflow permission/)).toBeNull();
+  });
+
+  it.each(['granted', null])('does not show an OAuth warning for %s (workflow granted or PAT-only)', async permission => {
+    renderGithub(permission);
+    await screen.findByText('Account connected');
+    expect(screen.queryByText(/missing GitHub's workflow permission|workflow permission could not be verified/)).toBeNull();
+  });
+});
+
 // ── Credential sealing ────────────────────────────────────────────────────────
 
 describe('sealing a credential', () => {
