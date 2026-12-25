@@ -24,7 +24,8 @@ export interface MlIsolationPolicy {
 
 export interface MlStartSpec {
   name: string;
-  host: '192.168.1.234';
+  /** Logical placement; the trusted provisioning backend owns connection details. */
+  host: 'imajin-ml';
   instance: MlInstance;
   isolation: MlIsolationPolicy;
   rendered: RenderedTree;
@@ -88,7 +89,7 @@ export async function applyMlLifecycle(
   const rendered = instance.harness === 'nanoclaw'
     ? renderNanoClaw(envelope) : renderOpenClaw(envelope, { kernelBaseUrl: host.kernelBaseUrl });
   await host.ensureOne({
-    name, host: '192.168.1.234',
+    name, host: 'imajin-ml',
     instance: { instanceId: instance.instanceId, ownerDid: instance.ownerDid, agentDid: instance.agentDid,
       handle: instance.handle, template: instance.template, harness: instance.harness },
     isolation, rendered,
