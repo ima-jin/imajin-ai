@@ -21,6 +21,11 @@ export interface DatabaseOptions {
   allocation?: number;
 }
 
+function processApplicationName(env: NodeJS.ProcessEnv): string {
+  const role = env.DB_POOL_APPLICATION_NAME;
+  return role === 'kernel-cron' ? `kernel:cron:${process.pid}` : `${role ?? 'imajin'}:request:${process.pid}`;
+}
+
 function getClient(options?: DatabaseOptions) {
   if (options && !options.url) throw new Error('DATABASE_URL is not configured');
   if (options && shared[CLIENT] && shared[CLIENT_URL] !== options.url) {
@@ -41,8 +46,7 @@ function getClient(options?: DatabaseOptions) {
     const acquireMs = timeoutSetting(env, 'DB_ACQUIRE_TIMEOUT_MS', 10_000);
     const queryMs = timeoutSetting(env, 'DB_QUERY_TIMEOUT_MS', 40_000);
     const connection = {
-      application_name: env.DB_POOL_APPLICATION_NAME === 'kernel-cron'
-        ? `kernel:cron:${process.pid}` : `${env.DB_POOL_APPLICATION_NAME ?? 'imajin'}:request:${process.pid}`,
+      application_name: processApplicationName(env),
       statement_timeout: timeoutSetting(env, 'DB_STATEMENT_TIMEOUT_MS', 30_000),
       idle_in_transaction_session_timeout: timeoutSetting(env, 'DB_IDLE_TRANSACTION_TIMEOUT_MS', 60_000),
     };

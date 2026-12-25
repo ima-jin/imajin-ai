@@ -58,7 +58,7 @@ export class LaneAdmission {
       released = true;
       this.active--;
       this.lanes.delete(lane);
-      for (const wake of [...this.waiters]) wake();
+      for (const wake of this.waiters) wake();
     };
   }
 }
