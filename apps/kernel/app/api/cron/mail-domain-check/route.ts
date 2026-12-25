@@ -1,9 +1,10 @@
+import { inDatabaseLane } from '@imajin/db/server';
 import { requireCronAuth } from '@/src/cron/auth';
 import { pollMailDomains } from '@/src/lib/mail/postal-domains';
 import { mailDomainErrorResponse } from '@/src/lib/mail/domain-http';
 
 export const dynamic = 'force-dynamic';
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const denied = await requireCronAuth(request);
   if (denied) return denied;
   try {
@@ -12,3 +13,5 @@ export async function GET(request: Request) {
     return mailDomainErrorResponse(error);
   }
 }
+
+export const GET = inDatabaseLane('cron', handleGet);

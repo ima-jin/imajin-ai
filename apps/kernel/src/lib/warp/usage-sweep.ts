@@ -12,6 +12,7 @@
  * normal in-flight watch work; no arbitrary key-wide history is scanned.
  */
 import { getClient } from '@imajin/db';
+import { inDatabaseLane } from '@imajin/db/server';
 import { createLogger } from '@imajin/logger';
 import { forEachSequential } from '../async/sequential';
 import { redactLoopText } from '../loops/output-redaction';
@@ -27,6 +28,7 @@ function errorContext(err: unknown) {
     errorMessage: err instanceof Error ? redactLoopText(err.message).slice(0, 300) : '[redacted]',
   };
 }
+export const sweepWarpIncurredUsage = inDatabaseLane('warp-meter-replay', sweepWarpIncurredUsageWork);
 
 function observation(value: unknown): WarpUsageObservation | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -127,7 +129,7 @@ async function observeKernelRoots(now: Date): Promise<void> {
 }
 
 /** Recovery is independent of normal watch candidate/terminal-publish status. */
-export async function sweepWarpIncurredUsage(now: Date = new Date()): Promise<void> {
+async function sweepWarpIncurredUsageWork(now: Date = new Date()): Promise<void> {
   try {
     await replayTerminalObservations();
   } catch (err) {

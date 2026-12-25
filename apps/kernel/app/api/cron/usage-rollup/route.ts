@@ -1,3 +1,4 @@
+import { inDatabaseLane } from '@imajin/db/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLogger } from '@imajin/logger';
 import { runUsageRollup, previousUtcDayWindow } from '@/src/lib/usage/rollup';
@@ -25,7 +26,7 @@ export const dynamic = 'force-dynamic';
  * via `runUsageRollup` — see apps/kernel/src/lib/usage/rollup.ts for the
  * grouping/idempotency details.
  */
-export async function GET(request: NextRequest) {
+async function handleGet(request: NextRequest) {
   // Fail closed (#2550): 503 when CRON_SECRET is unset, 401 on a wrong bearer.
   const denied = await requireCronAuth(request);
   if (denied) return denied;
@@ -54,3 +55,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
+
+export const GET = inDatabaseLane('cron', handleGet);

@@ -10,10 +10,13 @@ import { createLogger } from '@imajin/logger';
 import { forEachSequential } from '@/src/lib/async/sequential';
 import { registryServiceUrl, hasRegistryServiceUrl } from '@imajin/config';
 import { deferAfterCommit } from '@imajin/db';
+import { withDatabaseLane } from '@imajin/db/server';
+import { RetryBudget } from '@/src/lib/async/retry-budget';
 import { internalFetch } from '../../../../../packages/auth/src/internal-fetch.cjs';
 import { recordChainEmitResult } from './chain-emit-health';
 
 const log = createLogger('kernel');
+const emissionRetries = new RetryBudget();
 
 /**
  * Ingest a DFOS chain log into the relay.
@@ -304,7 +307,9 @@ export async function createAttestationEntry(params: {
   if (deferAfterCommit(() => createAttestationEntry(params))) return true;
   let ok = false;
   try {
-    ok = await appendAttestationEntry(params);
+    const append = () => withDatabaseLane('dfos-emit', () => appendAttestationEntry(params));
+    const key = `${params.issuer_did}:${params.subject_did}:${params.type}:${params.issued_at.getTime()}`;
+    ok = process.env.DB_POOL_APPLICATION_NAME === 'kernel' ? await emissionRetries.run(key, append) : await append();
     return ok;
   } catch {
     log.error({}, 'createAttestationEntry: preflight failed');

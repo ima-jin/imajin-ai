@@ -48,7 +48,7 @@ it('configures bounded singleton pools with a conservative default of one', asyn
   expect(create).toHaveBeenCalledOnce();
   expect(create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
     max: 1, idle_timeout: 20, connect_timeout: 10,
-    connection: { statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000 },
+    connection: { application_name: `imajin:request:${process.pid}`, statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000 },
   }));
 });
 it('uses explicit server timeout overrides including zero for dedicated jobs', async () => {
@@ -58,7 +58,7 @@ it('uses explicit server timeout overrides including zero for dedicated jobs', a
   const { getClient } = await import('../src/client');
   getClient();
   expect(create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-    connection: { statement_timeout: 0, idle_in_transaction_session_timeout: 120000 },
+    connection: { application_name: `imajin:request:${process.pid}`, statement_timeout: 0, idle_in_transaction_session_timeout: 120000 },
   }));
 });
 it('rejects missing connection configuration', async () => {

@@ -26,6 +26,7 @@
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
+    process.env.DB_POOL_APPLICATION_NAME ??= 'kernel';
     await import('@imajin/logger/db');
     const { registerKernelSessionResolver } = await import('@/src/lib/auth/session-resolver');
     registerKernelSessionResolver();

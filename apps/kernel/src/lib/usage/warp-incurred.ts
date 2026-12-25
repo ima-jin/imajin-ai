@@ -11,15 +11,18 @@
  */
 import { createHash } from 'node:crypto';
 import { getClient } from '@imajin/db';
+import { inDatabaseLane } from '@imajin/db/server';
 import { createLogger } from '@imajin/logger';
 import type { WarpRunUsage } from '@/src/lib/warp/dispatch';
 import { readWarpCreditRate, type WarpCreditRate } from './warp-credit-rate';
+import { RetryBudget } from '../async/retry-budget';
 export { WARP_CREDIT_RATE_CONFIG } from './warp-credit-rate';
 
 const log = createLogger('kernel:usage:warp-incurred');
 export const WARP_INCURRED_SOURCE = 'adapter:warp';
 export const WARP_INCURRED_SINCE = '2026-10-19T00:00:00.000Z';
 const RESOURCE = 'external:warp/run';
+const retries = new RetryBudget();
 
 export interface WarpUsageObservation {
   runId: string;
@@ -29,6 +32,13 @@ export interface WarpUsageObservation {
   parentRunId: string | null;
   requestUsage: WarpRunUsage | null;
 }
+
+export const recordWarpRunUsage = inDatabaseLane('warp-meter-replay', (principalDid: string, run: WarpUsageObservation) => {
+  // Test/build and non-kernel consumers do not enable the kernel runtime policy.
+  if (process.env.DB_POOL_APPLICATION_NAME !== 'kernel') return recordWarpRunUsageWork(principalDid, run);
+  const key = createHash('sha256').update(JSON.stringify([principalDid, run.runId, run.requestUsage])).digest('hex');
+  return retries.run(key, () => recordWarpRunUsageWork(principalDid, run));
+});
 
 function safeUsageComponents(usage: WarpRunUsage | null) {
   const safe = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
@@ -77,7 +87,7 @@ async function publishChange(principalDid: string, run: WarpUsageObservation, ro
 }
 
 /** Fail-open for completion; durable lifecycle replay retries failed writes. */
-export async function recordWarpRunUsage(principalDid: string, run: WarpUsageObservation): Promise<boolean> {
+async function recordWarpRunUsageWork(principalDid: string, run: WarpUsageObservation): Promise<boolean> {
   const credits = warpRunCredits(run);
   const createdAt = new Date(run.createdAt ?? '');
   if (!['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(run.state ?? '') || !run.runId || !Number.isFinite(createdAt.getTime())

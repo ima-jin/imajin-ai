@@ -109,6 +109,7 @@ export default defineConfig({
       { find: '@imajin/logger', replacement: resolve(__dirname, 'packages/logger/src/index.ts') },
       { find: '@imajin/money', replacement: resolve(__dirname, 'packages/money/src/index.ts') },
       { find: '@imajin/vault-core', replacement: resolve(__dirname, 'packages/vault-core/src/index.ts') },
+      { find: '@imajin/db/server', replacement: resolve(__dirname, 'packages/db/src/server.ts') },
       { find: '@imajin/db', replacement: resolve(__dirname, 'packages/db/src/index.ts') },
       { find: '@imajin/fair/react', replacement: resolve(__dirname, 'packages/fair/src/react.ts') },
       { find: '@imajin/fair', replacement: resolve(__dirname, 'packages/fair/src/index.ts') },

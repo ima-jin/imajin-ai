@@ -1,3 +1,4 @@
+import { inDatabaseLane } from '@imajin/db/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLogger } from '@imajin/logger';
 import { requireCronAuth } from '@/src/cron/auth';
@@ -6,7 +7,7 @@ import { recheckDomains } from '@/src/lib/domains/service';
 export const dynamic = 'force-dynamic';
 const log = createLogger('kernel:domains');
 
-export async function GET(request: NextRequest) {
+async function handleGet(request: NextRequest) {
   const denied = await requireCronAuth(request);
   if (denied) return denied;
   try {
@@ -16,3 +17,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Domain recheck failed' }, { status: 500 });
   }
 }
+
+export const GET = inDatabaseLane('cron', handleGet);

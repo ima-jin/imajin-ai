@@ -1,3 +1,4 @@
+import { inDatabaseLane } from '@imajin/db/server';
 /**
  * Warp Cloud Agent dispatch client (#1428).
  *
@@ -2633,7 +2634,7 @@ async function publishRunStillRunning(
  * Returns a promise that resolves when the watch is done, so callers that *do*
  * care (tests, a future synchronous "dispatch and wait") can await it.
  */
-export async function watchRun(
+async function watchRunWork(
   principalDid: string,
   runId: string,
   options: WatchRunOptions = {},
@@ -2707,3 +2708,5 @@ export async function watchRun(
     log.error({ err: String(err), principalDid, runId }, 'Warp run watch failed');
   }
 }
+
+export const watchRun = inDatabaseLane('warp-watch', watchRunWork);

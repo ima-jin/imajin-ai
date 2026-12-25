@@ -1,3 +1,4 @@
+import { inDatabaseLane } from '@imajin/db/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLogger } from '@imajin/logger';
 import { listActiveGrantConnections } from '@/src/lib/quickbooks/connector';
@@ -45,7 +46,7 @@ async function reconcileOwner(ownerDid: string, slot: string): Promise<OwnerReco
  * active `quickbooks:read` grant and calls `settlePaidInvoices` for each, so
  * a paid invoice is never stuck waiting on a webhook that never arrives.
  */
-export async function GET(request: NextRequest) {
+async function handleGet(request: NextRequest) {
   // Fail closed (#2550): 503 when CRON_SECRET is unset, 401 on a wrong bearer.
   const denied = await requireCronAuth(request);
   if (denied) return denied;
@@ -74,3 +75,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
+
+export const GET = inDatabaseLane('cron', handleGet);

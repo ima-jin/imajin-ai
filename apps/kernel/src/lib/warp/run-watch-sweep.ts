@@ -1,3 +1,4 @@
+import { inDatabaseLane } from '@imajin/db/server';
 /**
  * Scheduled fallback for the Warp run watch (#1838).
  *
@@ -482,7 +483,7 @@ async function checkOneRun(candidate: InFlightRun, outcome: SweepOutcome, lookba
  * counted in `errors` and logged, and the sweep moves on to the rest; the
  * next tick tries it again.
  */
-export async function sweepInFlightWarpRuns(
+async function sweepInFlightWarpRunsWork(
   options: { lookbackMs?: number } = {},
 ): Promise<SweepOutcome> {
   const lookbackMs = options.lookbackMs ?? SWEEP_LOOKBACK_MS;
@@ -517,3 +518,5 @@ export async function sweepInFlightWarpRuns(
   await recoverIncurredUsage();
   return outcome;
 }
+
+export const sweepInFlightWarpRuns = inDatabaseLane('warp-watch', sweepInFlightWarpRunsWork);
