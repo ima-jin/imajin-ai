@@ -36,7 +36,7 @@ it.each(['nanoclaw', 'openclaw'] as const)('renders the selected template and %s
   expect(containers.size).toBe(1);
   expect(host.resolveTemplate).toHaveBeenCalledWith(instance.template, instance.ownerDid);
   const [spec] = [...containers.values()];
-  expect(spec.host).toBe('192.168.1.234');
+  expect(spec.host).toBe('imajin-ml');
   expect(spec.isolation).toEqual(host.isolation);
   expect(spec.rendered.harness).toBe(harness);
   const files = JSON.stringify(spec.rendered.files);
