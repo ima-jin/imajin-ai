@@ -93,11 +93,13 @@ export function GithubPatSection() {
       <h2 className="text-lg font-semibold text-white">Add a fine-grained PAT</h2>
       <p className="text-sm text-gray-400">OAuth is the primary connection. For least-privilege agent access, seal a separate fine-grained PAT with only the repositories and permissions it needs.</p>
       <form onSubmit={event => { void seal(event); }} className="space-y-3">
-        <label className="block text-sm text-gray-300">PAT label
+        <label className="block text-sm text-gray-300">
+          <span className="block">PAT label</span>
           <input name="label" required maxLength={64} pattern="[a-z0-9][a-z0-9_\-]{0,63}" disabled={busy} className={inputClass} />
         </label>
         <p className="text-xs text-gray-400">Use 1–64 lowercase letters, numbers, hyphens or underscores. Use a separate slot to avoid sharing its disconnect lifecycle with OAuth.</p>
-        <label className="block text-sm text-gray-300">Fine-grained token
+        <label className="block text-sm text-gray-300">
+          <span className="block">Fine-grained token</span>
           <input name="token" type="password" required maxLength={4096} autoComplete="off" spellCheck={false} disabled={busy} className={inputClass} />
         </label>
         <button type="submit" disabled={busy} className={buttonClass}>{busy ? 'Saving…' : 'Seal PAT'}</button>
