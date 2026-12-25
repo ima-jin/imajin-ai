@@ -1,10 +1,13 @@
 # Postgres connection budget
 
+Fleet rollout acceptance requires deployed-app health and host-wide capacity evidence.
+
 The core pool policy and supported server/browser consumer entries are
 implemented in this source. The [DB consumer guide](../../packages/db/README.md)
 defines patched Next-14 support, vault URL initialization and allocation checks.
-Registry publication and extracted-app locked adoption remain rollout work.
-The fleet table below is a target allocation,
+The normal reviewed release published `@ima-jin/db@0.9.6`; all nine extracted
+apps declare `^0.9.6` with registry-backed locks and use its supported entries.
+The fleet table below remains a target allocation,
 not a statement that independently deployed apps already enforce it.
 
 The shared server has `max_connections = 100`, including 3 reserved slots:
@@ -60,9 +63,10 @@ initialization (without creating a client) and the actual driver maximum
 afterward; its checkout-age and liveness behavior are otherwise unchanged.
 
 Each app process reads its own non-secret **`DB_POOL_MAX`**, default **1**.
-Only integer strings **1–5** are accepted; empty, zero, negative, fractional,
-and larger values fail before opening a client. Do not increase an app's
-allocation merely because the shared parser permits a value up to five:
+The shared parser accepts integer strings **1–5**; empty, zero, negative,
+fractional and larger values fail before opening a client. Extracted apps
+add `allocation: 1`, so even otherwise-valid overrides **2–5** fail closed.
+Do not increase an app's allocation merely because the shared parser permits five:
 update this table, its regression test, and the owning deployment together.
 
 Kernel PM2 maps `KERNEL_DB_POOL_MAX` (default **5**) into the listener's
@@ -145,20 +149,27 @@ every remaining timeout. These live checks are intentionally not run from CI.
 The remaining extracted-app acceptance is tracked as native sub-issue
 [#3598](https://github.com/ima-jin/imajin-ai/issues/3598) of #3358.
 
-This is the target allocation after consuming the updated shared package,
-not a claim that old running binaries or npm releases already enforce it.
-Fixready and karaoke already import `@ima-jin/db`; scorecard needs its raw
-client replaced in its owning repository. Older published versions keep
-their old pool settings until the normal reviewed release publishes this
-implementation and app lockfiles are updated through their owning repos.
-Do not copy package code, hand-publish, change release versions, or claim the
-60-connection allocation is in force before that rollout.
+The reviewed consumer implementations, locked installs, production builds,
+allocation/timeout/singleton tests, and per-repo raw-client CI guards landed in:
+- [scorecard PR #7](https://github.com/ima-jin/imajin-scorecard/pull/7)
+- [fixready PR #33](https://github.com/ima-jin/imajin-fixready/pull/33)
+- [karaoke PR #11](https://github.com/ima-jin/imajin-karaoke/pull/11)
+- [coffee PR #32](https://github.com/ima-jin/coffee/pull/32)
+- [dykil PR #30](https://github.com/ima-jin/dykil/pull/30)
+- [events PR #81](https://github.com/ima-jin/events/pull/81)
+- [learn PR #32](https://github.com/ima-jin/learn/pull/32)
+- [links PR #15](https://github.com/ima-jin/links/pull/15)
+- [market PR #40](https://github.com/ima-jin/market/pull/40)
 
-The extracted app repos own their DB initialization and deployments. Some
-other apps still construct their own single-connection clients after vault
-boot; their one-connection allocations are counted above, but shared timeout
-standardization there remains cross-repository work. Never replace vault
-configuration with a `DATABASE_URL` env fallback to simplify that work.
+The extracted repos still own their deployments. A merged lockfile is not
+evidence of installed dependencies, a successful build or a restarted process.
+In particular, an old `node_modules` can lack `@ima-jin/db/server` despite a
+correct lockfile. [Kernel PR #3736](https://github.com/ima-jin/imajin-ai/pull/3736)
+adds lockfile-change installation and foreign-lock rejection to the dev deploy.
+Keep npm consumers on `npm ci` and pnpm consumers on frozen pnpm installs.
+Never suppress peers, upgrade Next 14 as a pool-only change, hand-publish,
+or replace vault configuration with a `DATABASE_URL` env fallback.
+Dykil remains request-time DB-free; its one reserved slot is conservative.
 
 Before increasing replicas, enabling another DB sink, adding an app, or
 changing a pool override, recalculate the combined host-wide budget and keep
@@ -167,15 +178,76 @@ processes, not blue/green full-fleet overlap. At most four DB-capable build
 workers and two maintenance tools may run against this server concurrently.
 Stop unused local dev processes rather than silently oversubscribing.
 
-After the normal reviewed deployment, Jin checks (no acting identity):
-`GET http://127.0.0.1:3000/api/health?liveness=1` and
-`GET http://127.0.0.1:7000/api/health?liveness=1` return HTTP 200.
-For each independently deployed app, its root URL must return HTTP 200.
-Using an operator database session without printing its connection string,
-run `SHOW max_connections` (100), `SHOW superuser_reserved_connections` (3),
-and `SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'`
-(at most 77 during the admitted workload). Check scheduler logs for
-`db.reaper-failed` and `db.reaper-close-failed` (neither expected).
+### Post-merge verification
+
+After the normal reviewed merge/deployment, run from the kernel checkout as
+the PM2 owner (no signed-in user, acting identity, session headers or body):
+
+```sh
+node scripts/check-extracted-app-rollout.mjs apps dev
+node scripts/check-extracted-app-rollout.mjs apps prod
+```
+
+Run each command on the host/user owning that environment's nine processes.
+It reads PM2's inventory internally without printing environments; never save
+or paste raw `pm2 jlist`. It requires exactly one online fork for each expected
+app, no PM2 pool override other than `1`, matching manifest/lock/installed
+0.9.6+ patch versions, no foreign lockfile, a nonempty production `BUILD_ID`,
+a build after dependency installation and a restart after that build.
+It reads the **built** `routes-manifest.json` for the deployed `basePath` and
+uses PM2's `PORT` to issue only loopback GETs, without following redirects:
+
+| App | Path after built basePath | HTTP 200 response |
+| --- | --- | --- |
+| scorecard | `/api/health` | JSON `status: "ok"`, `service: "scorecard"`, timestamp |
+| fixready | `/` | `text/html` (no `/api/health` route exists) |
+| karaoke | `/` | `text/html` (no `/api/health` route exists) |
+| coffee | `/api/health` | JSON `status: "ok"`, `service: "coffee"`, timestamp, `claimed: true` |
+| dykil | `/api/health` | JSON `status: "ok"`, `service: "dykil"`, timestamp, `claimed: true` |
+| events | `/api/health` | JSON `status: "ok"`, `service: "imajin-events"`, timestamp, `claimed: true` |
+| learn | `/api/health` | JSON `status: "ok"`, `service: "learn"`, timestamp, `claimed: true` |
+| links | `/api/health` | JSON `status: "ok"`, `service: "links"`, timestamp, `claimed: true` |
+| market | `/api/health` | JSON `status: "ok"`, `service: "market"`, timestamp, `claimed: true` |
+
+Expect exit 0, `ok: true` and nine successful results. The two HTML checks
+prove page availability only, not a DB round-trip; several JSON routes are
+also boot/identity checks rather than DB probes. No app page behavior changes
+are needed to verify the existing contracts. File timestamps are deployment
+ordering checks, not cryptographic build provenance.
+
+Using an existing protected libpq operator service/passfile aimed at the
+**shared Postgres server**, without a URL/password argument or printing
+credentials, run:
+
+```sh
+node scripts/check-extracted-app-rollout.mjs capacity
+```
+
+This opens one bounded, read-only, non-interactive `psql` session. Expect exit
+0, `ok: true`, `maxConnections: 100`, `superuserReserved: 3`, `roleReserved: 0`,
+`usable: 97`, `ceiling: 77`, `configuredTarget: 60`, and
+`clientConnections <= 77`. The count includes active **and idle** client
+backends across **all databases and hosts**, excluding the verifier's own
+single connection. Reserved-connection setting drift fails rather than
+silently changing the budget.
+
+These results are **not a fleet-wide enforcement certificate**. A low
+connection snapshot is not a configured worst-case proof: separately confirm
+the table's kernel listener/cron overrides, independent reapers, optional sinks,
+all hosts/replicas and build/maintenance concurrency. An absent PM2 app override
+does not inspect Next's file-loaded configuration; the consumer's shared
+allocation check still owns runtime validation. Neither health responses nor
+the capacity snapshot identify or repair kernel lane starvation (#3765).
+Do not raise the listener pool to mask acquisition timeouts in this rollout.
+
+Also check `GET http://127.0.0.1:3000/api/health?liveness=1` and
+`GET http://127.0.0.1:7000/api/health?liveness=1` for HTTP 200, with no acting
+identity or body; check scheduler logs for `db.reaper-failed` and
+`db.reaper-close-failed` (neither expected). Attach the sanitized timestamped
+reports and reviewed process inventory to #3358/#3598 before marking deployed
+fleet acceptance complete. Unit tests and merged code are not live evidence.
+Exit 1 means a failed check; exit 2 means an unavailable tool/artifact or usage
+error. Neither mode installs, builds, restarts, deploys or mutates database rows.
 
 ## Regression gates
 
@@ -186,3 +258,6 @@ raw constructions or runtime driver imports outside `packages/db`, including
 renamed imports. A fixed per-file construction-count baseline only preserves
 existing one-shot tools and disposable-database tests; it does not exempt
 whole directories. The kernel reaper is not an exception.
+`scripts/__tests__/check-extracted-app-rollout.test.mjs` covers deployed lock
+formats, stale installs/builds, allocation/replica rejection, each app's real
+health contract, secret-safe failures and the server-wide 60/97 arithmetic.
