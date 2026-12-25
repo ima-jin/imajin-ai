@@ -33,7 +33,7 @@ export interface PaymentRequestContentFields {
 export async function computePaymentRequestContentHash(
   fields: PaymentRequestContentFields,
 ): Promise<string> {
-  const cid = await computeCid({
+  return computeCid({
     kind: fields.kind,
     issuerDid: fields.issuerDid,
     ...(fields.issuer ? { issuer: fields.issuer } : {}),
@@ -47,5 +47,4 @@ export async function computePaymentRequestContentHash(
     dueAt: fields.dueAt,
     allowOnPlatform: fields.allowOnPlatform,
   });
-  return cid;
 }

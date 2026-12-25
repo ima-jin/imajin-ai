@@ -264,7 +264,7 @@ describe('createPaymentRequest — without tax (#2421 backward compatibility)', 
     expect(inserted.fairManifest).not.toHaveProperty('taxes');
     expect(inserted.fairManifest).not.toHaveProperty('fair');
     expect(state.issuedAttestationMock.mock.calls[0][0].tax).toBeNull();
-    // No profile read is needed (and none is made) when no tax is charged.
+    // No queued registration lookup remains; issuer name lookup is independent.
     expect(state.selectQueue).toHaveLength(0);
   });
 
@@ -289,6 +289,7 @@ describe('createPaymentRequest — charge_tax (#2421)', () => {
 
     const manifest = inserted.fairManifest as Record<string, unknown>;
     expect(manifest.taxes).toEqual([TAX_ROW_ON]);
+    expect(manifest.issuer).toEqual({ displayName: ISSUER_DID.slice(0, 16) });
     expect(manifest.fair).toBe('1.2');
     expect(manifest.version).toBe('0.5.0');
     // fair_manifest.total stays the PRE-TAX subtotal (the .fair basis).
@@ -769,8 +770,9 @@ describe('getPaymentRequestInvoiceByHandle (#2661)', () => {
     expect(await getPaymentRequestInvoiceByHandle('ph_abc')).toBeNull();
   });
 
-  it('adds the document number, dates and issuer address to the public view, keeping its tax breakdown', async () => {
-    state.selectQueue.push([ROW]);
+  it('keeps a legacy invoice renderable with its display name, no live address, and unchanged hash', async () => {
+    const legacy = { ...ROW, contentHash: 'legacy-issued-hash' };
+    state.selectQueue.push([legacy]);
     state.selectQueue.push([PROFILE]);
 
     const result = await getPaymentRequestInvoiceByHandle('ph_abc');
@@ -787,6 +789,9 @@ describe('getPaymentRequestInvoiceByHandle (#2661)', () => {
       paidAt: null,
       settlement: null,
     });
+    expect(legacy.contentHash).toBe('legacy-issued-hash');
+    expect(state.updateCalls).toHaveLength(0);
+    expect(state.getLegalEntityMock).not.toHaveBeenCalled();
     expect(result?.taxes).toEqual([
       { jurisdiction: 'CA-ON', kind: 'GST/HST', rateBps: 1300, amount: 650, registrationNumber: '123456789RT0001' },
     ]);
@@ -848,7 +853,7 @@ describe('getPaymentRequestInvoiceByHandle (#2661)', () => {
     expect(result?.settlement).toBeNull();
   });
 
-  it('omits the address when the profile has none or hides the location field', async () => {
+  it('never uses profile locations for legacy invoices regardless of their visibility', async () => {
     state.selectQueue.push([ROW]);
     state.selectQueue.push([{ displayName: 'Acme', metadata: {}, fieldVisibility: {} }]);
     expect((await getPaymentRequestInvoiceByHandle('ph_abc'))?.issuerAddress).toBeNull();
