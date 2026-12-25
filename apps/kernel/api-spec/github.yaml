@@ -168,7 +168,7 @@ paths:
         "400": { description: Invalid slot }
         "401": { description: Not authenticated }
         "404": { description: Connection not found for the authenticated owner }
-        "403": { description: Owner countersign required for agents, or insufficient current group/service authority }
+        "403": { description: "Owner countersign required for agents, or insufficient current group/service authority" }
         "409": { description: Primary connection cannot be removed }
         "503": { description: Removal unavailable; safe to retry }
   /api/scope-manifest:
