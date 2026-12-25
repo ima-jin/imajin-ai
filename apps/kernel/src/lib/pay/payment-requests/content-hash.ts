@@ -9,11 +9,13 @@
  * and independent of key order.
  */
 import { computeCid } from '@imajin/cid';
-import type { PaymentRequestLineItem, PaymentRequestTaxBreakdown } from './types';
+import type { PaymentRequestIssuerSnapshot, PaymentRequestLineItem, PaymentRequestTaxBreakdown } from './types';
 
 export interface PaymentRequestContentFields {
   kind: 'invoice' | 'request';
   issuerDid: string;
+  /** #3072 — omit entirely for legacy requests; never substitute live issuer data. */
+  issuer?: PaymentRequestIssuerSnapshot | null;
   payeeAccount: string;
   recipientDid: string | null;
   recipientStubId: string | null;
@@ -34,6 +36,7 @@ export async function computePaymentRequestContentHash(
   const cid = await computeCid({
     kind: fields.kind,
     issuerDid: fields.issuerDid,
+    ...(fields.issuer ? { issuer: fields.issuer } : {}),
     payeeAccount: fields.payeeAccount,
     recipientDid: fields.recipientDid,
     recipientStubId: fields.recipientStubId,

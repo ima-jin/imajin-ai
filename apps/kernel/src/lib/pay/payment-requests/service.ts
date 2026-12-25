@@ -20,7 +20,8 @@ import type { TaxRegistration } from '@/src/lib/profile/tax-registrations';
 import { computePaymentRequestContentHash } from './content-hash';
 import { emtOptionOf, type EmtPayOption } from './emt-offer';
 import { resolveCardRail } from './card-rail';
-import { invoiceNumberOf, issuerAddressOf, publicSettlementOf, type PublicSettlement } from './invoice';
+import { invoiceNumberOf, publicSettlementOf, type PublicSettlement } from './invoice';
+import { issuerSnapshotOf, snapshotIssuer, snapshotNameOf, snapshotAddressOf } from './issuer-snapshot';
 import { payingDidOf } from './settlement-payer';
 import {
   FAIR_VERSION_WITH_TAXES,
@@ -430,10 +431,18 @@ export async function createPaymentRequest(input: CreatePaymentRequestInput): Pr
   const pricing = await resolvePricing(input, { issuerDid: input.issuerDid, payeeAccount, paymentRequestId: id, subtotal });
   if (isServiceError(pricing)) return pricing;
   const { fairManifest, taxTotal, total, tax } = pricing;
+  const issuer = await snapshotIssuer(
+    input.issuerDid,
+    issuerDisplayNameOf(await findIssuerProfile(input.issuerDid), input.issuerDid),
+  );
+  // Overwrite any caller-supplied issuer: only anonymous legal disclosure and
+  // this issuer's profile may supply the snapshot. taxes[] remains unchanged.
+  const issuedManifest = { ...fairManifest, issuer };
 
   const contentHash = await computePaymentRequestContentHash({
     kind,
     issuerDid: input.issuerDid,
+    issuer,
     payeeAccount,
     recipientDid,
     recipientStubId,
@@ -459,7 +468,7 @@ export async function createPaymentRequest(input: CreatePaymentRequestInput): Pr
       totalAmount: total.amount,
       subtotalAmount: subtotal.amount,
       taxTotalAmount: taxTotal.amount,
-      fairManifest,
+      fairManifest: issuedManifest,
       dueAt,
       allowOnPlatform,
       status: 'issued',
@@ -531,7 +540,7 @@ export interface PaymentRequestInvoiceView extends PaymentRequestPublicView {
   issuedAt: string | null;
   /** Calendar due date stored as UTC midnight (#2651) — render with `formatDueDate`. */
   dueAt: string | null;
-  /** The issuer's public business address, when the profile has one. */
+  /** Frozen public legal-entity address; null for legacy requests. */
   issuerAddress: string | null;
   /** ISO instant of payment; `null` until settled. */
   paidAt: string | null;
@@ -579,6 +588,7 @@ export async function findLiveRowByHandle(handle: string): Promise<PaymentReques
 }
 
 function publicViewOf(row: PaymentRequest, profile: IssuerProfile | undefined): PaymentRequestPublicView {
+  const issuer = issuerSnapshotOf(row.fairManifest);
   return {
     kind: row.kind as PaymentRequestKind,
     lineItems: row.lineItems as PaymentRequestLineItem[],
@@ -587,7 +597,7 @@ function publicViewOf(row: PaymentRequest, profile: IssuerProfile | undefined): 
     taxTotalAmount: row.taxTotalAmount,
     taxes: taxBreakdownOf(row)?.taxes ?? [],
     currency: row.currency,
-    issuerDisplayName: issuerDisplayNameOf(profile, row.issuerDid),
+    issuerDisplayName: issuer ? snapshotNameOf(issuer) : issuerDisplayNameOf(profile, row.issuerDid),
     status: row.status,
   };
 }
@@ -646,7 +656,7 @@ export async function getPaymentRequestInvoiceByHandle(handle: string): Promise<
     invoiceNumber: invoiceNumberOf(row.kind as PaymentRequestKind, row.id),
     issuedAt: isoOrNull(row.createdAt),
     dueAt: isoOrNull(row.dueAt),
-    issuerAddress: issuerAddressOf(profile),
+    issuerAddress: snapshotAddressOf(issuerSnapshotOf(row.fairManifest)),
     paidAt,
     settlement,
     paidBy,

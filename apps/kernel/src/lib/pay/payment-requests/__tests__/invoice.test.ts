@@ -2,7 +2,6 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import {
   formatInvoiceDate,
   invoiceNumberOf,
-  issuerAddressOf,
   publicSettlementOf,
   settlementRefLabel,
 } from '../invoice';
@@ -26,30 +25,6 @@ describe('invoiceNumberOf (#2661)', () => {
 
   it('does not reveal the full internal id', () => {
     expect(invoiceNumberOf('invoice', 'pr_3f9a1c07d2aabbccddeeff00')).not.toContain('AABBCC');
-  });
-});
-
-describe('issuerAddressOf (#2661)', () => {
-  it('reads and trims metadata.location', () => {
-    expect(issuerAddressOf({ metadata: { location: '  1 Example St\nToronto ' } })).toBe('1 Example St\nToronto');
-  });
-
-  it.each([
-    ['no profile', undefined],
-    ['no metadata', {}],
-    ['a blank location', { metadata: { location: '   ' } }],
-    ['a non-string location', { metadata: { location: 42 } }],
-  ])('is null for %s', (_label, profile) => {
-    expect(issuerAddressOf(profile)).toBeNull();
-  });
-
-  it('honours the field visibility rule: only a public (or absent) location is printed', () => {
-    const metadata = { location: '1 Example St' };
-    expect(issuerAddressOf({ metadata, fieldVisibility: { location: { level: 'public' } } })).toBe('1 Example St');
-    expect(issuerAddressOf({ metadata, fieldVisibility: { phone: { level: 'private' } } })).toBe('1 Example St');
-    for (const level of ['private', 'connections', 'selective']) {
-      expect(issuerAddressOf({ metadata, fieldVisibility: { location: { level } } })).toBeNull();
-    }
   });
 });
 

@@ -200,7 +200,15 @@ components:
               quantity: { type: integer }
         currency: { type: string }
         totalAmount: { type: integer, description: "Minor units" }
-        fairManifest: { type: object, description: ".fair manifest — never null" }
+        fairManifest:
+          type: object
+          description: |
+            .fair manifest — never null. New requests carry a server-owned
+            issuer snapshot; taxes[] continues to carry the issue-time tax
+            registrations. Neither is refreshed from the issuer's live profile.
+          properties:
+            issuer:
+              $ref: "#/components/schemas/PaymentRequestIssuerSnapshot"
         dueAt:
           type: [string, "null"]
           format: date-time
@@ -213,9 +221,41 @@ components:
         settlementRef:
           type: [object, "null"]
           description: "Rail checkout session id (e.g. Stripe) | mjnx tx | manual { method, note, asserted_by, settled_at }"
-        contentHash: { type: string, description: "Attestations bind this, never bytes" }
+        contentHash:
+          type: string
+          description: |
+            Attestations bind this, never bytes. The canonical payload includes
+            issuer: fairManifest.issuer only when present. Omit issuer entirely
+            (not null or an empty object) for legacy requests, preserving their
+            previous hashes. The existing optional tax breakdown is unchanged.
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    PaymentRequestIssuerSnapshot:
+      type: object
+      additionalProperties: false
+      description: |
+        Frozen at issue on pay.payment_request.fair_manifest.issuer. Only the
+        anonymous getLegalEntity(issuerDid, null) release is used: public legal
+        fields only, never on-consent or never-release values, even for the owner.
+        Client-supplied manifest issuer values are overwritten. The printable
+        invoice uses this name/address; a legacy request has no address and
+        falls back to the issuer's display name without changing its stored hash.
+      required: [displayName]
+      properties:
+        displayName: { type: string, description: "Issue-time profile display name or handle fallback" }
+        legalName: { type: string }
+        operatingName: { type: string }
+        address:
+          type: object
+          additionalProperties: false
+          description: "Each component is present only when released publicly."
+          properties:
+            line1: { type: string }
+            line2: { type: string }
+            city: { type: string }
+            region: { type: string }
+            postalCode: { type: string }
+            country: { type: string }
     PaymentRequestPublicView:
       type: object
       description: |
@@ -1747,6 +1787,12 @@ paths:
         issuer, binding `content_hash`) and publishes
         `payment_request.issued`. Every request also gets an opaque
         `payHandle` for the unauthenticated by-handle read.
+        At issue, the server freezes the effective issuer's public legal name,
+        operating name, structured address and display-name fallback into
+        `fairManifest.issuer`, overwriting any client-supplied issuer object.
+        This snapshot is included in `contentHash`; existing `taxes[]` remains
+        the issue-time tax-registration snapshot with its existing hash binding.
+        Legacy requests without issuer keep their original content hash.
       security:
         - cookieAuth: []
         - bearerAuth: []

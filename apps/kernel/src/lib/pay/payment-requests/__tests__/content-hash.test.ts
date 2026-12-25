@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { computePaymentRequestContentHash, type PaymentRequestContentFields } from '../content-hash';
+import { computeCid } from '@imajin/cid';
 
 const BASE_FIELDS: PaymentRequestContentFields = {
   kind: 'invoice',
@@ -15,6 +16,37 @@ const BASE_FIELDS: PaymentRequestContentFields = {
 };
 
 describe('computePaymentRequestContentHash', () => {
+  it('preserves the pre-snapshot canonical payload for legacy rows, with and without tax', async () => {
+    const tax = { subtotalAmount: 5000, taxTotalAmount: 650, taxes: [
+      { jurisdiction: 'CA-ON', kind: 'GST/HST', rateBps: 1300, amount: 650, registrationNumber: '123456789RT0001' },
+    ] };
+    for (const breakdown of [null, tax]) {
+      const fields = { ...BASE_FIELDS, totalAmount: breakdown ? 5650 : 5000 };
+      const legacyHash = await computeCid({ ...fields, ...(breakdown ?? {}) });
+      expect(await computePaymentRequestContentHash({ ...fields, tax: breakdown })).toBe(legacyHash);
+      expect(await computePaymentRequestContentHash({ ...fields, tax: breakdown, issuer: null })).toBe(legacyHash);
+      expect(await computePaymentRequestContentHash({ ...fields, tax: breakdown, issuer: undefined })).toBe(legacyHash);
+    }
+  });
+
+  it('binds every snapshot field, independently of object key order', async () => {
+    const issuer = { displayName: 'Acme', legalName: 'Acme Ltd', operatingName: 'Acme Trading',
+      address: { line1: '1 Example St', line2: 'Unit 2', city: 'Toronto', region: 'ON', postalCode: 'M5V 1A1', country: 'CA' } };
+    const hash = await computePaymentRequestContentHash({ ...BASE_FIELDS, issuer });
+    expect(hash).not.toBe(await computePaymentRequestContentHash(BASE_FIELDS));
+    expect(await computePaymentRequestContentHash({ ...BASE_FIELDS, issuer: {
+      address: { ...issuer.address }, operatingName: issuer.operatingName, legalName: issuer.legalName, displayName: issuer.displayName,
+    } })).toBe(hash);
+    for (const field of ['displayName', 'legalName', 'operatingName'] as const) {
+      expect(await computePaymentRequestContentHash({ ...BASE_FIELDS, issuer: { ...issuer, [field]: 'Changed' } })).not.toBe(hash);
+    }
+    for (const field of Object.keys(issuer.address)) {
+      expect(await computePaymentRequestContentHash({ ...BASE_FIELDS,
+        issuer: { ...issuer, address: { ...issuer.address, [field]: 'Changed' } },
+      })).not.toBe(hash);
+    }
+  });
+
   it('is deterministic for identical content', async () => {
     const a = await computePaymentRequestContentHash(BASE_FIELDS);
     const b = await computePaymentRequestContentHash({ ...BASE_FIELDS });

@@ -1,4 +1,8 @@
 export type { PaymentRequestKind, PaymentRequestStatus } from '@/src/db';
+import type { ReleasedLegalEntity } from '@/src/lib/profile/legal-entity-release';
+
+/** Public legal fields plus the display-name fallback, frozen at issue time. */
+export type PaymentRequestIssuerSnapshot = ReleasedLegalEntity & { displayName: string };
 
 /** A single line item on a payment_request. Mirrors `CheckoutItem`'s shape (`apps/kernel/src/lib/pay/checkout.ts`) for consistency across pay surfaces. */
 export interface PaymentRequestLineItem {
@@ -12,6 +16,8 @@ export interface PaymentRequestLineItem {
 /** A `.fair` fee manifest (the shape `buildFairManifest` returns) plus the `total` it was built against — see `manifest.ts` for why `total` rides alongside the fee chain. */
 export interface PaymentRequestFairManifest {
   version: string;
+  /** Server-owned issue-time snapshot (#3072). Absent on legacy requests. */
+  issuer?: PaymentRequestIssuerSnapshot;
   /** #2421 — `'1.2'` exactly when `taxes[]` is present (#2419's `.fair` version for trust-liability tax); omitted otherwise. */
   fair?: string;
   fees: unknown[];

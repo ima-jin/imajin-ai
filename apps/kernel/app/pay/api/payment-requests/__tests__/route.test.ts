@@ -50,6 +50,19 @@ beforeEach(() => {
 });
 
 describe('POST /pay/api/payment-requests', () => {
+  it.each([undefined, 'did:imajin:org'])('uses the effective identity %s and ignores caller snapshot fields', async actingFor => {
+    mocks.requireAuth.mockResolvedValueOnce({ identity: { id: ISSUER_DID, actingFor } });
+    mocks.createPaymentRequest.mockResolvedValueOnce({ id: 'pr_1' });
+    const issuerDid = actingFor ?? ISSUER_DID;
+    const response = await POST(postReq({ issuer_did: issuerDid,
+      issuer: { legalName: 'Forged' }, issuer_snapshot: { legalName: 'Forged' },
+    }));
+    expect(response.status).toBe(201);
+    expect(mocks.createPaymentRequest).toHaveBeenCalledWith(expect.objectContaining({ callerDid: issuerDid, issuerDid }));
+    expect(mocks.createPaymentRequest.mock.calls[0][0]).not.toHaveProperty('issuer');
+    expect(mocks.createPaymentRequest.mock.calls[0][0]).not.toHaveProperty('issuerSnapshot');
+  });
+
   it('fails closed on auth failure', async () => {
     mocks.requireAuth.mockResolvedValueOnce({ error: 'Unauthorized', status: 401 });
     const res = await POST(postReq({ issuer_did: ISSUER_DID }));
