@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   settledAttestationMock: vi.fn().mockResolvedValue('att_settled_1'),
   isConnectedMock: vi.fn().mockResolvedValue(true),
   createInviteMock: vi.fn(),
+  getLegalEntityMock: vi.fn(),
 }));
 
 function selectLimitResult() {
@@ -72,6 +73,9 @@ vi.mock('../attestations', () => ({
 vi.mock('@/src/lib/chat/connection-check', () => ({ isConnected: state.isConnectedMock }));
 
 vi.mock('@/src/lib/connections/payment-request-invite', () => ({ createPaymentRequestInvite: state.createInviteMock }));
+vi.mock('@/src/lib/profile/legal-entity', () => ({ getLegalEntity: state.getLegalEntityMock }));
+
+import { computePaymentRequestContentHash } from '../content-hash';
 
 import {
   createPaymentRequest,
@@ -123,6 +127,7 @@ function resetState() {
   state.isConnectedMock.mockReset();
   state.isConnectedMock.mockResolvedValue(true);
   state.createInviteMock.mockReset();
+  state.getLegalEntityMock.mockReset().mockResolvedValue(null);
   state.createInviteMock.mockResolvedValue({
     recipientStubId: 'did:imajin:new-stub',
     inviteId: 'inv_1',
@@ -242,7 +247,7 @@ describe('createPaymentRequest', () => {
     });
     expect(isServiceError(result)).toBe(false);
     expect(state.insertCalls).toHaveLength(1);
-    expect(state.insertCalls[0].fairManifest).toEqual({
+    expect(state.insertCalls[0].fairManifest).toMatchObject({
       chain: [{ did: ISSUER_DID, role: 'seller', amount: 5000 }],
       total: { amount: 5000, currency: 'CAD' },
     });
@@ -259,7 +264,7 @@ describe('createPaymentRequest — without tax (#2421 backward compatibility)', 
     expect(inserted.fairManifest).not.toHaveProperty('taxes');
     expect(inserted.fairManifest).not.toHaveProperty('fair');
     expect(state.issuedAttestationMock.mock.calls[0][0].tax).toBeNull();
-    // No profile read is needed (and none is made) when no tax is charged.
+    // No queued registration lookup remains; issuer name lookup is independent.
     expect(state.selectQueue).toHaveLength(0);
   });
 
@@ -284,6 +289,7 @@ describe('createPaymentRequest — charge_tax (#2421)', () => {
 
     const manifest = inserted.fairManifest as Record<string, unknown>;
     expect(manifest.taxes).toEqual([TAX_ROW_ON]);
+    expect(manifest.issuer).toEqual({ displayName: ISSUER_DID.slice(0, 16) });
     expect(manifest.fair).toBe('1.2');
     expect(manifest.version).toBe('0.5.0');
     // fair_manifest.total stays the PRE-TAX subtotal (the .fair basis).
@@ -449,7 +455,7 @@ describe('createPaymentRequest — charge_tax (#2421)', () => {
       fairManifest: { chain, total: { amount: 5000, currency: 'CAD' } },
     });
     expect(isServiceError(result)).toBe(false);
-    expect(state.insertCalls[0].fairManifest).toEqual({ chain, total: { amount: 5000, currency: 'CAD' }, taxes: [TAX_ROW_ON], fair: '1.2' });
+    expect(state.insertCalls[0].fairManifest).toMatchObject({ chain, total: { amount: 5000, currency: 'CAD' }, taxes: [TAX_ROW_ON], fair: '1.2' });
   });
 
   it('400s when the issuer has no matching registration on their profile', async () => {
@@ -764,8 +770,9 @@ describe('getPaymentRequestInvoiceByHandle (#2661)', () => {
     expect(await getPaymentRequestInvoiceByHandle('ph_abc')).toBeNull();
   });
 
-  it('adds the document number, dates and issuer address to the public view, keeping its tax breakdown', async () => {
-    state.selectQueue.push([ROW]);
+  it('keeps a legacy invoice renderable with its display name, no live address, and unchanged hash', async () => {
+    const legacy = { ...ROW, contentHash: 'legacy-issued-hash' };
+    state.selectQueue.push([legacy]);
     state.selectQueue.push([PROFILE]);
 
     const result = await getPaymentRequestInvoiceByHandle('ph_abc');
@@ -778,10 +785,13 @@ describe('getPaymentRequestInvoiceByHandle (#2661)', () => {
       invoiceNumber: 'INV-3F9A1C07D2',
       issuedAt: '2026-10-01T15:30:00.000Z',
       dueAt: '2026-10-06T00:00:00.000Z',
-      issuerAddress: '1 Example St, Toronto',
+      issuerAddress: null,
       paidAt: null,
       settlement: null,
     });
+    expect(legacy.contentHash).toBe('legacy-issued-hash');
+    expect(state.updateCalls).toHaveLength(0);
+    expect(state.getLegalEntityMock).not.toHaveBeenCalled();
     expect(result?.taxes).toEqual([
       { jurisdiction: 'CA-ON', kind: 'GST/HST', rateBps: 1300, amount: 650, registrationNumber: '123456789RT0001' },
     ]);
@@ -843,7 +853,7 @@ describe('getPaymentRequestInvoiceByHandle (#2661)', () => {
     expect(result?.settlement).toBeNull();
   });
 
-  it('omits the address when the profile has none or hides the location field', async () => {
+  it('never uses profile locations for legacy invoices regardless of their visibility', async () => {
     state.selectQueue.push([ROW]);
     state.selectQueue.push([{ displayName: 'Acme', metadata: {}, fieldVisibility: {} }]);
     expect((await getPaymentRequestInvoiceByHandle('ph_abc'))?.issuerAddress).toBeNull();
@@ -861,6 +871,57 @@ describe('getPaymentRequestInvoiceByHandle (#2661)', () => {
     expect(result?.dueAt).toBeNull();
     expect(result?.issuerAddress).toBeNull();
     expect(result?.issuerDisplayName).toBe(ISSUER_DID.slice(0, 16));
+  });
+});
+
+describe('issuer snapshot (#3072)', () => {
+  it.each([ISSUER_DID, 'did:imajin:org'])('freezes the effective issuer %s on the request and issued attestation hash', async issuerDid => {
+    const legal = { legalName: 'Original Ltd', operatingName: 'Original',
+      address: { line1: '1 Original St', city: 'Toronto', country: 'CA' } };
+    state.getLegalEntityMock.mockResolvedValue(structuredClone(legal));
+    state.selectQueue.push([{ displayName: 'Original profile' }]);
+    const result = await createPaymentRequest({ ...CHARGED_BASE, callerDid: issuerDid, issuerDid });
+    expect(isServiceError(result)).toBe(false);
+    if (isServiceError(result)) throw new Error(result.error);
+    const issuer = { ...legal, displayName: 'Original profile' };
+    expect(state.getLegalEntityMock).toHaveBeenCalledWith(issuerDid, null);
+    expect(result.fairManifest).toMatchObject({ issuer });
+    expect(state.insertCalls[0]).not.toHaveProperty('issuer');
+    const hash = await computePaymentRequestContentHash({
+      kind: 'invoice', issuerDid, issuer, payeeAccount: issuerDid, recipientDid: RECIPIENT_DID,
+      recipientStubId: null, lineItems: VALID_LINE_ITEMS, currency: 'CAD', totalAmount: 5000,
+      tax: null, dueAt: null, allowOnPlatform: true,
+    });
+    expect(result.contentHash).toBe(hash);
+    expect(state.issuedAttestationMock).toHaveBeenCalledWith(expect.objectContaining({ contentHash: hash, issuerDid }));
+
+    state.getLegalEntityMock.mockResolvedValue({ legalName: 'Changed Ltd', address: { line1: '99 Changed St' } });
+    state.getLegalEntityMock.mockClear();
+    state.selectQueue.push([result], [{ displayName: 'Changed profile', metadata: { location: 'Live address' } }]);
+    const invoice = await getPaymentRequestInvoiceByHandle(result.payHandle);
+    expect(invoice?.issuerDisplayName).toBe('Original Ltd · Original');
+    expect(invoice?.issuerAddress).toBe('1 Original St\nToronto\nCA');
+    expect(state.getLegalEntityMock).not.toHaveBeenCalled();
+    expect(state.updateCalls).toHaveLength(0);
+    expect(result.contentHash).toBe(hash);
+  });
+
+  it('overwrites a client-forged snapshot even without a legal record', async () => {
+    state.selectQueue.push([{ displayName: 'Actual issuer' }]);
+    const result = await createPaymentRequest({ ...CHARGED_BASE, fairManifest: {
+      chain: [{ did: ISSUER_DID, role: 'seller', amount: 5000 }], total: { amount: 5000, currency: 'CAD' },
+      issuer: { legalName: 'Forged', address: { line1: 'Never released' } },
+    } });
+    expect(isServiceError(result)).toBe(false);
+    expect(state.insertCalls[0].fairManifest).toMatchObject({ issuer: { displayName: 'Actual issuer' } });
+    expect(JSON.stringify(state.insertCalls[0])).not.toContain('Never released');
+    expect(JSON.stringify(state.insertCalls[0])).not.toContain('Forged');
+  });
+
+  it('does not read legal data or write a snapshot for an unauthorized issuer', async () => {
+    await createPaymentRequest({ ...CHARGED_BASE, callerDid: 'did:imajin:other' });
+    expect(state.getLegalEntityMock).not.toHaveBeenCalled();
+    expect(state.insertCalls).toHaveLength(0);
   });
 });
 

@@ -8,6 +8,8 @@ import { canonicalize } from '@imajin/auth';
 import * as authSchema from '@/src/db/schemas/auth';
 import * as paySchema from '@/src/db/schemas/pay';
 import * as connectionSchema from '@/src/db/schemas/connections';
+import * as profileSchema from '@/src/db/schemas/profile';
+import * as mediaSchema from '@/src/db/schemas/media';
 import { setVaultInternalApiKey } from '../../../../../../packages/auth/tests/support/internal-post-test-env';
 
 const mocks = vi.hoisted(() => ({ db: null as unknown, publish: vi.fn(async () => undefined) }));
@@ -16,6 +18,7 @@ vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/pay'),
   ...await import('@/src/db/schemas/profile'),
   ...await import('@/src/db/schemas/connections'),
+  ...await import('@/src/db/schemas/media'),
   get db() { return mocks.db; },
 }));
 // Only external boundaries are substituted. Authentication, membership reads,
@@ -38,7 +41,7 @@ const MAINTAINER = 'did:imajin:maintainer';
 const CUSTOMER = 'did:imajin:customer';
 const PERSONAL_CONTACT = 'did:imajin:personal-contact';
 const pg = new PGlite();
-const schema = { ...authSchema, ...paySchema, ...connectionSchema };
+const schema = { ...authSchema, ...paySchema, ...connectionSchema, ...profileSchema, ...mediaSchema };
 const database = drizzle(pg, { schema });
 const keys = generateKeyPairSync('ed25519');
 const memberParams = { params: Promise.resolve({ groupDid: ORG, controllerDid: MAINTAINER }) };
@@ -74,15 +77,20 @@ async function signedRecords() {
 
 beforeAll(async () => {
   mocks.db = database;
-  await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA pay; CREATE SCHEMA connections;');
+  await pg.exec('CREATE SCHEMA auth; CREATE SCHEMA pay; CREATE SCHEMA connections; CREATE SCHEMA profile; CREATE SCHEMA media;');
   for (const table of [
     authSchema.identities, authSchema.identityMembers, authSchema.attestations,
     paySchema.paymentRequests, connectionSchema.connections, connectionSchema.nicknames,
+    profileSchema.profiles, mediaSchema.assets,
   ]) {
     const config = getTableConfig(table);
     const columns = config.columns.map((column) => `"${column.name}" ${column.getSQLType()}`);
     await pg.exec(`CREATE TABLE "${config.schema}"."${config.name}" (${columns.join(', ')});`);
   }
+  await database.insert(profileSchema.profiles).values([
+    { did: ORG, displayName: 'Organization issuer' },
+    { did: MAINTAINER, displayName: 'Personal member' },
+  ]);
 });
 
 beforeEach(async () => {
@@ -139,6 +147,8 @@ describe('Members service scope → real act-as enforcement (#2956)', () => {
     const stored = await database.select().from(paySchema.paymentRequests);
     expect(stored).toHaveLength(1);
     expect(stored[0].issuerDid).toBe(ORG);
+    expect(stored[0].fairManifest).toMatchObject({ issuer: { displayName: 'Organization issuer' } });
+    expect(JSON.stringify(stored[0].fairManifest)).not.toContain('Personal member');
 
     const refused = await listConnections(request('/connections/api/connections', MAINTAINER, undefined, overlay));
     expect(refused.status).toBe(403);

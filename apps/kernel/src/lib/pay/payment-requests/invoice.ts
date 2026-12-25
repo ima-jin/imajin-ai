@@ -29,18 +29,6 @@ export function invoiceNumberOf(kind: PaymentRequestKind, id: string): string {
   return `${NUMBER_PREFIX[kind]}-${hex}`;
 }
 
-/** The issuer's business address, if the profile has one and it is public. Reads `metadata.location` (the field the business profile page prints) and honours a non-public `fieldVisibility.location` rule. */
-export function issuerAddressOf(profile: { metadata?: unknown; fieldVisibility?: unknown } | undefined): string | null {
-  const metadata = (profile?.metadata ?? {}) as Record<string, unknown>;
-  const visibility = (profile?.fieldVisibility ?? {}) as Record<string, { level?: string } | undefined>;
-  const level = visibility.location?.level;
-  if (level && level !== 'public') return null;
-  const location = metadata.location;
-  if (typeof location !== 'string') return null;
-  const trimmed = location.trim();
-  return trimmed || null;
-}
-
 /** What the printed receipt may say about how a request was settled. */
 export interface PublicSettlement {
   /** `stripe` | `manual` | `mjnx` | `emt`. */
