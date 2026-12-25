@@ -94,6 +94,8 @@ import { registerReactor } from '../../../../../../packages/bus/src/registry';
 import { prepareInstanceEvent } from '@/src/lib/auth/instance-event-signing';
 import { transitionInstance } from '@/src/lib/auth/instance-registry';
 import { instanceEventProof } from '@/src/lib/auth/instance-events';
+import { EXISTING_AGENT_TEMPLATE } from '@/src/lib/auth/agent-owner-binding-contract';
+import { hostedInferenceInstance } from '../hosted-instance';
 import { POST as completions } from '@/app/infer/v1/chat/completions/route';
 import { sealApiKey as sealPersonalAnthropicKey } from '@/src/lib/anthropic/connector';
 import { attestationReactor } from '../../../../../../packages/bus/src/reactors/attestation';
@@ -254,22 +256,35 @@ async function deniedOnBoth(seed: Scenario, status: number, error: string, code:
   })).rejects.toMatchObject({ status, code });
 }
 /** Signed registry contract; assignment and connector sealing use real API writers. */
-async function hostedScenario() {
+async function hostedScenario(template = 'ima-jin/template@main:agent') {
   const seed = await scenario();
   const instanceId = `inst_${randomUUID()}`;
   const created = await prepareInstanceEvent({
     instanceId, ownerDid: seed.orgDid, agentDid: seed.botDid, actorDid: seed.humanDid,
     eventId: `iev_${randomUUID()}`, handle: `hosted_${randomUUID().slice(0, 8)}`, name: 'Hosted scenario',
-    template: 'ima-jin/template@main:agent', target: 'imajin-ml', harness: 'nanoclaw',
+    template, target: 'imajin-ml', harness: 'nanoclaw',
     sequence: 0, previousEventId: null, at: new Date().toISOString(),
     context_id: instanceId, context_type: 'agent.instance',
   }, 'created');
   await database.insert(attestations).values(created.row);
-  await transitionInstance(seed.orgDid, seed.humanDid, instanceId, 'started');
+  if (template !== EXISTING_AGENT_TEMPLATE) {
+    await transitionInstance(seed.orgDid, seed.humanDid, instanceId, 'started');
+  }
   return { ...seed, instanceId };
 }
 
 describe('hosted instance org-only inference (#3118)', () => {
+  it('does not treat a signed ownership-only binding as a hosted runtime', async () => {
+    const seed = await hostedScenario(EXISTING_AGENT_TEMPLATE);
+    expect(await hostedInferenceInstance({ actorDid: seed.botDid })).toBeUndefined();
+    expect((await infer(seed)).status).toBe(200);
+    const usage = await projectedUsage(seed.orgDid);
+    const [receipt] = await database.select().from(attestations).where(and(
+      eq(attestations.type, 'usage.incurred'), eq(attestations.contextId, usage.id),
+    ));
+    expect(receipt.payload).toMatchObject({ agentDid: seed.botDid, actingFor: seed.orgDid });
+    expect((receipt.payload as { metadata: object }).metadata).not.toHaveProperty('instanceId');
+  });
   it('pins non-turn inference to the org even without selectors or a speaker reference', async () => {
     const seed = await hostedScenario();
     await sealPersonalAnthropicKey(seed.botDid, randomUUID());
@@ -278,7 +293,7 @@ describe('hosted instance org-only inference (#3118)', () => {
     });
     expect(brain).toMatchObject({ credentialDid: seed.orgDid, actorDid: seed.botDid,
       instanceId: seed.instanceId, keySource: 'org' });
-    expect(createHash('sha256').update(brain.apiKey).digest('hex') === seed.credentialHash).toBe(true);
+    expect(createHash('sha256').update(brain.apiKey).digest('hex')).toBe(seed.credentialHash);
   });
   it.each([false, true])('one hosted turn produces one org/instance signed usage fact (stream=%s)', async stream => {
     const seed = await hostedScenario();
@@ -337,6 +352,7 @@ describe('hosted instance org-only inference (#3118)', () => {
   it.each(['messages', 'chat/completions'])('refuses an exhausted org budget on %s without fallback', async path => {
     const seed = await hostedScenario();
     expect((await infer(seed)).status).toBe(200);
+    await projectedUsage(seed.orgDid);
     await corrupt(seed, 'connector', { spendCap: { amountUsd: 0.000000001, period: 'total' } });
     const before = await database.select().from(usageIncurred).where(eq(usageIncurred.principalDid, seed.orgDid));
     const calls = h.upstreamCalls;
