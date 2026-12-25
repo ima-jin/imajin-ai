@@ -1,5 +1,7 @@
 # Postgres connection budget
 
+Fleet rollout acceptance requires deployed-app health and host-wide capacity evidence.
+
 The core pool policy and supported server/browser consumer entries are
 implemented in this source. The [DB consumer guide](../../packages/db/README.md)
 defines patched Next-14 support, vault URL initialization and allocation checks.
