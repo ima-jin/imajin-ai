@@ -136,7 +136,7 @@ const GITHUB_API_VERSION = '2022-11-28';
 
 /**
  * GitHub OAuth scope requested at authorize time — a GitHub scope string,
- * distinct from the imajin channel scopes (github:read / github:write).
+ * distinct from the imajin channel scopes (github:read / github:write); token permissions stay with GitHub.
  */
 export const GITHUB_OAUTH_SCOPE = 'repo';
 
