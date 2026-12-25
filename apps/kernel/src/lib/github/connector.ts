@@ -138,7 +138,7 @@ const GITHUB_API_VERSION = '2022-11-28';
  * GitHub OAuth scope requested at authorize time — a GitHub scope string,
  * distinct from the imajin channel scopes (github:read / github:write); token permissions stay with GitHub.
  */
-export const GITHUB_OAUTH_SCOPE = 'repo';
+export const GITHUB_OAUTH_SCOPE = 'repo workflow';
 
 /** RFC 8628 device-authorization endpoint (#1391). */
 const GITHUB_DEVICE_CODE_URL = 'https://github.com/login/device/code';
@@ -218,6 +218,21 @@ export const loadCorpusAccessToken = gh.loadAccessToken;
 export const requestDeviceCode = gh.requestDeviceCode;
 export const pollDeviceTokenOnce = gh.pollDeviceTokenOnce;
 export const pollDeviceTokenAndStore = gh.pollDeviceTokenAndStore;
+
+/**
+ * Display-only projection of GitHub's token-response scope, never our requested
+ * scope or imajin grants. Null means no OAuth bundle; legacy bundles without
+ * scope metadata stay unknown. PAT and installation permissions are unrelated.
+ */
+export async function readOAuthWorkflowPermission(
+  ownerDid: string,
+  slot?: string,
+): Promise<'granted' | 'missing' | 'unknown' | null> {
+  const tokens = await gh.loadTokens(ownerDid, slot);
+  if (!tokens) return null;
+  if (typeof tokens.scope !== 'string') return 'unknown';
+  return tokens.scope.split(/[\s,]+/).includes('workflow') ? 'granted' : 'missing';
+}
 
 /**
  * Which auth path this DID's sealed config is for, or null when nothing is
