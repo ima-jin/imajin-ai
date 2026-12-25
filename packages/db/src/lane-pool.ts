@@ -58,7 +58,7 @@ export function laneSql<T extends Sql>(sql: T, bounds: DatabaseBounds, observer:
     } catch (error) { permit(); throw error; }
   }
 
-  function wrapQuery(value: unknown, scoped?: Sql): unknown {
+  function wrapQuery(value: unknown, scopeKey?: object): unknown {
     if (!value || typeof value !== 'object' || !('handler' in value) || !('cancel' in value)) return value;
     const query = value as unknown as Query;
     const handler = query.handler;
@@ -66,19 +66,26 @@ export function laneSql<T extends Sql>(sql: T, bounds: DatabaseBounds, observer:
     query.handler = () => {
       const started = performance.now();
       const fingerprint = queryFingerprint(query.strings.join(' ? '));
-      if (scoped) {
-        observer.acquired(query, lane, fingerprint, started);
-        void query.then(() => observer.released(query), () => observer.released(query));
+      if (scopeKey) {
+        const finished = observer.queryStarted(scopeKey, fingerprint);
+        void query.then(finished, finished);
         handler(query);
         return;
       }
       const controller = new AbortController();
+      let failed = false;
+      const failAcquire = () => {
+        if (failed) return;
+        failed = true;
+        observer.failedAcquire(lane, started);
+        void observer.snapshot('DB_ACQUIRE_TIMEOUT', lane);
+      };
       const slow = setTimeout(() => { void observer.snapshot('acquire-wait', lane); }, Math.min(1000, bounds.acquireMs));
       const deadline = setTimeout(() => {
         controller.abort();
         if (!query.state) {
           query.reject(new DatabaseTimeoutError('DB_ACQUIRE_TIMEOUT'));
-          void observer.snapshot('DB_ACQUIRE_TIMEOUT', lane);
+          failAcquire();
         }
       }, bounds.acquireMs);
       const run = async () => {
@@ -92,29 +99,39 @@ export function laneSql<T extends Sql>(sql: T, bounds: DatabaseBounds, observer:
           clearTimeout(deadline);
           // Submit the original query on this reserved socket, never the root queue.
           const socketQuery = connection.unsafe('') as unknown as Query;
-          socketQuery.handler(query);
-          await query;
+          const finished = observer.queryStarted(query, fingerprint);
+          try { socketQuery.handler(query); await query; }
+          finally { finished(); }
         } finally {
           try { await release(connection, permit); }
           finally { observer.released(query); }
         }
       };
-      void run().catch(error => { query.reject(error); }).finally(() => {
+      void run().catch(error => {
+        if (error instanceof DatabaseTimeoutError && error.code === 'DB_ACQUIRE_TIMEOUT') failAcquire();
+        query.reject(error);
+      }).finally(() => {
         clearTimeout(slow); clearTimeout(deadline);
       });
     };
     return query;
   }
 
-  function scope(connection: Sql): Sql {
+  function scope(connection: Sql, key: object): Sql {
     return new Proxy(connection, {
-      apply(target, thisArg, args) { return wrapQuery(Reflect.apply(target, thisArg, args), connection); },
+      apply(target, thisArg, args) { return wrapQuery(Reflect.apply(target, thisArg, args), key); },
       get(target, property) {
         const value = Reflect.get(target, property, target);
-        if (typeof value !== 'function' || property === 'savepoint') return value;
-        return (...args: unknown[]) => wrapQuery(Reflect.apply(value, target, args), connection);
+        if (typeof value !== 'function') return value;
+        if (property === 'savepoint') return (...args: unknown[]) => savepoint(value, target, args, key);
+        return (...args: unknown[]) => wrapQuery(Reflect.apply(value, target, args), key);
       },
     });
+  }
+
+  function savepoint(method: (...args: unknown[]) => unknown, connection: Sql, args: unknown[], key: object) {
+    const callback = args.at(-1) as (sql: Sql) => unknown;
+    return Reflect.apply(method, connection, [...args.slice(0, -1), (nested: Sql) => callback(scope(nested, key))]);
   }
 
   async function begin(args: unknown[]): Promise<unknown> {
@@ -124,10 +141,15 @@ export function laneSql<T extends Sql>(sql: T, bounds: DatabaseBounds, observer:
     const key = {};
     const timer = setTimeout(() => {
       controller.abort();
+      observer.failedAcquire(lane, started);
       void observer.snapshot('DB_ACQUIRE_TIMEOUT', lane);
     }, bounds.acquireMs);
     const slow = setTimeout(() => { void observer.snapshot('acquire-wait', lane); }, Math.min(1000, bounds.acquireMs));
     const permit = await admission.acquire(lane, controller.signal).catch(error => {
+      if (!controller.signal.aborted) {
+        observer.failedAcquire(lane, started);
+        void observer.snapshot('DB_ACQUIRE_TIMEOUT', lane);
+      }
       clearTimeout(timer); clearTimeout(slow); throw error;
     });
     const callback = args.at(-1) as (connection: Sql) => unknown;
@@ -142,7 +164,7 @@ export function laneSql<T extends Sql>(sql: T, bounds: DatabaseBounds, observer:
             set_config('statement_timeout', ${String(background ? holdMs : sql.options.connection.statement_timeout)}, true),
             set_config('idle_in_transaction_session_timeout', ${String(background ? holdMs : sql.options.connection.idle_in_transaction_session_timeout)}, true)
         `;
-        const work = callback(scope(connection));
+        const work = callback(scope(connection, key));
         return Array.isArray(work) ? Promise.all(work) : work;
       }]);
     } finally {
@@ -151,24 +173,47 @@ export function laneSql<T extends Sql>(sql: T, bounds: DatabaseBounds, observer:
     }
   }
 
+  async function reserve() {
+    const lane = databaseLane();
+    // Background callers must use begin(), which also bounds idle holds.
+    if (isBackgroundLane(lane)) throw new Error('Background lanes must use a bounded transaction');
+    const started = performance.now();
+    const key = {};
+    let expired = false;
+    const slow = setTimeout(() => { void observer.snapshot('acquire-wait', lane); }, Math.min(1000, bounds.acquireMs));
+    const timer = setTimeout(() => {
+      expired = true;
+      observer.failedAcquire(lane, started);
+      void observer.snapshot('DB_ACQUIRE_TIMEOUT', lane);
+    }, bounds.acquireMs);
+    let connection: Reserved;
+    try {
+      connection = await sql.reserve();
+      if (expired) { connection.release(); throw new DatabaseTimeoutError('DB_ACQUIRE_TIMEOUT'); }
+    } finally { clearTimeout(slow); clearTimeout(timer); }
+    observer.acquired(key, lane, queryFingerprint('reservation'), started);
+    try { await configure(connection, lane); }
+    catch (error) { connection.release(); observer.released(key); throw error; }
+    const scoped = scope(connection as unknown as Sql, key);
+    let released = false;
+    const clearHolder = () => observer.released(key);
+    return new Proxy(scoped, {
+      get(reserved, property) {
+        if (property === 'release') return () => {
+          if (released) return;
+          released = true;
+          void release(connection, clearHolder).catch(clearHolder);
+        };
+        return Reflect.get(reserved, property);
+      },
+    });
+  }
+
   return new Proxy(sql, {
     apply(target, thisArg, args) { return wrapQuery(Reflect.apply(target, thisArg, args)); },
     get(target, property) {
       if (property === 'begin') return (...args: unknown[]) => begin(args);
-      if (property === 'reserve') return async () => {
-        const lane = databaseLane();
-        // Background callers must use begin(), which also bounds idle holds.
-        if (isBackgroundLane(lane)) throw new Error('Background lanes must use a bounded transaction');
-        const connection = await target.reserve();
-        await configure(connection, lane);
-        const scoped = scope(connection as unknown as Sql);
-        return new Proxy(scoped, {
-          get(reserved, key) {
-            if (key === 'release') return () => { void release(connection, () => undefined).catch(() => undefined); };
-            return Reflect.get(reserved, key);
-          },
-        });
-      };
+      if (property === 'reserve') return reserve;
       if (property === 'listen' || property === 'subscribe') {
         return () => { throw new Error(`${processName}: dedicated listeners are not part of the kernel pool budget`); };
       }

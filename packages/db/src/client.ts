@@ -41,7 +41,8 @@ function getClient(options?: DatabaseOptions) {
     const acquireMs = timeoutSetting(env, 'DB_ACQUIRE_TIMEOUT_MS', 10_000);
     const queryMs = timeoutSetting(env, 'DB_QUERY_TIMEOUT_MS', 40_000);
     const connection = {
-      application_name: `${env.DB_POOL_APPLICATION_NAME ?? 'imajin'}:request:${process.pid}`,
+      application_name: env.DB_POOL_APPLICATION_NAME === 'kernel-cron'
+        ? `kernel:cron:${process.pid}` : `${env.DB_POOL_APPLICATION_NAME ?? 'imajin'}:request:${process.pid}`,
       statement_timeout: timeoutSetting(env, 'DB_STATEMENT_TIMEOUT_MS', 30_000),
       idle_in_transaction_session_timeout: timeoutSetting(env, 'DB_IDLE_TRANSACTION_TIMEOUT_MS', 60_000),
     };

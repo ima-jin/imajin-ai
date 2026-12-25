@@ -1,16 +1,17 @@
 import { expect, it, vi } from 'vitest';
 import { RetryBudget, retryDelay } from '../retry-budget';
+import { forEachSequential } from '../sequential';
 
 it('backs off with jitter, rejects overlapping retries, and stops after eight attempts', async () => {
   let now = 0;
   const retries = new RetryBudget(() => now, () => 0);
   const work = vi.fn().mockResolvedValue(false);
-  for (let attempt = 1; attempt <= 8; attempt++) {
+  await forEachSequential(Array.from({ length: 8 }, (_, index) => index + 1), async attempt => {
     expect(await retries.run('item', work)).toBe(false);
     expect(await retries.run('item', work)).toBe(false);
     expect(work).toHaveBeenCalledTimes(attempt);
     now += retryDelay(attempt, () => 0);
-  }
+  });
   now += 10_000_000;
   await retries.run('item', work);
   expect(work).toHaveBeenCalledTimes(8);

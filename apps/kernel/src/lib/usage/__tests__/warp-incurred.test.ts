@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeAgentRun } from '../../warp/__tests__/run-fixture';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -58,8 +58,28 @@ beforeEach(async () => {
   list.mockReset().mockResolvedValue({ runs: [], hasNextPage: false, nextCursor: null });
 });
 afterAll(async () => { await pg?.close(); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('Warp incurred terminal meter', () => {
+  it('does not treat an idempotent replay as a failure when the kernel circuit is enabled', async () => {
+    vi.stubEnv('DB_POOL_APPLICATION_NAME', 'kernel');
+    const observation = { ...run(), runId: 'idempotent-circuit' };
+    expect(await recordWarpRunUsage(OWNER, observation)).toBe(true);
+    expect(await recordWarpRunUsage(OWNER, observation)).toBe(false);
+    const calls = getClient.mock.calls.length;
+    expect(await recordWarpRunUsage(OWNER, observation)).toBe(false);
+    expect(getClient.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it('backs off a failed meter observation without reserving another slot on the next sweep', async () => {
+    vi.stubEnv('DB_POOL_APPLICATION_NAME', 'kernel');
+    const observation = { ...run(), runId: 'failed-circuit' };
+    getClient.mockImplementationOnce(() => { throw new Error('unavailable'); });
+    expect(await recordWarpRunUsage(OWNER, observation)).toBe(false);
+    const calls = getClient.mock.calls.length;
+    expect(await recordWarpRunUsage(OWNER, observation)).toBe(false);
+    expect(getClient).toHaveBeenCalledTimes(calls);
+  });
   it('fetches only the unsettled root when a thousand settled roots are retained', async () => {
     await pg.query(`
       INSERT INTO usage.incurred(id,principal_did,source,external_id,resource,provider,model,cost_usd,pricing)

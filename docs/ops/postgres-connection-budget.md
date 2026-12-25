@@ -97,7 +97,7 @@ a background operation asks the existing physical pool for a socket:
   (all other manifest routes), `warp-watch` (including fire-and-forget watches),
   `tailnet-poll`, `relay-index`, `relay-sync`, and `log-sink` (including opportunistic cleanup).
 - Names on the wire are `kernel:<lane>:<pid>`. The scheduler's separate socket
-  is `kernel-cron:request:<pid>`; recovery/diagnostics use `kernel:reaper:<pid>`.
+  is `kernel:cron:<pid>`; recovery/diagnostics use `kernel:reaper:<pid>`.
 
 For smaller explicit maxima, the shared background budget is
 `min(2, max - 1)`: a one-slot process cannot run background DB work, rather
@@ -123,7 +123,7 @@ behind or recursively log through the exhausted listener pool.
 
 Mail audit's existing durable `attempts`/`nextAttemptAt` fields stop selection
 at 8 attempts; exhausted rows remain unaudited and visible, never deleted.
-Warp meter snapshots and DFOS emissions have process-lifetime, per-item
+Warp meter snapshots, DFOS emissions, relay projection and peer sync have process-lifetime
 8-attempt circuits with exponential half-to-full jitter (30–60s initially,
 capped at 1h). Exhausted circuits remain closed until an operator restart;
 the 10,000-entry circuit map refuses new entries rather than evicting exhausted
@@ -132,7 +132,7 @@ not an attempt to replay the same failed observation.
 
 Post-merge dev verification (no signed-in or acting identity): send
 `GET http://127.0.0.1:3000/api/health?liveness=1`, expect HTTP 200 and
-`status: "ok"`. During the next scheduled `/api/cron/warp-run-watch` and
+`status: "alive"`, `database: true`, and `pool.max: 5`. During the next scheduled `/api/cron/warp-run-watch` and
 `/api/cron/mail-audit-retry` ticks, query
 `SELECT application_name, state FROM pg_stat_activity WHERE application_name LIKE 'kernel:%'`;
 expect `kernel:<lane>:<pid>` names and no more than two simultaneous background

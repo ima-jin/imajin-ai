@@ -8,6 +8,7 @@ export interface LaneHolder {
 }
 export interface LaneMetric {
   acquires: number;
+  failedAcquires: number;
   queries: number;
   waitMs: number;
   holdMs: number;
@@ -15,7 +16,7 @@ export interface LaneMetric {
 
 /** A digest only: raw SQL, comments, identifiers and parameters never leave this function. */
 export function queryFingerprint(text: string): string {
-  const normalized = text.replaceAll(/'([^']|'')*'/g, '?')
+  const normalized = text.replaceAll(/'[^']*'/g, '?')
     .replaceAll(/\$\d+|\b\d+(?:\.\d+)?\b/g, '?').replaceAll(/\s+/g, ' ').trim();
   return createHash('sha256').update(normalized).digest('hex').slice(0, 16);
 }
@@ -39,12 +40,28 @@ export class LaneObserver {
   }
 
   released(key: object): void {
-    const holder = this.holders.get(key);
-    if (!holder) return;
-    const metric = this.metric(holder.lane);
-    metric.queries++;
-    metric.holdMs += this.now() - holder.acquiredAt;
     this.holders.delete(key);
+  }
+
+  queryStarted(key: object, fingerprint: string): () => void {
+    const holder = this.holders.get(key);
+    if (!holder) return () => undefined;
+    holder.fingerprint = fingerprint;
+    const started = this.now();
+    let finished = false;
+    return () => {
+      if (finished) return;
+      finished = true;
+      const metric = this.metric(holder.lane);
+      metric.queries++;
+      metric.holdMs += this.now() - started;
+    };
+  }
+
+  failedAcquire(lane: DatabaseLane, started: number): void {
+    const metric = this.metric(lane);
+    metric.failedAcquires++;
+    metric.waitMs += this.now() - started;
   }
 
   async snapshot(reason: string, lane: DatabaseLane): Promise<void> {
@@ -63,7 +80,7 @@ export class LaneObserver {
 
   private metric(lane: DatabaseLane): LaneMetric {
     let metric = this.metrics.get(lane);
-    if (!metric) { metric = { acquires: 0, queries: 0, waitMs: 0, holdMs: 0 }; this.metrics.set(lane, metric); }
+    if (!metric) { metric = { acquires: 0, failedAcquires: 0, queries: 0, waitMs: 0, holdMs: 0 }; this.metrics.set(lane, metric); }
     return metric;
   }
 }

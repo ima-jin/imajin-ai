@@ -12,7 +12,9 @@ const log = createLogger('kernel');
 async function chainMailAuditWork(id: string): Promise<boolean> {
   // Atomic, expiring lease; never hold a transaction across relay I/O.
   const [pending] = await db.update(mailAuditOutbox).set({
-    nextAttemptAt: new Date(Date.now() + 120_000),
+    nextAttemptAt: sql`clock_timestamp() + (
+      LEAST(3600000, 120000 * power(2, LEAST(${mailAuditOutbox.attempts}, 5)))
+      * (0.5 + random() * 0.5)) * interval '1 millisecond'`,
     attempts: sql`${mailAuditOutbox.attempts} + 1`,
   }).where(and(eq(mailAuditOutbox.id, id), isNotNull(mailAuditOutbox.deliveredAt),
     isNull(mailAuditOutbox.chainedAt), lt(mailAuditOutbox.attempts, 8),

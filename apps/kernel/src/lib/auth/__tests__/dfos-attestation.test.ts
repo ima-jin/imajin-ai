@@ -4,6 +4,7 @@ import { createIdentityChain, verifyChain } from '@imajin/dfos';
 import { bytesToHex } from '@imajin/auth';
 import { MemoryRelayStore } from '@metalabel/dfos-web-relay';
 import { createCustomRelay } from '@/src/lib/registry/relay/create-relay';
+import { databaseLane } from '@imajin/db/server';
 
 const h = vi.hoisted(() => ({
   limit: vi.fn(), node: vi.fn(), health: vi.fn(), defer: vi.fn(),
@@ -31,6 +32,19 @@ beforeEach(() => {
   h.node.mockResolvedValue('did:imajin:node');
   h.defer.mockReturnValue(false);
 });
+
+it('attributes DFOS database work and backs off repeated failed emissions', async () => {
+  await setup();
+  vi.stubEnv('DB_POOL_APPLICATION_NAME', 'kernel');
+  h.node.mockImplementation(async () => {
+    expect(databaseLane()).toBe('dfos-emit');
+    throw new Error('unavailable');
+  });
+  const input = { ...params, context_id: 'retry-budget-test' };
+  expect(await createAttestationEntry(input)).toBe(false);
+  expect(await createAttestationEntry(input)).toBe(false);
+  expect(h.node).toHaveBeenCalledOnce();
+});
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 async function setup() {
@@ -45,6 +59,7 @@ async function setup() {
 }
 
 it.each(['did:imajin:personal', 'did:imajin:organization'])('appends a verifiable attestation for acting identity %s to the real relay', async issuer_did => {
+  vi.stubEnv('DB_POOL_APPLICATION_NAME', 'kernel');
   const chain = await setup();
   const store = new MemoryRelayStore();
   const relay = await createCustomRelay({ store, content: true });

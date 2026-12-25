@@ -3,7 +3,7 @@ import { verifyChain, createSigner } from '@imajin/dfos';
 import { signContentOperation, dagCborCanonicalEncode } from '@metalabel/dfos-protocol';
 import { db, identities, identityChains, credentials } from '@/src/db';
 import { eq } from 'drizzle-orm';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { verifyChainLog } from './chain-providers';
 import { getNodeDid } from '@/src/lib/kernel/node-identity';
 import { createLogger } from '@imajin/logger';
@@ -308,7 +308,7 @@ export async function createAttestationEntry(params: {
   let ok = false;
   try {
     const append = () => withDatabaseLane('dfos-emit', () => appendAttestationEntry(params));
-    const key = `${params.issuer_did}:${params.subject_did}:${params.type}:${params.issued_at.getTime()}`;
+    const key = createHash('sha256').update(JSON.stringify(params)).digest('hex');
     ok = process.env.DB_POOL_APPLICATION_NAME === 'kernel' ? await emissionRetries.run(key, append) : await append();
     return ok;
   } catch {

@@ -42,17 +42,22 @@ function fixture() {
   const settings: Values[] = [];
   let sockets = 0;
   let maxSockets = 0;
+  let settingsFailures = 0;
   const waiting: Array<() => void> = [];
   const handler = (query: LazyQuery) => {
     query.state = {};
     const text = query.strings.join('?');
     sent.push(text);
-    if (text.includes('set_config')) { settings.push(query.args); query.resolve([]); }
+    if (text.includes('set_config')) {
+      settings.push(query.args);
+      if (settingsFailures-- > 0) query.reject(new Error('settings unavailable'));
+      else query.resolve([]);
+    }
     else if (text.includes('slow')) held.push(query);
     else query.resolve([{ value: 1 }]);
   };
   function makeSql() {
-    const sql = Object.assign((strings: TemplateStringsArray | string, ...args: unknown[]) =>
+    return Object.assign((strings: TemplateStringsArray | string, ...args: unknown[]) =>
       Array.isArray(strings) ? new LazyQuery(strings, args, handler) : { identifier: strings }, {
       options: { max: 5, connection: { statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000 } },
       unsafe: (text: string, args: Values = []) => new LazyQuery([text], args, handler),
@@ -60,7 +65,6 @@ function fixture() {
       release: vi.fn(() => { sockets--; waiting.shift()?.(); }),
       PostgresError: Error,
     });
-    return sql;
   }
   const raw = Object.assign(makeSql(), {
     reserve: vi.fn(async () => {
@@ -79,7 +83,11 @@ function fixture() {
   const log = vi.fn();
   const observer = new LaneObserver(async () => [], log);
   const sql = boundSql(laneSql(raw as unknown as Sql, { acquireMs: 100, queryMs: 1000 }, observer), { acquireMs: 100, queryMs: 1000 });
-  return { sql, raw, held, sent, settings, observer, log, sockets: () => sockets, maxSockets: () => maxSockets };
+  return {
+    sql, raw, held, sent, settings, observer, log,
+    sockets: () => sockets, maxSockets: () => maxSockets,
+    failSettings: () => { settingsFailures = 1; },
+  };
 }
 
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -104,6 +112,47 @@ it('saturates background work while three request checkouts still acquire withou
   expect(f.observer.holders.size).toBe(0);
   expect(f.settings.some(values => values[0] === `kernel:mail-audit:${process.pid}` && values[1] === '50')).toBe(true);
   expect(f.settings.at(-1)).toEqual([`kernel:request:${process.pid}`, '30000', '60000']);
+});
+
+it('releases a physical reservation that arrives after the caller acquire deadline', async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const physical = await f.raw.reserve();
+  let deliver!: (connection: typeof physical) => void;
+  f.raw.reserve.mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }));
+  const pending = withDatabaseLane('cron', () => Promise.resolve(f.sql`expired query`));
+  const rejected = expect(pending).rejects.toMatchObject({ code: 'DB_ACQUIRE_TIMEOUT' });
+  await flush();
+  await vi.advanceTimersByTimeAsync(101);
+  await rejected;
+  deliver(physical);
+  await flush();
+  expect(physical.release).toHaveBeenCalledOnce();
+  expect(f.sent).not.toContain('expired query');
+  expect(f.observer.metrics.get('cron')?.failedAcquires).toBe(1);
+});
+
+it('releases the background permit after physical acquisition or setup fails', async () => {
+  const f = fixture();
+  f.raw.reserve.mockRejectedValueOnce(new Error('connection unavailable'));
+  await expect(withDatabaseLane('cron', () => f.sql`first`)).rejects.toThrow('connection unavailable');
+  f.failSettings();
+  await expect(withDatabaseLane('cron', () => f.sql`second`)).rejects.toThrow('settings unavailable');
+  await expect(withDatabaseLane('cron', () => f.sql`third`)).resolves.toEqual([{ value: 1 }]);
+  await flush();
+  expect(f.sockets()).toBe(0);
+});
+
+it('cleans up failed reservation configuration and makes release idempotent', async () => {
+  const f = fixture();
+  f.failSettings();
+  await expect(f.sql.reserve()).rejects.toThrow('settings unavailable');
+  expect(f.sockets()).toBe(0);
+  const connection = await f.sql.reserve();
+  connection.release(); connection.release();
+  await flush();
+  expect(f.sockets()).toBe(0);
+  expect(f.observer.holders.size).toBe(0);
 });
 
 it('retains the lane of a lazy query even when a request awaits it outside the context', async () => {
@@ -152,7 +201,8 @@ it('applies transaction-local bounds without double-admitting transaction querie
   expect(f.settings[0]).toEqual([`kernel:mail-audit:${process.pid}`, '50', '50']);
   expect(f.raw.begin).toHaveBeenCalledOnce();
   expect(f.raw.reserve).toHaveBeenCalledOnce();
-  expect(f.observer.metrics.get('mail-audit')?.queries).toBe(3);
+  expect(f.observer.metrics.get('mail-audit')?.queries).toBe(2);
+  expect(f.observer.metrics.get('mail-audit')?.acquires).toBe(1);
   expect(f.sockets()).toBe(0);
   expect(JSON.stringify(f.log.mock.calls)).not.toContain('parameter-marker');
 });
@@ -164,10 +214,12 @@ it('preserves SQL fragments, helpers, row modes and explicit request reservation
   expect(f.sql.PostgresError).toBe(Error);
   await f.sql`select ${f.sql('identifier')}`.values();
   const reserved = await f.sql.reserve();
+  expect(f.observer.holders.size).toBe(1);
   await reserved`select 1`;
   reserved.release();
   await flush();
   expect(f.sockets()).toBe(0);
+  expect(f.observer.holders.size).toBe(0);
   await expect(withDatabaseLane('cron', () => f.sql.reserve())).rejects.toThrow('bounded transaction');
   expect(() => f.sql.listen('channel', () => undefined)).toThrow('budget');
   expect(() => f.sql.subscribe('*', () => undefined)).toThrow('budget');

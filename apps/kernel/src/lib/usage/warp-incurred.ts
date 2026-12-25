@@ -33,11 +33,17 @@ export interface WarpUsageObservation {
   requestUsage: WarpRunUsage | null;
 }
 
-export const recordWarpRunUsage = inDatabaseLane('warp-meter-replay', (principalDid: string, run: WarpUsageObservation) => {
+export const recordWarpRunUsage = inDatabaseLane('warp-meter-replay', async (principalDid: string, run: WarpUsageObservation) => {
   // Test/build and non-kernel consumers do not enable the kernel runtime policy.
-  if (process.env.DB_POOL_APPLICATION_NAME !== 'kernel') return recordWarpRunUsageWork(principalDid, run);
+  if (process.env.DB_POOL_APPLICATION_NAME !== 'kernel') return await recordWarpRunUsageWork(principalDid, run) === true;
   const key = createHash('sha256').update(JSON.stringify([principalDid, run.runId, run.requestUsage])).digest('hex');
-  return retries.run(key, () => recordWarpRunUsageWork(principalDid, run));
+  let written = false;
+  await retries.run(key, async () => {
+    const result = await recordWarpRunUsageWork(principalDid, run);
+    written = result === true;
+    return result !== undefined; // An idempotent no-op is not a failed attempt.
+  });
+  return written;
 });
 
 function safeUsageComponents(usage: WarpRunUsage | null) {
@@ -87,7 +93,7 @@ async function publishChange(principalDid: string, run: WarpUsageObservation, ro
 }
 
 /** Fail-open for completion; durable lifecycle replay retries failed writes. */
-async function recordWarpRunUsageWork(principalDid: string, run: WarpUsageObservation): Promise<boolean> {
+async function recordWarpRunUsageWork(principalDid: string, run: WarpUsageObservation): Promise<boolean | undefined> {
   const credits = warpRunCredits(run);
   const createdAt = new Date(run.createdAt ?? '');
   if (!['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(run.state ?? '') || !run.runId || !Number.isFinite(createdAt.getTime())
@@ -135,6 +141,6 @@ async function recordWarpRunUsageWork(principalDid: string, run: WarpUsageObserv
     return true;
   } catch {
     log.warn({ runId: run.runId, principalDid }, 'Warp incurred meter unavailable; lifecycle replay will retry');
-    return false;
+    return undefined;
   }
 }

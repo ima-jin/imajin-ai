@@ -69,6 +69,14 @@ describe('kernel lanes', () => {
   it.each([0, 1])('rejects an unbounded or unusably short kernel acquire deadline %s', acquire => {
     expect(() => backgroundTimeout(acquire)).toThrow('DB_ACQUIRE_TIMEOUT_MS');
   });
+
+  it('counts failed waits separately and does not create phantom holders for unknown scopes', () => {
+    const observer = new LaneObserver(async () => [], vi.fn(), () => 20);
+    observer.failedAcquire('cron', 5);
+    observer.queryStarted({}, 'unknown')();
+    expect(observer.metrics.get('cron')).toEqual({ acquires: 0, failedAcquires: 1, queries: 0, waitMs: 15, holdMs: 0 });
+    expect(observer.holders.size).toBe(0);
+  });
 });
 
 describe('safe holder measurements', () => {
@@ -79,6 +87,7 @@ describe('safe holder measurements', () => {
     const observer = new LaneObserver(sample, log, () => now);
     const key = {};
     observer.acquired(key, 'dfos-emit', queryFingerprint("SELECT 'private-marker'"), 5);
+    const finished = observer.queryStarted(key, queryFingerprint('SELECT ?'));
     now = 70;
     await Promise.all([observer.snapshot('acquire-wait', 'request'), observer.snapshot('DB_ACQUIRE_TIMEOUT', 'request')]);
     expect(sample).toHaveBeenCalledOnce();
@@ -88,9 +97,10 @@ describe('safe holder measurements', () => {
       metrics: { 'dfos-emit': { acquires: 1, waitMs: 15, queries: 0, holdMs: 0 } },
     });
     expect(JSON.stringify(log.mock.calls)).not.toContain('private-marker');
+    finished(); finished();
     observer.released(key);
     observer.released(key);
-    expect(observer.metrics.get('dfos-emit')).toEqual({ acquires: 1, queries: 1, waitMs: 15, holdMs: 50 });
+    expect(observer.metrics.get('dfos-emit')).toEqual({ acquires: 1, failedAcquires: 0, queries: 1, waitMs: 15, holdMs: 50 });
     expect(observer.holders.size).toBe(0);
     now += 60_000;
     await observer.snapshot('DB_ACQUIRE_TIMEOUT', 'request');
