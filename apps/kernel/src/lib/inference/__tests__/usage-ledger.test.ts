@@ -176,6 +176,22 @@ describe('recordInferenceUsage', () => {
     expect(mockPublish).toHaveBeenCalledTimes(1);
   });
 
+  it('emits exactly one instance-attributed org fact through the shared session-aware emitter', async () => {
+    await recordInferenceUsage({
+      principalDid: OWNER, agentDid: 'did:imajin:instance', instanceId: 'inst_hosted',
+      sessionId: 'hosted-session', turnId: 'hosted-turn', provider: 'anthropic', model: 'chosen',
+      metadata: { orgDid: OWNER, format: 'anthropic-messages' },
+    });
+    await flushMicrotasks();
+    expect(insertCalls.filter(call => call.table === 'usageIncurred')).toHaveLength(0);
+    expect(mockPublish).toHaveBeenCalledTimes(1);
+    expect(mockPublish).toHaveBeenCalledWith('usage.incurred', expect.objectContaining({
+      subject: OWNER, payload: expect.objectContaining({
+        actingFor: OWNER, agentDid: 'did:imajin:instance', sessionId: 'hosted-session', turnId: 'hosted-turn',
+        metadata: { orgDid: OWNER, instanceId: 'inst_hosted', format: 'anthropic-messages' },
+      }),
+    }));
+  });
   it.each(['speaker_personal', 'agent_own', 'speaker_org_grant', 'org'] as const)(
     'publishes %s speaker evidence while billing only the credential owner', async keySource => {
       await recordInferenceUsage({

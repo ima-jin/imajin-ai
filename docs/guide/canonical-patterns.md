@@ -27,6 +27,14 @@ Usage emitter registration and summary opt into `resolveEffectiveDid`'s
 normal required scope still gates the call; personal/org delegated subjects are
 unchanged. Do not infer a human from an app-service token's empty `userDid`.
 
+Signed-registry hosted instances are the org-only exception to speaker priority:
+`hostedInferenceInstance` verifies the retained lifecycle fold and started state,
+then `resolveTurnBrain` rechecks the existing live inference assignment before
+resolving the owning org's sealed connector. Speaker, agent, app and registrant
+keys are never fallback candidates. The shared usage emitter bills the org,
+records the authenticated agent DID, and signs the registry `instanceId` in
+metadata alongside the existing session/turn correlation fields.
+
 | Concern | Canonical primitive | Location | Do NOT |
 |---------|--------------------|----------|--------|
 | **Hosted-instance chat admission** | `admitInstanceMessage` through `resolveDmConversationTarget` | `apps/kernel/src/lib/chat/instance-admission.ts` | Exempt existing threads, trust a recipient selector instead of stored participants, or cache membership across sends. Reuses signed `instanceBindings` and live `isActiveGroupMember`; session act-as preserves the authenticated member separately. Refusals are signed `chat.instance.refused` attestations, never delivered messages. |

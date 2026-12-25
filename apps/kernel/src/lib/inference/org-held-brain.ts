@@ -13,8 +13,26 @@ import type { ResolvedBrain } from './brain';
 import { missingConnection } from '@/src/lib/kernel/connection-principal';
 import { isOrgSealedAnthropicField } from '@/src/lib/kernel/org-held-connection-policy';
 import { isHeldBy } from '@/src/lib/kernel/connection-holding';
+import { enforceSpendCap } from './spend-cap';
 
 const unavailable = () => new ExternalMcpError(503, 'Organization inference credential unavailable', 'credential_unavailable');
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function authorizeOrgConnection(tx: Transaction, context: VerifiedInferenceOrgContext) {
+  const { memberDid, orgDid } = context;
+  const assignedConnection = context.assignedAgentDid ? await authorizeMemberConnection(tx, {
+    memberDid: context.assignedAgentDid, caller: { actorDid: context.assignedAgentDid, actingAs: orgDid },
+  }, { provider: 'anthropic', scope: 'infer:completions', service: 'infer' }) : undefined;
+  const grant = context.assignedAgentDid ? undefined : await requireOrgConnectionMemberGrant({
+    memberDid, orgDid, actingDid: orgDid, provider: 'anthropic',
+  }, tx);
+  // Preserve typed budget refusals outside the custody catch, before unseal.
+  if (context.instanceId && assignedConnection) {
+    await enforceSpendCap(assignedConnection.id, assignedConnection.spendCap, { failClosed: true, executor: tx });
+  }
+  return { assignedConnection, grant };
+}
 
 /** One live grant + node custody snapshot per call; never cache a key or authorization. */
 export function resolveOrgHeldBrain(context: VerifiedInferenceOrgContext, modelId = ''): Promise<ResolvedBrain> {
@@ -22,12 +40,7 @@ export function resolveOrgHeldBrain(context: VerifiedInferenceOrgContext, modelI
     const { memberDid, orgDid } = context;
     const lock = `org-held-connection:${orgDid}`;
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))`);
-    const assignedConnection = context.assignedAgentDid ? await authorizeMemberConnection(tx, {
-      memberDid: context.assignedAgentDid, caller: { actorDid: context.assignedAgentDid, actingAs: orgDid },
-    }, { provider: 'anthropic', scope: 'infer:completions', service: 'infer' }) : undefined;
-    const grant = context.assignedAgentDid ? undefined : await requireOrgConnectionMemberGrant({
-      memberDid, orgDid, actingDid: orgDid, provider: 'anthropic',
-    }, tx);
+    const { assignedConnection, grant } = await authorizeOrgConnection(tx, context);
     // Grant errors stay outside the custody catch: preserve their clear 403.
     try {
       const row = assignedConnection ?? (await tx.select().from(connectors).where(and(

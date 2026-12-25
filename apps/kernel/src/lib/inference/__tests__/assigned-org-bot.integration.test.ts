@@ -91,6 +91,13 @@ import type { ConnectionErrorCode } from '@/src/lib/kernel/external-mcp-policy';
 import { changeOrgConnection } from '@/src/lib/kernel/org-connection-admin';
 import { requireOrgConnectionMemberGrant } from '@/src/lib/kernel/org-connection-member-grants';
 import { registerReactor } from '../../../../../../packages/bus/src/registry';
+import { prepareInstanceEvent } from '@/src/lib/auth/instance-event-signing';
+import { transitionInstance } from '@/src/lib/auth/instance-registry';
+import { instanceEventProof } from '@/src/lib/auth/instance-events';
+import { EXISTING_AGENT_TEMPLATE } from '@/src/lib/auth/agent-owner-binding-contract';
+import { hostedInferenceInstance } from '../hosted-instance';
+import { POST as completions } from '@/app/infer/v1/chat/completions/route';
+import { sealApiKey as sealPersonalAnthropicKey } from '@/src/lib/anthropic/connector';
 import { attestationReactor } from '../../../../../../packages/bus/src/reactors/attestation';
 import { usageProjectionReactor } from '../../../../../../packages/bus/src/reactors/usage-projection';
 import { setVaultInternalApiKey } from '../../../../../../packages/auth/tests/support/internal-post-test-env';
@@ -175,6 +182,13 @@ beforeAll(async () => {
       h.upstreamCalls++;
       const key = new Headers(init?.headers).get('x-api-key') ?? '';
       expect(createHash('sha256').update(key).digest('hex')).toBe(h.expectedCredentialHash);
+      if (JSON.parse(String(init?.body)).stream) {
+        return new Response([
+          'data: {"type":"message_start","message":{"id":"msg_scenario","usage":{"input_tokens":3}}}\n\n',
+          'data: {"type":"message_delta","usage":{"output_tokens":2}}\n\n',
+          'data: {"type":"message_stop"}\n\n',
+        ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+      }
       return Response.json({ id: 'msg_scenario', content: [{ type: 'text', text: 'Scenario response' }],
         usage: { input_tokens: 3, output_tokens: 2 } });
     }
@@ -241,6 +255,139 @@ async function deniedOnBoth(seed: Scenario, status: number, error: string, code:
     connectors: ['anthropic'], model: 'claude-scenario',
   })).rejects.toMatchObject({ status, code });
 }
+/** Signed registry contract; assignment and connector sealing use real API writers. */
+async function hostedScenario(template = 'ima-jin/template@main:agent') {
+  const seed = await scenario();
+  const instanceId = `inst_${randomUUID()}`;
+  const created = await prepareInstanceEvent({
+    instanceId, ownerDid: seed.orgDid, agentDid: seed.botDid, actorDid: seed.humanDid,
+    eventId: `iev_${randomUUID()}`, handle: `hosted_${randomUUID().slice(0, 8)}`, name: 'Hosted scenario',
+    template, target: 'imajin-ml', harness: 'nanoclaw',
+    sequence: 0, previousEventId: null, at: new Date().toISOString(),
+    context_id: instanceId, context_type: 'agent.instance',
+  }, 'created');
+  await database.insert(attestations).values(created.row);
+  if (template !== EXISTING_AGENT_TEMPLATE) {
+    await transitionInstance(seed.orgDid, seed.humanDid, instanceId, 'started');
+  }
+  return { ...seed, instanceId };
+}
+
+describe('hosted instance org-only inference (#3118)', () => {
+  it('does not treat a signed ownership-only binding as a hosted runtime', async () => {
+    const seed = await hostedScenario(EXISTING_AGENT_TEMPLATE);
+    expect(await hostedInferenceInstance({ actorDid: seed.botDid })).toBeUndefined();
+    expect((await infer(seed)).status).toBe(200);
+    const usage = await projectedUsage(seed.orgDid);
+    const [receipt] = await database.select().from(attestations).where(and(
+      eq(attestations.type, 'usage.incurred'), eq(attestations.contextId, usage.id),
+    ));
+    expect(receipt.payload).toMatchObject({ agentDid: seed.botDid, actingFor: seed.orgDid });
+    expect((receipt.payload as { metadata: object }).metadata).not.toHaveProperty('instanceId');
+  });
+  it('pins non-turn inference to the org even without selectors or a speaker reference', async () => {
+    const seed = await hostedScenario();
+    await sealPersonalAnthropicKey(seed.botDid, randomUUID());
+    const brain = await resolveBrain({ caller: { actorDid: seed.botDid } }, {
+      connectors: ['anthropic'], model: 'claude-scenario',
+    });
+    expect(brain).toMatchObject({ credentialDid: seed.orgDid, actorDid: seed.botDid,
+      instanceId: seed.instanceId, keySource: 'org' });
+    expect(createHash('sha256').update(brain.apiKey).digest('hex')).toBe(seed.credentialHash);
+  });
+  it.each([false, true])('one hosted turn produces one org/instance signed usage fact (stream=%s)', async stream => {
+    const seed = await hostedScenario();
+    h.expectedCredentialHash = seed.credentialHash;
+    const base = await callerRequest(seed, 'messages', seed.botDid, null);
+    const response = await messages(new NextRequest(base, {
+      body: JSON.stringify({ model: 'claude-scenario', messages: [{ role: 'user', content: 'Hosted prompt' }],
+        max_tokens: 8, stream, instanceId: 'inst_untrusted' }),
+    }));
+    expect(response.status).toBe(200);
+    await response.text();
+    await vi.waitFor(async () => {
+      const rows = await database.select().from(usageIncurred).where(eq(usageIncurred.principalDid, seed.orgDid));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ agentDid: seed.botDid, keySource: 'org',
+        sessionId: `session-${seed.botDid}`, turnId: 'scenario-turn', tokensIn: 3, tokensOut: 2 });
+      const receipts = await database.select().from(attestations).where(and(
+        eq(attestations.type, 'usage.incurred'), eq(attestations.contextId, rows[0].id),
+      ));
+      expect(receipts).toHaveLength(1);
+      const [receipt] = receipts;
+      expect(receipt).toMatchObject({ subjectDid: seed.orgDid, payload: expect.objectContaining({
+        actingFor: seed.orgDid, agentDid: seed.botDid,
+        metadata: expect.objectContaining({ instanceId: seed.instanceId, orgDid: seed.orgDid }),
+      }) });
+      expect(crypto.verifySync(receipt.signature, canonicalize({
+        subject_did: receipt.subjectDid, type: receipt.type, context_id: receipt.contextId,
+        context_type: receipt.contextType, payload: receipt.payload, issued_at: receipt.issuedAt.getTime(),
+      }), getNodeSigningIdentity().senderPubkey)).toBe(true);
+    });
+  });
+
+  it('refuses a revoked org connector even when the instance has a usable personal key', async () => {
+    const seed = await hostedScenario();
+    await sealPersonalAnthropicKey(seed.botDid, randomUUID());
+    await revokeVaultDelegationGrantsForConnector('anthropic', seed.orgDid, { attest: true });
+    const calls = h.upstreamCalls;
+    const response = await infer(seed);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: 'Organization inference credential unavailable' });
+    expect(h.upstreamCalls).toBe(calls);
+    expect(await database.select().from(usageIncurred).where(eq(usageIncurred.principalDid, seed.orgDid))).toEqual([]);
+  });
+
+  it.each(['missing', 'revoked'] as const)('refuses a %s connector registration without any upstream call', async state => {
+    const seed = await hostedScenario();
+    await corrupt(seed, 'connector', state === 'missing' ? { sealedKeyField: null }
+      : { status: 'revoked', revokedAt: new Date() });
+    const calls = h.upstreamCalls;
+    const response = await infer(seed);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining('No active connection') });
+    expect(h.upstreamCalls).toBe(calls);
+  });
+
+  it.each(['messages', 'chat/completions'])('refuses an exhausted org budget on %s without fallback', async path => {
+    const seed = await hostedScenario();
+    expect((await infer(seed)).status).toBe(200);
+    await projectedUsage(seed.orgDid);
+    await corrupt(seed, 'connector', { spendCap: { amountUsd: 0.000000001, period: 'total' } });
+    const before = await database.select().from(usageIncurred).where(eq(usageIncurred.principalDid, seed.orgDid));
+    const calls = h.upstreamCalls;
+    const request = await callerRequest(seed, 'messages');
+    const response = await (path === 'messages' ? messages(request) : completions(request));
+    expect(response.status).toBe(402);
+    expect(await response.json()).toMatchObject({ error: 'spend_cap_exceeded' });
+    expect(h.upstreamCalls).toBe(calls);
+    expect(await database.select().from(usageIncurred).where(eq(usageIncurred.principalDid, seed.orgDid))).toEqual(before);
+  });
+
+  it.each(['stopped', 'destroyed'] as const)('retains the %s binding and refuses the next turn', async state => {
+    const seed = await hostedScenario();
+    await transitionInstance(seed.orgDid, seed.humanDid, seed.instanceId, state);
+    const calls = h.upstreamCalls;
+    expect((await infer(seed)).status).toBe(403);
+    expect(h.upstreamCalls).toBe(calls);
+  });
+
+  it('refuses tampered signed lifecycle history without touching any provider', async () => {
+    const seed = await hostedScenario();
+    const { event } = await transitionInstance(seed.orgDid, seed.humanDid, seed.instanceId, 'started');
+    const { unsigned } = instanceEventProof(event);
+    // Retained adversarial evidence, not a deleted or overwritten lifecycle row.
+    await database.insert(attestations).values(await prepareMechanicalAttestation({
+      subjectDid: seed.botDid, type: 'instance.stopped', contextId: seed.instanceId, contextType: 'agent.instance',
+      payload: { ...unsigned.payload, sequence: 2, previousEventId: event.payload.eventId,
+        eventId: `iev_${randomUUID()}`, signature: event.payload.signature },
+    }));
+    const calls = h.upstreamCalls;
+    expect((await infer(seed)).status).toBe(403);
+    expect(h.upstreamCalls).toBe(calls);
+  });
+});
+
 function connectionGate(seed: Scenario, actorDid: string, provider = 'anthropic') {
   return authorizeMemberConnection(database, {
     memberDid: actorDid, caller: { actorDid, actingAs: seed.orgDid },

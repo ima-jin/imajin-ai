@@ -18,15 +18,17 @@
  * "refuses if exceeded" wording matches a based-on-current-spend check, not
  * a look-ahead one.
  *
- * Fails OPEN on a measurement error (DB read failure): a transient query
+ * Ordinary callers fail OPEN on a measurement error (DB read failure): a transient query
  * failure must not make every inference call fail closed just because the
  * spend total could not be computed. Fails CLOSED once a cap is
  * successfully read and the accumulated spend is at or over it — that
- * judgement is the feature.
+ * judgement is the feature. Hosted instances opt into failClosed: malformed
+ * configured caps and unavailable measurements refuse before custody access.
  */
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { createLogger } from '@imajin/logger';
 import { db, usageIncurred } from '@/src/db';
+import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
 
 const log = createLogger('kernel:inference:spend-cap');
 
@@ -55,11 +57,11 @@ export function parseSpendCap(raw: unknown): SpendCap | undefined {
   const period = value.period;
 
   if (typeof amountUsd !== 'number' || !Number.isFinite(amountUsd) || amountUsd <= 0) {
-    log.warn({ raw }, 'spend cap: malformed amountUsd — treating as no cap');
+    log.warn({}, 'spend cap: malformed amountUsd');
     return undefined;
   }
   if (typeof period !== 'string' || !VALID_PERIODS.has(period as SpendCapPeriod)) {
-    log.warn({ raw }, 'spend cap: malformed period — treating as no cap');
+    log.warn({}, 'spend cap: malformed period');
     return undefined;
   }
 
@@ -90,12 +92,14 @@ function periodStart(period: SpendCapPeriod, now: Date): Date | undefined {
  * computable price) do not contribute — they were never billed against the
  * cap in the first place.
  */
-async function spentUsd(connectorId: string, cap: SpendCap, now: Date): Promise<number> {
+async function spentUsd(
+  connectorId: string, cap: SpendCap, now: Date, executor: Pick<typeof db, 'select'>,
+): Promise<number> {
   const start = periodStart(cap.period, now);
   const conditions = [eq(usageIncurred.connectorId, connectorId)];
   if (start) conditions.push(gte(usageIncurred.createdAt, start));
 
-  const rows = await db
+  const rows = await executor
     .select({ total: sql<string>`COALESCE(SUM(${usageIncurred.costUsd}), 0)` })
     .from(usageIncurred)
     .where(and(...conditions));
@@ -114,12 +118,14 @@ export interface SpendCapCheck {
  * passed `cap`. Returns `undefined` when the check itself could not be
  * performed (fail open — see module doc).
  */
-export async function checkSpendCap(connectorId: string, cap: SpendCap): Promise<SpendCapCheck | undefined> {
+export async function checkSpendCap(
+  connectorId: string, cap: SpendCap, executor: Pick<typeof db, 'select'> = db,
+): Promise<SpendCapCheck | undefined> {
   try {
-    const spent = await spentUsd(connectorId, cap, new Date());
+    const spent = await spentUsd(connectorId, cap, new Date(), executor);
     return { exceeded: spent >= cap.amountUsd, cap, spentUsd: spent };
-  } catch (err) {
-    log.warn({ err: String(err), connectorId }, 'spend cap: usage query failed — allowing the call through');
+  } catch {
+    log.warn({ connectorId }, 'spend cap: usage measurement unavailable');
     return undefined;
   }
 }
@@ -146,13 +152,20 @@ export class SpendCapExceededError extends Error {
 /**
  * Enforce a connector's spend cap, throwing {@link SpendCapExceededError}
  * when it has already been reached. A no-op when `rawSpendCap` is absent or
- * malformed (parsed to `undefined`) — no cap declared means no limit.
+ * malformed for ordinary callers. Hosted callers set failClosed to refuse
+ * malformed configured caps and unavailable measurements; no cap means no limit.
  */
-export async function enforceSpendCap(connectorId: string, rawSpendCap: unknown): Promise<void> {
+export async function enforceSpendCap(
+  connectorId: string, rawSpendCap: unknown,
+  options: { failClosed?: boolean; executor?: Pick<typeof db, 'select'> } = {},
+): Promise<void> {
   const cap = parseSpendCap(rawSpendCap);
+  const unavailable = () => new ExternalMcpError(503, 'Organization inference budget unavailable');
+  if (options.failClosed && rawSpendCap != null && !cap) throw unavailable();
   if (!cap) return;
 
-  const result = await checkSpendCap(connectorId, cap);
+  const result = await checkSpendCap(connectorId, cap, options.executor);
+  if (options.failClosed && (!result || !Number.isFinite(result.spentUsd))) throw unavailable();
   if (result?.exceeded) {
     throw new SpendCapExceededError(connectorId, result.cap, result.spentUsd);
   }

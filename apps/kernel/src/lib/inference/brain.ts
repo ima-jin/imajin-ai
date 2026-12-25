@@ -76,6 +76,8 @@ export interface BrainCredentialContext {
  * not a brain. It must never be logged or returned to a caller.
  */
 export interface ResolvedBrain extends TurnAttribution {
+  /** Verified signed-registry instance, never a request selector. */
+  instanceId?: string;
   offeredModelIds?: string[];
   actorDid?: string;
   /** Allowlisted attribution only; no vault field or credential reference. */
@@ -639,15 +641,28 @@ export async function resolveBrain(
   return resolveCredentialBrain(context, options);
 }
 
+async function resolveCallerBrain(
+  caller: ConnectionCaller,
+  context: BrainCredentialContext,
+  options?: ResolveBrainOptions,
+): Promise<ResolvedBrain> {
+  const { hostedInferenceInstance } = await import('./hosted-instance');
+  if (await hostedInferenceInstance(caller)) {
+    // Non-turn endpoints must not bypass the hosted org-only policy.
+    return resolveBrain({ ...context, turn: { reference: null } }, options);
+  }
+  const principal = await callerPrincipal(caller);
+  const brain = await resolveBrain({ ...principal, exclusive: true }, options);
+  return { ...brain, actorDid: principal.actorDid };
+}
+
 /** Shared sealed-card walk; turn relationship priority is handled before entering it. */
 async function resolveCredentialBrain(
   context: string | BrainCredentialContext,
   options?: ResolveBrainOptions,
 ): Promise<ResolvedBrain> {
   if (typeof context !== 'string' && context.caller) {
-    const principal = await callerPrincipal(context.caller);
-    const brain = await resolveBrain({ ...principal, exclusive: true }, options);
-    return { ...brain, actorDid: principal.actorDid };
+    return resolveCallerBrain(context.caller, context, options);
   }
   if (typeof context !== 'string' && context.orgContext) return resolveOrgBrain(context.orgContext, options);
   const dids = await resolveCandidateDids(context);
