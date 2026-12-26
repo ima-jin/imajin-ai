@@ -1,4 +1,3 @@
-<!-- Docs replay checkpoint; source verification in progress. -->
 # Imajin
 
 **identity and authority for AI agents.**
@@ -9,170 +8,175 @@ Imajin is the trust layer for AI agents, for businesses putting agents in front 
 customers or staff, and platforms and agencies running agents for many clients.
 **Alpha:** [book a demo or join the alpha](https://imajin.ai/alpha) as a tester, integrator or partner.
 
-1. **Agent identity.** Every agent holds its own key and proves it, with no shared
-   passwords or API tokens. Several identities can run on one runtime, each for
-   its own principal. The agent never impersonates the person.
-2. **Delegated authority.** A person grants authority explicitly and can revoke it.
-   Risky actions wait for a named human approver. The record shows both: the person
-   authorised it, and the agent did it.
-3. **A signed record and settlement.** Every action is a signed event that anyone
-   can verify, including a third party's own agent. Cost and credit are recorded
-   per identity, and .fair turns that into who gets paid.
-
-## Quickstart: run a node
-
-Use the pinned Node.js/pnpm toolchain and PostgreSQL prerequisites in [contributor setup](docs/DEVELOPER.md). The setup helper prepares a local kernel database and environment, not independently owned apps.
-
-```bash
-git clone https://github.com/ima-jin/imajin-ai.git
-cd imajin-ai
-bash scripts/setup-local.sh
-pnpm --filter @imajin/kernel dev
-```
-
-Open `http://localhost:3000/register` and save your key file. The helper disables the invite gate for local development only; production remains policy-gated. Use [deployment](deploy/README.md), [deploy posture](docs/ops/DEPLOY-POSTURE.md) and [environment configuration](docs/ENVIRONMENTS.md) for reviewed operator procedures, never a manual production `git pull`.
-
 ## What it is
 
-The kernel serves **Attestation · Communication · Attribution · Settlement · Discovery · Revocation**, plus identity/auth, the bus, connectors, inference and media. Identity is their subject, not another primitive.
+The kernel serves **Attestation · Communication · Attribution · Settlement · Discovery · Revocation**
+and shared rails. Identity is their subject. Give each agent its own identity,
+delegate only the authority it needs, and retain a signed record of its actions.
+Revocation withdraws current authority while retaining tombstones and provenance.
 
-**Proof of history, not proof of work:** signatures and linked records establish who asserted what and under whose authority, not that every assertion is true. Actor signatures, node-witnessed records and unsigned logs have different guarantees. Read the [proof model](docs/guide/proof-model.md) and [whitepaper](docs/mjn-whitepaper.md).
+Proof of history, not proof of work: records establish their signer and documented
+assertion, not the truth of every claim. Read the [proof model](docs/guide/proof-model.md)
+and [whitepaper](docs/mjn-whitepaper.md) for the limits.
 
-Revocation withdraws authority while retaining tombstones and provenance. Erasing content or wrapped keys is not deletion of signed history; the primitive's name is not proof of universal propagation.
+## What you can do today
 
-## What you can do
+- Give agents distinct DIDs, issue scoped grants and revoke access without erasing history.
+- Connect providers under your verified personal or organization identity; label GitHub PATs and bind each agent to an exact credential.
+- Sign in to registered apps, communicate through authorized channels and inspect signed records.
+- Issue payment requests with disclosure-filtered issuer snapshots and record attribution and settlement.
 
-- Compose identity, profile, connection, messaging and media services through their scoped public contracts.
-- Provision under a verified personal or organization owner, with employee acceptance, live controllers and a blocking one-time Local key download; self-owned agent/presence DIDs can use a human-and-agent-signed claim before separate owner binding, without replacement keys or a runtime. The [kernel identity guide](apps/kernel/README.md#identity-and-app-integration) owns claim, binding, grants, DM membership and retained-DID revocation.
-- Open a business profile's **Agents** page to inspect requested lifecycle and incurred/unpriced spend; live members read/chat and authorized owners/admins publish lifecycle changes. This is not runtime execution. Personal `/jin` cards pause under org context; see [business instances](apps/kernel/README.md#business-instances-and-owner-boxes).
-- Claim owner boxes or install full-SHA staff templates with separate custody and readiness evidence. Follow the [provisioner guide](docs/agents/envelope-provisioner.md), [owner-box runbook](deploy/owner-box/README.md) and [first boot](docs/agents/openclaw-first-boot.md); installation is not proof of ingress or real notification delivery.
-- Curate provider/model choices and inspect sealed-key metadata with separate personal/org authority. Use [connectors and inference](apps/kernel/README.md#connectors-and-inference) for exact GitHub audiences, UID-gated messenger transport, native MCP limits and stored-human-owner bot links, including presence bots.
-- Connect remote OAuth MCP tools with separate approval, signed call records and org-signed observed-not-authored log witnessing. The [owned guide](docs/remote-mcp-connectors.md) explains custody, argument privacy, divergence and revocation.
-- Read Tailscale's opted-in tagged inventory without exposing personal devices or granting deployment authority; use its [service contract](https://jin.imajin.ai/tailscale/api/spec).
-- Search authorized org and own [corpora](apps/corpus/README.md) in one layered request, with checked owner/source labels and content-free denied layers; removal is rechecked per call.
-- Dispatch through the [Warp contract](https://jin.imajin.ai/warp/api/spec) to an explicitly registered worker independently of the environment, without hosted retry. Kernel support is not external plugin or live-worker acceptance.
-- Reconcile signed incurred receipts with separate billed statements. The [usage guide](docs/DEVELOPER.md#incurred-only-cost-reports) distinguishes asynchronous usage projection from unchanged inline balance debits, dormant meters and the still-disabled public estimate.
-- Share media through authenticated recipient claims, inspect collecting documents and approvals, attribute work and settle supported payments through the [integration guide](docs/developer-guide.md).
-
-The [kernel guide](apps/kernel/README.md) owns detailed capabilities and limits. Chat uses TLS in transit and stores plaintext at rest on the hosting node in `chat.messages_v2.content`. Push notifications carry the first 200 characters of the message preview. Message encryption is planned but not implemented; public key bundles do not protect current messages. See [security disclosures](SECURITY.md). Source support is not deployment or live acceptance evidence.
+These describe source capabilities, not proof of a host rollout. Follow the
+[kernel guide](apps/kernel/README.md) for authority, custody and runtime limits.
 
 ## Kernel vs. apps
 
-A node operator runs the kernel, not a calendar. Apps built on Imajin have separate identities, repositories and deployment contracts. They use scoped public APIs, not kernel-internal imports or another service's tables. Follow the [registered-app contract](docs/REGISTRATION.md).
+A node operator runs the kernel, not a calendar. Apps built on Imajin are
+independently owned services under the [registered-app contract](docs/REGISTRATION.md).
+The workspace currently contains:
 
-The [kernel boundary map](docs/architecture/KERNEL-BOUNDARY.md) distinguishes retained trust services from the agent-operations extraction target and missing public seams. It is a design map, not completed extraction; inference and session-command dispositions remain recommendations awaiting a ruling.
+| Service | Role |
+| --- | --- |
+| [broker-agent](apps/broker-agent/README.md) | Internal Telegram surface for broker-mediated coordination. |
+| [corpus](apps/corpus/README.md) | Internal per-DID indexing and search daemon. |
+| [kernel](apps/kernel/README.md) | Six primitives and shared rails; the node application, not a third-party app. |
 
-| Workspace directory | Responsibility | Owned README |
-|---|---|---|
-| `apps/broker-agent` | Internal Telegram broker agent surface | [broker-agent](apps/broker-agent/README.md) |
-| `apps/corpus` | Internal owner-DID retrieval daemon | [corpus](apps/corpus/README.md) |
-| `apps/kernel` | The six primitives and shared rails; not a third-party app | [kernel](apps/kernel/README.md) |
+The extracted apps own their repositories, identities and deployments:
 
-Independently owned apps:
-
-| App | What you compose | Owned README |
-|---|---|---|
-| coffee | Tips and support | [coffee](https://github.com/ima-jin/coffee/blob/main/README.md) |
-| dykil | Surveys and responses | [dykil](https://github.com/ima-jin/dykil/blob/main/README.md) |
-| events | Event pages, tickets and check-in | [events](https://github.com/ima-jin/events/blob/main/README.md) |
-| learn | Courses and learning | [learn](https://github.com/ima-jin/learn/blob/main/README.md) |
-| links | Link-in-bio pages | [links](https://github.com/ima-jin/links/blob/main/README.md) |
-| market | Listings and purchases | [market](https://github.com/ima-jin/market/blob/main/README.md) |
-
-Source extraction is not operational acceptance or proof of a legacy import. App schemas and data stay app-owned; rollback uses each app's reviewed prior deployment ref, not a removed kernel copy.
+| App-owned README | Purpose |
+| --- | --- |
+| [coffee](https://github.com/ima-jin/coffee/blob/main/README.md) | Appointments and service bookings. |
+| [dykil](https://github.com/ima-jin/dykil/blob/main/README.md) | Knowledge and cultural collections. |
+| [events](https://github.com/ima-jin/events/blob/main/README.md) | Events, tickets and attendance. |
+| [learn](https://github.com/ima-jin/learn/blob/main/README.md) | Courses and learning. |
+| [links](https://github.com/ima-jin/links/blob/main/README.md) | Public link pages. |
+| [market](https://github.com/ima-jin/market/blob/main/README.md) | Listings and commerce. |
 
 ## Build an app
 
-Start from the [app template](https://github.com/ima-jin/imajin-app-template/blob/main/README.md) and [registration contract](docs/REGISTRATION.md). Use [auth-client](packages/auth-client/README.md) for app-owned sign-in, isolated session handlers and bounded signing-key bootstrap retries; extracted apps need a published dependency upgrade and rebuild/restart, not just a kernel deploy. Add other published SDKs only as needed.
-
-```bash
-npm install @ima-jin/auth-client
-```
-
-External consumers use `@ima-jin/*`; workspace imports use `@imajin/*`. The [publish pipeline](docs/npm-publishing.md) rewrites scope and strips the private flag in the publish copy. That flag is not publication evidence. Registry links below are live metadata, not pinned compatibility promises.
-
-For database consumers, the [DB guide](packages/db/README.md) separates server and browser entries, explicit vault-sourced initialization and process allocation checks. Source support for patched Next 14 does not establish registry publication or fleet rollout.
+Start with the [app template](https://github.com/ima-jin/imajin-app-template/blob/main/README.md),
+[registration contract](docs/REGISTRATION.md) and [auth-client SDK](packages/auth-client/README.md).
+Use scoped public APIs, not kernel internals or another service's tables.
+Registration, operator approval, user consent and agent delegation remain separate gates.
+The [integration guide](docs/developer-guide.md) links each service's live spec.
 
 ## Packages (SDK)
 
-Rows are generated from workspace manifests, with source-grounded summaries where needed. Public availability is checked against anonymous npm metadata, never inferred from `private: true`.
+Generated from workspace manifests and source-reviewed functional summaries.
+External publication uses `@ima-jin/*`; in-repo imports use `@imajin/*`.
+The availability column reflects anonymous public npm metadata, not `private: true`.
+Use the [publishing guide](docs/npm-publishing.md) and the package's own instructions;
+a workspace version is not evidence that version is published.
 
-### Core SDK and workspace libraries
-
-| Workspace package | What it provides | External availability |
-|---|---|---|
-| [`@imajin/auth`](packages/auth/package.json) | Authentication, scoped authorization, DID helpers, signing and verification | [npm metadata](https://registry.npmjs.org/@ima-jin/auth/latest) |
-| [`@imajin/auth-client`](packages/auth-client/package.json) | App sign-in, session management and Next.js route handlers | [npm metadata](https://registry.npmjs.org/@ima-jin/auth-client/latest) |
-| [`@imajin/bus`](packages/bus/package.json) | Event publishing, consent brokering and ordered reactor chains | Workspace-only (not on public npm) |
-| [`@imajin/chat`](packages/chat/package.json) | Chat components, message rendering and real-time hooks | Workspace-only (not on public npm) |
-| [`@imajin/cid`](packages/cid/package.json) | Deterministic CIDv1 helpers | [npm metadata](https://registry.npmjs.org/@ima-jin/cid/latest) |
-| [`@imajin/config`](packages/config/package.json) | Service routing, session configuration and route helpers | [npm metadata](https://registry.npmjs.org/@ima-jin/config/latest) |
-| [`@imajin/db`](packages/db/package.json) | Shared Postgres and Drizzle database primitives | [npm metadata](https://registry.npmjs.org/@ima-jin/db/latest) |
-| [`@imajin/dfos`](packages/dfos/package.json) | Identity-chain verification and content publishing | Workspace-only (not on public npm) |
-| [`@imajin/email`](packages/email/package.json) | Email delivery, templates and QR generation | Workspace-only (not on public npm) |
-| [`@imajin/emit`](packages/emit/package.json) | Service-scoped operational event emission | Workspace-only (not on public npm) |
-| [`eslint-config-imajin`](packages/eslint-config-imajin/package.json) | Shared ESLint flat config for imajin-ai monorepo | Workspace-only (not on public npm) |
-| [`@imajin/fair`](packages/fair/package.json) | Attribution types, validation, manifest building and React components | [npm metadata](https://registry.npmjs.org/@ima-jin/fair/latest) |
-| [`@imajin/input`](packages/input/package.json) | Composable text, voice, location and attachment inputs | Workspace-only (not on public npm) |
-| [`@imajin/llm`](packages/llm/package.json) | Provider adapters, tool contracts and usage-cost calculation | Workspace-only (not on public npm) |
-| [`@imajin/logger`](packages/logger/package.json) | Structured logging and request middleware | [npm metadata](https://registry.npmjs.org/@ima-jin/logger/latest) |
-| [`@imajin/media`](packages/media/package.json) | Media browser, asset display and reference resolution for Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/media/latest) |
-| [`@imajin/money`](packages/money/package.json) | Currency-safe amounts, signed FX snapshots and rate caching | Workspace-only (not on public npm) |
-| [`@imajin/notify`](packages/notify/package.json) | Credential-provider-backed notification and broadcast client | Workspace-only (not on public npm) |
-| [`@imajin/onboard`](packages/onboard/package.json) | React onboarding gate for handle and identity setup in Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/onboard/latest) |
-| [`@imajin/provision-bootstrap`](packages/provision-bootstrap/package.json) | Compiled service-bootstrap provisioning entrypoint | Workspace-only (not on public npm) |
-| [`@imajin/tokens`](packages/tokens/package.json) | Design tokens | [npm metadata](https://registry.npmjs.org/@ima-jin/tokens/latest) |
-| [`@imajin/trust-graph`](packages/trust-graph/package.json) | Pod membership traversal and trust-graph queries | Workspace-only (not on public npm) |
-| [`@imajin/ui`](packages/ui/package.json) | Shared UI components and theming for Imajin apps (alpha). | [npm metadata](https://registry.npmjs.org/@ima-jin/ui/latest) |
-| [`@imajin/vault-core`](packages/vault-core/package.json) | Vault models, integrity verification, sealing and delegation | [npm metadata](https://registry.npmjs.org/@ima-jin/vault-core/latest) |
+| Workspace package | Purpose | Availability |
+| --- | --- | --- |
+| [`@imajin/auth`](packages/auth/package.json) | Authentication, scoped authorization, DID helpers, signing and verification for Imajin (alpha). | [npm `@ima-jin/auth`](https://registry.npmjs.org/@ima-jin%2fauth/latest) |
+| [`@imajin/auth-client`](packages/auth-client/package.json) | App sign-in, session management and Next.js route handlers for Imajin (alpha). | [npm `@ima-jin/auth-client`](https://registry.npmjs.org/@ima-jin%2fauth-client/latest) |
+| [`@imajin/bus`](packages/bus/package.json) | Attestation reactor chains and scoped event processing. | Workspace-only (public npm 404) |
+| [`@imajin/chat`](packages/chat/package.json) | Shared chat types and client integration helpers. | Workspace-only (public npm 404) |
+| [`@imajin/cid`](packages/cid/package.json) | Deterministic CIDv1 helpers for Imajin (alpha). | [npm `@ima-jin/cid`](https://registry.npmjs.org/@ima-jin%2fcid/latest) |
+| [`@imajin/config`](packages/config/package.json) | Service routing, session configuration and route helpers for Imajin (alpha). | [npm `@ima-jin/config`](https://registry.npmjs.org/@ima-jin%2fconfig/latest) |
+| [`@imajin/db`](packages/db/package.json) | Shared Postgres and Drizzle database primitives for Imajin (alpha). | [npm `@ima-jin/db`](https://registry.npmjs.org/@ima-jin%2fdb/latest) |
+| [`@imajin/dfos`](packages/dfos/package.json) | DFOS proof-chain and relay integration. | Workspace-only (public npm 404) |
+| [`@imajin/email`](packages/email/package.json) | Shared email delivery and templates. | Workspace-only (public npm 404) |
+| [`@imajin/emit`](packages/emit/package.json) | Signed event emission helpers. | Workspace-only (public npm 404) |
+| [`eslint-config-imajin`](packages/eslint-config-imajin/package.json) | Shared ESLint flat config for imajin-ai monorepo | Workspace-only (public npm 404) |
+| [`@imajin/fair`](packages/fair/package.json) | Attribution types, validation, manifest building and React components for Imajin (alpha). | [npm `@ima-jin/fair`](https://registry.npmjs.org/@ima-jin%2ffair/latest) |
+| [`@imajin/input`](packages/input/package.json) | Shared input processing and dispatch. | Workspace-only (public npm 404) |
+| [`@imajin/llm`](packages/llm/package.json) | Model integration and agent tool helpers. | Workspace-only (public npm 404) |
+| [`@imajin/logger`](packages/logger/package.json) | Structured logging and request middleware for Imajin (alpha). | [npm `@ima-jin/logger`](https://registry.npmjs.org/@ima-jin%2flogger/latest) |
+| [`@imajin/media`](packages/media/package.json) | Media browser, asset display and reference resolution for Imajin apps (alpha). | [npm `@ima-jin/media`](https://registry.npmjs.org/@ima-jin%2fmedia/latest) |
+| [`@imajin/money`](packages/money/package.json) | Currency-safe Money, signed FX snapshots and ECB rate caching. | Workspace-only (public npm 404) |
+| [`@imajin/notify`](packages/notify/package.json) | Notification delivery and operator approval helpers. | Workspace-only (public npm 404) |
+| [`@imajin/onboard`](packages/onboard/package.json) | React onboarding gate for handle and identity setup in Imajin apps (alpha). | [npm `@ima-jin/onboard`](https://registry.npmjs.org/@ima-jin%2fonboard/latest) |
+| [`@imajin/provision-bootstrap`](packages/provision-bootstrap/package.json) | Build-time service-bootstrap entry point. | Workspace-only (public npm 404) |
+| [`@imajin/tokens`](packages/tokens/package.json) | Design tokens for Imajin (alpha). | [npm `@ima-jin/tokens`](https://registry.npmjs.org/@ima-jin%2ftokens/latest) |
+| [`@imajin/trust-graph`](packages/trust-graph/package.json) | Identity relationship and trust graph helpers. | Workspace-only (public npm 404) |
+| [`@imajin/ui`](packages/ui/package.json) | Shared UI components and theming for Imajin apps (alpha). | [npm `@ima-jin/ui`](https://registry.npmjs.org/@ima-jin%2fui/latest) |
+| [`@imajin/vault-core`](packages/vault-core/package.json) | Vault models, integrity verification, sealing and delegation for Imajin (alpha). | [npm `@ima-jin/vault-core`](https://registry.npmjs.org/@ima-jin%2fvault-core/latest) |
 
 ### Plugin and harness surface
 
-The external [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) owns agent signing and the GitHub credential cache. The envelope, provisioner, channel, transport, reflex guard and usage emitters have distinct responsibilities. Calling-agent transport has no shared-credential fallback; explicit non-agent host compatibility is a separate deployment mode.
+The [OpenClaw plugin](https://github.com/ima-jin/openclaw-imajin-plugin) lives in its
+own repository. These workspace packages support harness integration and metering:
 
-| Workspace package | What it provides | External availability |
-|---|---|---|
-| [`@imajin/claw-envelope`](packages/claw-envelope/package.json) | Harness-neutral context envelopes and agent identity bootstrap | Workspace-only (not on public npm) |
-| [`@imajin/claw-provisioner`](packages/claw-provisioner/package.json) | Operator-executed provision-record runner and owner-box Control UI proxy | Workspace-only (not on public npm) |
-| [`@imajin/nanoclaw-imajin-channel`](packages/nanoclaw-imajin-channel/package.json) | DID-addressed chat bridge and token/usage sidecars | Workspace-only (not on public npm) |
-| [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Calling-agent inference and MCP transport; plugin-supplied GitHub messenger | Workspace-only (not on public npm) |
-| [`@imajin/openclaw-reflex-guard`](packages/openclaw-reflex-guard/package.json) | Deterministic outbound instruction checks and reflex scaffold | Workspace-only (not on public npm) |
-| [`@imajin/usage-emitter-claude-code`](packages/usage-emitter-claude-code/package.json) | External incurred-usage observations from local harness sessions | Workspace-only (not on public npm) |
-| [`@imajin/usage-emitter-local-compute`](packages/usage-emitter-local-compute/package.json) | Host-identity local compute metering for vLLM, corpus, Whisper and Ollama. | Workspace-only (not on public npm) |
+| Workspace package | Purpose | Availability |
+| --- | --- | --- |
+| [`@imajin/claw-envelope`](packages/claw-envelope/package.json) | Harness-neutral context envelopes, runtime configuration and identity bootstrap. | Workspace-only (public npm 404) |
+| [`@imajin/claw-provisioner`](packages/claw-provisioner/package.json) | Operator-run materialization and hosted deployment of provision envelopes. | Workspace-only (public npm 404) |
+| [`@imajin/nanoclaw-imajin-channel`](packages/nanoclaw-imajin-channel/package.json) | NanoClaw chat bridge, token refresh and usage-emission sidecars. | Workspace-only (public npm 404) |
+| [`@imajin/openclaw-infer-passthrough`](packages/openclaw-infer-passthrough/package.json) | Loopback inference transport and plugin-supplied GitHub credential messenger. | Workspace-only (public npm 404) |
+| [`@imajin/openclaw-reflex-guard`](packages/openclaw-reflex-guard/package.json) | OpenClaw sealed-term guard and reflex-check scaffold. | Workspace-only (public npm 404) |
+| [`@imajin/usage-emitter-claude-code`](packages/usage-emitter-claude-code/package.json) | Claude Code session usage receipt emitter. | Workspace-only (public npm 404) |
+| [`@imajin/usage-emitter-local-compute`](packages/usage-emitter-local-compute/package.json) | Host-identity local compute metering for vLLM, corpus, Whisper and Ollama. | Workspace-only (public npm 404) |
+
+## Run a node
+
+Use [contributor setup](docs/DEVELOPER.md) with Node and pnpm versions pinned in
+`package.json`, an isolated development database and a dedicated worktree.
+Run `bash scripts/setup-local.sh`, then `pnpm --filter @imajin/kernel dev`.
+This starts the kernel only; independently owned apps follow their own runbooks.
+Local invite-gate bypass is not public alpha self-service.
+
+For hosting, follow [deployment](deploy/README.md), [environment configuration](docs/ENVIRONMENTS.md)
+and [deploy posture](docs/ops/DEPLOY-POSTURE.md). The reviewed production approval
+gate remains mandatory. Do not deploy by pulling on a production box or creating tags by hand.
 
 ## Project status
 
-Use the generated app/package manifests above for source inventory and the [usage contract](https://jin.imajin.ai/usage/api/spec) for signed per-DID usage. Public cumulative cost publication remains off pending a reviewed green coverage audit and explicit enablement; no static identity count, unsigned inference-cost estimate or stale repository metric is asserted. Source and registry publication do not establish a production deployment.
+<!-- stats:start -->
+Source snapshot: `67979d7def3e24e12944e05bbbb57f524cba1502` · computed 2026-12-26.
 
-## Docs / RFCs / spec
+| Repository metric | Generated value |
+| --- | ---: |
+| Commits (full history at source snapshot) | 7631 |
+| Workspace services | 3 |
+| Workspace packages | 31 |
+<!-- stats:end -->
 
-- [Integration guide](docs/developer-guide.md), [guide index](docs/guide/README.md) and [canonical positioning](docs/POSITIONING.md).
-- [Spec search](https://jin.imajin.ai/spec/search?q=capability): anonymous literal search with source links and unavailable-service reporting; recipient-bound reach discovery stays separate from the general catalogue.
-- [llms.txt](apps/kernel/public/llms.txt) and [llms-full.txt](apps/kernel/public/llms-full.txt): concepts, integration flows and service-spec links. Specs are the route catalogue.
-- [Canonical patterns](docs/guide/canonical-patterns.md), [migration discipline](docs/MIGRATIONS.md) and [whitepaper](docs/mjn-whitepaper.md).
-- [Relay admission and public index](docs/relay-dfos-peer-admission.md): non-authoritative hints, signed proof records and asynchronous catch-up.
-- [RFC index](docs/canon/rfcs/INDEX.md): design records with their own status, not implementation evidence.
-- [Conformance and entity boundary](docs/canon/rfcs/RFC-21-imajin-conformance-suite.md): the proposed steward/reference-build split depends on a demonstrable suite, not an assertion of complete federation or a settled legal structure.
-- [Build log](apps/kernel/content/build-log.md) and [process log](apps/kernel/content/process-log.md): historical records, separate from current guidance.
+No live identity or unsigned cost total is asserted here. Source, deployed health,
+signed usage coverage and provider invoices answer different questions.
+
+## Docs, RFCs and specs
+
+- [Guide index](docs/guide/README.md), [integration guide](docs/developer-guide.md) and [agent entry point](apps/kernel/public/llms.txt).
+- [Canon and RFCs](docs/canon/README.md), [kernel boundary map](docs/architecture/KERNEL-BOUNDARY.md) and [whitepaper](docs/mjn-whitepaper.md).
+- [Service spec discovery](https://jin.imajin.ai/spec/search?q=capability): route contracts live with their service, not in this README.
+- [Conformance work](https://github.com/ima-jin/imajin-ai/issues/1287): a specified suite is not completed network certification.
+- [Entity-boundary discussion](docs/canon/rfcs/RFC-40-did-imajin-resolution.md): design questions are not a settled legal structure.
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md), [canonical patterns](docs/guide/canonical-patterns.md) and the [PR checklist](docs/PR-CHECKLIST.md). Work in an isolated worktree. Run affected tests while iterating and `pnpm --silent test:agent` once for final validation; use agent build/lint/typecheck commands.
+Read [AGENTS.md](AGENTS.md), [contributor setup](docs/DEVELOPER.md) and the
+[PR checklist](docs/PR-CHECKLIST.md). Run affected tests while iterating and
+`pnpm --silent test:agent` once at the end; use the documented agent lint/typecheck
+commands. Retain history, use canonical identity/authority helpers and test both
+personal and acting-as-organization contexts.
 
-Only the reviewed Release workflow changes manifest versions. Its repository-scoped GitHub App installation token opens the release PR; CI starts on the native `pull_request` event. Configure the Actions variable `RELEASE_APP_ID` and secret `RELEASE_APP_PRIVATE_KEY` with the repository-scoped App's Contents and Pull requests read/write permissions. Keep the Actions PR-creation setting OFF; no PAT, manual release PR, hand tag or bypass actor. Publication follows a successful production-gated deploy at its exact SHA, npm first then GitHub Packages; the publisher has its own production environment. See [publishing and release setup](docs/npm-publishing.md).
+### SonarCloud on fork PRs
 
-Full CI validates PRs into main and merge groups, not main pushes or release-target docs PRs. Dev deployment verifies merge-group CI for the exact SHA. Fork PRs need the separate trusted follow-up, not the ordinary **NOT SCANNED** compatibility skip. Check the exact analyzed revision, quality gate OK and zero OPEN/CONFIRMED issues; no checks or a skip is not a scan. Release-target docs defer CI/Sonar to their release PR, never manual dispatch. See [deploy posture](docs/ops/DEPLOY-POSTURE.md).
+Verify the actual analysis revision, zero OPEN/CONFIRMED issues and quality gate OK
+on the final head; a compatibility skip or an empty unanalysed issue list is not a scan.
+Release-target docs PRs defer that gate to the release PR into main after integration.
+Never hand-start CI, weaken rules or treat earlier-head checks as final evidence.
 
 ## Security
 
-Read [SECURITY.md](SECURITY.md) for trust boundaries and implementation limits. User signatures, node assertions and logs are distinct. Specs and fixture tests do not prove live deployment, federation acceptance or host custody.
+Read [SECURITY.md](SECURITY.md) before integrating. Tier-0 custody remains node-controlled,
+chat is plaintext at rest, and source support does not establish runtime isolation
+or a complete production rollout. Report vulnerabilities through the documented channel.
 
 ## A note on use
 
-A general-purpose tool can be used well or badly. The commitment is legibility, not a promise to make misuse impossible: authority, disclosure and signed actions should leave an inspectable record, including our own. A signature establishes who asserted a claim, not its truth. Soft-identity activity and unsigned logs are not user signatures.
-
-Inspect the proof model and current security limits rather than treating an accountability promise as evidence that every revocation or security use case is implemented.
+The honest-record promise is legibility and accountability, not an automatic guarantee
+of ethical use. Signed records distinguish who acted, on whose authority and what was
+recorded; they do not prove every assertion true or eliminate custody and enforcement
+limits. [Security disclosures](SECURITY.md), the [proof model](docs/guide/proof-model.md)
+and the [license](LICENSE.md) define the current boundaries.
 
 ## License
 
-[Imajin Network License](LICENSE.md), **not MIT**. Source-available, with notice requirements and network-participation conditions for covered commercial organizations above CAD $1 million annual revenue. The license defines conditions and exemptions; this summary does not replace it.
+Source-available under the [Imajin Network License (INL) v1.0](LICENSE.md).
+Personal, non-commercial and small-business use have the license's exemptions;
+covered commercial organizations must meet its node/network participation and
+attribution conditions. The license text governs.
