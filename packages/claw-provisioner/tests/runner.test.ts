@@ -268,6 +268,7 @@ describe('runProvision — validation', () => {
     ['path', 'Invalid rendered bundle path'],
     ['tokens', 'Unresolved workspace template token'],
     ['notifications', 'notification configuration missing'],
+    ['peer-prefix', 'notification configuration missing'],
   ])('refuses a bad pinned bundle (%s) before writing', async (failure, message) => {
     const provision = makeProvision({ harness: 'openclaw', placement: 'local',
       model: { provider: 'fixture', via: 'kernel-passthrough', workspace: staffConfig } });
@@ -290,6 +291,12 @@ describe('runProvision — validation', () => {
       const file = rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!;
       const config = JSON.parse(file.content);
       delete config.plugins.entries.imajin.config.agents.main.wsNotifications;
+      file.content = JSON.stringify(config);
+    }
+    if (failure === 'peer-prefix') {
+      const file = rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!;
+      const config = JSON.parse(file.content);
+      config.hooks.allowedSessionKeyPrefixes = ['agent:main:main'];
       file.content = JSON.stringify(config);
     }
     const impl = vi.fn(async url => String(url).endsWith('/bundle')
