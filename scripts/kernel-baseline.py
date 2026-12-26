@@ -235,7 +235,7 @@ def install_runner(scratch):
     for name in ("migrate.mjs", "env-utils.js"):
         run(DOCKER, "cp", str(ROOT / "scripts" / name), f"{scratch.container}:/verify/scripts/{name}")
     for name in ("kernel-baseline.mjs", "migrate-owner-filter.mjs", "migration-schema-scan.mjs",
-                 "migration-ownership-parser.mjs", "sequential.mjs"):
+                 "migration-ownership-parser.mjs", "sequential.mjs", "org-connector-slot-repair.mjs"):
         run(DOCKER, "cp", str(ROOT / "scripts/lib" / name), f"{scratch.container}:/verify/scripts/lib/{name}")
     for name in (BASELINE, MANIFEST, *[file.name for file in post_cut_files()]):
         run(DOCKER, "cp", str(MIGRATIONS / name), f"{scratch.container}:/verify/migrations/{name}")

@@ -3,7 +3,7 @@ import { db, connectors, identities, identityMembers } from '@/src/db';
 import { ExternalMcpError } from './external-mcp-policy';
 import { isAgentCapableSubtype } from './connection-principal-policy';
 import type { OrgConnectionActor } from './org-held-connection-policy';
-import { connectorPurpose, connectorVendor, isHeldBy, isUpstreamConnection } from './connection-holding';
+import { connectorVendor, isHeldBy, isUpstreamConnection } from './connection-holding';
 
 /** Membership permits metadata only. It does not create a custody or member grant. */
 export function readOrgHeldStatus(actor: OrgConnectionActor) {
@@ -22,17 +22,16 @@ export function readOrgHeldStatus(actor: OrgConnectionActor) {
       throw new ExternalMcpError(403, 'Active organization membership required');
     }
     const rows = await tx.select({
-      ownerDid: connectors.ownerDid, provider: connectors.provider,
+      id: connectors.id, slot: connectors.slot, ownerDid: connectors.ownerDid, provider: connectors.provider,
       purpose: connectors.purpose, upstreamBinding: connectors.upstreamBinding, loadedAt: connectors.loadedAt,
     })
       .from(connectors).where(and(
         eq(connectors.ownerDid, actor.orgDid),
-        eq(connectors.purpose, 'inference'), eq(connectors.slot, 'primary'), eq(connectors.status, 'active'),
+        eq(connectors.slot, 'primary'), eq(connectors.status, 'active'),
         isNotNull(connectors.sealedKeyField), isNotNull(connectors.loadedAt), isNotNull(connectors.loadedByDid),
       )).orderBy(connectors.provider);
-    return { connections: rows.filter(row => isHeldBy(row, actor.orgDid)
-      && connectorPurpose(row) === 'inference' && !isUpstreamConnection(row)).map(row => ({
-      provider: connectorVendor(row),
+    return { connections: rows.filter(row => isHeldBy(row, actor.orgDid) && !isUpstreamConnection(row)).map(row => ({
+      provider: connectorVendor(row), connectionId: row.id, slot: row.slot, purpose: row.purpose,
       status: 'loaded' as const, loadedAt: row.loadedAt,
     })) };
   });

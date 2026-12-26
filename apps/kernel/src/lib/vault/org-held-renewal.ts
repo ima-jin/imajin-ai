@@ -8,7 +8,7 @@ import { computeApprovalContentHash, toWireContentHash, type ContentHashFields }
 import type { OperatorApprovalCard } from '@/src/lib/notify/operator-approvals-service';
 import { verifyOperatorCountersignature } from '@/src/lib/notify/operator-countersign';
 import { canonicalizeGrantPayload, vaultService } from './index';
-import { isExternalMcpField } from './field-grammar';
+import { isConnectorCredentialField, isExternalMcpField } from './field-grammar';
 import { getNodeSigningIdentity, getNodeXPublicKey, getOwnerXPublicKey, isVaultTier1 } from './sealing';
 import { resolveVaultAuthorization } from './authorization';
 import { isImportHuman } from './import-authority';
@@ -83,7 +83,8 @@ async function renewalTarget(tx: Transaction, input: OrgHeldRenewalInput) {
     eq(connectors.ownerDid, input.orgDid), eq(connectors.provider, input.provider), eq(connectors.purpose, 'inference'),
     eq(connectors.slot, 'primary'), eq(connectors.status, 'active'),
   )).for('update');
-  if (!connection?.sealedKeyField || !isExternalMcpField(connection.sealedKeyField)
+  if (!connection?.sealedKeyField || !(isExternalMcpField(connection.sealedKeyField)
+    || isConnectorCredentialField(connection.sealedKeyField, input.provider, input.orgDid, connection.slot))
     || connection.orgSuspendedAt || connection.revokedAt
     || (connection.expiresAt && connection.expiresAt <= new Date())) throw new Error(FAILURE);
   const node = getNodeSigningIdentity();

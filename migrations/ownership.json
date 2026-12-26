@@ -1180,6 +1180,12 @@
   "views": {},
   "types": {},
   "functions": {
+    "kernel.enforce_org_connector_slot": {
+      "owner": "kernel",
+      "schema": "kernel",
+      "firstMigration": "0263_org_connector_single_slot.sql",
+      "notes": "Serialize credential-bearing org provider/slot writes, including legacy rows without provenance."
+    },
     "kernel.bus_chain_configs_bump_version": {
       "owner": "kernel",
       "schema": "kernel",

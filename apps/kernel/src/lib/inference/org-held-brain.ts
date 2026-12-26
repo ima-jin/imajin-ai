@@ -3,7 +3,7 @@ import { db, connectors } from '@/src/db';
 import { _applyDelegationGrant, loadAndUnseal, vaultService } from '@/src/lib/vault';
 import { loadOfferedModelIds } from '@/src/lib/kernel/connector-offered-models';
 import { findNodeCustodyGrant } from '@/src/lib/vault/node-custody-grant';
-import { isExternalMcpField } from '@/src/lib/vault/field-grammar';
+import { isConnectorCredentialField, isExternalMcpField } from '@/src/lib/vault/field-grammar';
 import { getNodeSigningIdentity, getNodeXPrivateKey } from '@/src/lib/vault/sealing';
 import { requireOrgConnectionMemberGrant } from '@/src/lib/kernel/org-connection-member-grants';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
@@ -35,7 +35,8 @@ export function resolveOrgHeldBrain(context: VerifiedInferenceOrgContext, modelI
         eq(connectors.provider, 'anthropic'), eq(connectors.purpose, 'inference'), eq(connectors.slot, 'primary'),
       )).limit(1))[0];
       if (!row || !isHeldBy(row, orgDid) || !isLiveConnection(row) || !row.sealedKeyField
-        || !(isExternalMcpField(row.sealedKeyField) || isOrgSealedAnthropicField(orgDid, row.sealedKeyField))) throw missingConnection(orgDid);
+        || !(isConnectorCredentialField(row.sealedKeyField, 'anthropic', orgDid, row.slot)
+          || isExternalMcpField(row.sealedKeyField) || isOrgSealedAnthropicField(orgDid, row.sealedKeyField))) throw missingConnection(orgDid);
       const node = getNodeSigningIdentity();
       const custody = await findNodeCustodyGrant({ field: row.sealedKeyField, ownerDid: orgDid, tx, lock: true });
       if (!custody || !isLiveConnection(custody) || custody.oneTime) throw unavailable();

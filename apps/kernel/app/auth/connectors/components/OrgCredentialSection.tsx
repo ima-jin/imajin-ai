@@ -4,7 +4,11 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ConnectorEntry } from '@/src/lib/kernel/connector-registry';
 import { loadedMetadata, type LoadedKey, type Member, type OrgConnectorMode } from './ConnectorMode';
 
-interface Grant { memberDid: string }
+interface Grant { memberDid: string; connectionId?: string; slot?: string | null; resolves?: boolean }
+
+function grantMetadata(grant: Grant): Grant {
+  return { memberDid: grant.memberDid, connectionId: grant.connectionId, slot: grant.slot, resolves: grant.resolves };
+}
 
 const buttonClass = 'rounded border border-gray-700 px-3 py-2 text-sm text-white disabled:opacity-40';
 const fieldClass = 'mt-1 block w-full rounded border border-gray-700 bg-gray-950 p-2 text-white';
@@ -18,8 +22,9 @@ function KeyStatus({ uncertain, metadata }: Readonly<{ uncertain: boolean; metad
   if (!metadata) return <output className="block text-sm text-gray-400">Not loaded — re-load here</output>;
   return <output className="block break-all text-sm text-green-400">
     <span className="block">Loaded</span>
+    {metadata.connectionId && <span className="block">Connection {metadata.connectionId} · slot {metadata.slot} · {metadata.purpose}</span>}
     {metadata.loadedByDid && <span className="block">Loaded by {metadata.loadedByDid}</span>}
-    <span className="block">Loaded at <time dateTime={metadata.loadedAt}>{metadata.loadedAt}</time></span>
+    <span className="block">Loaded at <time dateTime={metadata.loadedAt ?? undefined}>{metadata.loadedAt}</time></span>
   </output>;
 }
 
@@ -39,7 +44,7 @@ function MemberGrants({ entry, orgDid, members, loaded }: Readonly<{
       .then(async response => {
         if (!response.ok) throw new Error('Member grants read failed');
         const data = await response.json();
-        if (!controller.signal.aborted) setGrants(data.grants.map((grant: Grant) => ({ memberDid: grant.memberDid })));
+        if (!controller.signal.aborted) setGrants(data.grants.map(grantMetadata));
       })
       .catch(() => { if (!controller.signal.aborted) setError('Unable to load member grants.'); });
     return () => controller.abort();
@@ -57,7 +62,7 @@ function MemberGrants({ entry, orgDid, members, loaded }: Readonly<{
       const read = await fetch(endpoint, { headers, cache: 'no-store' });
       if (!read.ok) throw new Error('Member grants refresh failed');
       const data = await read.json();
-      setGrants(data.grants.map((grant: Grant) => ({ memberDid: grant.memberDid })));
+      setGrants(data.grants.map(grantMetadata));
     } catch {
       setGrants(null);
       setError('Unable to update member grants. Reload to check current access.');
@@ -83,6 +88,11 @@ function MemberGrants({ entry, orgDid, members, loaded }: Readonly<{
       return <li key={member.controllerDid} className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 break-all text-sm text-gray-300">
           <p>{label}</p><p className="text-xs text-gray-500">{member.controllerDid} · {grantStatus}</p>
+          {grants?.filter(grant => grant.memberDid === member.controllerDid).map(grant =>
+            <p key={grant.connectionId} className="text-xs text-gray-400">
+              Target {grant.connectionId ?? 'unavailable'} · slot {grant.slot ?? 'unavailable'}
+              {grant.resolves === false && ' · Not resolving to the loaded connection'}
+            </p>)}
         </div>
         <button type="button" className={buttonClass}
           disabled={busy || !grants || !reason.trim() || reason.length > 500 || (!loaded && !granted)}
@@ -96,7 +106,7 @@ function MemberGrants({ entry, orgDid, members, loaded }: Readonly<{
 export function OrgCredentialSection({ entry, mode, onReady }: Readonly<{
   entry: ConnectorEntry; mode: OrgConnectorMode; onReady: (ready: boolean) => void;
 }>) {
-  const { orgDid, initial, canManage, members, statusUnavailable } = mode;
+  const { orgDid, initial, canManage, members, statusUnavailable, conflicts = [] } = mode;
   const [metadata, setMetadata] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -142,6 +152,12 @@ export function OrgCredentialSection({ entry, mode, onReady }: Readonly<{
   return <section className="space-y-4" aria-label={`${entry.name} org custody`}>
     <p className="text-sm text-gray-400">Org-held {entry.name} service key, sealed under this org&apos;s DID.</p>
     <KeyStatus uncertain={uncertain} metadata={metadata} />
+    {conflicts.length > 0 && <div role="alert" className="break-all text-sm text-red-400">
+      <p>Multiple active connections occupy this slot. No connection is selected; metadata repair is required.</p>
+      <ul>{conflicts.map(connection => <li key={connection.connectionId}>
+        Connection {connection.connectionId} · slot {connection.slot} · {connection.purpose}
+      </li>)}</ul>
+    </div>}
     {!canManage && <p className="text-sm text-gray-400">Read-only</p>}
     {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
     {canManage && <>
@@ -150,8 +166,8 @@ export function OrgCredentialSection({ entry, mode, onReady }: Readonly<{
           <span>{metadata ? 'Replacement service key' : 'Service key'} (write-only)</span>
           <input ref={input} type="password" autoComplete="new-password" required maxLength={4096} disabled={busy} className={fieldClass} />
         </label>
-        <p className="text-xs text-gray-500">Sealed for this org. The value is cleared on submit and never shown again.</p>
-        <button className={buttonClass} type="submit" disabled={busy}>{metadata ? 'Replace key' : 'Load key'}</button>
+        <p className="text-xs text-gray-500">Sealed for this org. The value is cleared on submit and never shown again. An occupied slot refuses loading; remove the existing key first.</p>
+        <button className={buttonClass} type="submit" disabled={busy || conflicts.length > 0}>{metadata ? 'Replace key' : 'Load key'}</button>
         {metadata && <button className={`${buttonClass} ml-2`} type="button" disabled={busy} onClick={() => void change('DELETE')}>Remove key</button>}
       </form>
       <MemberGrants entry={entry} orgDid={orgDid} members={members} loaded={!!metadata && !uncertain} />
