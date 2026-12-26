@@ -64,7 +64,7 @@ function checkResult(result, source, statePath, ecosystem, scope) {
     'pm2-unavailable': ['PM2 pid', `${scope}-jin`, 'ENOENT'],
   }[source];
   const expectedExit = source === 'invalid-config' ? 2
-    : Number(Boolean(diagnostic) || ['failed-delivery', 'kernel-failure'].includes(source));
+    : Number(Boolean(diagnostic) || source === 'kernel-failure');
   expect(result.code ?? 0, output).toBe(expectedExit);
   for (const part of diagnostic ?? []) {
     expect(output).toContain(part.includes(work) ? JSON.stringify(part) : part);
@@ -143,7 +143,7 @@ child.execFile[require('node:util').promisify.custom] = (file, args, options) =>
     NODE_OPTIONS: `--require="${preload.replaceAll('\\', '/')}"`,
     IMAJIN_LIVENESS_STATE_DIR: work, PM2_ALERT_WEBHOOK_FILE: webhookFile,
     AUTH_INTERNAL_API_KEY: '', RESTART_ALERT_WEBHOOK: '', STATUS_ALERT_WEBHOOK: '',
-    PM2_HEALTH_LIVENESS: '1', RESTART_ALERT_STATE: join(work, 'restarts.json'),
+    PM2_HEALTH_LIVENESS: '1', PM2_HEALTH_QUIET: '1', RESTART_ALERT_STATE: join(work, 'restarts.json'),
     STATUS_ALERT_STATE: join(work, 'status.json'), PM2_DEPLOY_STOPPED_FILE: '',
     FIXTURE_PM2_UNAVAILABLE: source === 'pm2-unavailable' ? '1' : '0',
   };
@@ -156,6 +156,10 @@ child.execFile[require('node:util').promisify.custom] = (file, args, options) =>
     cwd: root, env, timeout: 20_000,
   }); } catch (error) { result = error; }
   expect(result.stdout + result.stderr).not.toContain(webhook);
+  if (source === 'failed-delivery') {
+    expect(result.stdout).toContain('"pendingEvents":1');
+    expect(result.stdout).toContain('"level":"warn"');
+  }
   if (checkResult(result, source, statePath, ecosystem, scope)) return;
   const state = JSON.parse(await readFile(statePath, 'utf8'));
   expect(Object.keys(state.apps)).toEqual([`${scope}-jin`, `${scope}-declared`]);

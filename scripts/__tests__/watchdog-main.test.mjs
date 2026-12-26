@@ -5,6 +5,7 @@ import { writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import nodeConsole from 'node:console';
+import { randomBytes } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { main, deliverWatchdog, acquireStateLock, POLICY } from '../../deploy/liveness-probe.mjs';
 
@@ -61,12 +62,15 @@ it.each([50, 264])('prunes %s obsolete pending receipts and counters on load, pr
   expect(state.events).toEqual([{ event: { app: 'prod-undeclared', id: 'history' }, delivered: true }]);
 });
 
-it.each([false, true])('keeps real target receipts and returns delivery result %s', async delivered => {
+it.each([false, true])('keeps real target receipts with delivery %s independent of health', async delivered => {
   const f = await inventoryFixture();
   if (delivered) vi.stubEnv('RESTART_ALERT_WEBHOOK', `http://127.0.0.1:${f.port}/alert`);
   const event = { app: 'prod-declared', outcome: 'restarted', id: 'real-target' };
   await writeFile(f.statePath, JSON.stringify({ events: [{ event, delivered: false }] }));
-  expect(await main([...f.args, '--execute'])).toBe(delivered);
+  const log = vi.spyOn(nodeConsole, 'info').mockImplementation(() => {});
+  expect(await main([...f.args, '--execute'])).toBe(true);
+  expect(log).toHaveBeenCalledWith(expect.stringContaining(`"pendingEvents":${delivered ? 0 : 1}`));
+  expect(log).toHaveBeenCalledWith(expect.stringContaining(`"level":"${delivered ? 'info' : 'warn'}"`));
   const state = JSON.parse(await readFile(f.statePath, 'utf8'));
   expect(state.events).toEqual([{ event, delivered }]);
 });
@@ -88,6 +92,69 @@ it.each(['prod-jin', 'prod-declared'])('keeps a failing %s non-zero without exec
   expect(state.apps[app].failures).toBe(1);
   expect(state.events).toEqual([]);
 });
+it('loads the real vault client with an empty credential env and persists all five deliveries', async () => {
+  const f = await inventoryFixture();
+  const key = randomBytes(32).toString('hex');
+  const bootstrapKey = randomBytes(32).toString('hex');
+  const bearer = randomBytes(32).toString('hex');
+  const bootstrapFile = join(work, '.env.local');
+  await writeFile(bootstrapFile, `KERNEL_CRON_VAULT_BOOTSTRAP_DID=did:imajin:test\nKERNEL_CRON_VAULT_BOOTSTRAP_PRIVATE_KEY=${bootstrapKey}\n`, { mode: 0o600 });
+  vi.stubEnv('IMAJIN_LIVENESS_BOOTSTRAP_FILE', bootstrapFile);
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    event: { id: `old-restart-${index}`, app: 'prod-jin', port: f.port, failures: 3,
+      outcome: 'restarted', at: '2026-12-25T11:55:00Z' },
+    delivered: false,
+  }));
+  await writeFile(f.statePath, JSON.stringify({ events }));
+  const received = [];
+  const acks = [];
+  const requests = [];
+  server.removeAllListeners('request');
+  server.on('request', async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
+    requests.push(request.url);
+    let result = {};
+    let status = 200;
+    if (request.url === '/auth/api/challenge') {
+      expect(body).toEqual({ id: 'did:imajin:test' });
+      result = { challengeId: 'challenge', challenge: 'test-challenge' };
+    } else if (request.url === '/auth/api/authenticate') {
+      expect(body.signature).toMatch(/^[a-f0-9]{128}$/);
+      expect(body).not.toHaveProperty('privateKey');
+      result = { token: bearer };
+    } else if (request.url.startsWith('/auth/api/vault/')) {
+      expect(request.headers.authorization).toBe(`Bearer ${bearer}`);
+      if (request.url.includes('?purpose=')) {
+        expect(request.url).toBe('/auth/api/vault/delegation/grants?purpose=kernel.watchdog-internal-api-key');
+        result = { grants: [{ grantId: 'watchdog-grant', status: 'active' }] };
+      } else if (request.url.endsWith('/fetch')) {
+        result = { ok: true, field: 'internal-secret:kernel.watchdog-internal-api-key', value: key };
+      } else if (request.url.endsWith('/ack')) {
+        acks.push(body);
+      } else status = 404;
+    } else if (request.url === '/jin/api/internal/ops-events') {
+      if (request.headers['x-internal-key'] !== key) status = 401;
+      else { received.push(body); result = { ok: true }; }
+    } else if (!['/api/health?liveness=1', '/health'].includes(request.url)) status = 404;
+    response.writeHead(status, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify(result));
+  });
+  const log = vi.spyOn(nodeConsole, 'info').mockImplementation(() => {});
+  expect(await main([...f.args, '--execute'])).toBe(true);
+  await vi.waitFor(() => expect(acks).toHaveLength(1));
+  expect(acks[0]).toMatchObject({ outcome: 'used', evidence: { kind: 'ops-event-delivered', ref: 'watchdog-grant' } });
+  expect(requests.filter(path => path.endsWith('/fetch'))).toHaveLength(1);
+  expect(received).toEqual(events.map(receipt => receipt.event));
+  const saved = JSON.parse(await readFile(f.statePath, 'utf8'));
+  expect(saved.events).toEqual(events.map(receipt => ({ ...receipt, delivered: true })));
+  for (const secret of [key, bootstrapKey, bearer]) expect(log.mock.calls.join(' ')).not.toContain(secret);
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('"pendingEvents":0'));
+  expect(await main([...f.args, '--execute'])).toBe(true);
+  expect(received).toHaveLength(5); // Persisted receipts are not delivered again.
+}, 30_000);
+
 let server;
 let work;
 afterEach(async () => {
@@ -187,7 +254,7 @@ it('reclaims only a dead lock and preserves the real target outbox and cooldown'
   const event = { app: 'prod-jin', id: 'retain-me', outcome: 'requested' };
   await writeFile(f.statePath, JSON.stringify({ apps: { 'prod-jin': entry }, events: [{ event, delivered: false }] }));
   await writeFile(`${f.statePath}.lock`, '2147483647');
-  expect(await main(f.args)).toBe(false); // No delivery credential: never discard a real receipt.
+  expect(await main(f.args)).toBe(true); // No delivery credential: warn, but never discard a real receipt.
   const state = JSON.parse(await readFile(f.statePath, 'utf8'));
   expect(state.apps['prod-jin']).toEqual({ ...entry, failures: 0 });
   expect(state.events).toEqual([{ event, delivered: false }]);
@@ -213,7 +280,7 @@ it.each(['', '\n', 'not-a-pid', '0', '-1', '1.5'])('recovers aged ownerless lock
   await writeFile(`${f.statePath}.lock`, owner);
   const old = new Date(Date.now() - 4 * POLICY.intervalMs);
   await utimes(`${f.statePath}.lock`, old, old);
-  expect(await main(f.args)).toBe(false); // The real undelivered receipt still makes the gate red.
+  expect(await main(f.args)).toBe(true); // Pending delivery does not make a healthy application red.
   const state = JSON.parse(await readFile(f.statePath, 'utf8'));
   expect(state.apps['prod-jin']).toEqual({ ...entry, failures: 0 });
   expect(state.events).toEqual([{ event, delivered: false }]);

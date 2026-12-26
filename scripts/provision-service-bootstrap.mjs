@@ -21,8 +21,9 @@
  *
  * Which grant a service gets: the attestation key for every userspace service;
  * for the kernel's own `KERNEL_CRON_VAULT_BOOTSTRAP_*` pair (the `*-kernel-cron`
- * scheduler's identity, #2550) the kernel cron secret instead. Both are
- * vault-generated internal secrets (#2245 pattern) — nobody pastes either.
+ * scheduler's identity, #2550) the kernel cron secret and watchdog route key
+ * instead. The latter imports the existing route key into vault custody on
+ * this approved deploy path; nobody pastes it or generates a mismatched key.
  *
  * Runs as ESM under plain `node` (#2483), like scripts/migrate.mjs and the
  * other ops scripts that need ESM-only dependencies. The core logic stays

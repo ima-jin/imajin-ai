@@ -209,7 +209,31 @@ Each ecosystem app has an explicit shutdown timeout. Do not shorten it to PM2's 
 
 The deploy workflows run the idempotent `scripts/install-pm2-health-cron.sh` per environment and execute a post-deploy check. The schedule logs problems in the environment's PM2 health log. Optional webhook configuration is stored in a protected file rather than embedded in crontab. Without a webhook, failures remain in logs and deployment results.
 
-The wrapper reads `PM2_ALERT_WEBHOOK_FILE` or the protected per-scope default and supplies the probe's webhook in memory. Production post-deploy checks select the same file as cron. Pending receipts for selected targets keep the watchdog nonzero until delivered; do not clear the outbox to silence a delivery failure.
+The wrapper reads `PM2_ALERT_WEBHOOK_FILE` or the protected per-scope default and supplies the probe's fallback webhook in memory. Production post-deploy checks select the same file as cron. Pending receipts produce `level: "warn"` with `pendingEvents`, including in quiet cron output; they never turn healthy HTTP responses into a failed deploy. HTTP/PM2/state failures still fail the watchdog. Never clear the outbox to silence a delivery failure.
+
+The default watchdog delivery path is the kernel's loopback
+`POST /jin/api/internal/ops-events`, using a vault-loaded key. The existing
+deploy provisioning step imports the route's current `AUTH_INTERNAL_API_KEY`
+from the kernel's already-loaded configuration into the
+`kernel.watchdog-internal-api-key` vault purpose and grants it to the existing
+`KERNEL_CRON_VAULT_BOOTSTRAP_DID` host-operations identity. This explicitly
+extends that identity's authority to ops-event delivery, in addition to cron.
+No replacement route key is generated, no value is printed or passed as a
+command argument, and a vault/route mismatch fails provisioning rather than
+silently rotating custody. The production deploy approval is the grant's
+human countersign; cron never provisions or imports anything.
+
+Both deploy and cron read only that bootstrap pair from this checkout's
+`apps/kernel/.env.local` in process (override path:
+`IMAJIN_LIVENESS_BOOTSTRAP_FILE`); they do not source/export the kernel env.
+Plain Node loads the built `@imajin/auth` ESM package already built by deploy.
+One grant is fetched lazily per sweep, with one deferred `used` ack after the
+first accepted ops event, or `discarded` if no event is accepted. The fetched
+key stays in memory, never in env or the outbox. Each accepted receipt is
+persisted as delivered before continuing; refused/timed-out deliveries remain
+pending for the next minute. Up to five pending receipts are attempted per
+sweep, preserving their IDs and event contents. No production state file
+needs editing.
 
 - `PM2_ALERT_WEBHOOK` is the optional repository secret used by the installer, stored in the protected `~/.config/imajin/pm2-alert-webhook.<scope>` file for cron.
 - `RESTART_ALERT_WEBHOOK` overrides the restart-check webhook in the environment; keep its value out of crontab and logs.
