@@ -3,6 +3,13 @@
 Pool sizing, env defaults and the combined dev/prod capacity allocation live in
 [the Postgres connection budget](../../docs/ops/postgres-connection-budget.md).
 
+The kernel listener shares five physical sockets across foreground and background
+lanes, not five per lane. Admission reserves three for requests and caps background
+work at two total/one per lane, before driver checkout. Lane/PID wait and hold
+diagnostics use digest-only fingerprints and one separately budgeted sample socket.
+The runbook owns background hold timeouts, bounded queues/retries and the
+nonzero acquire-deadline requirement; increasing the pool is not a recovery fix.
+
 ## Published consumer entries
 The normal reviewed release publishes this workspace as `@ima-jin/db`.
 No feature-session publish or version bump is part of #3598.

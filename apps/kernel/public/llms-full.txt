@@ -51,17 +51,19 @@ Creative attribution and payment shares are different fields. Use shared manifes
 
 MJN follows receipt currency and withdrawal rules. MJNx is emitted for in-platform use. Accepted-unit checks reject unsupported units, without automatic conversion, a fixed fiat peg or a token-launch guarantee.
 
+Payment requests freeze the effective issuer's anonymously released names/address and display-name fallback in hash-bound `fairManifest.issuer`, replacing client overrides. Later edits cannot change invoices; gated fields stay out. Legacy requests keep their hash/fallback and no address, without backfill.
+
 ### Connectors, delegation and custody
 
 Registration, operator approval, member consent and agent delegation are independent gates. Organization key lifecycle requires live human owner/admin act-as with connections-service authority. Human members require an active member grant; assigned agents use verified principal relationships and live allowed-service and revocation checks.
 
-First grants and capability additions share the registry-backed `/auth/agents` scope picker. Signed `connectionPins` bind a provider to the verified personal/org delegator's exact slot. An owner re-pin updates all that provider's capabilities atomically, retaining unrelated authority; omitted/null/empty updates never clear pins. MCP/HTTP enforce live pins without primary fallback on conflicts, different selectors or unavailable slots; unpinned siblings cannot widen them. Inference and GitHub credential-audience selection remain separate. The [canonical policy](https://github.com/ima-jin/imajin-ai/blob/main/docs/guide/canonical-patterns.md) owns selection and validation.
+The scope picker binds grants to the verified delegator. Signed provider pins update atomically; omission never clears them. MCP/HTTP refuse conflicting/unavailable slots without fallback or sibling widening. Inference/GitHub audiences stay separate; see [canonical policy](https://github.com/ima-jin/imajin-ai/blob/main/docs/guide/canonical-patterns.md).
 
 Grant reads and both grant UIs derive expiry from `expiresAt`, with revoked taking precedence, even if storage still says active. `/jin` and `/auth/agents` flag expired and within-seven-day grants and link to issuer-controlled renewal. These labels do not mutate stored authority or change enforcement.
 
-The registry separates vendor from purpose and holder. Billing credentials do not authorize inference, or vice versa. App upstreams retain the member-approved declaration binding independently of their vendor hostname; names or metadata cannot substitute for that binding. Suspensions survive reconnecting and retagging, and rejoining does not restore revoked member grants.
+Vendor, purpose and holder are independent. Billing is not inference authority; upstreams keep their member-approved binding. Reconnect/retag/rejoin never restores suspended or revoked authority.
 
-Slots show provider/account identity and owner-scoped live grant links without credential probes. Missing legacy login means unknown, not disconnected. New slots require a label. Remove/disconnect refreshes dependencies before confirmation; read failure/owner mismatch refuses and cancellation makes no mutation. GitHub issuance requires an explicit credential audience and matching pin under the displayed personal/org grantor, never implicit all.
+Personal OAuth/native/paste cards select one slot without Primary fallback; org sections stay separate. Removal rechecks owner/grants and confirms or refuses. Tombstones retain history; fresh reuse copies no authority, legacy names stay spent. Human owners seal masked labelled GitHub PATs; fields clear, reads expose identifiers, removal withdraws the whole slot. Grants need an explicit audience/pin. Account metadata is not a probe; legacy absence is unknown.
 
 Postman permits reviewed saved-data reads at its fixed target. App upstreams bind exact destinations and method/path ceilings, with optional whole `{name}` positive-integer segments of 1–20 digits. Invalid segments refuse. Operation counts, query/PARAM consent and concrete signed paths use one binding; changes require reconnection. Writes need separate scope/reason. Redirects and credential echoes refuse; custody stays kernel-only, with no DB transaction across egress. Admitted outcomes retain signed metadata; admission refusals do not.
 
@@ -145,6 +147,8 @@ Start with the [registered-app contract](https://github.com/ima-jin/imajin-ai/bl
 
 App sign-in preserves callback state, exchanges a single-use code with app-key proof and trusts only the kernel-returned subject. Isolate app cookies; the [SDK guide](https://github.com/ima-jin/imajin-ai/blob/main/packages/auth-client/README.md) owns boot and sign-in.
 
+Registry owner reads admit live delegated org act-as, retaining 401/403/503 errors without personal fallback. Hidden details stay 404; writes are unchanged.
+
 Await bootstrap before serving: existing-keystore non-4xx failures retry within
 120 seconds including requests, then exit 1. HTTP 4xx fails fast; first-boot claims
 never auto-retry. Consumers need a published SDK upgrade and rebuild/restart.
@@ -173,13 +177,13 @@ Warp enterprise and Kimi global-USD statements use separate sealed billing crede
 
 ### Clone, fetch, push and call GitHub APIs
 
-Stock gh/git uses the plugin's UID-authenticated GitHub channel. The plugin alone mints/caches; tokens bind live self-consent, one exact grant/owner/audience and at most 600 seconds, with no credential fallback. Default/inference tokens omit GitHub. The messenger ignores caller Authorization, attaching a request-local token only to the kernel hop, never exec env/config. Missing peer evidence refuses; isolate untrusted agents by Linux OS user/service. Signed requested/HTTP-outcome pairs do not prove completed writes or undo upstream effects. Only legacy unbound tokens retain safe-denial layering/8 MiB fallback. The [GitHub runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/github-git-read-proxy.md) owns setup and still-required live rollout.
+Only the UID-authenticated plugin mints/caches GitHub tokens: live consent, one grant/owner/audience, at most 600 seconds. The messenger ignores caller Authorization and keeps tokens request-local, kernelward only. Missing peer evidence refuses; isolate agents by OS user/service. HTTP outcomes do not prove completed writes or undo effects; legacy fallback retains its 8 MiB cap. Trusted setup writes non-secret UID config/local docs, not grants, self-consent or plugin config. Follow the [GitHub runbook](https://github.com/ima-jin/imajin-ai/blob/main/docs/agents/github-git-read-proxy.md) for rollout.
 
 ### Run a node
 
 Use [setup](https://github.com/ima-jin/imajin-ai/blob/main/docs/DEVELOPER.md), [environments](https://github.com/ima-jin/imajin-ai/blob/main/docs/ENVIRONMENTS.md) and [deployment](https://github.com/ima-jin/imajin-ai/blob/main/deploy/README.md). Kernel has no basePath. Liveness uses bounded shared-pool queries and caller-visible checkout ages, not socket occupancy; see [DB](https://github.com/ima-jin/imajin-ai/blob/main/packages/db/README.md). Independent listeners opt in via `LIVENESS_PATH`.
 
-DB separates server vault URLs from pure browser constants. `DB_POOL_MAX`: default 1, range 1–5; PM2 listener 5, cron 1, separate reaper. Fleet budget is a target, not rollout proof.
+DB uses separate server/browser entries. Pool default 1, range 1–5; listener 5, cron 1. Background admission: two total/one per lane, three reserved foreground slots. The [budget](https://github.com/ima-jin/imajin-ai/blob/main/docs/ops/postgres-connection-budget.md) owns recovery/diagnostic sockets, hold/retry bounds and fleet checks, not rollout proof.
 
 Corpus uses registry-resolved owners and live human auth-service membership: members/maintainers read, owners/admins write; independent owner grants coexist. Agents need scoped target-bound member delegation. Acting-org selectors do not promote members, and removal is checked next call with actor/principal/member evidence retained.
 

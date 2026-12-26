@@ -106,6 +106,12 @@ The plugin's explicit grant-bound token cannot silently select an org fallback.
 Do not copy inference's `x-acting-as` into this lane; owner/grant selectors only
 narrow kernel-verified authority.
 
+Trusted box setup writes the non-secret channel file from actual agent/service
+UIDs and installs `/usr/share/imajin/docs/github-git-read-proxy.md`, readable
+without GitHub access. Identical reruns preserve it; changes require explicit
+`--replace`. Setup creates no authority and does not configure/restart the plugin
+or inference. Follow its remaining grant, self-consent and plugin steps.
+
 Only the kernel holds the actual GitHub credential and enforces live consent
 and grants. It is the system of record: signed requested and HTTP-outcome pairs
 name the agent, delegator, grant, repo, operation and request ID for API/git reads

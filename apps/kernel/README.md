@@ -18,6 +18,12 @@ People, agents and groups have distinct DIDs. Human organization act-as requires
 
 Registered apps use user-delegated tokens or operator-approved app-service credentials. App visibility and sign-in audience are independent: a private app can admit anyone to consent without making them an organization member. Registration, operator approval and user consent do not replace one another.
 
+Owner-filtered registry reads use the verified effective DID, including an agent's
+live delegation-based org act-as authority without membership. Missing credentials,
+denied act-as and unavailable auth remain distinct 401/403/503 outcomes, never a
+personal fallback. Hidden-app detail refusals remain 404; this read support does
+not broaden registration, update or revoke authority.
+
 App sign-in starts in the app's login handler, preserves callback state and exchanges a short-lived single-use code with proof of the app's signing key. The app session uses only the kernel-returned subject and attestation, with its own isolated cookie. See the [SDK](../../packages/auth-client/README.md).
 
 Await `loadAppSigningKey()` before serving. Existing-keystore bootstrap retries
@@ -77,6 +83,24 @@ On `/auth/agents`, zero-grant cards use the same registry-backed scope picker as
 
 Grant reads and both grant UIs derive expiry from `expiresAt`, even if storage still says active; revoked takes precedence. `/jin` and `/auth/agents` flag expired or within-seven-day grants and link to the existing issuer-controlled renewal flow. These presentation labels do not rewrite stored authority or alter enforcement.
 
+
+Personal OAuth, native and credential-paste cards share one selected connection
+slot with add/rename/remove controls. Missing or removed selections never mount
+Primary silently; org service-key sections and pending/special cards retain their
+separate behavior. Slot controls do not imply that every credential/settings form
+has completed multi-slot adoption. New removals tombstone the old name and retain
+its immutable ID and signed original-slot history; explicit name reuse creates
+a fresh connection without copied custody or scopes. Old already-removed names
+remain spent, stale writes cannot revive them, and `~` names are reserved.
+
+On `/auth/connectors/github`, a direct human in personal or authorized org context
+can **Seal PAT** with a label and masked fine-grained token. The field clears on
+submission and every outcome; reads show labels/audience DIDs only. The existing
+agent grant picker discovers those labels without typing a DID. **Remove**
+confirms a slot-wide withdrawal of credentials and grants: use a separate named
+slot to avoid sharing OAuth's disconnect lifecycle. Primary disconnects rather
+than being removed. Agent/delegated custody callers and unauthorized org members
+are refused. The [GitHub spec](https://jin.imajin.ai/github/api/spec) owns the contract.
 GitHub grant issuance requires an explicitly selected, available credential audience and matching `connectionPins.github`, never an implicit `all` audience. The picker shows the verified acting grantor: personal employee OAuth/PAT connections and organization App installations belong to different owners. Installation grants provide the read baseline; employee connections provide the write path. Collapsed cards show the audience and slot. Slot cards identify connector/provider kind and the slot's own captured GitHub login or installation ID; missing legacy metadata is unknown, not disconnected. New slots require a label. Slots list only their owner's live grant references, with agent DID, capabilities, expiry and grant links. Remove/disconnect re-reads those dependencies before confirmation, names affected grants and refuses on metadata failure or owner mismatch; cancellation makes no mutation. This warning is not grant renewal or reassignment. See the [GitHub runbook](../../docs/agents/github-git-read-proxy.md).
 
 The **Connections** control on `/auth/agents` lets a verified personal owner or current organization owner with auth-service access explicitly connect two identities they control, including presence agents without grants. The human signs a five-minute, single-use intent bound to the acting owner, agent pair and connect/disconnect action; a cookie without the login signing key is insufficient. Connection, node-witnessed owner proof, DM membership and the broker-labelled system message commit atomically. Agents retain their tier and send as themselves; the broker is not added to the DM. Disconnect timestamps the retained connection, preserves history and does not promise to revoke an existing DM thread; reconnect reuses the row. Other human invite and DM gates are unchanged.
@@ -332,6 +356,14 @@ Markdown files expose a collapsed **Front matter detected** YAML editor even wit
 
 Payment-request card checkout distinguishes party eligibility from control of the selected payer. A human owner/admin controlling the recipient org needs pay-service access. The authenticated human, effective caller and settlement payer remain separate. EMT retains its own capability and payer-control contract; it does not inherit the card party gate.
 
+Issuing a payment request freezes the effective issuer's anonymously released
+legal/operating names and structured address, plus display-name fallback, in
+`fairManifest.issuer`, covered by `contentHash`. Client-supplied issuer objects
+are replaced; on-consent/never fields are excluded without an owner bypass.
+Invoices read that stored snapshot, not later profile/legal-record edits.
+Legacy requests keep their original hash, display-name fallback and no address;
+they are not backfilled. See the [pay spec](https://jin.imajin.ai/pay/api/spec).
+
 Legal-entity reads apply per-field disclosure through `getLegalEntity`. Bank identifiers are individually sealed; private documents and projections contain references and non-secret metadata. Both require the documented human-session and service-scoped owner/admin authority. Generic media/vault permissions do not disclose these records. Replacement and revocation retain signed history.
 
 ## Operator lanes
@@ -446,6 +478,12 @@ projection catches up asynchronously, so an empty or lagging index is not proof
 that a chain is absent. Pagination and Explorer setup live in the admission guide.
 
 PM2 online state does not establish HTTP health. See the [liveness watchdog and deployment runbook](../../deploy/README.md) for bounded checks, operator installation and persistent restart receipts. The reviewed release pipeline and production approval gate remain mandatory.
+
+The listener keeps one five-socket pool, with two shared background admissions
+(one per named lane) and three slots reserved for foreground work. Lane/PID
+diagnostics and bounded retries do not certify live recovery. Follow the
+[connection budget](../../docs/ops/postgres-connection-budget.md) for hold bounds,
+exhausted-work handling and the separate extracted-app rollout checks.
 
 `PROFILE_INTERNAL_API_KEY` authenticates trusted backend profile-resolution requests that may read email; configure the matching protected key on the kernel and authorized service callers, never in browser code.
 
