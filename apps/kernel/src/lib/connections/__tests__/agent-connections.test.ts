@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { eq } from 'drizzle-orm';
 import { canonicalize, crypto } from '@imajin/auth';
+import { didFromPublicKey } from '@/src/lib/auth/crypto';
 import { NextRequest } from 'next/server';
 import * as auth from '@/src/db/schemas/auth';
 import * as graph from '@/src/db/schemas/connections';
@@ -50,7 +51,8 @@ const database = drizzle(pg, { schema: { ...auth, ...graph, ...chat } });
 const keys = crypto.generateKeypair();
 const owner = 'did:imajin:owner';
 const org = 'did:imajin:org';
-const agent = 'did:imajin:agent';
+const agentKeys = crypto.generateKeypair();
+const agent = didFromPublicKey(agentKeys.publicKey);
 const presence = 'did:imajin:presence';
 const other = 'did:imajin:other';
 const pair = { didA: agent, didB: presence };
@@ -169,7 +171,7 @@ beforeEach(async () => {
   await database.insert(auth.identities).values([
     { id: owner, scope: 'actor', subtype: 'human', publicKey: keys.publicKey, tier: 'established', handle: 'ryan' },
     { id: org, scope: 'business', publicKey: 'org-public', tier: 'established', handle: 'artifact' },
-    { id: agent, scope: 'actor', subtype: 'agent', publicKey: 'agent-public', tier: 'preliminary', handle: 'ryan-artifact-jin' },
+    { id: agent, scope: 'actor', subtype: 'agent', publicKey: agentKeys.publicKey, tier: 'preliminary', handle: 'ryan-artifact-jin' },
     { id: presence, scope: 'actor', subtype: 'presence', publicKey: 'presence-public', tier: 'preliminary', handle: 'jin' },
     { id: other, scope: 'actor', subtype: 'agent', publicKey: 'other-public', tier: 'preliminary', handle: 'other-jin' },
   ]);
@@ -199,8 +201,13 @@ const POST = (req: NextRequest) => signedRequest(req, brokerPost);
 const DELETE = (req: NextRequest) => signedRequest(req, brokerDelete);
 
 async function send() {
+  const content = { type: 'text', text: 'Jin to Jin' };
+  const createdAt = new Date().toISOString();
+  const signature = crypto.signSync(canonicalize({
+    conversationDid: dmDid(agent, presence), content, fromDid: agent, createdAt,
+  }), agentKeys.privateKey);
   return messageRoute(new NextRequest(`http://localhost/chat/api/d/${presence}/messages`, {
-    method: 'POST', body: JSON.stringify({ content: { type: 'text', text: 'Jin to Jin' }, recipientDid: presence }),
+    method: 'POST', body: JSON.stringify({ content, recipientDid: presence, signature, createdAt }),
   }), { params: Promise.resolve({ did: presence }) });
 }
 async function events() { return database.select().from(auth.attestations); }
@@ -245,7 +252,7 @@ describe('owner-brokered agent connections', () => {
     })]);
   });
 
-  it('unblocks the unchanged DM send route for the agents acting as themselves', async () => {
+  it('admits signed DM sends for connected agents acting as themselves', async () => {
     mocks.auth.mockResolvedValue({ identity: { id: agent, subtype: 'agent', tier: 'preliminary' } });
     expect((await send()).status).toBe(403);
     expect(await canInitiateDm(agent, presence)).toBe(false);
@@ -255,9 +262,14 @@ describe('owner-brokered agent connections', () => {
     mocks.auth.mockResolvedValue({ identity: { id: agent, subtype: 'agent', tier: 'preliminary' } });
     const response = await send();
     expect(response.status).toBe(201);
-    expect(await response.json()).toMatchObject({ message: {
+    const body = await response.json();
+    expect(body).toMatchObject({ message: {
       fromDid: agent, composedBy: null, conversationDid: dmDid(agent, presence), content: { text: 'Jin to Jin' },
     } });
+    const { signature, conversationDid, content, fromDid, createdAt } = body.message;
+    expect(crypto.verifySync(signature, canonicalize({
+      conversationDid, content, fromDid, createdAt,
+    }), agentKeys.publicKey)).toBe(true);
   });
 
   it('disconnects without deleting any history, then reconnects the same ordinary row', async () => {

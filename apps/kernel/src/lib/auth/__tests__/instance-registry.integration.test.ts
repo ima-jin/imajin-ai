@@ -94,6 +94,7 @@ import { boxClaimState } from '../box-claims';
 import { usageIncurred } from '@/src/db/schemas/usage';
 import { GET as overview } from '@/app/auth/api/agents/instances/overview/route';
 import { boxFixture } from '@/src/lib/cards/__tests__/owner-box-fixture';
+import { signCustodiedAgentMessage } from '@/src/lib/vault/agent-key-delivery';
 
 const HUMAN = 'did:imajin:instance-human';
 const ORG = 'did:imajin:instance-business';
@@ -191,6 +192,27 @@ afterEach(async () => {
 });
 
 describe('business agent instance registry', () => {
+  it('signs chat payloads with the real sealed agent key, never the node key', async () => {
+    const { instance } = await created();
+    const payload = canonicalize({
+      conversationDid: 'did:imajin:dm:example', fromDid: instance.agentDid,
+      content: { type: 'text', text: 'custodied agent message' }, createdAt: new Date().toISOString(),
+    });
+    const signature = await signCustodiedAgentMessage(instance.agentDid, payload);
+    const [agent] = await database.select().from(identities).where(eq(identities.id, instance.agentDid));
+    expect(crypto.verifySync(signature, payload, agent.publicKey)).toBe(true);
+    expect(crypto.verifySync(signature, payload, nodeKeys.publicKey)).toBe(false);
+    expect(await database.select().from(identityMembers)).toHaveLength(0);
+  });
+
+  it.each(['revoked-grant', 'wrong-purpose', 'destroyed'])('refuses chat signing after %s', async failure => {
+    const { instance } = await created();
+    if (failure === 'revoked-grant') await database.update(vaultDelegationGrants).set({ status: 'revoked' });
+    if (failure === 'wrong-purpose') await database.update(vaultDelegationGrants).set({ purpose: 'unrelated' });
+    if (failure === 'destroyed') await change(instance.instanceId, 'destroy');
+    await expect(signCustodiedAgentMessage(instance.agentDid, 'message')).rejects.toThrow('Agent custody unavailable');
+  });
+
   it('gives current members an event-backed overview with all-time owner-and-agent scoped spend', async () => {
     const { instance } = await created();
     await change(instance.instanceId, 'start');
