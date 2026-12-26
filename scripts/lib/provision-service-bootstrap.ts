@@ -29,7 +29,7 @@
  *  - The grant is ensured for EVERY service whose pair now exists, so a crash
  *    between the write and the grant self-heals on the next run. Which grant
  *    depends on the service ({@link grantKindFor}): the kernel's pair belongs to
- *     its host operations, which need the cron secret and watchdog route key.
+ *    its host operations, which need the cron secret and watchdog route key.
  *
  * The private key is never returned, logged or placed in an error message.
  * The DB/vault side effects are injected ({@link ProvisionDeps}) so the
