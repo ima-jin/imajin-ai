@@ -45,8 +45,8 @@ The extracted apps own their repositories, identities and deployments:
 
 | App-owned README | Purpose |
 | --- | --- |
-| [coffee](https://github.com/ima-jin/coffee/blob/main/README.md) | Appointments and service bookings. |
-| [dykil](https://github.com/ima-jin/dykil/blob/main/README.md) | Knowledge and cultural collections. |
+| [coffee](https://github.com/ima-jin/coffee/blob/main/README.md) | Tips and support. |
+| [dykil](https://github.com/ima-jin/dykil/blob/main/README.md) | Surveys and responses. |
 | [events](https://github.com/ima-jin/events/blob/main/README.md) | Events, tickets and attendance. |
 | [learn](https://github.com/ima-jin/learn/blob/main/README.md) | Courses and learning. |
 | [links](https://github.com/ima-jin/links/blob/main/README.md) | Public link pages. |
@@ -121,6 +121,12 @@ Local invite-gate bypass is not public alpha self-service.
 For hosting, follow [deployment](deploy/README.md), [environment configuration](docs/ENVIRONMENTS.md)
 and [deploy posture](docs/ops/DEPLOY-POSTURE.md). The reviewed production approval
 gate remains mandatory. Do not deploy by pulling on a production box or creating tags by hand.
+
+The Release workflow uses a scoped GitHub App installation token, configured with
+`RELEASE_APP_ID` and protected `RELEASE_APP_PRIVATE_KEY`, to open its PR automatically.
+CI starts on `pull_request`; keep the **Allow GitHub Actions to create and approve
+pull requests setting OFF**. Follow the publishing guide for setup, never a PAT,
+bypass actor or manual CI dispatch.
 
 ## Project status
 
