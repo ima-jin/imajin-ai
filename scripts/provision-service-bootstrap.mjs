@@ -218,7 +218,7 @@ async function main() {
 
   const lines = [];
   try {
-    await lib.provisionServices(
+    const results = await lib.provisionServices(
       REPO_ROOT,
       services,
       lib.createKernelDeps(GRANTED_BY),
@@ -229,7 +229,8 @@ async function main() {
       },
       (service) => console.error(`${service.name} · skipped · no ${lib.envLocalLabel(service)} (not configured on this host)`),
     );
-    if (args.env && services.some(service => service.name === 'kernel' && !service.dir)) {
+    if (args.env && results.some(result => result.service === 'kernel')
+      && services.some(service => service.name === 'kernel' && !service.dir)) {
       await lib.provisionWatchdogCredential(args.env);
       console.log('watchdog · route-only ops-events credential provisioned');
     }
