@@ -22,16 +22,17 @@ export async function repairOrgConnectorSlots(tx, prepareAttestation, { dryRun =
     orgDid: survivor.owner_did, provider: survivor.provider, slot: survivor.slot,
     survivorId: survivor.id, revokedIds: duplicates.map(row => row.id),
   }));
-  if (dryRun) return summary;
-  for (const { survivor, duplicates } of plan) {
-    for (const duplicate of duplicates) {
-      await repointDuplicateGrants(tx, prepareAttestation, survivor, duplicate);
-      await record(tx, prepareAttestation, survivor, {
-        action: 'duplicate-revoked', connectionId: duplicate.id, survivorId: survivor.id,
-      });
-      await tx.unsafe(`
-        UPDATE kernel.connectors SET status = 'revoked', revoked_at = now(), updated_at = now() WHERE id = $1
-      `, [duplicate.id]);
+  if (!dryRun) {
+    for (const { survivor, duplicates } of plan) {
+      for (const duplicate of duplicates) {
+        await repointDuplicateGrants(tx, prepareAttestation, survivor, duplicate);
+        await record(tx, prepareAttestation, survivor, {
+          action: 'duplicate-revoked', connectionId: duplicate.id, survivorId: survivor.id,
+        });
+        await tx.unsafe(`
+          UPDATE kernel.connectors SET status = 'revoked', revoked_at = now(), updated_at = now() WHERE id = $1
+        `, [duplicate.id]);
+      }
     }
   }
   return summary;
