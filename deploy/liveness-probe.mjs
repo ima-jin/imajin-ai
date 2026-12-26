@@ -32,7 +32,7 @@ class ProbeFailure extends Error {
 }
 
 /** Read the protected route credential once per sweep, not once per receipt. */
-function createWatchdogDelivery(load = loadWatchdogCredential, environment) {
+function createWatchdogDelivery(environment, load = loadWatchdogCredential) {
   let credential;
   return {
     async deliver(event, kernelPort) {
@@ -348,7 +348,7 @@ async function main(args = process.argv.slice(2)) {
   await stateOperation('directory', dirname(path), () => mkdir(dirname(path), { recursive: true, mode: 0o700 }));
   const lockPath = `${path}.lock`;
   const lock = await stateOperation('lock', lockPath, () => acquireStateLock(lockPath));
-  const watchdogDelivery = createWatchdogDelivery(undefined, options.environment);
+  const watchdogDelivery = createWatchdogDelivery(options.environment);
   const stop = new globalThis.AbortController();
   const shutdown = () => stop.abort();
   process.once('SIGTERM', shutdown);
@@ -378,7 +378,7 @@ async function main(args = process.argv.slice(2)) {
     // Delivery is an independent warning, never evidence of an unhealthy app.
     return !options.watchdog || healthy;
   } finally {
-    await watchdogDelivery.close();
+    watchdogDelivery.close();
     process.removeListener('SIGTERM', shutdown);
     process.removeListener('SIGINT', shutdown);
     await stateOperation('lock close', lockPath, () => lock.close());

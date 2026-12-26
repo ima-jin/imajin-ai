@@ -110,7 +110,7 @@ it.each([200, 401, 403, 503, 302])('drains five receipts only on accepted HTTP %
   const fetch = vi.fn(async () => new Response('{}', { status }));
   vi.stubGlobal('fetch', fetch);
   const load = vi.fn(async () => ({ key: f.key }));
-  const delivery = createWatchdogDelivery(load, 'prod');
+  const delivery = createWatchdogDelivery('prod', load);
   const events = Array.from({ length: 5 }, (_, index) => ({
     event: { id: `old-${index}`, app: 'prod-jin', outcome: 'restarted', at: '2026-12-25T11:55:00Z' }, delivered: false,
   }));
@@ -118,7 +118,7 @@ it.each([200, 401, 403, 503, 302])('drains five receipts only on accepted HTTP %
   const persist = vi.fn(async () => {});
   const probe = createProbe({ events }, { pid: async () => 123, check: async () => true, deliver: delivery.deliver, persist });
   expect(await probe.tick([{ app: 'prod-jin', port: 7000 }], { execute: true, kernelPort: 7000 })).toBe(true);
-  await delivery.close();
+  delivery.close();
   expect(load).toHaveBeenCalledTimes(1);
   expect(load).toHaveBeenCalledWith('prod');
   expect(fetch).toHaveBeenCalledTimes(5);
@@ -131,9 +131,9 @@ it.each([200, 401, 403, 503, 302])('drains five receipts only on accepted HTTP %
   expect(events).toEqual(original.map(receipt => ({ ...receipt, delivered: status === 200 })));
   expect(persist).toHaveBeenCalledTimes(status === 200 ? 6 : 1);
 });
-it('does not load a credential on a sweep without deliveries', async () => {
+it('does not load a credential on a sweep without deliveries', () => {
   const load = vi.fn();
-  await createWatchdogDelivery(load).close();
+  createWatchdogDelivery('prod', load).close();
   expect(load).not.toHaveBeenCalled();
 });
 it('retains the existing webhook fallback when scoped custody is unavailable', async () => {
@@ -141,7 +141,7 @@ it('retains the existing webhook fallback when scoped custody is unavailable', a
   vi.stubEnv('RESTART_ALERT_WEBHOOK', 'https://watchdog.invalid/alert');
   const fetch = vi.fn(async () => new Response('{}'));
   vi.stubGlobal('fetch', fetch);
-  const delivery = createWatchdogDelivery(async () => null, 'prod');
+  const delivery = createWatchdogDelivery('prod', async () => null);
   expect(await delivery.deliver({ app: 'prod-jin' }, 7000)).toBe(true);
   expect(fetch.mock.calls[0][0]).toBe('https://watchdog.invalid/alert');
   expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('x-ops-events-key');
@@ -153,6 +153,6 @@ it('ignores an inherited kernel-wide key rather than escalating watchdog authori
   vi.stubEnv('STATUS_ALERT_WEBHOOK', '');
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
-  expect(await createWatchdogDelivery(async () => null, 'prod').deliver({ app: 'prod-jin' }, 7000)).toBe(false);
+  expect(await createWatchdogDelivery('prod', async () => null).deliver({ app: 'prod-jin' }, 7000)).toBe(false);
   expect(fetch).not.toHaveBeenCalled();
 });
