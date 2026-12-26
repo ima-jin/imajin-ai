@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import process from 'node:process';
+import { URL } from 'node:url';
 
 export const WATCHDOG_KEY_PURPOSE = 'kernel.watchdog-internal-api-key';
 const BOOTSTRAP_KEYS = ['KERNEL_CRON_VAULT_BOOTSTRAP_DID', 'KERNEL_CRON_VAULT_BOOTSTRAP_PRIVATE_KEY'];
