@@ -3,6 +3,8 @@ import { NextRequest } from 'next/server';
 import { parseLivenessEvent } from '@/src/lib/jin/ops-liveness-contract';
 const record = vi.hoisted(() => vi.fn());
 vi.mock('@/src/lib/jin/ops-liveness', () => ({ recordLivenessEvent: record }));
+const vault = vi.hoisted(() => vi.fn());
+vi.mock('@/src/lib/vault/internal-secret', () => ({ getInternalSecret: vault }));
 import { POST } from '../route';
 
 const event = {
@@ -17,11 +19,28 @@ function request(body: string, key?: string) {
 }
 beforeEach(() => {
   vi.stubEnv('AUTH_INTERNAL_API_KEY', 'test-only-key');
+  vault.mockReset().mockResolvedValue('test-only-ops-events');
   record.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => vi.unstubAllEnvs());
 
 describe('internal ops event ingestion', () => {
+  it('accepts the dedicated scoped credential without the kernel-wide key', async () => {
+    vi.stubEnv('AUTH_INTERNAL_API_KEY', '');
+    const scoped = request(JSON.stringify(event));
+    scoped.headers.set('x-ops-events-key', 'test-only-ops-events');
+    const response = await POST(scoped);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(record).toHaveBeenCalledWith(event);
+    expect(vault).toHaveBeenCalledWith('kernel.ops-events');
+  });
+  it('does not reinterpret the kernel-wide key as a scoped token', async () => {
+    const scoped = request(JSON.stringify(event));
+    scoped.headers.set('x-ops-events-key', 'test-only-key');
+    expect((await POST(scoped)).status).toBe(401);
+    expect(record).not.toHaveBeenCalled();
+  });
   it.each([undefined, 'wrong', 'same-size-bad'])('rejects absent or incorrect authority: %s', async key => {
     expect((await POST(request(JSON.stringify(event), key))).status).toBe(401);
     expect(record).not.toHaveBeenCalled();

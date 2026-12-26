@@ -9,6 +9,7 @@ import { setTimeout, clearTimeout } from 'node:timers';
 import process from 'node:process';
 import console from 'node:console';
 import transport from '../packages/auth/src/internal-fetch.cjs';
+import { loadWatchdogCredential } from './watchdog-credential.mjs';
 const { internalFetch } = transport;
 const exec = promisify(execFile);
 
@@ -28,6 +29,20 @@ class ProbeFailure extends Error {
     const code = ERROR_CODES.has(error?.code) ? error.code : 'INVALID_OR_UNAVAILABLE';
     super(`Liveness probe failed: ${operation} ${JSON.stringify(path)} (${code})`);
   }
+}
+
+/** Read the protected route credential once per sweep, not once per receipt. */
+function createWatchdogDelivery(environment, load = loadWatchdogCredential) {
+  let credential;
+  return {
+    async deliver(event, kernelPort) {
+      credential ??= Promise.resolve().then(() => load(environment)).catch(() => null);
+      const loaded = await credential;
+      if (loaded && await deliver(event, kernelPort, loaded.key, 'x-ops-events-key')) return true;
+      return deliverWatchdog(event);
+    },
+    close() { credential = undefined; },
+  };
 }
 
 function diagnostic(operation, path, error) {
@@ -162,13 +177,12 @@ async function restart(app) {
   await exec('pm2', ['restart', app], { timeout: 20_000, maxBuffer: 65_536 });
 }
 
-async function deliver(event, kernelPort) {
-  const key = process.env.AUTH_INTERNAL_API_KEY;
+async function deliver(event, kernelPort, key = process.env.AUTH_INTERNAL_API_KEY, header = 'x-internal-key') {
   if (!key) return false;
   try {
     const response = await internalFetch(`http://127.0.0.1:${kernelPort}/jin/api/internal/ops-events`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-internal-key': key },
+      headers: { 'Content-Type': 'application/json', [header]: key },
       body: JSON.stringify(event),
       redirect: 'error',
     });
@@ -176,9 +190,8 @@ async function deliver(event, kernelPort) {
   } catch { return false; }
 }
 
-/** Cron inherits the existing watchdog webhook, not the kernel's secrets. */
-async function deliverWatchdog(event, kernelPort) {
-  if (process.env.AUTH_INTERNAL_API_KEY) return deliver(event, kernelPort);
+/** Webhook fallback only: watchdog mode must never use a kernel-wide key. */
+async function deliverWatchdog(event) {
   const webhook = process.env.RESTART_ALERT_WEBHOOK || process.env.STATUS_ALERT_WEBHOOK;
   if (!webhook) return false; // Durable outbox is retained for a later delivery.
   try {
@@ -335,6 +348,7 @@ async function main(args = process.argv.slice(2)) {
   await stateOperation('directory', dirname(path), () => mkdir(dirname(path), { recursive: true, mode: 0o700 }));
   const lockPath = `${path}.lock`;
   const lock = await stateOperation('lock', lockPath, () => acquireStateLock(lockPath));
+  const watchdogDelivery = createWatchdogDelivery(options.environment);
   const stop = new globalThis.AbortController();
   const shutdown = () => stop.abort();
   process.once('SIGTERM', shutdown);
@@ -348,22 +362,23 @@ async function main(args = process.argv.slice(2)) {
       await stateOperation('rename', path, () => rename(`${path}.tmp`, path));
     };
     const probe = createProbe(state, {
-      persist, ...(options.watchdog ? { deliver: deliverWatchdog } : {}),
+      persist, ...(options.watchdog ? { deliver: watchdogDelivery.deliver } : {}),
     });
     let healthy = true;
     await runTicks(async () => {
       healthy = await probe.tick(targets, { ...options, kernelPort });
+      const pendingEvents = state.events.filter((receipt) => !receipt.delivered).length;
       console.info(JSON.stringify({
         service: 'liveness-probe', environment: options.environment,
+        level: pendingEvents ? 'warn' : 'info',
         execute: options.execute, apps: state.apps,
-        pendingEvents: state.events.filter((receipt) => !receipt.delivered).length,
+        pendingEvents,
       }));
     }, { once: options.once, signal: stop.signal });
-    return !options.watchdog || (
-      healthy && !Object.values(state.apps).some(app => app.failures > 0)
-      && !state.events.some(receipt => !receipt.delivered)
-    );
+    // Delivery is an independent warning, never evidence of an unhealthy app.
+    return !options.watchdog || healthy;
   } finally {
+    watchdogDelivery.close();
     process.removeListener('SIGTERM', shutdown);
     process.removeListener('SIGINT', shutdown);
     await stateOperation('lock close', lockPath, () => lock.close());
@@ -379,4 +394,4 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   }
 }
-export { POLICY, targetsFromConfig, createProbe, checkHealth, parseOptions, runTicks, main, deliverWatchdog, acquireStateLock };
+export { POLICY, targetsFromConfig, createProbe, checkHealth, parseOptions, runTicks, main, deliverWatchdog, createWatchdogDelivery, acquireStateLock };

@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, utimes } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { parse } from 'yaml';
 import { afterEach, expect, it } from 'vitest';
 
@@ -64,7 +65,7 @@ function checkResult(result, source, statePath, ecosystem, scope) {
     'pm2-unavailable': ['PM2 pid', `${scope}-jin`, 'ENOENT'],
   }[source];
   const expectedExit = source === 'invalid-config' ? 2
-    : Number(Boolean(diagnostic) || ['failed-delivery', 'kernel-failure'].includes(source));
+    : Number(Boolean(diagnostic) || source === 'kernel-failure');
   expect(result.code ?? 0, output).toBe(expectedExit);
   for (const part of diagnostic ?? []) {
     expect(output).toContain(part.includes(work) ? JSON.stringify(part) : part);
@@ -75,7 +76,10 @@ function checkResult(result, source, statePath, ecosystem, scope) {
 const sources = ['cron', 'post-deploy', 'dry-run', 'no-webhook-healthy', 'failed-delivery', 'abandoned-lock',
   'old-empty-lock', 'old-malformed-lock', 'fresh-empty-lock',
   'live-lock', 'invalid-lock', 'recovery-busy', 'invalid-state', 'state-write', 'invalid-config', 'pm2-unavailable', 'kernel-failure'];
-it.each(['dev', 'prod'].flatMap(scope => sources.map(source => [scope, source])))('verifies %s %s without leaking its URL', async (scope, source) => {
+async function runScenario(scope, source) {
+  const scoped = source.startsWith('scoped-');
+  const deploy = source.endsWith('post-deploy');
+  const key = randomBytes(32).toString('hex');
   const workflow = parse(await readFile(join(root, `.github/workflows/deploy-${scope}.yml`), 'utf8'));
   const step = workflow.jobs.deploy.steps.find(value => value.name === 'Post-deploy pm2 health check');
   expect(step.env).toEqual({ PM2_ALERT_WEBHOOK_FILE: `/home/jin/.config/imajin/pm2-alert-webhook.${scope}` });
@@ -86,8 +90,10 @@ it.each(['dev', 'prod'].flatMap(scope => sources.map(source => [scope, source]))
       let body = '';
       request.on('data', chunk => { body += chunk; });
       request.on('end', () => {
+        if (scoped) expect(request.headers).not.toHaveProperty('x-internal-key');
         receipts.push(JSON.parse(body));
-        response.writeHead(request.url === '/unavailable' ? 503 : 200);
+        response.writeHead(request.url === '/unavailable' ? 503
+          : scoped && request.headers['x-ops-events-key'] !== key ? 401 : 200);
         response.end('{}');
       });
     } else {
@@ -133,32 +139,53 @@ child.execFile[require('node:util').promisify.custom] = (file, args, options) =>
   const event = { id: 'pending-target', app: `${scope}-jin`, outcome: 'restarted' };
   const statePath = join(work, `${scope}.json`);
   const noReceipt = ['dry-run', 'no-webhook-healthy'].includes(source);
-  await writeFile(statePath, JSON.stringify({ events: noReceipt ? [] : [{ event, delivered: false }] }));
+  const events = scoped ? Array.from({ length: 5 }, (_, index) => ({
+    event: { ...event, id: `old-${index}`, at: '2026-12-25T11:55:00Z' }, delivered: false,
+  })) : [{ event, delivered: false }];
+  await writeFile(statePath, JSON.stringify({ events: noReceipt ? [] : events }));
   await faultFixture(source, statePath, ecosystem);
   const webhookFile = join(work, source === 'post-deploy' ? basename(step.env.PM2_ALERT_WEBHOOK_FILE) : 'cron-webhook');
   const webhook = `http://127.0.0.1:${port}/${source === 'failed-delivery' ? 'unavailable' : 'receipt'}`;
-  if (source !== 'no-webhook-healthy') await writeFile(webhookFile, `${webhook}\n`, { mode: 0o600 });
+  if (source !== 'no-webhook-healthy' && !scoped) await writeFile(webhookFile, `${webhook}\n`, { mode: 0o600 });
+  const credentialFile = join(work, 'ops-events-key');
+  if (scoped) await writeFile(credentialFile, `${key}\n`, { mode: 0o600 });
   const env = {
     ...process.env, PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`,
     NODE_OPTIONS: `--require="${preload.replaceAll('\\', '/')}"`,
     IMAJIN_LIVENESS_STATE_DIR: work, PM2_ALERT_WEBHOOK_FILE: webhookFile,
     AUTH_INTERNAL_API_KEY: '', RESTART_ALERT_WEBHOOK: '', STATUS_ALERT_WEBHOOK: '',
-    PM2_HEALTH_LIVENESS: '1', RESTART_ALERT_STATE: join(work, 'restarts.json'),
+    IMAJIN_LIVENESS_CREDENTIAL_FILE: credentialFile,
+    PM2_HEALTH_LIVENESS: '1', PM2_HEALTH_QUIET: '1', RESTART_ALERT_STATE: join(work, 'restarts.json'),
     STATUS_ALERT_STATE: join(work, 'status.json'), PM2_DEPLOY_STOPPED_FILE: '',
     FIXTURE_PM2_UNAVAILABLE: source === 'pm2-unavailable' ? '1' : '0',
   };
   const invocation = source === 'dry-run'
     ? [process.execPath, ['deploy/liveness-probe.mjs', '--env', scope, '--once', '--watchdog', '--ecosystem', ecosystem]]
     : [bash, ['scripts/pm2-health-check.sh', scope, ecosystem.replaceAll('\\', '/'),
-      ...(source === 'post-deploy' ? ['--deploy'] : [])]];
+      ...(deploy ? ['--deploy'] : [])]];
   let result;
   try { result = await exec(...invocation, {
     cwd: root, env, timeout: 20_000,
   }); } catch (error) { result = error; }
   expect(result.stdout + result.stderr).not.toContain(webhook);
+  expect(result.stdout + result.stderr).not.toContain(key);
+  if (source === 'failed-delivery') {
+    expect(result.stdout).toContain('"pendingEvents":1');
+    expect(result.stdout).toContain('"level":"warn"');
+  }
   if (checkResult(result, source, statePath, ecosystem, scope)) return;
   const state = JSON.parse(await readFile(statePath, 'utf8'));
   expect(Object.keys(state.apps)).toEqual([`${scope}-jin`, `${scope}-declared`]);
-  expect(state.events).toEqual(noReceipt ? [] : [{ event, delivered: source !== 'failed-delivery' }]);
-  expect(receipts).toEqual(noReceipt ? [] : [{ text: `HTTP liveness: ${scope}-jin restarted`, ...event }]);
-}, 25_000);
+  expect(state.events).toEqual(noReceipt ? [] : events.map(receipt => ({ ...receipt, delivered: source !== 'failed-delivery' })));
+  expect(receipts).toEqual(noReceipt ? [] : scoped ? events.map(receipt => receipt.event)
+    : [{ text: `HTTP liveness: ${scope}-jin restarted`, ...event }]);
+}
+
+it.each(['dev', 'prod'].flatMap(scope => sources.map(source => [scope, source])))(
+  'verifies %s %s without leaking its URL', runScenario, 25_000,
+);
+// Protected-file delivery works under plain Node without any bootstrap or package build.
+it.each(['dev', 'prod'].flatMap(scope =>
+  ['scoped-cron', 'scoped-post-deploy'].map(source => [scope, source])))(
+  'drains five %s receipts from native %s without an environment key or webhook', runScenario, 25_000,
+);

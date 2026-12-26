@@ -90,7 +90,8 @@ if [[ "${PM2_HEALTH_LIVENESS:-1}" != "0" ]]; then
   if [[ "$check_status" -gt "$worst" ]]; then worst="$check_status"; fi
 fi
 
-if [[ "$worst" -ne 0 || "${PM2_HEALTH_QUIET:-}" != "1" ]]; then
+# Delivery warnings must remain visible even when app health is green in cron.
+if [[ "$worst" -ne 0 || "${PM2_HEALTH_QUIET:-}" != "1" || "$output" =~ \"pendingEvents\":[1-9] ]]; then
   echo "[$(date -u +%FT%TZ)] pm2-health-check ($SCOPE)"
   echo "$output"
 fi

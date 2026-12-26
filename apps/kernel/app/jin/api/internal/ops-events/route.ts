@@ -1,13 +1,10 @@
-import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { parseLivenessEvent } from '@/src/lib/jin/ops-liveness-contract';
 import { recordLivenessEvent } from '@/src/lib/jin/ops-liveness';
+import { authorizeOpsEvent } from '@/src/lib/jin/ops-events-auth';
 
 export async function POST(request: NextRequest) {
-  const expected = process.env.AUTH_INTERNAL_API_KEY;
-  const supplied = request.headers.get('x-internal-key');
-  if (!expected || !supplied || Buffer.byteLength(expected) !== Buffer.byteLength(supplied)
-    || !timingSafeEqual(Buffer.from(expected), Buffer.from(supplied))) {
+  if (!await authorizeOpsEvent(request)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const text = await request.text();

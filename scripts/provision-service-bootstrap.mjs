@@ -21,8 +21,9 @@
  *
  * Which grant a service gets: the attestation key for every userspace service;
  * for the kernel's own `KERNEL_CRON_VAULT_BOOTSTRAP_*` pair (the `*-kernel-cron`
- * scheduler's identity, #2550) the kernel cron secret instead. Both are
- * vault-generated internal secrets (#2245 pattern) — nobody pastes either.
+ * scheduler's identity, #2550) ONLY the kernel cron secret instead. A distinct
+ * vault-generated ops-events credential is provisioned into an owner-only
+ * file for the watchdog, never granted to this bootstrap identity.
  *
  * Runs as ESM under plain `node` (#2483), like scripts/migrate.mjs and the
  * other ops scripts that need ESM-only dependencies. The core logic stays
@@ -217,7 +218,7 @@ async function main() {
 
   const lines = [];
   try {
-    await lib.provisionServices(
+    const results = await lib.provisionServices(
       REPO_ROOT,
       services,
       lib.createKernelDeps(GRANTED_BY),
@@ -228,6 +229,11 @@ async function main() {
       },
       (service) => console.error(`${service.name} · skipped · no ${lib.envLocalLabel(service)} (not configured on this host)`),
     );
+    if (args.env && results.some(result => result.service === 'kernel')
+      && services.some(service => service.name === 'kernel' && !service.dir)) {
+      await lib.provisionWatchdogCredential(args.env);
+      console.log('watchdog · route-only ops-events credential provisioned');
+    }
   } finally {
     writeStepSummary(lines);
   }

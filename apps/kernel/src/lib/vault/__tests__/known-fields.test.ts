@@ -13,6 +13,7 @@ import { GITHUB_ORG_CREDENTIAL_FIELD } from '@/src/lib/github/org-provisioning';
 import { ATTESTATION_INTERNAL_API_KEY_PURPOSE } from '@/src/lib/auth/require-internal-api-key';
 import { PEPPER_PURPOSE } from '@/src/lib/auth/foreign-principal-stub';
 import { VAPID_KEYS_PURPOSE } from '@/src/lib/notify/vapid';
+import { OPS_EVENTS_KEY_PURPOSE } from '@/src/lib/jin/ops-events-purpose';
 import { internalSecretField } from '../internal-secret';
 import { isInternalSecretField, isValidVaultFieldName, parseVaultFieldName } from '../field-grammar';
 import { KNOWN_VAULT_FIELDS } from '../known-fields';
@@ -24,6 +25,7 @@ describe('KNOWN_VAULT_FIELDS', () => {
       internalSecretField(ATTESTATION_INTERNAL_API_KEY_PURPOSE),
       internalSecretField(PEPPER_PURPOSE),
       internalSecretField(VAPID_KEYS_PURPOSE),
+      internalSecretField(OPS_EVENTS_KEY_PURPOSE),
     ]);
   });
 
@@ -33,6 +35,7 @@ describe('KNOWN_VAULT_FIELDS', () => {
       'internal-secret:kernel.attestation-internal-api-key',
       'internal-secret:kernel.foreign-principal-pepper',
       'internal-secret:notify.web-push-vapid-keys',
+      'internal-secret:kernel.ops-events',
     ]);
   });
 

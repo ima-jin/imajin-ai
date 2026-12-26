@@ -409,6 +409,7 @@ const loadAuth = () => import('@imajin/auth');
 const loadKernelDb = () => import('../../apps/kernel/src/db/index.js');
 const loadGrant = () => import('./attestation-internal-api-key-grant.js');
 const loadCronGrant = () => import('./cron-secret-grant.js');
+export { provisionWatchdogCredential } from './provision-watchdog-credential.js';
 
 /** Load (without calling anything in) every module a real provisioning run imports. */
 export async function loadKernelModules(): Promise<void> {
