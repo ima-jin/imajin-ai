@@ -141,6 +141,9 @@ describe('attested org/provider/slot duplicate migration', () => {
     expect(await state()).toEqual(before);
     await expect(repair(false, migrationAttestationSigner('', ''))).rejects.toThrow('Node signing identity required');
     expect(await state()).toEqual(before);
+    await expect(repair(false, migrationAttestationSigner('did:imajin:node', 'invalid')))
+      .rejects.toThrow('Node signing failed for connector migration');
+    expect(await state()).toEqual(before);
   });
 
   it('refuses direct SQL on duplicates without unsigned changes', async () => {

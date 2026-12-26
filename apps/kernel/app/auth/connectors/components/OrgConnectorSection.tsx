@@ -42,11 +42,10 @@ type OrgConnectorProps = Readonly<{
   orgDid: string; humanSession: boolean; connectorId?: string;
 }>;
 const loadError = 'Unable to load organization service keys.';
-function providerConnections(connections: LoadedKey[], provider: string, canManage: boolean) {
+function providerConnections(connections: LoadedKey[], provider: string) {
   const rows = connections.filter(key => key.provider === provider);
   const row = rows.length === 1 ? rows[0] : undefined;
-  const initial = row?.status === 'loaded' && row.loadedAt && (!canManage || row.loadedByDid) ? row : undefined;
-  return { initial, conflicts: rows.length > 1 ? rows : [] };
+  return { initial: row, conflicts: rows.length > 1 ? rows : [] };
 }
 
 export default function OrgConnectorSection(props: OrgConnectorProps) {
@@ -115,7 +114,7 @@ function OrgConnectorContent({ orgDid, humanSession, connectorId }: OrgConnector
     {!connections && !error && <p className="text-gray-400">Loading org service keys…</p>}
     {connections && <div className="grid items-start gap-4">{serviceProviders.filter(entry => !connectorId || entry.id === connectorId).map(entry =>
       <ConnectorDetail key={`${orgDid}:${entry.id}`} entry={entry} mode={{
-        kind: 'org', orgDid, ...providerConnections(connections, entry.id, canManage),
+        kind: 'org', orgDid, ...providerConnections(connections, entry.id),
         canManage, members, statusUnavailable,
       }} />)}</div>}
     {canManage && <OrgConnectionsPanel groupDid={orgDid} />}

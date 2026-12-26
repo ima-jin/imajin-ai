@@ -366,6 +366,7 @@ describe('per-provider human-member grants', () => {
     expect(custody.getByText('Not loaded — re-load here')).toBeDefined();
     expect(card.queryByText('Loaded')).toBeNull();
     expect(card.getByRole('button', { name: 'Load key' })).toBeDefined();
+    expect(card.getByRole('button', { name: 'Remove key' })).toBeDefined();
   });
 
   it.each([403, 503])('does not claim a failed mutation changed grant state (%i)', async status => {

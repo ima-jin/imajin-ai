@@ -113,7 +113,9 @@ export function OrgCredentialSection({ entry, mode, onReady }: Readonly<{
   const [uncertain, setUncertain] = useState(statusUnavailable);
   const input = useRef<HTMLInputElement>(null);
   const endpoint = `/connections/api/org-held/${entry.id}`;
-  useEffect(() => { onReady(!!metadata && !uncertain); }, [metadata, uncertain, onReady]);
+  const keyReady = !!metadata && metadata.status === 'loaded' && !!metadata.loadedAt
+    && (!canManage || !!metadata.loadedByDid) && !uncertain;
+  useEffect(() => { onReady(keyReady); }, [keyReady, onReady]);
 
   async function change(method: 'POST' | 'DELETE', event?: FormEvent) {
     event?.preventDefault();
@@ -151,7 +153,10 @@ export function OrgCredentialSection({ entry, mode, onReady }: Readonly<{
 
   return <section className="space-y-4" aria-label={`${entry.name} org custody`}>
     <p className="text-sm text-gray-400">Org-held {entry.name} service key, sealed under this org&apos;s DID.</p>
-    <KeyStatus uncertain={uncertain} metadata={metadata} />
+    <KeyStatus uncertain={uncertain} metadata={keyReady ? metadata : undefined} />
+    {metadata && !uncertain && !keyReady && metadata.connectionId && <p className="break-all text-sm text-gray-400">
+      Connection {metadata.connectionId} · slot {metadata.slot} · {metadata.purpose} · Re-seal required; remove before reloading.
+    </p>}
     {conflicts.length > 0 && <div role="alert" className="break-all text-sm text-red-400">
       <p>Multiple active connections occupy this slot. No connection is selected; metadata repair is required.</p>
       <ul>{conflicts.map(connection => <li key={connection.connectionId}>
@@ -163,14 +168,14 @@ export function OrgCredentialSection({ entry, mode, onReady }: Readonly<{
     {canManage && <>
       <form onSubmit={event => void change('POST', event)} className="space-y-3">
         <label className="block text-sm text-gray-300">
-          <span>{metadata ? 'Replacement service key' : 'Service key'} (write-only)</span>
+          <span>{keyReady ? 'Replacement service key' : 'Service key'} (write-only)</span>
           <input ref={input} type="password" autoComplete="new-password" required maxLength={4096} disabled={busy} className={fieldClass} />
         </label>
         <p className="text-xs text-gray-500">Sealed for this org. The value is cleared on submit and never shown again. An occupied slot refuses loading; remove the existing key first.</p>
-        <button className={buttonClass} type="submit" disabled={busy || conflicts.length > 0}>{metadata ? 'Replace key' : 'Load key'}</button>
+        <button className={buttonClass} type="submit" disabled={busy || conflicts.length > 0}>{keyReady ? 'Replace key' : 'Load key'}</button>
         {metadata && <button className={`${buttonClass} ml-2`} type="button" disabled={busy} onClick={() => void change('DELETE')}>Remove key</button>}
       </form>
-      <MemberGrants entry={entry} orgDid={orgDid} members={members} loaded={!!metadata && !uncertain} />
+      <MemberGrants entry={entry} orgDid={orgDid} members={members} loaded={keyReady} />
     </>}
   </section>;
 }
