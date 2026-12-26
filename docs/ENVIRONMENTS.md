@@ -104,6 +104,14 @@ The [GitHub runbook](agents/github-git-read-proxy.md#producers-and-the-private-l
 owns channel fields, UID gates, routing and rollout. Source support is not
 proof of installation on a host.
 
+The trusted `deploy/github-box/setup.sh` writes that channel file using the actual
+agent UID and installed passthrough service user (or explicit `--bridge-uid`),
+and installs an agent-readable runbook at
+`/usr/share/imajin/docs/github-git-read-proxy.md`. Identical reruns preserve the
+file; differing/malformed content needs deliberate `--replace`, never a symlink
+bypass. Setup supplies no grants, self-consent or plugin configuration, and does
+not restart inference; follow its remaining steps to start the plugin listener.
+
 ## Database isolation
 
 Org provisions store a nullable human employee binding with versioned acceptance.
@@ -127,12 +135,18 @@ The shared `@imajin/db` client bounds pools, acquisition and statement deadlines
 `KERNEL_DB_POOL_MAX` (default 5) to the listener and `KERNEL_CRON_DB_POOL_MAX`
 (default 1) to cron; a direct listener needs its explicit allocation. The
 [connection budget](ops/postgres-connection-budget.md) counts the independent
-reaper, builds, maintenance and both environments. Its 60/97 fleet target is
+reaper, diagnostic sockets, builds, maintenance and both environments. Its 62/97 fleet target is
 not proof that old deployed apps already enforce shared policy. Vault-initialized
 consumers use the server-only entry and explicit URL/allocation, never an
 environment-secret fallback; browser consumers use the separate pure client entry.
 Liveness probes use that same pool. Defaults and `DB_*` overrides are in the
 [database deadline runbook](../deploy/README.md#database-deadlines-and-pool-stall-reproduction).
+
+The five-socket listener reserves three foreground slots and admits at most two
+background queries, one per named lane, before driver checkout. Lane/PID hold
+diagnostics use a separate budgeted socket and digest-only query fingerprints.
+Keep a nonzero acquire deadline of at least 2ms; one-slot processes admit no
+background DB work. The connection-budget runbook owns retry/hold bounds.
 
 Both kernel health modes expose `pool: {max, inFlight, oldestCheckoutMs}`.
 `DB_POOL_CHECKOUT_THRESHOLD_MS` defaults to 300000 ms; an age strictly above it
@@ -176,6 +190,10 @@ Each running service owns an untracked `.env.local` and a checked-in
 never credentials. Use environment-derived URLs, not hardcoded service hosts.
 
 - `APP_URL` is the kernel's runtime public origin for browser redirects.
+- Channel-link approval redirects use `APP_URL`, then `NEXT_PUBLIC_BASE_URL`,
+  then the request origin for direct local use. Forwarded host/proto headers do
+  not select it: configure the public origin behind Caddy. Return paths stay
+  sanitized and same-origin; no change to consent or acting-identity checks.
 - `AUTH_SERVICE_URL`, `PAY_SERVICE_URL`, `PROFILE_SERVICE_URL` and similar server
   URLs address kernel service prefixes on the configured origin.
 - `NEXT_PUBLIC_*` values are browser-visible and may be built into assets; they

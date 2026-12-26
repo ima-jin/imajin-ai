@@ -78,6 +78,21 @@ The production kernel is reconciled from the ecosystem file explicitly. Restarti
 
 Intentionally stopped apps remain stopped under the shared deployment selector, except the explicitly deployed production kernel. Portless cron workers have their own inclusion policy. Extracted apps are not rebuilt or migrated by this repository; a standalone process retaining an environment-prefixed name can still be selected for a name-based restart.
 
+Install roots refuse mixed npm/pnpm/yarn lockfiles, including untracked or dangling
+foreign locks; nested/ancestor locks are not the install root. This guard also runs
+before the dev same-SHA fast path. Dev workspace-package build failure is fatal.
+Next builds stage output and require a nonempty `BUILD_ID` before promotion,
+instead of deleting the running `.next` before compilation.
+
+The standalone npm dev helper compares manifest/lockfile changes against
+`.next/.deploy-sha`, also clean-installing on first adoption, missing modules or
+unavailable history. It runs `npm ci --ignore-scripts --include=dev` and builds
+in a private sibling directory; install/build failure leaves live dependencies,
+build and process untouched. Successful promotion retains a private backup;
+restart failure is nonzero and does not stamp the target SHA. Independently owned
+apps must adopt this helper in their own deploy entry points. This is not proof
+that any dev app has rolled out or permission for a hand install.
+
 ## What deployment evidence means
 
 The build process derives the displayed release identity from Git and stamps a build hash. Compare the routed health response to the intended source; a successful source build is not evidence that the public listener serves it.

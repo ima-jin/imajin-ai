@@ -164,6 +164,22 @@ Create a fine-grained PAT in GitHub with the intended repositories and
 permissions. For example, give one agent a write PAT and another a read-only
 PAT. GitHub, not the kernel, decides which operations each permits.
 
+On the operator workstation, open `/auth/connectors/github` in the intended
+personal or authorized organization identity. Under **Add a fine-grained PAT**,
+enter a distinct **PAT label** and the masked **Fine-grained token**, then
+**Seal PAT**. The token clears immediately on submission and every outcome.
+Only a direct human owner context can use these controls; agent/delegated callers
+and unauthorized org members are refused. Switching identity clears old results.
+The page lists only sealed labels and audience DIDs, never credential values;
+the `/auth/agents` credential picker discovers the same labels.
+
+**Remove** requires confirmation because it withdraws all credentials and grants
+in that GitHub slot, including OAuth if shared. Prefer a separate named slot.
+Named removal retains signed history under a tombstone and permits explicit
+fresh name reuse without copying credentials or grants; Primary only disconnects.
+Previously removed legacy names remain spent. The
+[GitHub spec](https://jin.imajin.ai/github/api/spec) owns the custody/listing contract.
+
 Using a directly authenticated human kernel session, send
 `POST /github/api/pats` with JSON fields `label` and `token`. Labels use 1–64
 lowercase letters, numbers, hyphens or underscores, starting with a letter or
