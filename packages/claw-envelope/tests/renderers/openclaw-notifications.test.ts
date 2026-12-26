@@ -22,7 +22,7 @@ describe('notification bundle contract', () => {
     expect(document.hooks.token).toBe('${' + openClawWakeReference(agentDid).id + '}');
     expect(document.hooks.defaultSessionKey).toBe('agent:main:main');
     expect(document.hooks.defaultSessionKey).toBe(document.plugins.entries.imajin.config.wsNotifications.targetSession);
-    expect(document.hooks.allowedSessionKeyPrefixes).toEqual([document.hooks.defaultSessionKey]);
+    expect(document.hooks.allowedSessionKeyPrefixes).toEqual([document.hooks.defaultSessionKey, 'agent:main:imajin-peer:']);
     expect(document.plugins.entries.imajin.config.agents.main.wsNotifications)
       .toEqual(document.plugins.entries.imajin.config.wsNotifications);
     expect(document.plugins.entries.imajin.config.agents.main.actAs).toBe(ownerDid);
@@ -40,7 +40,7 @@ describe('notification bundle contract', () => {
   });
 
   it.each([undefined, null, '', 'hook:', 'agent:other:main', 1])(
-    'rejects a missing or invalid default session %j with the main-only prefix list', defaultSessionKey => {
+    'rejects a missing or invalid default session %j with the main and peer prefix list', defaultSessionKey => {
       const rendered = tree();
       const file = rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!;
       const doc = JSON.parse(file.content);
@@ -50,6 +50,22 @@ describe('notification bundle contract', () => {
         .toThrow('OpenClaw notification configuration missing or invalid');
     },
   );
+
+  it.each([
+    undefined, null, '', ['agent:main:main'], ['agent:main:imajin-peer:'],
+    ['agent:main:main', 'agent:main:'], ['agent:main:main', 'agent:other:imajin-peer:'],
+    ['agent:main:main', 'agent:main:imajin-peer:conversation'],
+    ['agent:main:main', 'agent:main:main'],
+    ['agent:main:main', 'agent:main:imajin-peer:', 'agent:other:'],
+  ])('rejects missing, narrowed, or over-broad peer admission %j', prefixes => {
+    const rendered = tree();
+    const file = rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!;
+    const doc = JSON.parse(file.content);
+    doc.hooks.allowedSessionKeyPrefixes = prefixes;
+    file.content = JSON.stringify(doc);
+    expect(() => verifyOpenClawNotifications(rendered, agentDid))
+      .toThrow('OpenClaw notification configuration missing or invalid');
+  });
 
   it('requires startup and a DM wake after sealing, not just config validation', () => {
     const rendered = tree();

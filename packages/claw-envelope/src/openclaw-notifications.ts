@@ -3,6 +3,7 @@ import type { RenderedTree } from './types';
 
 export const OPENCLAW_NOTIFICATION_SCOPES = ['connection:request-received', 'chat:message'] as const;
 export const OPENCLAW_MAIN_SESSION = 'agent:main:main';
+export const OPENCLAW_PEER_SESSION_PREFIX = 'agent:main:imajin-peer:';
 
 /** Non-secret, agent-bound identifiers shared by provisioning and the local sealer. */
 export function openClawWakeReference(agentDid: string) {
@@ -46,7 +47,10 @@ function validHooks(value: unknown, agentDid: string): boolean {
   return hooks.enabled === true && hooks.token === openClawWakeTokenTemplate(agentDid)
     && only(hooks.allowedAgentIds, 'main') && hooks.allowRequestSessionKey === true
     && hooks.defaultSessionKey === OPENCLAW_MAIN_SESSION
-    && only(hooks.allowedSessionKeyPrefixes, OPENCLAW_MAIN_SESSION);
+    && Array.isArray(hooks.allowedSessionKeyPrefixes)
+    && hooks.allowedSessionKeyPrefixes.length === 2
+    && hooks.allowedSessionKeyPrefixes.includes(OPENCLAW_MAIN_SESSION)
+    && hooks.allowedSessionKeyPrefixes.includes(OPENCLAW_PEER_SESSION_PREFIX);
 }
 
 /** Fail closed before a provision is reported rendered or a bundle is applied. */

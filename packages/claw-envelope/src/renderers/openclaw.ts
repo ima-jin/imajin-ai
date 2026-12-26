@@ -28,7 +28,7 @@ import type { ContextEnvelope, RenderedFile, RenderedTree } from '../types';
 import { controlGateway, controlFiles, type OpenClawControlOptions } from './openclaw-control';
 import { assertNoTemplateTokens, principalAndGrants } from '../staff-workspace';
 import { memorySearchConfig, validateMemoryEmbeddings } from '../memory-embeddings';
-import { OPENCLAW_MAIN_SESSION, OPENCLAW_NOTIFICATION_SCOPES, openClawWakeReference, openClawWakePurpose, openClawWakeTokenTemplate } from '../openclaw-notifications';
+import { OPENCLAW_MAIN_SESSION, OPENCLAW_PEER_SESSION_PREFIX, OPENCLAW_NOTIFICATION_SCOPES, openClawWakeReference, openClawWakePurpose, openClawWakeTokenTemplate } from '../openclaw-notifications';
 import { wakeGatewayLauncher } from './openclaw-wake-launcher';
 
 const HARNESS = 'openclaw';
@@ -147,7 +147,7 @@ function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, mcpResou
       allowedAgentIds: ['main'],
       allowRequestSessionKey: true,
       defaultSessionKey: OPENCLAW_MAIN_SESSION,
-      allowedSessionKeyPrefixes: [OPENCLAW_MAIN_SESSION, 'agent:main:imajin-peer:'],
+      allowedSessionKeyPrefixes: [OPENCLAW_MAIN_SESSION, OPENCLAW_PEER_SESSION_PREFIX],
     },
     plugins: {
       entries: {
