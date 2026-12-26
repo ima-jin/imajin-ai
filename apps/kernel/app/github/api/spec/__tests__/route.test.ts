@@ -49,6 +49,57 @@ describe('GET /github/api/spec', () => {
 });
 
 describe('published PAT contract', () => {
+  it('publishes a non-cached labels-only listing without accepting custody input', () => {
+    const operation = spec.paths['/api/pats'].get;
+    expect(operation.operationId).toBe('githubListPats');
+    expect(operation.security).toBeUndefined();
+    expect(operation.parameters).toBeUndefined();
+    expect(operation.requestBody).toBeUndefined();
+    const response = operation.responses['200'];
+    expect(response.headers['Cache-Control'].schema.const).toBe('no-store');
+    const schema = response.content['application/json'].schema;
+    expect(schema.required).toEqual(['pats']);
+    expect(Object.keys(schema.properties)).toEqual(['pats']);
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties.pats.type).toBe('array');
+    const item = schema.properties.pats.items;
+    const sealed = spec.paths['/api/pats'].post.responses['201'].content['application/json'].schema;
+    expect(item.required).toEqual(sealed.required);
+    expect(Object.keys(item.properties)).toEqual(['label', 'audienceDid']);
+    expect(item.additionalProperties).toBe(false);
+    expect(item.properties.label).toMatchObject({
+      type: 'string', minLength: 1, maxLength: 64,
+      pattern: spec.paths['/api/pats'].post.requestBody.content['application/json'].schema.properties.label.pattern,
+    });
+    const targetDid = item.properties.audienceDid.example;
+    expect(patBinding({ type: 'dids', values: [targetDid] })).toEqual({ label: 'agent-two', targetDid });
+    expect(item.properties.audienceDid.description).toContain('did:imajin:github-pat:<label>');
+  });
+
+  it.each([
+    ['personal', 'the personal DID in personal context'],
+    ['org', 'the authorized org DID selected by x-acting-as'],
+  ])('documents listing isolation and the direct human guard in %s context', (_context, owner) => {
+    const description = spec.paths['/api/pats'].get.description;
+    for (const text of [
+      "caller's verified acting DID", owner, 'never the raw personal session DID instead',
+      'non-human and acting-for callers receive 403', 'never unseals credentials',
+      'ready or pending-grant', 'removed, absent and unverifiable credentials are omitted',
+    ]) expect(description).toContain(text);
+  });
+
+  it('documents listing failures without returning custody exception details', () => {
+    const responses = spec.paths['/api/pats'].get.responses;
+    expect(Object.keys(responses)).toEqual(['200', '401', '403', '503', 'default']);
+    expect(responses['401'].description).toBe('Authentication required');
+    expect(responses['403'].description).toBe('A direct human owner session is required');
+    expect(responses['503'].description).toBe('PAT listing unavailable');
+    expect(responses.default.description).toContain('shared auth refusal statuses are preserved');
+    for (const status of ['401', '403', '503', 'default']) {
+      expect(responses[status].content['application/json'].schema).toEqual({ $ref: '#/components/schemas/Error' });
+    }
+  });
+
   it('requires only the actual body fields, with a write-only bounded token and no slot query', () => {
     const path = spec.paths['/api/pats'];
     const operation = path.post;

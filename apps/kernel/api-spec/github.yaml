@@ -43,6 +43,64 @@ components:
         flow: { type: [string, "null"], enum: [device, authorization_code, null] }
 paths:
   /api/pats:
+    get:
+      operationId: githubListPats
+      summary: List sealed PAT labels and their grant-binding audiences
+      description: >-
+        Uses the same direct human owner gate as POST; non-human and acting-for
+        callers receive 403. Lists only the caller's verified acting DID:
+        the personal DID in personal context, or the authorized org DID selected
+        by x-acting-as in org context, never the raw personal session DID instead.
+        Returns labels and audience DIDs only, never tokens or other credential
+        material, and never unseals credentials. Includes active, unrevoked,
+        unsuspended, unexpired GitHub inference slots whose PAT custody is ready
+        or pending-grant; removed, absent and unverifiable credentials are omitted.
+        No slot selector or request body is required.
+      responses:
+        "200":
+          description: Sealed PAT identifiers for the verified owner; an empty array when none are available
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pats]
+                additionalProperties: false
+                properties:
+                  pats:
+                    type: array
+                    items:
+                      type: object
+                      required: [label, audienceDid]
+                      additionalProperties: false
+                      properties:
+                        label: { type: string, minLength: 1, maxLength: 64, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" }
+                        audienceDid:
+                          type: string
+                          description: "did:imajin:github-pat:<label>, using the sealed PAT label."
+                          example: did:imajin:github-pat:agent-two
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: A direct human owner session is required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: PAT listing unavailable
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default:
+          description: Authentication required; other shared auth refusal statuses are preserved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
     post:
       operationId: githubSealPat
       summary: Seal a labelled fine-grained PAT under the caller's DID

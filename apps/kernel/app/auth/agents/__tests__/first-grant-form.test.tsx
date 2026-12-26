@@ -19,6 +19,24 @@ const pickScopes = (scopes: string[]) => {
 };
 
 describe('credential audience issuance', () => {
+  it('lists sealed PAT labels without asking the owner to type an audience DID', () => {
+    const onIssue = vi.fn();
+    const connections = ['repo-writer', 'workflow-writer'].map(slot => ({
+      ...credential('github-pat', slot), label: slot,
+    }));
+    render(<FirstGrantForm agentLabel="agent" grantor={human} submitting={false} connections={connections} onIssue={onIssue} />);
+    const form = pickScopes(['github:write']);
+    const picker = screen.getByLabelText('GitHub credential audience for agent') as HTMLSelectElement;
+    expect([...picker.options].map(option => option.textContent)).toEqual([
+      'Select a credential (required)', 'repo-writer (repo-writer) — github-pat',
+      'workflow-writer (workflow-writer) — github-pat',
+    ]);
+    fireEvent.change(picker, { target: { value: connections[1].audienceDid } });
+    fireEvent.submit(form);
+    expect(onIssue).toHaveBeenCalledWith(['github:write'], { github: 'workflow-writer' }, {
+      type: 'dids', values: ['did:imajin:github-pat:workflow-writer'],
+    });
+  });
   it.each([human, org])('requires explicit single-slot choice and emits each credential contract for $name', grantor => {
     for (const kind of ['github-installation', 'github-connection', 'github-pat']) {
       const onIssue = vi.fn();
