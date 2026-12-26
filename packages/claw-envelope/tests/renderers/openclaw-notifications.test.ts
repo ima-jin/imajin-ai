@@ -57,7 +57,7 @@ describe('notification bundle contract', () => {
     ['agent:main:main', 'agent:main:imajin-peer:conversation'],
     ['agent:main:main', 'agent:main:main'],
     ['agent:main:main', 'agent:main:imajin-peer:', 'agent:other:'],
-  ])('rejects missing, narrowed, or over-broad peer admission %j', prefixes => {
+  ].map(prefixes => ({ prefixes })))('rejects missing, narrowed, or over-broad peer admission $prefixes', ({ prefixes }) => {
     const rendered = tree();
     const file = rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!;
     const doc = JSON.parse(file.content);
