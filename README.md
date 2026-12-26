@@ -1,3 +1,4 @@
+<!-- Docs replay checkpoint; source verification in progress. -->
 # Imajin
 
 **identity and authority for AI agents.**
