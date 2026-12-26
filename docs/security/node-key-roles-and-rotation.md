@@ -776,7 +776,6 @@ file: ``- `path` — role``.
 - `scripts/grant-attestation-internal-api-key.ts` — ops
 - `scripts/lib/attestation-internal-api-key-grant.ts` — ops
 - `scripts/lib/cron-secret-grant.ts` — ops
-- `scripts/lib/watchdog-key-grant.ts` — ops/D2/D3 (approved deploy imports the existing ops-events route credential into node-sealed vault custody and grants it to the host-operations bootstrap identity; the route key is independent of the node root and must retain its value through the reviewed custody rotation, never be regenerated to silence delivery failures)
 - `scripts/migrate-contact-to-vault.ts` — ops
 - `scripts/relay-peer-admit.ts` — ops
 - `scripts/setup-local.sh` — ops (dev key only)

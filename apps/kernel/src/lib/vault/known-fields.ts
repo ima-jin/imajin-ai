@@ -16,6 +16,7 @@ import { GITHUB_ORG_CREDENTIAL_FIELD } from '@/src/lib/github/org-provisioning';
 import { ATTESTATION_INTERNAL_API_KEY_PURPOSE } from '@/src/lib/auth/require-internal-api-key';
 import { PEPPER_PURPOSE } from '@/src/lib/auth/foreign-principal-stub';
 import { VAPID_KEYS_PURPOSE } from '@/src/lib/notify/vapid';
+import { OPS_EVENTS_KEY_PURPOSE } from '@/src/lib/jin/ops-events-purpose';
 import { internalSecretField } from './internal-secret';
 
 /** Grouping a known field belongs to: where the kernel reads it from. */
@@ -55,6 +56,12 @@ export const KNOWN_VAULT_FIELDS: readonly KnownVaultField[] = Object.freeze([
     name: internalSecretField(VAPID_KEYS_PURPOSE),
     label: 'Web Push VAPID keys',
     description: 'Web Push VAPID keypair for browser push notifications.',
+    namespace: 'internal-secret',
+  },
+  {
+    name: internalSecretField(OPS_EVENTS_KEY_PURPOSE),
+    label: 'Ops-events key',
+    description: 'Route-only watchdog credential for POST /jin/api/internal/ops-events; not a kernel-wide or cron key.',
     namespace: 'internal-secret',
   },
 ]);

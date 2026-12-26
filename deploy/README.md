@@ -212,28 +212,36 @@ The deploy workflows run the idempotent `scripts/install-pm2-health-cron.sh` per
 The wrapper reads `PM2_ALERT_WEBHOOK_FILE` or the protected per-scope default and supplies the probe's fallback webhook in memory. Production post-deploy checks select the same file as cron. Pending receipts produce `level: "warn"` with `pendingEvents`, including in quiet cron output; they never turn healthy HTTP responses into a failed deploy. HTTP/PM2/state failures still fail the watchdog. Never clear the outbox to silence a delivery failure.
 
 The default watchdog delivery path is the kernel's loopback
-`POST /jin/api/internal/ops-events`, using a vault-loaded key. The existing
-deploy provisioning step imports the route's current `AUTH_INTERNAL_API_KEY`
-from the kernel's already-loaded configuration into the
-`kernel.watchdog-internal-api-key` vault purpose and grants it to the existing
-`KERNEL_CRON_VAULT_BOOTSTRAP_DID` host-operations identity. This explicitly
-extends that identity's authority to ops-event delivery, in addition to cron.
-No replacement route key is generated, no value is printed or passed as a
-command argument, and a vault/route mismatch fails provisioning rather than
-silently rotating custody. The production deploy approval is the grant's
-human countersign; cron never provisions or imports anything.
+`POST /jin/api/internal/ops-events`, using `x-ops-events-key`. This distinct
+credential is generated in the vault under purpose `kernel.ops-events`;
+it is never a copy of `AUTH_INTERNAL_API_KEY`, the attestation key or the cron
+secret. Only the exact ops-events POST handler reads this purpose; other
+internal routes keep their original credentials and reject this token.
+Legacy kernel-owned ops callers may still use their existing internal key,
+but that broad key is never provisioned to the watchdog.
 
-Both deploy and cron read only that bootstrap pair from this checkout's
-`apps/kernel/.env.local` in process (override path:
-`IMAJIN_LIVENESS_BOOTSTRAP_FILE`); they do not source/export the kernel env.
-Plain Node loads the built `@imajin/auth` ESM package already built by deploy.
-One grant is fetched lazily per sweep, with one deferred `used` ack after the
-first accepted ops event, or `discarded` if no event is accepted. The fetched
-key stays in memory, never in env or the outbox. Each accepted receipt is
-persisted as delivered before continuing; refused/timed-out deliveries remain
-pending for the next minute. Up to five pending receipts are attempted per
-sweep, preserving their IDs and event contents. No production state file
-needs editing.
+On an environment-specific kernel deploy, the existing approved provisioning
+step atomically writes the vault-generated credential to the owner-only
+`~/.config/imajin/pm2-ops-events-key.<scope>` file (0600). A vault error fails
+provisioning without replacing a working file. No value is printed, placed
+on a command line, copied by a human, or exported into env. The cron bootstrap
+DID is still granted **ONLY the cron secret**; watchdog provisioning never
+adds a grant to it. The watchdog no longer reads any bootstrap private key
+or kernel `.env.local`.
+
+Deploy and cron use the same per-environment file directly under plain Node,
+without an auth-package build or vault round trip in the probe. Missing,
+oversized, malformed, group/world-readable, wrong-owner or symlink credential
+files are refused; the existing protected webhook remains the fallback.
+`IMAJIN_LIVENESS_CREDENTIAL_FILE` overrides only the non-secret file path
+(both provisioning and execution must use the same override). The credential
+is read once per sweep and sent only to the loopback ops-events URL.
+Vault rotation requires the next approved deploy to refresh this file; stale
+copies are refused by the route, retaining undelivered receipts as warnings.
+Each accepted receipt is persisted as delivered before continuing;
+refused/timed-out deliveries remain pending for the next minute. Up to five
+pending receipts are attempted per sweep, preserving their IDs and event
+contents. No production state file needs editing.
 
 - `PM2_ALERT_WEBHOOK` is the optional repository secret used by the installer, stored in the protected `~/.config/imajin/pm2-alert-webhook.<scope>` file for cron.
 - `RESTART_ALERT_WEBHOOK` overrides the restart-check webhook in the environment; keep its value out of crontab and logs.

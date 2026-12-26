@@ -92,14 +92,12 @@ it.each(['prod-jin', 'prod-declared'])('keeps a failing %s non-zero without exec
   expect(state.apps[app].failures).toBe(1);
   expect(state.events).toEqual([]);
 });
-it('loads the real vault client with an empty credential env and persists all five deliveries', async () => {
+it('loads the protected route credential without any bootstrap and persists all five deliveries', async () => {
   const f = await inventoryFixture();
   const key = randomBytes(32).toString('hex');
-  const bootstrapKey = randomBytes(32).toString('hex');
-  const bearer = randomBytes(32).toString('hex');
-  const bootstrapFile = join(work, '.env.local');
-  await writeFile(bootstrapFile, `KERNEL_CRON_VAULT_BOOTSTRAP_DID=did:imajin:test\nKERNEL_CRON_VAULT_BOOTSTRAP_PRIVATE_KEY=${bootstrapKey}\n`, { mode: 0o600 });
-  vi.stubEnv('IMAJIN_LIVENESS_BOOTSTRAP_FILE', bootstrapFile);
+  const credentialFile = join(work, 'ops-events-key');
+  await writeFile(credentialFile, `${key}\n`, { mode: 0o600 });
+  vi.stubEnv('IMAJIN_LIVENESS_CREDENTIAL_FILE', credentialFile);
   const events = Array.from({ length: 5 }, (_, index) => ({
     event: { id: `old-restart-${index}`, app: 'prod-jin', port: f.port, failures: 3,
       outcome: 'restarted', at: '2026-12-25T11:55:00Z' },
@@ -107,53 +105,29 @@ it('loads the real vault client with an empty credential env and persists all fi
   }));
   await writeFile(f.statePath, JSON.stringify({ events }));
   const received = [];
-  const acks = [];
-  const requests = [];
   server.removeAllListeners('request');
   server.on('request', async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
-    requests.push(request.url);
-    let result = {};
     let status = 200;
-    if (request.url === '/auth/api/challenge') {
-      expect(body).toEqual({ id: 'did:imajin:test' });
-      result = { challengeId: 'challenge', challenge: 'test-challenge' };
-    } else if (request.url === '/auth/api/authenticate') {
-      expect(body.signature).toMatch(/^[a-f0-9]{128}$/);
-      expect(body).not.toHaveProperty('privateKey');
-      result = { token: bearer };
-    } else if (request.url.startsWith('/auth/api/vault/')) {
-      expect(request.headers.authorization).toBe(`Bearer ${bearer}`);
-      if (request.url.includes('?purpose=')) {
-        expect(request.url).toBe('/auth/api/vault/delegation/grants?purpose=kernel.watchdog-internal-api-key');
-        result = { grants: [{ grantId: 'watchdog-grant', status: 'active' }] };
-      } else if (request.url.endsWith('/fetch')) {
-        result = { ok: true, field: 'internal-secret:kernel.watchdog-internal-api-key', value: key };
-      } else if (request.url.endsWith('/ack')) {
-        acks.push(body);
-      } else status = 404;
-    } else if (request.url === '/jin/api/internal/ops-events') {
-      if (request.headers['x-internal-key'] !== key) status = 401;
-      else { received.push(body); result = { ok: true }; }
+    if (request.url === '/jin/api/internal/ops-events') {
+      if (request.headers['x-ops-events-key'] !== key) status = 401;
+      else received.push(JSON.parse(Buffer.concat(chunks).toString()));
+      expect(request.headers).not.toHaveProperty('x-internal-key');
     } else if (!['/api/health?liveness=1', '/health'].includes(request.url)) status = 404;
     response.writeHead(status, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify(result));
+    response.end('{}');
   });
   const log = vi.spyOn(nodeConsole, 'info').mockImplementation(() => {});
   expect(await main([...f.args, '--execute'])).toBe(true);
-  await vi.waitFor(() => expect(acks).toHaveLength(1));
-  expect(acks[0]).toMatchObject({ outcome: 'used', evidence: { kind: 'ops-event-delivered', ref: 'watchdog-grant' } });
-  expect(requests.filter(path => path.endsWith('/fetch'))).toHaveLength(1);
   expect(received).toEqual(events.map(receipt => receipt.event));
   const saved = JSON.parse(await readFile(f.statePath, 'utf8'));
   expect(saved.events).toEqual(events.map(receipt => ({ ...receipt, delivered: true })));
-  for (const secret of [key, bootstrapKey, bearer]) expect(log.mock.calls.join(' ')).not.toContain(secret);
+  expect(log.mock.calls.join(' ')).not.toContain(key);
   expect(log).toHaveBeenCalledWith(expect.stringContaining('"pendingEvents":0'));
   expect(await main([...f.args, '--execute'])).toBe(true);
-  expect(received).toHaveLength(5); // Persisted receipts are not delivered again.
-}, 30_000);
+  expect(received).toHaveLength(5);
+});
 
 let server;
 let work;

@@ -1,36 +1,27 @@
-import { readFile } from 'node:fs/promises';
-import { parseEnv } from 'node:util';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import process from 'node:process';
-import { URL } from 'node:url';
 
-export const WATCHDOG_KEY_PURPOSE = 'kernel.watchdog-internal-api-key';
-const BOOTSTRAP_KEYS = ['KERNEL_CRON_VAULT_BOOTSTRAP_DID', 'KERNEL_CRON_VAULT_BOOTSTRAP_PRIVATE_KEY'];
+export function watchdogCredentialPath(environment, env = process.env) {
+  if (!['dev', 'prod'].includes(environment)) throw new Error('Invalid watchdog environment');
+  return env.IMAJIN_LIVENESS_CREDENTIAL_FILE
+    || join(homedir(), '.config', 'imajin', `pm2-ops-events-key.${environment}`);
+}
 
-/** Read only the deploy-provisioned bootstrap pair; never export the kernel env. */
-export async function loadWatchdogCredential(kernelPort, {
-  env = process.env,
-  envFile = env.IMAJIN_LIVENESS_BOOTSTRAP_FILE || new URL('../apps/kernel/.env.local', import.meta.url),
-  loadAuth = () => import('@imajin/auth'),
-} = {}) {
+/** The deploy writes a vault-generated route-only credential, never a bootstrap key. */
+export async function loadWatchdogCredential(environment, { file = watchdogCredentialPath(environment) } = {}) {
+  let handle;
   try {
-    if (!Number.isSafeInteger(kernelPort) || kernelPort < 1 || kernelPort > 65535) return null;
-    const file = parseEnv(await readFile(envFile, 'utf8'));
-    const [did, privateKey] = BOOTSTRAP_KEYS.map(key => env[key] || file[key]);
-    if (!did?.startsWith('did:imajin:') || !/^[a-f0-9]{64}$/i.test(privateKey ?? '')) return null;
-    const { loadFromVault } = await loadAuth();
-    const credentials = await loadFromVault({
-      identity: { did, privateKey },
-      authServiceUrl: `http://127.0.0.1:${kernelPort}/auth`,
-      resolveGrantByPurpose: WATCHDOG_KEY_PURPOSE,
-      purpose: 'liveness-watchdog.ops-events',
-      keys: [{ key: 'AUTH_INTERNAL_API_KEY', onMissing: 'degrade' }],
-    });
-    const key = credentials.values.AUTH_INTERNAL_API_KEY;
-    const ack = credentials.acks.AUTH_INTERNAL_API_KEY;
-    if (key && ack) return { key, ack };
-    ack?.discarded();
+    handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const metadata = await handle.stat();
+    if (!metadata.isFile() || metadata.size > 128 || (metadata.mode & 0o077) !== 0
+      || (process.getuid && metadata.uid !== process.getuid())) return null;
+    const key = (await handle.readFile('utf8')).trim();
+    return /^[a-f0-9]{64}$/i.test(key) ? { key } : null;
   } catch {
-    // Credential/file/transport errors must never quote key material.
-  }
-  return null;
+    // File-system diagnostics must never quote the credential.
+    return null;
+  } finally { await handle?.close(); }
 }

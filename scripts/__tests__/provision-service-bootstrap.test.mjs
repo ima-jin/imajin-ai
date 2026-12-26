@@ -106,7 +106,7 @@ describe('cron-secret grant (#2550)', () => {
     }
   });
 
-  it('mints the kernel host-operations identity through the cron provisioning rail, never the userspace attestation rail', async () => {
+  it('mints the kernel scheduler identity and grants ONLY the cron secret to it, with no hand-pasted value', async () => {
     const root = makeRoot({ kernel: 'KERNEL_CRON', market: 'MARKET' });
     const deps = makeDeps();
 

@@ -75,6 +75,11 @@ components:
       type: apiKey
       in: header
       name: x-internal-key
+    opsEventsKeyAuth:
+      type: apiKey
+      in: header
+      name: x-ops-events-key
+      description: Vault-generated kernel.ops-events credential; valid only for the ops-events POST route.
   schemas:
     CycleHorizonReadout:
       type: object
@@ -1068,6 +1073,47 @@ components:
         errorMessage: { type: string, nullable: true }
 
 paths:
+  /api/internal/ops-events:
+    post:
+      tags: [jin]
+      summary: Record a durable watchdog restart event
+      description: |
+        The watchdog uses its independent vault-generated ops-events credential,
+        provisioned into a protected per-environment file by the approved deploy.
+        It is not a session, cron, attestation or kernel-wide credential and
+        cannot authorize any other internal route. Legacy kernel-owned callers
+        may use their existing internal key. A 200 is returned only after the
+        event and signed attestation commit; retries retain the original event ID.
+      security:
+        - opsEventsKeyAuth: []
+        - internalKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, app, port, outcome, failures, at]
+              properties:
+                id: { type: string, format: uuid }
+                app: { type: string, pattern: "^(dev|prod)-[a-z0-9-]{1,60}$" }
+                port: { type: integer, minimum: 1, maximum: 65535 }
+                outcome: { type: string, enum: [requested, restarted, restart-failed] }
+                failures: { type: integer, minimum: 1, maximum: 100 }
+                at: { type: string, format: date-time, description: Canonical ISO UTC timestamp with milliseconds. }
+      responses:
+        "200":
+          description: Durable, idempotent receipt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+        "400": { description: Invalid event or JSON }
+        "401": { description: Absent, incorrect or unavailable credential }
+        "413": { description: Event body exceeds 4096 characters }
+        "503": { description: Persistence unavailable; retain and retry the original receipt }
   /api/agents/{did}/keys:
     parameters:
       - name: did

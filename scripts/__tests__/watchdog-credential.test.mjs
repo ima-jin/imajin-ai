@@ -1,19 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, chmod, stat, readdir, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, expect, it, vi } from 'vitest';
-import { loadWatchdogCredential, WATCHDOG_KEY_PURPOSE } from '../../deploy/watchdog-credential.mjs';
+import { loadWatchdogCredential, watchdogCredentialPath } from '../../deploy/watchdog-credential.mjs';
 import { createWatchdogDelivery, createProbe } from '../../deploy/liveness-probe.mjs';
+import { provisionWatchdogCredential } from '../lib/provision-watchdog-credential.ts';
 import { createKernelDeps } from '../lib/provision-service-bootstrap.ts';
 
-const mocks = vi.hoisted(() => ({ cron: vi.fn(), watchdog: vi.fn() }));
+const mocks = vi.hoisted(() => ({ cron: vi.fn(), vault: vi.fn() }));
 vi.mock('../lib/cron-secret-grant.ts', () => ({ ensureCronSecretGrant: mocks.cron }));
-vi.mock('../lib/watchdog-key-grant.ts', async importOriginal => ({
-  ...await importOriginal(),
-  ensureWatchdogKeyGrant: (...args) => mocks.watchdog(...args),
-}));
-
+vi.mock('../../apps/kernel/src/lib/vault/internal-secret.ts', () => ({ getInternalSecret: mocks.vault }));
 let work;
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -23,67 +20,97 @@ afterEach(async () => {
   if (work) { await rm(work, { recursive: true, force: true }); work = undefined; }
 });
 
-async function fixture(content) {
+async function fixture() {
   work = await mkdtemp(join(tmpdir(), 'watchdog-credential-'));
-  const envFile = join(work, '.env.local');
-  const privateKey = randomBytes(32).toString('hex');
-  const key = randomBytes(32).toString('hex');
-  const ack = { used: vi.fn(), discarded: vi.fn() };
-  await writeFile(envFile, content ?? `KERNEL_CRON_VAULT_BOOTSTRAP_DID=did:imajin:test\nKERNEL_CRON_VAULT_BOOTSTRAP_PRIVATE_KEY=${privateKey}\nUNRELATED=value\n`, { mode: 0o600 });
-  const loadFromVault = vi.fn(async () => ({ values: { AUTH_INTERNAL_API_KEY: key }, acks: { AUTH_INTERNAL_API_KEY: ack } }));
-  return { envFile, privateKey, key, ack, loadFromVault, loadAuth: async () => ({ loadFromVault }), env: {} };
+  return { file: join(work, 'credential'), key: randomBytes(32).toString('hex') };
 }
 
-it('loads only the deploy-provisioned bootstrap pair from file in an empty cron environment', async () => {
+it.each(['dev', 'prod'])('uses a distinct protected default file for %s', environment => {
+  expect(watchdogCredentialPath(environment, {})).toMatch(new RegExp(`pm2-ops-events-key\\.${environment}$`));
+});
+it.each(['', 'staging', '../prod', undefined])('rejects invalid credential-file scope %j', environment => {
+  expect(() => watchdogCredentialPath(environment, {})).toThrow('Invalid watchdog environment');
+});
+it('supports a non-secret credential-path override, never a key argument', () => {
+  expect(watchdogCredentialPath('prod', { IMAJIN_LIVENESS_CREDENTIAL_FILE: '/protected/key' })).toBe('/protected/key');
+});
+
+it('provisions only a vault-generated ops-events key as 0600 and never grants it to cron', async () => {
   const f = await fixture();
-  expect(await loadWatchdogCredential(7000, f)).toEqual({ key: f.key, ack: f.ack });
-  expect(f.loadFromVault).toHaveBeenCalledWith({
-    identity: { did: 'did:imajin:test', privateKey: f.privateKey },
-    authServiceUrl: 'http://127.0.0.1:7000/auth',
-    resolveGrantByPurpose: WATCHDOG_KEY_PURPOSE,
-    purpose: 'liveness-watchdog.ops-events',
-    keys: [{ key: 'AUTH_INTERNAL_API_KEY', onMissing: 'degrade' }],
-  });
+  mocks.vault.mockResolvedValue(f.key);
+  await provisionWatchdogCredential('prod', { file: f.file });
+  expect(mocks.vault).toHaveBeenCalledTimes(1);
+  expect(mocks.vault).toHaveBeenCalledWith('kernel.ops-events');
+  expect(await loadWatchdogCredential('prod', f)).toEqual({ key: f.key });
+  expect((await stat(f.file)).mode & 0o777).toBe(0o600);
+  expect(await readdir(work)).toEqual(['credential']);
   expect(process.env.AUTH_INTERNAL_API_KEY).not.toBe(f.key);
-  expect(f.ack.used).not.toHaveBeenCalled();
-  expect(f.ack.discarded).not.toHaveBeenCalled();
+  await provisionWatchdogCredential('prod', { file: f.file });
+  expect(await readFile(f.file, 'utf8')).toBe(`${f.key}\n`);
 });
 
-it.each([
-  '', 'KERNEL_CRON_VAULT_BOOTSTRAP_DID=did:imajin:test\n',
-  'KERNEL_CRON_VAULT_BOOTSTRAP_DID=invalid\nKERNEL_CRON_VAULT_BOOTSTRAP_PRIVATE_KEY=invalid\n',
-])('degrades an absent or malformed bootstrap pair without invoking auth: %j', async content => {
-  const f = await fixture(content);
-  expect(await loadWatchdogCredential(7000, f)).toBeNull();
-  expect(f.loadFromVault).not.toHaveBeenCalled();
+it('retains the cron-secret-only production dependency, without any watchdog vault access', async () => {
+  mocks.cron.mockResolvedValueOnce({ status: 'ok', grantId: 'cron-grant' });
+  expect(await createKernelDeps('operator:test').ensureCronSecretGrant('did:imajin:cron'))
+    .toEqual({ status: 'ok', grantId: 'cron-grant' });
+  expect(mocks.cron).toHaveBeenCalledTimes(1);
+  expect(mocks.cron).toHaveBeenCalledWith('did:imajin:cron', 'operator:test');
+  expect(mocks.vault).not.toHaveBeenCalled();
 });
 
-it.each([0, 65536, '7000', 1.5])('rejects invalid kernel port %j before credential loading', async port => {
+it('does not overwrite a working file or expose raw errors when the vault refuses', async () => {
   const f = await fixture();
-  expect(await loadWatchdogCredential(port, f)).toBeNull();
-  expect(f.loadFromVault).not.toHaveBeenCalled();
+  await writeFile(f.file, f.key, { mode: 0o600 });
+  mocks.vault.mockRejectedValueOnce(new Error(f.key));
+  await expect(provisionWatchdogCredential('prod', { file: f.file }))
+    .rejects.toThrow('Ops-events credential provisioning failed');
+  expect(await readFile(f.file, 'utf8')).toBe(f.key);
+  expect(await readdir(work)).toEqual(['credential']);
 });
 
-it('degrades missing files, refused grants and thrown fetches without leaking error text', async () => {
+it.each(['', 'invalid', 'a'.repeat(129)])('refuses malformed vault material before writing a file: %j', async key => {
   const f = await fixture();
-  expect(await loadWatchdogCredential(7000, { ...f, envFile: join(work, 'missing') })).toBeNull();
-  f.loadFromVault.mockResolvedValueOnce({ values: {}, acks: {} });
-  expect(await loadWatchdogCredential(7000, f)).toBeNull();
-  f.loadFromVault.mockRejectedValueOnce(new Error(f.key));
-  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-  expect(await loadWatchdogCredential(7000, f)).toBeNull();
-  expect(log).not.toHaveBeenCalled();
+  await expect(provisionWatchdogCredential('prod', { file: f.file, getSecret: async () => key }))
+    .rejects.toThrow('Ops-events credential provisioning failed');
+  expect(await readdir(work)).toEqual([]);
 });
 
-it.each([200, 401, 403, 503, 302])('drains five receipts only on accepted HTTP %s and acknowledges once after real use', async status => {
+it('sanitizes file-system provisioning failures and cleans up the temporary file', async () => {
   const f = await fixture();
-  vi.stubEnv('AUTH_INTERNAL_API_KEY', '');
-  vi.stubEnv('RESTART_ALERT_WEBHOOK', '');
-  vi.stubEnv('STATUS_ALERT_WEBHOOK', '');
+  await mkdir(f.file);
+  await expect(provisionWatchdogCredential('prod', { file: f.file, getSecret: async () => f.key }))
+    .rejects.toThrow('Ops-events credential provisioning failed');
+  expect(await readdir(work)).toEqual(['credential']);
+});
+
+it.each([0o644, 0o640, 0o666])('refuses an exposed credential file with mode %s', async mode => {
+  const f = await fixture();
+  await writeFile(f.file, f.key, { mode });
+  await chmod(f.file, mode);
+  expect(await loadWatchdogCredential('prod', f)).toBeNull();
+});
+it.each(['', 'invalid', 'a'.repeat(129)])('refuses empty, malformed or oversized files: %j', async content => {
+  const f = await fixture();
+  await writeFile(f.file, content, { mode: 0o600 });
+  expect(await loadWatchdogCredential('prod', f)).toBeNull();
+});
+it('refuses missing files, directories and symlinks instead of following them', async () => {
+  const f = await fixture();
+  expect(await loadWatchdogCredential('prod', f)).toBeNull();
+  expect(await loadWatchdogCredential('prod', { file: work })).toBeNull();
+  const target = join(work, 'target');
+  await writeFile(target, f.key, { mode: 0o600 });
+  await symlink(target, f.file);
+  expect(await loadWatchdogCredential('prod', f)).toBeNull();
+});
+
+it.each([200, 401, 403, 503, 302])('drains five receipts only on accepted HTTP %s', async status => {
+  const f = await fixture();
+  for (const name of ['AUTH_INTERNAL_API_KEY', 'RESTART_ALERT_WEBHOOK', 'STATUS_ALERT_WEBHOOK']) vi.stubEnv(name, '');
   const fetch = vi.fn(async () => new Response('{}', { status }));
   vi.stubGlobal('fetch', fetch);
-  const load = vi.fn(async () => ({ key: f.key, ack: f.ack }));
-  const delivery = createWatchdogDelivery(load);
+  const load = vi.fn(async () => ({ key: f.key }));
+  const delivery = createWatchdogDelivery(load, 'prod');
   const events = Array.from({ length: 5 }, (_, index) => ({
     event: { id: `old-${index}`, app: 'prod-jin', outcome: 'restarted', at: '2026-12-25T11:55:00Z' }, delivered: false,
   }));
@@ -93,68 +120,39 @@ it.each([200, 401, 403, 503, 302])('drains five receipts only on accepted HTTP %
   expect(await probe.tick([{ app: 'prod-jin', port: 7000 }], { execute: true, kernelPort: 7000 })).toBe(true);
   await delivery.close();
   expect(load).toHaveBeenCalledTimes(1);
+  expect(load).toHaveBeenCalledWith('prod');
   expect(fetch).toHaveBeenCalledTimes(5);
   for (const [url, options] of fetch.mock.calls) {
     expect(url).toBe('http://127.0.0.1:7000/jin/api/internal/ops-events');
-    expect(options.headers['x-internal-key']).toBe(f.key);
+    expect(options.headers['x-ops-events-key']).toBe(f.key);
+    expect(options.headers).not.toHaveProperty('x-internal-key');
     expect(options.redirect).toBe('error');
   }
   expect(events).toEqual(original.map(receipt => ({ ...receipt, delivered: status === 200 })));
   expect(persist).toHaveBeenCalledTimes(status === 200 ? 6 : 1);
-  expect(f.ack.used).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
-  expect(f.ack.discarded).toHaveBeenCalledTimes(status === 200 ? 0 : 1);
 });
-
-it('does not fetch a vault grant on a sweep without deliveries', async () => {
+it('does not load a credential on a sweep without deliveries', async () => {
   const load = vi.fn();
-  const delivery = createWatchdogDelivery(load);
-  await delivery.close();
+  await createWatchdogDelivery(load).close();
   expect(load).not.toHaveBeenCalled();
 });
-
-it('falls back to the existing webhook when vault custody is unavailable', async () => {
+it('retains the existing webhook fallback when scoped custody is unavailable', async () => {
   vi.stubEnv('AUTH_INTERNAL_API_KEY', '');
   vi.stubEnv('RESTART_ALERT_WEBHOOK', 'https://watchdog.invalid/alert');
   const fetch = vi.fn(async () => new Response('{}'));
   vi.stubGlobal('fetch', fetch);
-  const delivery = createWatchdogDelivery(async () => { throw new Error('unavailable'); });
+  const delivery = createWatchdogDelivery(async () => null, 'prod');
   expect(await delivery.deliver({ app: 'prod-jin' }, 7000)).toBe(true);
-  await delivery.close();
   expect(fetch.mock.calls[0][0]).toBe('https://watchdog.invalid/alert');
-  expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('x-internal-key');
+  expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('x-ops-events-key');
 });
-
-it('provisions watchdog custody on the same approved deployment path as the cron grant', async () => {
-  mocks.cron.mockResolvedValueOnce({ status: 'ok', grantId: 'cron-grant' });
-  mocks.watchdog.mockResolvedValueOnce(undefined);
-  expect(await createKernelDeps('operator:test').ensureCronSecretGrant('did:imajin:cron'))
-    .toEqual({ status: 'ok', grantId: 'cron-grant' });
-  expect(mocks.watchdog).toHaveBeenCalledWith('did:imajin:cron', 'operator:test');
-  expect(mocks.cron.mock.invocationCallOrder[0]).toBeLessThan(mocks.watchdog.mock.invocationCallOrder[0]);
-});
-
-it('does not attempt a watchdog grant after a refused cron provisioning', async () => {
-  mocks.cron.mockResolvedValueOnce({ status: 'tier1_unsupported' });
-  await createKernelDeps('operator:test').ensureCronSecretGrant('did:imajin:cron');
-  expect(mocks.watchdog).not.toHaveBeenCalled();
-});
-
-it.each(['new', 'existing', 'mismatch', 'missing-key', 'refused', 'error'])('imports/grants the route key safely: %s', async scenario => {
-  const { ensureWatchdogKeyGrant: ensure } = await vi.importActual('../lib/watchdog-key-grant.ts');
+it('ignores an inherited kernel-wide key rather than escalating watchdog authority', async () => {
   const key = randomBytes(32).toString('hex');
-  const deps = {
-    read: vi.fn(async () => scenario === 'new' ? undefined : scenario === 'mismatch' ? 'different' : key),
-    importKey: vi.fn(async () => {}),
-    grant: vi.fn(async () => ({ status: scenario === 'refused' ? 'tier1_unsupported' : 'ok', grantId: 'grant' })),
-  };
-  if (scenario === 'error') deps.read.mockRejectedValueOnce(new Error(key));
-  const result = ensure('did:imajin:cron', 'operator:test', scenario === 'missing-key' ? '' : key, deps);
-  if (['new', 'existing'].includes(scenario)) {
-    await result;
-    expect(deps.importKey).toHaveBeenCalledTimes(scenario === 'new' ? 1 : 0);
-    expect(deps.grant).toHaveBeenCalledWith('did:imajin:cron', 'operator:test');
-  } else {
-    await expect(result).rejects.toThrow('Watchdog vault credential provisioning failed');
-    expect(deps.importKey).not.toHaveBeenCalled();
-  }
+  vi.stubEnv('AUTH_INTERNAL_API_KEY', key);
+  vi.stubEnv('RESTART_ALERT_WEBHOOK', '');
+  vi.stubEnv('STATUS_ALERT_WEBHOOK', '');
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  expect(await createWatchdogDelivery(async () => null, 'prod').deliver({ app: 'prod-jin' }, 7000)).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
 });

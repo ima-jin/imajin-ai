@@ -29,7 +29,7 @@
  *  - The grant is ensured for EVERY service whose pair now exists, so a crash
  *    between the write and the grant self-heals on the next run. Which grant
  *    depends on the service ({@link grantKindFor}): the kernel's pair belongs to
- *    its host operations, which need the cron secret and watchdog route key.
+ *    its cron scheduler, which needs the cron secret and nothing else.
  *
  * The private key is never returned, logged or placed in an error message.
  * The DB/vault side effects are injected ({@link ProvisionDeps}) so the
@@ -81,8 +81,8 @@ export type GrantKind = 'attestation-internal-api-key' | 'cron-secret';
 /**
  * The grant a service's bootstrap identity needs. Userspace services fetch the
  * attestation key; the kernel's own pair (`KERNEL_CRON_VAULT_BOOTSTRAP_*`) is
- * the host operations identity, which receives the cron secret and watchdog
- * route key on the approved deploy path.
+ * the `*-kernel-cron` scheduler's, which only presents the cron secret to the
+ * kernel's routes and gets no more than that.
  */
 export function grantKindFor(service: BootstrapService): GrantKind {
   // An external checkout that merely happens to be named `kernel` is not the kernel's scheduler.
@@ -409,11 +409,11 @@ const loadAuth = () => import('@imajin/auth');
 const loadKernelDb = () => import('../../apps/kernel/src/db/index.js');
 const loadGrant = () => import('./attestation-internal-api-key-grant.js');
 const loadCronGrant = () => import('./cron-secret-grant.js');
-const loadWatchdogGrant = () => import('./watchdog-key-grant.js');
+export { provisionWatchdogCredential } from './provision-watchdog-credential.js';
 
 /** Load (without calling anything in) every module a real provisioning run imports. */
 export async function loadKernelModules(): Promise<void> {
-  await Promise.all([loadAuth(), loadKernelDb(), loadGrant(), loadCronGrant(), loadWatchdogGrant()]);
+  await Promise.all([loadAuth(), loadKernelDb(), loadGrant(), loadCronGrant()]);
 }
 
 /**
@@ -460,12 +460,7 @@ export function createKernelDeps(grantedBy: string): ProvisionDeps {
 
     async ensureCronSecretGrant(did) {
       const { ensureCronSecretGrant } = await loadCronGrant();
-      const result = await ensureCronSecretGrant(did, grantedBy);
-      if (result.status === 'ok') {
-        const { ensureWatchdogKeyGrant } = await loadWatchdogGrant();
-        await ensureWatchdogKeyGrant(did, grantedBy);
-      }
-      return result;
+      return ensureCronSecretGrant(did, grantedBy);
     },
   };
 }
