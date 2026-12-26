@@ -147,7 +147,7 @@ function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, mcpResou
       allowedAgentIds: ['main'],
       allowRequestSessionKey: true,
       defaultSessionKey: OPENCLAW_MAIN_SESSION,
-      allowedSessionKeyPrefixes: [OPENCLAW_MAIN_SESSION],
+      allowedSessionKeyPrefixes: [OPENCLAW_MAIN_SESSION, 'agent:main:imajin-peer:'],
     },
     plugins: {
       entries: {
