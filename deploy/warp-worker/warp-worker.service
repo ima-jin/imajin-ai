@@ -1,0 +1,44 @@
+[Unit]
+Description=Imajin ML self-hosted Warp worker (direct backend)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=warp-worker
+Group=warp-worker
+WorkingDirectory=/var/lib/warp-worker
+StateDirectory=warp-worker
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/warp-worker
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# Required, never optional. Only the vault provisioner may populate this tmpfs path.
+EnvironmentFile=/run/warp-worker-secrets/worker.env
+ExecStart=/usr/local/bin/oz-agent-worker --backend direct --worker-id imajin-ml --config-file /etc/warp-worker/worker.yaml
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -/run/containerd/containerd.sock -/etc/imajin -/etc/ssh
+
+[Install]
+WantedBy=multi-user.target

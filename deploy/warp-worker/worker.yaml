@@ -1,0 +1,8 @@
+worker_id: imajin-ml
+cleanup: true
+max_concurrent_tasks: 1
+idle_on_complete: 0s
+backend:
+  direct:
+    workspace_root: /var/lib/warp-worker/workspaces
+    oz_path: /usr/local/bin/oz
