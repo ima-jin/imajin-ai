@@ -7,8 +7,10 @@
  * that let the raw param through would still pass the old code, so each
  * assertion below pins the canonical DID explicitly.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { NextRequest } from 'next/server';
+import { canonicalize, crypto as authCrypto } from '@imajin/auth';
+import { didFromPublicKey } from '@/src/lib/auth/crypto';
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
@@ -46,6 +48,9 @@ const h = vi.hoisted(() => {
     notifyMessageRecipients: vi.fn(),
     publish: vi.fn(),
     requireAuth: vi.fn(),
+    signCustodiedAgentMessage: vi.fn(),
+    getChainByImajinDid: vi.fn(),
+    verifyChain: vi.fn(),
     inserted: [] as Record<string, unknown>[],
     updatedWhere: [] as unknown[],
     selectChain: () => ({ from }),
@@ -61,11 +66,10 @@ vi.mock('@imajin/bus', () => ({ publish: h.publish }));
 // The delegation helpers are unit-tested in packages/auth/tests/acting-did.test.ts;
 // these stubs only need to reproduce the precedence so the route's wiring is
 // what is under test here.
-vi.mock('@imajin/auth', () => ({
+vi.mock('@imajin/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@imajin/auth')>()),
   requireAuth: h.requireAuth,
   isVerifiedTier: (tier?: string) => tier !== 'soft',
-  canonicalize: (v: unknown) => JSON.stringify(v),
-  crypto: { signSync: () => 'sig' },
   resolveActingDid: (identity: { id: string; actingFor?: string; actingAs?: string }) =>
     identity.actingFor ?? identity.actingAs ?? identity.id,
   resolveComposedBy: (identity: { id: string; actingFor?: string }) =>
@@ -128,8 +132,9 @@ vi.mock('@/src/lib/kernel/cors', () => ({
 }));
 
 vi.mock('@/src/lib/kernel/access', () => ({ checkAccess: h.checkAccess }));
-vi.mock('@/src/lib/auth/dfos', () => ({ getChainByImajinDid: vi.fn().mockResolvedValue(null) }));
-vi.mock('@imajin/dfos', () => ({ verifyChain: vi.fn() }));
+vi.mock('@/src/lib/auth/dfos', () => ({ getChainByImajinDid: h.getChainByImajinDid }));
+vi.mock('@imajin/dfos', () => ({ verifyChain: h.verifyChain }));
+vi.mock('@/src/lib/vault/agent-key-delivery', () => ({ signCustodiedAgentMessage: h.signCustodiedAgentMessage }));
 vi.mock('@/src/lib/chat/mentions', () => ({ processMentions: h.processMentions }));
 vi.mock('@/src/lib/chat/notify-message', () => ({ notifyMessageRecipients: h.notifyMessageRecipients }));
 vi.mock('@/src/lib/chat/dm-guard', () => ({
@@ -154,6 +159,8 @@ const ALICE = 'did:imajin:alice';
 const BOB = 'did:imajin:bob';
 const JIN = 'did:imajin:jin';
 const CANONICAL = 'did:imajin:dm:1234567890abcdef';
+const AGENT_KEY = authCrypto.generateKeypair();
+const AGENT = didFromPublicKey(AGENT_KEY.publicKey);
 
 function messageRequest(body: unknown) {
   return {
@@ -168,6 +175,11 @@ async function post(body: unknown) {
 }
 
 beforeEach(() => {
+  h.signCustodiedAgentMessage.mockReset().mockImplementation(
+    async (_did: string, payload: string) => authCrypto.signSync(payload, AGENT_KEY.privateKey),
+  );
+  h.getChainByImajinDid.mockReset().mockResolvedValue(null);
+  h.verifyChain.mockReset().mockResolvedValue({ isDeleted: false, authKeys: ['key'] });
   h.inserted.splice(0);
   h.updatedWhere.splice(0);
   h.rows.messages_v2 = [];
@@ -194,6 +206,189 @@ beforeEach(() => {
     exists: false,
   });
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+function asAgent() {
+  // Deliberately omit session subtype: stored effective identity is authoritative.
+  h.requireAuth.mockResolvedValue({ identity: { id: AGENT, tier: 'preliminary' } });
+  h.rows.identities = [{ id: AGENT, subtype: 'agent', publicKey: AGENT_KEY.publicKey }];
+}
+
+function expectAgentSignature(row: Record<string, unknown>) {
+  const payload = canonicalize({
+    conversationDid: row.conversationDid, content: row.content, fromDid: row.fromDid,
+    createdAt: (row.createdAt as Date).toISOString(),
+  });
+  expect(authCrypto.verifySync(row.signature as string, payload, AGENT_KEY.publicKey)).toBe(true);
+}
+
+function clientProof(overrides: Record<string, unknown> = {}) {
+  const signed = {
+    conversationDid: CANONICAL, content: { type: 'text', text: 'agent reply' },
+    fromDid: AGENT, createdAt: new Date().toISOString(), ...overrides,
+  };
+  return {
+    content: signed.content, createdAt: signed.createdAt,
+    signature: authCrypto.signSync(canonicalize(signed), AGENT_KEY.privateKey),
+  };
+}
+
+describe('POST agent message integrity (#3773)', () => {
+  it.each([false, true])('signs plugin-shaped self send (wake reply: %s) with the agent key', async wake => {
+    asAgent();
+    vi.stubEnv('AUTH_PRIVATE_KEY', authCrypto.generateKeypair().privateKey);
+    const res = await post({
+      content: { type: 'text', text: 'agent reply' }, contentType: 'text', recipientDid: BOB,
+      ...(wake ? { replyToMessageId: 'incoming-message' } : {}),
+    });
+    expect(res.status).toBe(201);
+    const row = h.inserted[0];
+    expect(row).toMatchObject({ fromDid: AGENT, conversationDid: CANONICAL, composedBy: null,
+      replyToMessageId: wake ? 'incoming-message' : null });
+    expectAgentSignature(row);
+    expect(h.getChainByImajinDid).not.toHaveBeenCalled();
+    const body = await res.json();
+    expect(body.message).toMatchObject({ signature: row.signature, senderSubtype: 'agent' });
+  });
+
+  it.each([false, true])('accepts a client-held agent key proof (wake reply: %s)', async wake => {
+    asAgent();
+    const proof = clientProof();
+    const res = await post({ ...proof, recipientDid: BOB,
+      ...(wake ? { replyToMessageId: 'incoming-message' } : {}) });
+    expect(res.status).toBe(201);
+    expect(h.inserted[0]).toMatchObject({ signature: proof.signature, createdAt: new Date(proof.createdAt) });
+    expectAgentSignature(h.inserted[0]);
+    expect(h.signCustodiedAgentMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'did:imajin:organization'])('uses the effective sender rather than personal session (%s)', async actingAs => {
+    asAgent();
+    h.requireAuth.mockResolvedValue({
+      identity: { id: ALICE, actingAs: actingAs ?? AGENT, tier: 'established', subtype: 'human' },
+    });
+    if (actingAs) h.rows.identities = [{ id: actingAs, subtype: null }];
+    const res = await post({ content: { type: 'text', text: 'hello' } });
+    expect(res.status).toBe(201);
+    expect(h.inserted[0].fromDid).toBe(actingAs ?? AGENT);
+    if (actingAs) expect(h.signCustodiedAgentMessage).not.toHaveBeenCalled();
+    else expectAgentSignature(h.inserted[0]);
+  });
+
+  it.each([null, '', 'not-a-signature', 123])('refuses malformed client signature %# without custody fallback', async signature => {
+    asAgent();
+    const res = await post({ ...clientProof(), signature });
+    expect(res.status).toBe(400);
+    expect(h.signCustodiedAgentMessage).not.toHaveBeenCalled();
+    expect(h.inserted).toEqual([]);
+    expect(h.ensureConversation).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, null, 123, 'invalid', '2026-01-01', new Date(0).toISOString(),
+    new Date(Date.now() + 600_000).toISOString(),
+  ])('refuses missing, malformed or stale signed timestamp %#', async createdAt => {
+    asAgent();
+    const res = await post({ ...clientProof(), createdAt });
+    expect(res.status).toBe(400);
+    expect(h.signCustodiedAgentMessage).not.toHaveBeenCalled();
+    expect(h.inserted).toEqual([]);
+  });
+
+  it('refuses a timestamp without a signature', async () => {
+    asAgent();
+    expect((await post({ content: { type: 'text' }, createdAt: new Date().toISOString() })).status).toBe(400);
+    expect(h.inserted).toEqual([]);
+  });
+
+  it.each([
+    { content: { type: 'text', text: 'tampered' } },
+    { conversationDid: 'did:imajin:dm:other' },
+    { fromDid: ALICE },
+  ])('refuses proofs bound to different payload fields %#', async overrides => {
+    asAgent();
+    const res = await post({ ...clientProof(overrides), content: { type: 'text', text: 'agent reply' } });
+    expect(res.status).toBe(403);
+    expect(h.signCustodiedAgentMessage).not.toHaveBeenCalled();
+    expect(h.inserted).toEqual([]);
+  });
+
+  it('refuses another key even when it is the platform key', async () => {
+    asAgent();
+    const key = authCrypto.generateKeypair().privateKey;
+    vi.stubEnv('AUTH_PRIVATE_KEY', key);
+    const proof = clientProof();
+    proof.signature = authCrypto.signSync(canonicalize({
+      conversationDid: CANONICAL, content: proof.content, fromDid: AGENT, createdAt: proof.createdAt,
+    }), key);
+    expect((await post(proof)).status).toBe(403);
+    expect(h.inserted).toEqual([]);
+  });
+
+  it.each(['unavailable', 'invalid-result'])('refuses unsigned custody failure: %s', async failure => {
+    asAgent();
+    if (failure === 'unavailable') h.signCustodiedAgentMessage.mockRejectedValue(new Error('private diagnostic'));
+    else h.signCustodiedAgentMessage.mockResolvedValue(null);
+    const res = await post({ content: { type: 'text', text: 'no unsigned fallback' } });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({
+      error: 'Agent message signing unavailable; supply an agent-signed payload',
+    });
+    expect(h.ensureConversation).not.toHaveBeenCalled();
+    expect(h.ensureDmMembers).not.toHaveBeenCalled();
+    expect(h.updatedWhere).toEqual([]);
+    expect(h.inserted).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { suspendedAt: new Date() },
+    { publicKey: 'invalid' },
+    { publicKey: authCrypto.generateKeypair().publicKey },
+  ])('refuses an unavailable or mismatched stored signing identity %#', async patch => {
+    asAgent();
+    Object.assign(h.rows.identities[0], patch);
+    expect((await post({ content: { type: 'text' } })).status).toBe(403);
+    expect(h.signCustodiedAgentMessage).not.toHaveBeenCalled();
+    expect(h.inserted).toEqual([]);
+  });
+
+  it('does not trust a missing stored sender or a body subtype', async () => {
+    asAgent();
+    h.rows.identities = [];
+    expect((await post({ content: { type: 'text' }, subtype: 'human' })).status).toBe(503);
+    expect(h.inserted).toEqual([]);
+  });
+
+  it.each(['human', 'presence'])('preserves best-effort node chain signing for %s', async subtype => {
+    const key = authCrypto.generateKeypair();
+    vi.stubEnv('AUTH_PRIVATE_KEY', key.privateKey);
+    h.rows.identities = [{ id: ALICE, subtype }];
+    h.getChainByImajinDid.mockResolvedValue({ log: ['operation'] });
+    const res = await post({ content: { type: 'text', text: 'original policy' }, signature: 'ignored', createdAt: 'ignored' });
+    expect(res.status).toBe(201);
+    const row = h.inserted[0];
+    expect(authCrypto.verifySync(row.signature as string, canonicalize({
+      conversationDid: CANONICAL, content: row.content, fromDid: ALICE,
+      createdAt: (row.createdAt as Date).toISOString(),
+    }), key.publicKey)).toBe(true);
+    expect(h.signCustodiedAgentMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['no-platform-key', 'no-chain', 'deleted-chain', 'no-auth-keys', 'chain-error'])(
+    'preserves unsigned human/presence delivery on %s', async failure => {
+      vi.stubEnv('AUTH_PRIVATE_KEY', failure === 'no-platform-key' ? '' : authCrypto.generateKeypair().privateKey);
+      if (failure !== 'no-chain') h.getChainByImajinDid.mockResolvedValue({ log: ['operation'] });
+      if (failure === 'deleted-chain') h.verifyChain.mockResolvedValue({ isDeleted: true, authKeys: ['key'] });
+      if (failure === 'no-auth-keys') h.verifyChain.mockResolvedValue({ isDeleted: false, authKeys: [] });
+      if (failure === 'chain-error') h.verifyChain.mockRejectedValue(new Error('unavailable'));
+      expect((await post({ content: { type: 'text' } })).status).toBe(201);
+      expect(h.inserted[0].signature).toBeNull();
+    },
+  );
 });
 
 describe('POST /chat/api/d/:did/messages — auth and tier', () => {
