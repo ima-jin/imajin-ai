@@ -117,7 +117,7 @@ OpenClaw staff provisions can select a workspace repository/path at a full commi
 
 OpenClaw bundles configure `wsNotifications` at both plugin top level and `agents.main`, injecting connection-request and chat-message scopes into `agent:main:main` with `sessionPerWake: false`. Plugin hook tokens use the same DID-derived store SecretRef; core `hooks.token` uses its whole `${NAME}` env template, not a SecretRef object. The generated `gateway-with-wake.mjs` resolves that exact entry through OpenClaw's SDK into the child gateway/validation environment only, never argv, config or a temporary file. The kernel seals the wake credential for the effective owner and grants it only to the agent; existing-provision preparation reuses that grant without replacing the identity. Run `openclaw imajin seal-wake --agent main` as the gateway OS user/profile, then validate and supervise the gateway through the wrapper; missing/mismatched custody fails closed without an ambient-token fallback. Workspace-only apply does not install runtime config. Follow [first boot](../../docs/agents/openclaw-first-boot.md#notification-wakes) for plugin compatibility and consumer limits. A rendered scope is not evidence of a live wake or chat consumer rollout.
 
-Keep `hooks.defaultSessionKey: "agent:main:main"` aligned with both notification targets and the singleton `allowedSessionKeyPrefixes`. Without that default, OpenClaw generates a `hook:` session rejected by the narrow prefix policy at startup. Shared provisioning verification rejects a missing or different default; config validation alone is insufficient. Confirm sustained startup through the launcher and a real DM wake before claiming delivery.
+Keep `hooks.defaultSessionKey: "agent:main:main"` aligned with both notification targets. `allowedSessionKeyPrefixes` contains exactly `agent:main:main` and `agent:main:imajin-peer:`; the latter admits controller-routed peer DM sessions, not new controller authority. Missing, narrowed, duplicate, wrong-agent or broader lists fail verification, and stale main-only pinned bundles refuse before apply. Without the default, OpenClaw generates a `hook:` session rejected at startup. Config validation alone is insufficient: confirm sustained launcher startup and actual default/peer wakes with a compatible plugin before claiming delivery. Workspace-only apply does not change runtime hooks.
 
 ## Business instances and owner boxes
 
@@ -262,6 +262,22 @@ The [auth service spec](api-spec/auth.yaml) owns exact fields and failure status
 People connect providers on their profiles. Apps inspect safe connected state and invoke scoped kernel operations; provider keys remain in kernel custody.
 
 Organization-held keys are sealed under the org DID. The registry records the vendor in `provider`, use in `purpose` (`inference` or `billing`), and custody holder in `ownerDid`; a provider-name prefix grants no authority. Human owner/admin act-as with connections-service access controls lifecycle and member grants. Values are write-only, including for the loading admin. Reads expose metadata, not secrets or generic vault export. Tier 0 remains node-controlled; unsupported external-owner loads fail closed.
+
+Only one active credential-bearing connection may occupy an org/provider/slot,
+even across purposes. Loading an occupied slot returns 409 before custody writes;
+revoke it explicitly before loading again. Scope-only rows are not loaded keys.
+Cards show connection ID, slot and purpose, and each member grant's exact target,
+slot and resolution state. Legacy missing provenance requires resealing; a
+single such slot remains removable, while ambiguous duplicates refuse.
+The normal migration runner repairs duplicates using the most active member
+grants, then newest `loaded_at`; exact ties require an operator decision.
+It retains revoked connections and original grants, records signed revocation
+and replacement/coalesced grant evidence atomically, and is idempotent.
+Signing failure rolls back; no credential material is read or moved.
+New org-card custody uses provider-bound private connector fields; historical
+references remain read-compatible. Personal inference/billing selection is unchanged.
+See the [canonical lifecycle](../../docs/guide/canonical-patterns.md#connector-lifecycle-and-app-facing-invocation)
+and [connections spec](https://jin.imajin.ai/connections/api/spec).
 
 Org service-key sections and GitHub installation controls mount only after the selected acting identity resolves to a business/community/family scope, never merely because a group fetch succeeded or failed. Personal, agent and presence contexts do not issue org reads or show an org-admin alert; GitHub retains its personal connector path there. Real org identity/status/permission failures remain visible, without personal fallback. The separate Agent keys status does not hide an org error.
 
@@ -477,7 +493,17 @@ clients still verify signed proof-plane records. Its resumable background
 projection catches up asynchronously, so an empty or lagging index is not proof
 that a chain is absent. Pagination and Explorer setup live in the admission guide.
 
-PM2 online state does not establish HTTP health. See the [liveness watchdog and deployment runbook](../../deploy/README.md) for bounded checks, operator installation and persistent restart receipts. The reviewed release pipeline and production approval gate remain mandatory.
+PM2 online state does not establish HTTP health. The watchdog's exit reflects
+app health and HTTP/PM2/state failures, not alert backlog. Pending receipts stay
+visible as `level: "warn"` with `pendingEvents`, even in quiet cron output.
+Deploy and cron use the same protected per-environment file holding an independent
+`kernel.ops-events` vault credential, accepted only by the exact ops-events POST
+handler. No kernel-wide key or bootstrap identity grant is used; webhook delivery
+is a fallback. Up to five original receipts are attempted per sweep, with accepted
+delivery persisted and refused/timed-out receipts retained. Never clear the outbox.
+See the [liveness watchdog and deployment runbook](../../deploy/README.md#http-liveness-watchdog)
+for provisioning, safe-file checks and rotation. The reviewed release pipeline
+and production approval gate remain mandatory.
 
 The listener keeps one five-socket pool, with two shared background admissions
 (one per named lane) and three slots reserved for foreground work. Lane/PID

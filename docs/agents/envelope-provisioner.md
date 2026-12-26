@@ -321,7 +321,11 @@ OpenClaw runtime bundles also require matching `wsNotifications` blocks at
 plugin top level and `agents.main`, the main-session target, connection-request
 and chat-message inject scopes, and shared sealed hook references. Rendering
 requires `hooks.defaultSessionKey: "agent:main:main"` to match both notification
-targets and the singleton allowed prefix. Without the default, core generates a
+targets; allowed prefixes are exactly `agent:main:main` and
+`agent:main:imajin-peer:` for controller-routed peer DM sessions. The verifier
+rejects missing, narrowed, duplicate, wrong-agent or over-broad lists, including
+stale main-only pinned bundles before apply. Prefix admission grants no
+controller authority. Without the default, core generates a
 hook session that the narrow startup policy refuses. Configuration validation
 does not replace sustained supervised startup and a real DM-wake check. Rendering
 and the runner refuse missing or malformed configuration before materializing
