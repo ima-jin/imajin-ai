@@ -10,7 +10,8 @@ const loadedAt = '2026-11-02T21:00:00.000Z';
 const keyEndpoint = '/connections/api/org-held/anthropic';
 const grantsEndpoint = `${keyEndpoint}/grants`;
 const identity = (scope = 'business', subtype: string | null = null) => ({ did: orgDid, scope, subtype });
-const metadata = () => ({ provider: 'anthropic', status: 'loaded', loadedByDid: actorDid, loadedAt });
+const metadata = () => ({ provider: 'anthropic', connectionId: 'conn_survivor', slot: 'primary', purpose: 'inference',
+  status: 'loaded', loadedByDid: actorDid, loadedAt });
 const member = (controllerDid: string, role = 'member') => ({
   controllerDid, role, name: controllerDid === memberDid ? 'Ryan' : 'Admin', handle: null,
   scope: 'actor', subtype: null, allowedServices: null,
@@ -51,7 +52,7 @@ function transport(options: { loaded?: boolean; role?: string; group?: ReturnTyp
     if (url === grantsEndpoint) {
       if (init?.method === 'POST') granted = true;
       if (init?.method === 'DELETE') granted = false;
-      return Response.json({ grants: granted ? [{ memberDid }] : [] });
+      return Response.json({ grants: granted ? [{ memberDid, connectionId: 'conn_survivor', slot: 'primary', resolves: true }] : [] });
     }
     return Response.json({ grants: [] });
   });
@@ -144,6 +145,7 @@ describe('org service-key cards', () => {
     const card = await panel();
     expect(screen.getByText(/Keys held by Artifact/)).toBeDefined();
     expect(card.getByText('Loaded')).toBeDefined();
+    expect(card.getByText('Connection conn_survivor · slot primary · inference')).toBeDefined();
     expect(card.getByText(`Loaded by ${actorDid}`)).toBeDefined();
     expect(card.getByText(loadedAt).getAttribute('datetime')).toBe(loadedAt);
     expect(card.getByRole('region', { name: 'Anthropic Claude member grants' }).id).toBe('org-connector-anthropic-grants');
@@ -288,6 +290,30 @@ describe('org service-key cards', () => {
 });
 
 describe('per-provider human-member grants', () => {
+  it('shows every conflicting connection and grant target without claiming a selected loaded key', async () => {
+    const fetch = transport();
+    const original = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/connections/api/org-held') return Response.json({ connections: [
+        metadata(), { ...metadata(), connectionId: 'conn_duplicate', purpose: 'billing',
+          status: 'requires-reseal', loadedAt: null, loadedByDid: null },
+      ] });
+      if (url === grantsEndpoint) return Response.json({ grants: [
+        { memberDid, connectionId: 'conn_duplicate', slot: 'primary', resolves: false },
+        { memberDid, connectionId: 'conn_stale', slot: 'secondary', resolves: false },
+      ] });
+      return original(url, init);
+    });
+    const card = await panel();
+    expect(card.getByRole('alert').textContent).toContain('Multiple active connections');
+    expect(card.getByText('Connection conn_survivor · slot primary · inference')).toBeDefined();
+    expect(card.getByText('Connection conn_duplicate · slot primary · billing')).toBeDefined();
+    expect(await card.findByText(/Target conn_duplicate · slot primary · Not resolving/)).toBeDefined();
+    expect(card.getByText(/Target conn_stale · slot secondary · Not resolving/)).toBeDefined();
+    expect(card.queryByText('Loaded')).toBeNull();
+    expect((card.getByRole('button', { name: 'Load key' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('requires a reason, grants and revokes via the existing API with authoritative reloads', async () => {
     const fetch = transport();
     const card = await panel();
@@ -296,7 +322,9 @@ describe('per-provider human-member grants', () => {
     fireEvent.change(card.getByLabelText(/Grant\/revoke reason/), { target: { value: ' Org work ' } });
     await waitFor(() => expect((grant as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(grant);
-    fireEvent.click(await card.findByRole('button', { name: 'Revoke Anthropic Claude for Ryan' }));
+    const revoke = await card.findByRole('button', { name: 'Revoke Anthropic Claude for Ryan' });
+    expect(card.getByText('Target conn_survivor · slot primary')).toBeDefined();
+    fireEvent.click(revoke);
     await card.findByRole('button', { name: 'Grant Anthropic Claude for Ryan' });
     const changes = fetch.mock.calls.filter(([url, init]) => url === grantsEndpoint && init?.method);
     expect(changes.map(([, init]) => init?.method)).toEqual(['POST', 'DELETE']);
@@ -338,6 +366,7 @@ describe('per-provider human-member grants', () => {
     expect(custody.getByText('Not loaded — re-load here')).toBeDefined();
     expect(card.queryByText('Loaded')).toBeNull();
     expect(card.getByRole('button', { name: 'Load key' })).toBeDefined();
+    expect(card.getByRole('button', { name: 'Remove key' })).toBeDefined();
   });
 
   it.each([403, 503])('does not claim a failed mutation changed grant state (%i)', async status => {

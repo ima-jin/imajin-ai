@@ -90,12 +90,14 @@ components:
     OrgConnectionMemberGrant:
       type: object
       additionalProperties: false
-      required: [id, orgDid, memberDid, connectionId, provider, grantedByDid, grantedAt, revokedAt, revokedByDid, revocationReason]
+      required: [id, orgDid, memberDid, connectionId, provider, grantedByDid, grantedAt, revokedAt, revokedByDid, revocationReason, slot, resolves]
       properties:
         id: { type: string }
         orgDid: { type: string }
         memberDid: { type: string }
         connectionId: { type: string }
+        slot: { type: [string, "null"], description: "The target connection's slot; null when its owned provider row is missing." }
+        resolves: { type: boolean, description: "Whether this grant targets the live loaded primary inference connection selected by the runtime." }
         provider: { type: string }
         grantedByDid: { type: string }
         grantedAt: { type: string, format: date-time }
@@ -111,12 +113,15 @@ components:
     OrgHeldConnection:
       type: object
       additionalProperties: false
-      required: [provider, loadedByDid, loadedAt, status]
+      required: [provider, connectionId, slot, purpose, loadedByDid, loadedAt, status]
       properties:
         provider: { type: string }
-        loadedByDid: { type: string, description: "Authenticated human who last loaded the key." }
-        loadedAt: { type: string, format: date-time }
-        status: { type: string, const: loaded }
+        connectionId: { type: string, description: "Immutable registry connection ID, shared with member grant targets." }
+        slot: { type: string }
+        purpose: { type: string, enum: [inference, billing] }
+        loadedByDid: { type: [string, "null"], description: "Authenticated human who last loaded the key; null for legacy metadata." }
+        loadedAt: { type: [string, "null"], format: date-time }
+        status: { type: string, enum: [loaded, requires-reseal] }
     AppUpstream:
       type: object
       additionalProperties: false
@@ -655,9 +660,12 @@ paths:
                     items:
                       type: object
                       additionalProperties: false
-                      required: [provider, status, loadedAt]
+                      required: [provider, connectionId, slot, purpose, status, loadedAt]
                       properties:
                         provider: { type: string }
+                        connectionId: { type: string }
+                        slot: { type: string }
+                        purpose: { type: string, enum: [inference, billing] }
                         status: { type: string, enum: [loaded] }
                         loadedAt: { type: string, format: date-time }
         "400": { description: Invalid or missing orgDid }
@@ -679,6 +687,8 @@ paths:
         access required. Org and actor must be active. Org DID and issuer come only
         from authenticated act-as. No secret or vault field is returned.
         Revoked rows remain in storage but are hidden from this active list.
+        Each grant includes its exact target connectionId and slot plus resolves,
+        indicating whether the runtime currently selects that live target.
       security:
         - cookieAuth: []
       responses:
@@ -819,7 +829,7 @@ paths:
     post:
       tags: [connections]
       operationId: loadOrgHeldConnection
-      summary: Load or replace an org-held service key; no read-back, even for the admin
+      summary: Load an unoccupied org-held service-key slot; no read-back, even for the admin
       description: >-
         Same human org-admin gate as the list; no app/agent lifecycle authority.
         Supports registered static-secret and token-paste providers, including
@@ -827,11 +837,14 @@ paths:
         Org DID comes only from authenticated act-as, never request JSON.
         Reuses transactional Tier 0 static-secret sealing: org DID is the custody
         subject and connectors.ownerDid, kernel node is the only grantee.
-        Separate org-held-{provider} registry provider namespace and immutable
-        private external-mcp-key vault fields prevent changing primary/member resolution.
+        Immutable connector:{provider}:{encoded-holder}:{slot}:{generation}
+        fields bind provider, holder and slot without overloading external MCP.
+        Existing field references remain read-compatible and are never moved.
         Generic vault fetch/export/renewal cannot disclose the value.
         Tier 1 fails closed before writes.
-        Replacement revokes previous custody and writes a signed vault tombstone.
+        An occupied org/provider/slot refuses with 409 before custody writes,
+        including a loaded credential of a different purpose. Scope-only projections
+        without a credential are not occupied. Revoke before loading a replacement.
         Signed connector.org-held attestations record org, actor, provider and
         loaded/replaced/revoked action; never credentials or raw exceptions.
         No rows deleted. Per-member grants use /api/org-held/{provider}/grants;
@@ -850,14 +863,14 @@ paths:
                 secret: { type: string, writeOnly: true, minLength: 1, maxLength: 4096, pattern: '^[!-~]+$' }
       responses:
         "201":
-          description: Only provider, loaded-by DID, loaded-at and status loaded; no-store
+          description: Connection ID, provider, slot, purpose, load provenance and status loaded only; no-store
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OrgHeldConnection" }
         "400": { description: Invalid input, credential-bearing metadata or unsupported provider }
         "401": { description: Organization admin session required }
         "403": { description: Not an active org owner/admin acting as the org }
-        "409": { description: Tier 1 unsupported or removed connection unavailable }
+        "409": { description: Occupied slot, Tier 1 unsupported or removed connection unavailable }
         "413": { description: JSON body exceeds 16 KiB }
         "503": { description: Signing, vault or store unavailable; no internal error details }
     delete:

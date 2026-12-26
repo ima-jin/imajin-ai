@@ -48,6 +48,39 @@ export const SSH_CA_NAMESPACE = 'vault-ssh-ca';
 export const BANK_DETAILS_NAMESPACE = 'bank-details';
 /** Member credentials are usable only by the kernel's outbound MCP transport. */
 export const EXTERNAL_MCP_NAMESPACE = 'external-mcp-key';
+/** Provider-bound org credentials remain private to the kernel transport. */
+export const CONNECTOR_NAMESPACE = 'connector';
+export const isConnectorField = (field: string) => vaultFieldNamespace(field) === CONNECTOR_NAMESPACE;
+
+/** DID is one reversible base64url segment, so colons never obscure the slot. */
+export function connectorCredentialField(provider: string, holderDid: string, slot: string, generation: string): string {
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(provider)
+    || !/^did:[a-z0-9]+:[\x21-\x7e]+$/.test(holderDid)
+    || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slot) || !SEGMENT.test(generation)) {
+    throw new Error('Invalid connector credential metadata');
+  }
+  const holder = btoa(holderDid).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+  return `${CONNECTOR_NAMESPACE}:${provider}:${holder}:${slot}:${generation}`;
+}
+
+export function parseConnectorCredentialField(field: string) {
+  const parsed = parseVaultFieldName(field);
+  if (!parsed.ok || parsed.value.namespace !== CONNECTOR_NAMESPACE) return null;
+  const parts = parsed.value.name.split(SEPARATOR);
+  if (parts.length !== 4) return null;
+  const [provider, encoded, slot, generation] = parts;
+  try {
+    const holderDid = atob(encoded.replaceAll('-', '+').replaceAll('_', '/'));
+    if (connectorCredentialField(provider, holderDid, slot, generation) !== field) return null;
+    return { provider, holderDid, slot, generation };
+  } catch { return null; }
+}
+
+/** A field binding is an integrity check, never a substitute for row ownership/provenance. */
+export function isConnectorCredentialField(field: string, provider: string, holderDid: string, slot = 'primary') {
+  const parsed = parseConnectorCredentialField(field);
+  return parsed?.provider === provider && parsed.holderDid === holderDid && parsed.slot === slot;
+}
 /** Instance agent seeds never leave the kernel through generic vault routes. */
 export const AGENT_KEY_NAMESPACE = 'agent-key';
 /** Owner-box enrollment keys have only a claim-bound, box-encrypted release. */
@@ -82,7 +115,8 @@ export function isSshCaField(field: string): boolean {
 /** Fields whose plaintext and lifecycle belong exclusively to an in-process rail. */
 export function isPrivateCustodyField(field: string): boolean {
   return isGroupKeyField(field) || isSshCaField(field) || isBankDetailsField(field)
-    || isExternalMcpField(field) || isAgentKeyField(field) || isTailnetKeyField(field);
+    || isExternalMcpField(field) || isConnectorField(field)
+    || isAgentKeyField(field) || isTailnetKeyField(field);
 }
 
 export function isGroupKeyField(field: string): boolean {

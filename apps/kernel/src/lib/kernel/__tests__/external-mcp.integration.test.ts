@@ -644,8 +644,9 @@ describe('member-readable org-held status without custody or grant authority', (
       expect(result.status).toBe(200);
       expect(result.headers.get('cache-control')).toBe('private, no-store');
       expect(result.body.connections).toHaveLength(1);
-      expect(Object.keys(result.body.connections[0]).sort()).toEqual(['loadedAt', 'provider', 'status']);
-      expect(result.body.connections[0]).toEqual({ provider: 'anthropic', status: 'loaded', loadedAt: expect.any(String) });
+      expect(Object.keys(result.body.connections[0]).sort()).toEqual(['connectionId', 'loadedAt', 'provider', 'purpose', 'slot', 'status']);
+      expect(result.body.connections[0]).toEqual({ provider: 'anthropic', status: 'loaded', loadedAt: expect.any(String),
+        connectionId: expect.any(String), slot: 'primary', purpose: 'inference' });
       expect(JSON.stringify(result.body)).not.toMatch(/secret|loadedByDid|sealedKeyField|wrappedKey|connectorDid/);
       expect(read).not.toHaveBeenCalled();
       expect(await permanentState()).toBe(before);
@@ -2901,6 +2902,7 @@ describe('org-held member grants: durable lifecycle and live metadata contract',
       const listed = await grantRequest('GET', provider);
       expect(listed.status).toBe(200);
       expect(listed.body.grants).toHaveLength(1);
+      expect(listed.body.grants[0]).toMatchObject({ connectionId: authorization.connectionId, slot: 'primary', resolves: true });
       expect(listed.headers.get('cache-control')).toBe('private, no-store');
       expect(await grantRequest('DELETE', provider)).toMatchObject({ status: 200, body: { changed: true } });
       await expect(requireOrgConnectionMemberGrant(context(provider))).rejects.toMatchObject({ status: 403 });
@@ -3312,6 +3314,8 @@ describe('org-held service keys: real SQL, signatures and private vault custody'
     expect(await memberStatus()).toMatchObject({
       status: 200, body: { connections: [expect.objectContaining({ provider, status: 'loaded' })] },
     });
+    expect((await orgRequest('POST', provider, orgKey())).status).toBe(409);
+    expect((await orgRequest('DELETE', provider)).status).toBe(200);
     expect((await orgRequest('POST', provider, orgKey())).status).toBe(201);
     expect(await orgRows()).toEqual([expect.objectContaining({ id: original.id, provider })]);
     expect((await orgRequest('DELETE', provider)).status).toBe(200);
@@ -3319,13 +3323,14 @@ describe('org-held service keys: real SQL, signatures and private vault custody'
     expect(await orgRows()).toHaveLength(1);
   });
 
-  it('lists any vendor held by ownerDid, excluding billing and upstream rows without field-name provenance', async () => {
+  it('exposes conflicting billing rows rather than hiding them, excluding unrelated upstream slots', async () => {
     await asOrg();
     for (const provider of ['anthropic', 'warp', 'gemini']) await orgRequest('POST', provider, orgKey());
     const [source] = await orgRows();
     for (const provider of ['anthropic', 'openai']) {
       await database.insert(connectors).values({
         ...source, id: `excluded_${provider}_${sequence}`, provider, purpose: 'billing',
+        ...(provider === 'anthropic' ? { loadedAt: null, loadedByDid: null } : {}),
       });
     }
     await database.insert(connectors).values({
@@ -3333,9 +3338,13 @@ describe('org-held service keys: real SQL, signatures and private vault custody'
       upstreamBinding: 'fixture-binding', slot: 'fixture-binding',
     });
     expect((await call(ORG_LIST)).body.connections.map((row: { provider: string }) => row.provider).sort())
-      .toEqual(['anthropic', 'gemini', 'warp']);
+      .toEqual(['anthropic', 'anthropic', 'gemini', 'openai', 'warp']);
     expect((await memberStatus()).body.connections.map((row: { provider: string }) => row.provider).sort())
-      .toEqual(['anthropic', 'gemini', 'warp']);
+      .toEqual(['anthropic', 'gemini', 'openai', 'warp']);
+    expect((await call(ORG_LIST)).body.connections).toEqual(expect.arrayContaining([
+      expect.objectContaining({ connectionId: `excluded_anthropic_${sequence}`, status: 'requires-reseal' }),
+    ]));
+    expect((await orgRequest('GET', 'anthropic')).status).toBe(409);
   });
   it('shares one Anthropic provider row with the ordinary seal projection and revocation', async () => {
     await asOrg();
@@ -3385,7 +3394,8 @@ describe('org-held service keys: real SQL, signatures and private vault custody'
     const input = orgKey();
     const loaded = await orgRequest('POST', provider, input);
     expect(loaded.status).toBe(201);
-    expect(loaded.body).toEqual({ provider, loadedByDid: member, loadedAt: expect.any(String), status: 'loaded' });
+    expect(loaded.body).toEqual({ provider, connectionId: expect.any(String), slot: 'primary', purpose: 'inference',
+      loadedByDid: member, loadedAt: expect.any(String), status: 'loaded' });
     const [row] = await orgRows();
     expect(row).toMatchObject({
       ownerDid: org, provider,
@@ -3417,12 +3427,16 @@ describe('org-held service keys: real SQL, signatures and private vault custody'
       payload: event.payload, issued_at: event.issuedAt.getTime(),
     }), keys.publicKey)).toBe(true);
   });
-  it('replaces with immutable custody, revokes without deleting rows, hides history and can reload', async () => {
+  it('refuses occupied slots without custody writes; revoke then reload retains history and the connection id', async () => {
     await asOrg('owner');
     await orgRequest('POST', 'warp', orgKey());
     const [old] = await orgRows();
+    const before = await permanentState();
     const replacement = await orgRequest('POST', 'warp', orgKey());
-    expect(replacement.status).toBe(201);
+    expect(replacement.status).toBe(409);
+    expect(await permanentState()).toBe(before);
+    expect((await orgRequest('DELETE', 'warp')).status).toBe(200);
+    expect((await orgRequest('POST', 'warp', orgKey())).status).toBe(201);
     const [current] = await orgRows();
     expect(current.sealedKeyField).not.toBe(old.sealedKeyField);
     expect((await vaultService.getHistory(old.sealedKeyField!))[0].deleted).toBe(true);
@@ -3435,15 +3449,15 @@ describe('org-held service keys: real SQL, signatures and private vault custody'
     expect((await orgRows())[0].status).toBe('revoked');
     expect((await vaultService.getHistory(current.sealedKeyField!))[0].deleted).toBe(true);
     const events = await database.select().from(attestations).where(eq(attestations.subjectDid, org));
-    expect(events).toHaveLength(3);
-    expect(events.map(event => event.payload)).toEqual(expect.arrayContaining(['loaded', 'replaced', 'revoked'].map(action => ({
+    expect(events).toHaveLength(4);
+    expect(events.map(event => event.payload)).toEqual(expect.arrayContaining(['loaded', 'revoked'].map(action => ({
       actorDid: member, orgDid: org, provider: 'warp', action,
     }))));
     const grants = await database.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.subject, org));
     expect(grants).toHaveLength(2);
     expect(grants.every(grant => grant.status === 'revoked' && grant.wrappedKey === '')).toBe(true);
     expect((await orgRequest('DELETE', 'warp')).status).toBe(200);
-    expect(await database.select().from(attestations).where(eq(attestations.subjectDid, org))).toHaveLength(3);
+    expect(await database.select().from(attestations).where(eq(attestations.subjectDid, org))).toHaveLength(4);
     expect((await orgRequest('POST', 'warp', orgKey())).status).toBe(201);
   });
   it.each(['member', 'maintainer', 'agent', 'removed', 'restricted', 'suspended-org', 'suspended-actor', 'foreign-org',
@@ -3489,12 +3503,13 @@ describe('org-held service keys: real SQL, signatures and private vault custody'
     await orgRequest('POST', 'anthropic', orgKey());
     const before = await permanentState();
     h.saveError = true;
-    expect((await orgRequest('POST', 'anthropic', orgKey())).status).toBe(503);
+    expect((await orgRequest('POST', 'anthropic', orgKey())).status).toBe(409);
+    expect((await orgRequest('POST', 'warp', orgKey())).status).toBe(503);
     expect((await orgRequest('DELETE')).status).toBe(503);
     expect(await permanentState()).toBe(before);
     h.saveError = false;
     vi.stubEnv('AUTH_PRIVATE_KEY', '');
-    expect((await orgRequest('POST', 'anthropic', orgKey())).status).toBe(503);
+    expect((await orgRequest('POST', 'warp', orgKey())).status).toBe(503);
     expect(await permanentState()).toBe(before);
   });
   it('does not change personal connection ownership or resolution alongside an org-held key', async () => {

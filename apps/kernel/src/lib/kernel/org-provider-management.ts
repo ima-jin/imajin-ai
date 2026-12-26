@@ -15,7 +15,7 @@ import { createConnectorTokenRoutes } from './connector-token-route';
 import { ExternalMcpError } from './external-mcp-policy';
 import { authorizeOrgConnectionAdmin, isOrgSealedAnthropicField, type OrgConnectionActor } from './org-held-connection-policy';
 import { findMemberConnection, hasOrgConnectionProvenance, isLiveConnection } from './member-connection-gate';
-import { isExternalMcpField } from '@/src/lib/vault/field-grammar';
+import { isConnectorCredentialField, isExternalMcpField } from '@/src/lib/vault/field-grammar';
 import { readConnectorRegistration } from './connector-registry-store';
 import { resolveOrgSealProvenance } from './org-seal-provenance';
 import { isAgentCapableSubtype } from './connection-principal-policy';
@@ -44,9 +44,10 @@ export function loadOrgPickerCredentials(actor: OrgConnectionActor) {
     const lock = `org-held-connection:${actor.orgDid}`;
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))`);
     await authorizeOrgConnectionAdmin(tx, actor);
-    const row = await findMemberConnection(tx, actor.orgDid, 'anthropic');
+    const row = await findMemberConnection(tx, actor.orgDid, 'anthropic', undefined, true);
     if (!row || !isLiveConnection(row) || !hasOrgConnectionProvenance(row) || !row.sealedKeyField
-      || !(isExternalMcpField(row.sealedKeyField) || isOrgSealedAnthropicField(actor.orgDid, row.sealedKeyField))) {
+      || !(isConnectorCredentialField(row.sealedKeyField, 'anthropic', actor.orgDid, row.slot)
+        || isExternalMcpField(row.sealedKeyField) || isOrgSealedAnthropicField(actor.orgDid, row.sealedKeyField))) {
       return undefined;
     }
     const node = getNodeSigningIdentity();

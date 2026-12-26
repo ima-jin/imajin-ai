@@ -89,6 +89,16 @@ for its current implementation. External apps use published SDKs and the
 or direct SQL against another service's tables.
 
 ## Connector lifecycle and app-facing invocation
+Org-held service-key loading refuses an occupied `(org, provider, slot)` before
+custody writes. Scope-only projections with no credential are not loaded keys.
+The metadata-only migration hook in `scripts/lib/org-connector-slot-repair.mjs`
+keeps the most-granted active connection, then newest `loaded_at`; an exact tie
+fails closed. Revocations and replacement member grants commit with signed
+evidence, without reading or moving credential material. New org-card loads use
+`connectorCredentialField` in `vault/field-grammar.ts`; historical fields remain
+read-compatible. The org card exposes connection IDs/slots and each grant's
+target and runtime resolution state. Personal connector selection is unchanged.
+
 Removed connector names and revoked agent handles use `tombstoneName` in
 `apps/kernel/src/lib/tombstone-name.ts`. Public selectors forbid `~`; removal
 retains the row ID and signs the original name before replacing it with the

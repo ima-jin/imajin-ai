@@ -42,7 +42,7 @@ import { VaultDelegationError } from './errors';
 import { isInternalSecretField } from './internal-secret';
 import { rotateInternalSecret } from './internal-secret-rotate';
 import { reissueFieldGrants } from './shared-internal-secret';
-import { isAgentKeyField, isBankDetailsField, isCloudflareImportedKeyField, isDeploymentReadImportedKeyField, isExternalMcpField, isPrivateCustodyField, isSshCaField, isTailnetKeyField } from './field-grammar';
+import { isAgentKeyField, isBankDetailsField, isCloudflareImportedKeyField, isConnectorField, isDeploymentReadImportedKeyField, isExternalMcpField, isPrivateCustodyField, isSshCaField, isTailnetKeyField } from './field-grammar';
 import { isCloudflarePurpose } from '@/src/lib/cloudflare/contract';
 import { forEachSequential, mapWithConcurrency } from '@/src/lib/async/sequential';
 
@@ -1410,7 +1410,8 @@ export async function listRenewableGrants(options: {
   const horizon = new Date(now.getTime() + (options.withinMs ?? 0));
 
   const envelopes = (await db.select().from(vaultOwnerEnvelopes))
-    .filter(envelope => !isSshCaField(envelope.field) && !isBankDetailsField(envelope.field) && !isExternalMcpField(envelope.field));
+    .filter(envelope => !isSshCaField(envelope.field) && !isBankDetailsField(envelope.field)
+      && !isExternalMcpField(envelope.field) && !isConnectorField(envelope.field));
 
   // Each envelope's grant lookups are independent reads: scan a few envelopes at a
   // time, then flatten in envelope order so the worklist order is unchanged.
@@ -1757,7 +1758,7 @@ export async function fetchGrantSecret(params: {
   if (isDeploymentReadGrant(grant) && !params.deploymentReadDelivery) {
     return { status: 'not_grantee' };
   }
-  if (isSshCaField(grant.field) || isAgentKeyField(grant.field) || isTailnetKeyField(grant.field) || (!params.kernelCredentialUse && (isExternalMcpField(grant.field) || isBankDetailsField(grant.field) || isCloudflarePurpose(grant.purpose) || isCloudflareImportedKeyField(grant.field)))) {
+  if (isSshCaField(grant.field) || isAgentKeyField(grant.field) || isTailnetKeyField(grant.field) || (!params.kernelCredentialUse && (isExternalMcpField(grant.field) || isConnectorField(grant.field) || isBankDetailsField(grant.field) || isCloudflarePurpose(grant.purpose) || isCloudflareImportedKeyField(grant.field)))) {
     return { status: 'not_grantee' };
   }
   if (grant.status !== 'active') {

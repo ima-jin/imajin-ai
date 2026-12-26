@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import {
-  db, attestations, identities, identityMembers, orgConnectionEvents,
+  db, attestations, connectors, identities, identityMembers, orgConnectionEvents,
   orgConnectionMemberGrants, orgConnectionSuspensions, type ConnectorRow, type OrgConnectionMemberGrant,
 } from '@/src/db';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
@@ -37,7 +37,7 @@ async function requireMember(tx: GrantReader, orgDid: string, memberDid: string,
 }
 
 async function findConnection(tx: GrantReader, orgDid: string, provider: string) {
-  return findMemberConnection(tx, orgDid, provider);
+  return findMemberConnection(tx, orgDid, provider, undefined, true);
 }
 
 function liveOrgConnection(row: ConnectorRow) {
@@ -89,19 +89,19 @@ export function changeOrgConnectionMemberGrant(
 ) {
   return db.transaction(async tx => {
     await authorizeOrgConnectionAdmin(tx, actor, 'update');
-    const connection = await findConnection(tx, actor.orgDid, provider);
-    if (!connection) throw new ExternalMcpError(404, 'Organization connection not found');
     const rows = await tx.select().from(orgConnectionMemberGrants).where(and(
       eq(orgConnectionMemberGrants.orgDid, actor.orgDid), eq(orgConnectionMemberGrants.memberDid, input.memberDid),
-      eq(orgConnectionMemberGrants.connectionId, connection.id), isNull(orgConnectionMemberGrants.revokedAt),
+      eq(orgConnectionMemberGrants.provider, provider), isNull(orgConnectionMemberGrants.revokedAt),
     ));
     if (action === 'revoke') {
       const revoked = await revokeRows(tx, rows, actor.actorDid, input.reason);
       return { changed: revoked > 0 };
     }
+    const connection = await findConnection(tx, actor.orgDid, provider);
+    if (!connection) throw new ExternalMcpError(404, 'Organization connection not found');
     if (!liveOrgConnection(connection)) throw new ExternalMcpError(409, 'Active loaded organization connection required');
     await requireMember(tx, actor.orgDid, input.memberDid, provider);
-    if (rows.length > 0) return { changed: false };
+    if (rows.some(row => row.connectionId === connection.id)) return { changed: false };
     const grant: OrgConnectionMemberGrant = {
       id: generateId('ocg'), orgDid: actor.orgDid, memberDid: input.memberDid, connectionId: connection.id,
       provider, grantedByDid: actor.actorDid, grantedAt: new Date(), revokedAt: null, revokedByDid: null, revocationReason: null,
@@ -127,10 +127,19 @@ export async function revokeRemovedMemberOrgGrants(
 export function listOrgConnectionMemberGrants(actor: OrgConnectionActor, provider: string) {
   return db.transaction(async tx => {
     await authorizeOrgConnectionAdmin(tx, actor);
-    return { grants: await tx.select().from(orgConnectionMemberGrants).where(and(
+    const grants = await tx.select({ grant: orgConnectionMemberGrants, slot: connectors.slot })
+      .from(orgConnectionMemberGrants).leftJoin(connectors, and(
+        eq(connectors.id, orgConnectionMemberGrants.connectionId), eq(connectors.ownerDid, actor.orgDid),
+        eq(connectors.provider, provider),
+      )).where(and(
       eq(orgConnectionMemberGrants.orgDid, actor.orgDid), eq(orgConnectionMemberGrants.provider, provider),
       isNull(orgConnectionMemberGrants.revokedAt),
-    )) };
+    ));
+    const connection = await findConnection(tx, actor.orgDid, provider);
+    return { grants: grants.map(({ grant, slot }) => ({
+      ...grant, slot,
+      resolves: connection?.id === grant.connectionId && !!liveOrgConnection(connection),
+    })) };
   });
 }
 

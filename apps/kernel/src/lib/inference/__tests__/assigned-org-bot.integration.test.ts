@@ -86,7 +86,7 @@ import { usageIncurred } from '@/src/db/schemas/usage';
 import { transactions, balanceRollups } from '@/src/db/schemas/pay';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import { revokeVaultDelegationGrantsForConnector } from '@/src/lib/vault';
-import { isExternalMcpField } from '@/src/lib/vault/field-grammar';
+import { isConnectorCredentialField, isExternalMcpField } from '@/src/lib/vault/field-grammar';
 import type { ConnectionErrorCode } from '@/src/lib/kernel/external-mcp-policy';
 import { changeOrgConnection } from '@/src/lib/kernel/org-connection-admin';
 import { requireOrgConnectionMemberGrant } from '@/src/lib/kernel/org-connection-member-grants';
@@ -95,6 +95,8 @@ import { attestationReactor } from '../../../../../../packages/bus/src/reactors/
 import { usageProjectionReactor } from '../../../../../../packages/bus/src/reactors/usage-projection';
 import { setVaultInternalApiKey } from '../../../../../../packages/auth/tests/support/internal-post-test-env';
 import { orgSealWriters, seedMemberGrant, seedOrgWithAssignedBot, seedRegisteredActor, seedRequest } from './seed-org-with-assigned-bot';
+import { repairOrgConnectorSlots } from '../../../../../../scripts/lib/org-connector-slot-repair.mjs';
+import { readOrgHeldConnections } from '@/src/lib/kernel/org-held-connection';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 let client: PGlite;
@@ -216,7 +218,9 @@ async function infer(seed: Scenario, actorDid = seed.botDid) {
   return messages(await callerRequest(seed, 'messages', actorDid));
 }
 async function connection(seed: Scenario) {
-  const [row] = await database.select().from(connectors).where(eq(connectors.ownerDid, seed.orgDid));
+  const [row] = await database.select().from(connectors).where(and(
+    eq(connectors.ownerDid, seed.orgDid), eq(connectors.purpose, 'inference'),
+  ));
   return row;
 }
 async function projectedUsage(principalDid: string) {
@@ -264,7 +268,7 @@ async function allowedOnBoth(seed: Scenario, actorDid: string) {
     ));
     expect(receipt).toMatchObject({ issuerDid: h.nodeDid, subjectDid: principalDid,
       payload: expect.objectContaining({ agentDid: actorDid, actingFor: principalDid, usageId: usage.id,
-        metadata: expect.objectContaining({ orgDid: seed.orgDid }) }) });
+        metadata: expect.objectContaining({ orgDid: seed.orgDid, connectionId: (await connection(seed)).id }) }) });
     expect(crypto.verifySync(receipt.signature, canonicalize({
       subject_did: receipt.subjectDid, type: receipt.type, context_id: receipt.contextId,
       context_type: receipt.contextType, payload: receipt.payload, issued_at: receipt.issuedAt.getTime(),
@@ -285,6 +289,32 @@ async function corrupt(seed: Scenario, target: 'connector' | 'custody', changes:
 }
 
 describe('assigned org-bot discovery seeded by real writers (#3335, #3342)', () => {
+  it('repairs duplicates without custody access, then bills signed member usage to the card/grant survivor', async () => {
+    const seed = await scenario('org-held-card');
+    await seedMemberGrant(seed, 'grant');
+    const survivor = await connection(seed);
+    await database.insert(connectors).values({
+      ...survivor, id: `duplicate_${randomUUID()}`, purpose: 'billing', loadedAt: new Date('2030-01-01'),
+    });
+    const vaultBefore = structuredClone(h.vault);
+    const custodyBefore = await database.select().from(vaultDelegationGrants);
+    const result = await client.transaction(tx => repairOrgConnectorSlots({
+      unsafe: async (text: string, params: unknown[] = []) => (await tx.query(text, params)).rows,
+    }, async (params: Parameters<typeof prepareMechanicalAttestation>[0]) => {
+      const evidence = await prepareMechanicalAttestation(params);
+      return { ...evidence, issuedAt: evidence.issuedAt.toISOString() };
+    }));
+    expect(result).toEqual([expect.objectContaining({ survivorId: survivor.id })]);
+    expect(h.vault).toEqual(vaultBefore);
+    expect(await database.select().from(vaultDelegationGrants)).toEqual(custodyBefore);
+    expect(await readOrgHeldConnections({ orgDid: seed.orgDid, actorDid: seed.humanDid }, 'anthropic'))
+      .toMatchObject({ connectionId: survivor.id, slot: 'primary' });
+    expect(await requireOrgConnectionMemberGrant({
+      orgDid: seed.orgDid, memberDid: seed.humanDid, actingDid: seed.orgDid, provider: 'anthropic',
+    })).toMatchObject({ connectionId: survivor.id });
+    await allowedOnBoth(seed, seed.humanDid);
+  });
+
   it.each(orgSealWriters)('%s: discovers, infers and verifies the node receipt, or refuses missing provenance', async writer => {
     const seed = await scenario(writer);
     const row = await connection(seed);
@@ -310,9 +340,8 @@ describe('assigned org-bot discovery seeded by real writers (#3335, #3342)', () 
       return;
     }
     if (writer === 'org-held-card') {
-      expect(isExternalMcpField(seed.field)).toBe(true);
-      expect(seed.field).toContain(':org_');
-      expect(seed.field.endsWith(`:${seed.orgDid}`)).toBe(true);
+      expect(isExternalMcpField(seed.field)).toBe(false);
+      expect(isConnectorCredentialField(seed.field, 'anthropic', seed.orgDid)).toBe(true);
     } else expect(seed.field).toBe(`anthropic-api-key:${seed.orgDid}`);
     expect(row).toMatchObject({ loadedByDid: seed.humanDid, loadedAt: expect.any(Date) });
     expect(custody).toMatchObject({ subject: seed.orgDid, grantedTo: h.nodeDid, status: 'active', oneTime: false });
@@ -354,7 +383,7 @@ describe('assigned org-bot discovery seeded by real writers (#3335, #3342)', () 
       expect(receipt).toMatchObject({ issuerDid: h.nodeDid, subjectDid: seed.orgDid,
         payload: expect.objectContaining({ agentDid: seed.botDid, actingFor: seed.orgDid, usageId: usage.id,
           externalId: requestId, costEstimateUsd: costUsd, sessionId: usage.sessionId, turnId: usage.turnId,
-          metadata: expect.objectContaining({ orgDid: seed.orgDid }) }) });
+          metadata: expect.objectContaining({ orgDid: seed.orgDid, connectionId: row.id }) }) });
       expect(crypto.verifySync(receipt.signature, canonicalize({
         subject_did: receipt.subjectDid, type: receipt.type, context_id: receipt.contextId,
         context_type: receipt.contextType, payload: receipt.payload, issued_at: receipt.issuedAt.getTime(),
@@ -483,7 +512,8 @@ describe('assigned org-bot discovery seeded by real writers (#3335, #3342)', () 
     });
     expect(await connection(seed)).toMatchObject({ ownerDid: seed.orgDid, provider: 'warp',
       loadedByDid: seed.humanDid, loadedAt: expect.any(Date), sealedKeyField: seed.field });
-    expect(isExternalMcpField(seed.field)).toBe(true);
+    expect(isExternalMcpField(seed.field)).toBe(false);
+    expect(isConnectorCredentialField(seed.field, 'warp', seed.orgDid)).toBe(true);
     const [custody] = await database.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.field, seed.field));
     expect(custody).toMatchObject({ subject: seed.orgDid, grantedTo: h.nodeDid, status: 'active', oneTime: false });
     expect(await connectionGate(seed, seed.botDid, 'warp')).toMatchObject({ ownerDid: seed.orgDid });

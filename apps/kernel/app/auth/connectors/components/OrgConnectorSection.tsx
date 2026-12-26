@@ -42,6 +42,11 @@ type OrgConnectorProps = Readonly<{
   orgDid: string; humanSession: boolean; connectorId?: string;
 }>;
 const loadError = 'Unable to load organization service keys.';
+function providerConnections(connections: LoadedKey[], provider: string) {
+  const rows = connections.filter(key => key.provider === provider);
+  const row = rows.length === 1 ? rows[0] : undefined;
+  return { initial: row, conflicts: rows.length > 1 ? rows : [] };
+}
 
 export default function OrgConnectorSection(props: OrgConnectorProps) {
   const { orgDid } = props;
@@ -87,10 +92,7 @@ function OrgConnectorContent({ orgDid, humanSession, connectorId }: OrgConnector
           : `/connections/api/org-held/status?orgDid=${encodeURIComponent(orgDid)}`;
         const read = await fetch(endpoint, options);
         if (!read.ok && data === null) throw new Error('Organization status read denied');
-        const keys = read.ok ? (await read.json()).connections
-          .filter((value: LoadedKey) => value.status === 'loaded' && !!value.loadedAt
-            && (!(data && canManageGroup(data, humanSession)) || !!value.loadedByDid))
-          .map(loadedMetadata) : [];
+        const keys = read.ok ? (await read.json()).connections.map(loadedMetadata) : [];
         if (controller.signal.aborted) return;
         setGroup(data); setConnections(keys); setStatusUnavailable(!read.ok);
         if (!read.ok) setError(loadError);
@@ -112,7 +114,7 @@ function OrgConnectorContent({ orgDid, humanSession, connectorId }: OrgConnector
     {!connections && !error && <p className="text-gray-400">Loading org service keys…</p>}
     {connections && <div className="grid items-start gap-4">{serviceProviders.filter(entry => !connectorId || entry.id === connectorId).map(entry =>
       <ConnectorDetail key={`${orgDid}:${entry.id}`} entry={entry} mode={{
-        kind: 'org', orgDid, initial: connections.find(key => key.provider === entry.id),
+        kind: 'org', orgDid, ...providerConnections(connections, entry.id),
         canManage, members, statusUnavailable,
       }} />)}</div>}
     {canManage && <OrgConnectionsPanel groupDid={orgDid} />}

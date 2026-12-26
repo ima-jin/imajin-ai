@@ -22,11 +22,12 @@ export const hasOrgConnectionProvenance = (row: ConnectorRow) =>
   !!(row.loadedByDid && row.loadedAt);
 
 export async function findMemberConnection(
-  tx: Pick<ConnectionTransaction, 'select'>, memberDid: string, provider: string, binding?: string,
+  tx: Pick<ConnectionTransaction, 'select'>, memberDid: string, provider: string, binding?: string, orgHeld = false,
 ) {
   const rows = await tx.select().from(connectors).where(and(
     eq(connectors.ownerDid, memberDid),
     eq(connectors.purpose, 'inference'),
+    ...(orgHeld ? [eq(connectors.status, 'active')] : []),
     ...(binding === undefined
       ? [eq(connectors.provider, provider), eq(connectors.slot, 'primary')]
       : [eq(connectors.upstreamBinding, binding), eq(connectors.slot, binding)]),
@@ -80,7 +81,7 @@ export async function authorizeMemberConnection(
       memberDid: orgContext.memberDid, orgDid: orgContext.orgDid, actingDid: orgContext.orgDid, provider: target.provider,
     }, tx);
   }
-  const row = await findMemberConnection(tx, principal.ownerDid, target.provider, target.binding);
+  const row = await findMemberConnection(tx, principal.ownerDid, target.provider, target.binding, !!orgContext);
   if (caller.caller && (!row || !isLiveConnection(row) || !row.sealedKeyField)) throw missingConnection(principal.ownerDid);
   if (!row || !isLiveConnection(row) || !row.sealedKeyField) throw connectionUnavailable();
   if (orgContext && !hasOrgConnectionProvenance(row)) throw orgConnectionRequiresReseal(principal.ownerDid);

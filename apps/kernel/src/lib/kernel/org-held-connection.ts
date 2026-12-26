@@ -2,14 +2,14 @@ import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { db, attestations, connectors, type ConnectorRow } from '@/src/db';
 import { prepareMechanicalAttestation } from '@/src/lib/auth/emit-mechanical-attestation';
 import { deleteFromVault, revokeStaticSecretGrant, sealAndGrantStaticSecret, vaultService } from '@/src/lib/vault';
-import { EXTERNAL_MCP_NAMESPACE } from '@/src/lib/vault/field-grammar';
+import { connectorCredentialField } from '@/src/lib/vault/field-grammar';
 import { getNodeSigningIdentity, isVaultTier1 } from '@/src/lib/vault/sealing';
 import { connectorRegistryId } from './connector-registry-store';
 import { getConnector } from './connector-registry';
 import { connectInput, ExternalMcpError } from './external-mcp-policy';
 import { generateId } from './id';
 import { authorizeOrgConnectionAdmin, type OrgConnectionActor } from './org-held-connection-policy';
-import { connectorPurpose, connectorVendor, isHeldBy, isUpstreamConnection } from './connection-holding';
+import { connectorVendor, isHeldBy, isUpstreamConnection } from './connection-holding';
 import { findMemberConnection } from './member-connection-gate';
 export type { OrgConnectionActor } from './org-held-connection-policy';
 
@@ -17,11 +17,12 @@ type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 function selection(orgDid: string, provider?: string) {
   return and(eq(connectors.ownerDid, orgDid), eq(connectors.slot, 'primary'),
-    eq(connectors.purpose, 'inference'), provider === undefined ? undefined : eq(connectors.provider, provider));
+    provider === undefined ? undefined : eq(connectors.provider, provider));
 }
 function metadata(row: ConnectorRow) {
-  return { provider: connectorVendor(row),
-    loadedByDid: row.loadedByDid, loadedAt: row.loadedAt, status: 'loaded' as const };
+  return { provider: connectorVendor(row), connectionId: row.id, slot: row.slot, purpose: row.purpose,
+    loadedByDid: row.loadedByDid, loadedAt: row.loadedAt,
+    status: row.loadedByDid && row.loadedAt ? 'loaded' as const : 'requires-reseal' as const };
 }
 function providerEntry(provider: string) {
   const entry = getConnector(provider);
@@ -50,13 +51,13 @@ export function readOrgHeldConnections(actor: OrgConnectionActor, provider?: str
   return locked(actor, async tx => {
     const rows = await tx.select().from(connectors)
       .where(and(selection(actor.orgDid, provider), eq(connectors.status, 'active'),
-        isNotNull(connectors.sealedKeyField), isNotNull(connectors.loadedByDid), isNotNull(connectors.loadedAt)))
+        isNotNull(connectors.sealedKeyField)))
       .orderBy(connectors.provider);
-    const held = rows.filter(row => isHeldBy(row, actor.orgDid)
-      && connectorPurpose(row) === 'inference' && !isUpstreamConnection(row));
+    const held = rows.filter(row => isHeldBy(row, actor.orgDid) && !isUpstreamConnection(row));
     if (provider !== undefined) {
-      const row = held.find(item => item.provider === provider) ?? held[0];
-      if (!row) throw new ExternalMcpError(404, 'No loaded organization connection');
+      if (held.length > 1) throw new ExternalMcpError(409, 'Ambiguous organization connection; repair same-slot duplicates');
+      const row = held[0];
+      if (!row?.loadedByDid || !row.loadedAt) throw new ExternalMcpError(404, 'No loaded organization connection');
       return metadata(row);
     }
     return { connections: held.map(metadata) };
@@ -74,11 +75,14 @@ export function loadOrgHeldConnection(actor: OrgConnectionActor, provider: strin
   }
   if (isVaultTier1()) throw new ExternalMcpError(409, 'Organization connections require kernel vault custody');
   return locked(actor, async tx => {
+    const occupied = await tx.select({ id: connectors.id }).from(connectors)
+      .where(and(selection(actor.orgDid, provider), eq(connectors.status, 'active'), isNotNull(connectors.sealedKeyField)));
+    if (occupied.length) throw new ExternalMcpError(409, 'Organization connector slot occupied; revoke it before loading');
     const previous = await findMemberConnection(tx, actor.orgDid, provider);
     if (previous?.status === 'removed') throw new ExternalMcpError(409, 'Organization connection unavailable');
     const node = getNodeSigningIdentity();
-    // Reuse the private-custody namespace: generic fetch, export and renewal deny it.
-    const field = `${EXTERNAL_MCP_NAMESPACE}:${generateId('org')}:${actor.orgDid}`;
+    // Provider-bound private custody; historical references are never moved.
+    const field = connectorCredentialField(provider, actor.orgDid, 'primary', generateId('org'));
     const sealed = await sealAndGrantStaticSecret(field, secret, {
       principalDid: actor.orgDid, granteeDid: node.senderDid, purpose: `connectors:org-held:${provider}`, tx,
     });
@@ -104,7 +108,10 @@ export function loadOrgHeldConnection(actor: OrgConnectionActor, provider: strin
 /** Retain the row and signed vault history; repeated removal is a no-op. */
 export function revokeOrgHeldConnection(actor: OrgConnectionActor, provider: string) {
   return locked(actor, async tx => {
-    const row = await findMemberConnection(tx, actor.orgDid, provider);
+    const rows = await tx.select().from(connectors)
+      .where(and(selection(actor.orgDid, provider), eq(connectors.status, 'active'), isNotNull(connectors.sealedKeyField)));
+    if (rows.length > 1) throw new ExternalMcpError(409, 'Ambiguous organization connection; repair same-slot duplicates');
+    const row = rows[0];
     if (!row?.sealedKeyField || row.status !== 'active') return { revoked: true };
     await revokeStaticSecretGrant(row.sealedKeyField, getNodeSigningIdentity().senderDid, tx);
     await tx.update(connectors).set({ status: 'revoked', revokedAt: new Date(), updatedAt: new Date() })

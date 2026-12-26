@@ -20,6 +20,7 @@ import envUtils from './env-utils.js';
 import { parseArgs, scopeForOwner } from './lib/migrate-owner-filter.mjs';
 import { mapSequentially } from './lib/sequential.mjs';
 import { prepareKernelBaseline } from './lib/kernel-baseline.mjs';
+import { ORG_CONNECTOR_SLOT_MIGRATION, repairOrgConnectorSlots } from './lib/org-connector-slot-repair.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const baseDir = resolve(__dirname, '..');
@@ -110,6 +111,16 @@ async function runMigrations() {
 
     console.log(`▶  ${filename} — applying...`);
     await sql.begin(async tx => {
+      if (filename === ORG_CONNECTOR_SLOT_MIGRATION) {
+        // No signer/configuration is needed on fresh or already-clean databases.
+        await repairOrgConnectorSlots(tx, async params => {
+          // Signing material stays in process memory, never SQL, arguments or output.
+          const { migrationAttestationSigner } = await import('./lib/migration-attestation.mjs');
+          const [node] = await tx`SELECT imajin_did FROM relay.relay_config WHERE id = 'singleton'`;
+          const privateKey = process.env.AUTH_PRIVATE_KEY || envUtils.readEnvValueFromFile(envPath, 'AUTH_PRIVATE_KEY');
+          return migrationAttestationSigner(node?.imajin_did, privateKey)(params);
+        });
+      }
       await tx.unsafe(content);
       await tx`
         INSERT INTO public._migrations (filename, checksum)

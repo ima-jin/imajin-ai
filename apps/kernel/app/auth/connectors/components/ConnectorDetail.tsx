@@ -1715,7 +1715,7 @@ function CredentialPasteConnectorCard({ entry }: Readonly<{ entry: ConnectorEntr
   const mode = useConnectorMode();
   const orgMode = mode.kind === 'org' ? mode : null;
   const scopeAccess = useProviderSection(entry.id, 'scopes', entry.statusEndpoint ?? '');
-  const [orgReady, setOrgReady] = useState(!!orgMode?.initial && !orgMode.statusUnavailable);
+  const [orgReady, setOrgReady] = useState(false);
   const [status, setStatus] = useState<CredentialPasteStatus | null>(orgMode ? { manifestAssetId: null, activeScopes: [], validScopes: [] } : null);
   const [statusLoading, setStatusLoading] = useState(!orgMode);
   const [statusError, setStatusError] = useState<string | null>(null);

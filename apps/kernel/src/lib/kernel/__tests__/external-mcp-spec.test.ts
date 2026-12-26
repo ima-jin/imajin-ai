@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { parse } from 'yaml';
 import { ATTESTATION_TYPES, MECHANICAL_ATTESTATION_TYPES } from '@imajin/auth';
 import { scopeEntry, isServiceEligibleScope } from '@imajin/auth/scope-vocabulary';
-import { isPrivateCustodyField } from '@/src/lib/vault/field-grammar';
+import { connectorCredentialField, isPrivateCustodyField } from '@/src/lib/vault/field-grammar';
 import { isSweepField } from '@/src/lib/vault/rotation-handoff';
 import { listApiSpecs } from '../api-specs';
 import { GET } from '@/app/connections/api/spec/route';
@@ -64,7 +64,7 @@ it('publishes the member grant lifecycle with provenance-only responses and no r
   const metadata = spec.components.schemas.OrgConnectionMemberGrant;
   expect(metadata.additionalProperties).toBe(false);
   expect(Object.keys(metadata.properties).sort()).toEqual([
-    'connectionId', 'grantedAt', 'grantedByDid', 'id', 'memberDid', 'orgDid', 'provider', 'revocationReason', 'revokedAt', 'revokedByDid',
+    'connectionId', 'grantedAt', 'grantedByDid', 'id', 'memberDid', 'orgDid', 'provider', 'resolves', 'revocationReason', 'revokedAt', 'revokedByDid', 'slot',
   ]);
   expect(item.post.description).toContain('proxy injection are separate');
   expect(item.post.description).toContain("An agent assigned to a DID uses that DID's keys with no member grant");
@@ -90,8 +90,9 @@ it('serves org-held lifecycle contracts with write-only input and metadata-only 
   expect(input.properties.secret).not.toHaveProperty('example');
   const metadata = spec.components.schemas.OrgHeldConnection;
   expect(metadata.additionalProperties).toBe(false);
-  expect(Object.keys(metadata.properties)).toEqual(['provider', 'loadedByDid', 'loadedAt', 'status']);
-  expect(metadata.properties.status.const).toBe('loaded');
+  expect(Object.keys(metadata.properties)).toEqual(['provider', 'connectionId', 'slot', 'purpose', 'loadedByDid', 'loadedAt', 'status']);
+  expect(metadata.properties.status.enum).toEqual(['loaded', 'requires-reseal']);
+  expect(item.post.responses['409'].description).toContain('Occupied slot');
   for (const [verb, status] of [['get', '200'], ['post', '201']]) {
     expect(item[verb].security).toEqual([{ cookieAuth: [] }]);
     expect(item[verb].responses[status].content['application/json'].schema.$ref)
@@ -149,4 +150,7 @@ it('keeps member keys off generic custody lifecycle, export and renewal surfaces
   expect(isPrivateCustodyField(field)).toBe(true);
   expect(isSweepField(field)).toBe(false);
   expect(isPrivateCustodyField('ordinary:fixture')).toBe(false);
+  const orgField = connectorCredentialField('anthropic', 'did:imajin:org', 'primary', 'load_1');
+  expect(isPrivateCustodyField(orgField)).toBe(true);
+  expect(isSweepField(orgField)).toBe(false);
 });

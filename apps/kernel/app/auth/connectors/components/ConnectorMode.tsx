@@ -8,9 +8,12 @@ export const useConnectorMode = () => useContext(ConnectorModeContext);
 
 export interface LoadedKey {
   provider: string;
-  status: 'loaded';
-  loadedByDid?: string;
-  loadedAt: string;
+  connectionId?: string;
+  slot?: string;
+  purpose?: string;
+  status: 'loaded' | 'requires-reseal';
+  loadedByDid?: string | null;
+  loadedAt: string | null;
 }
 export interface Member {
   controllerDid: string;
@@ -28,11 +31,13 @@ export interface OrgConnectorMode {
   canManage: boolean;
   members: Member[];
   statusUnavailable: boolean;
+  conflicts?: LoadedKey[];
 }
 
 /** Project only the documented metadata; never retain an arbitrary response. */
 export function loadedMetadata(value: LoadedKey): LoadedKey {
-  return { provider: value.provider, status: 'loaded', loadedByDid: value.loadedByDid, loadedAt: value.loadedAt };
+  return { provider: value.provider, connectionId: value.connectionId, slot: value.slot, purpose: value.purpose,
+    status: value.status, loadedByDid: value.loadedByDid, loadedAt: value.loadedAt };
 }
 type Section = 'settings' | 'models' | 'billing-key' | 'scopes';
 export const ORG_PROVIDER_PARITY_URL = 'https://github.com/ima-jin/imajin-ai/issues/3341';
