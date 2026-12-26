@@ -99,6 +99,12 @@ MJN is receipt-backed and withdrawable subject to the receipt currency and rail 
 
 For payment requests, party eligibility and control of the selected payer are distinct. Human organization owner/admin authority requires pay-service access. The authenticated human, effective caller and settlement payer have separate attribution. Card checkout and receiver-confirmed EMT follow their own contracts. Apps such as events own their checkout/ticket flows and documentation.
 
+Issued requests freeze the effective issuer's anonymously disclosed names and
+structured address in `fairManifest.issuer`, bound into `contentHash`, rather
+than reading a live profile address on each invoice view. Gated fields and
+client-supplied issuer overrides do not enter the snapshot. Legacy requests
+keep their prior hash and display-name fallback without an address or backfill.
+
 See the [pay spec](https://jin.imajin.ai/pay/api/spec) and [whitepaper](mjn-whitepaper.md).
 
 ## Connections and provider access

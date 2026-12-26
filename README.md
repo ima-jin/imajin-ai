@@ -125,7 +125,7 @@ gate remains mandatory. Do not deploy by pulling on a production box or creating
 ## Project status
 
 <!-- stats:start -->
-Source snapshot: `67979d7def3e24e12944e05bbbb57f524cba1502` · computed 2026-12-26.
+Source snapshot: `67979d7def3e24e12944e05bbbb57f524cba1502`.
 
 | Repository metric | Generated value |
 | --- | ---: |
@@ -142,7 +142,7 @@ signed usage coverage and provider invoices answer different questions.
 - [Guide index](docs/guide/README.md), [integration guide](docs/developer-guide.md) and [agent entry point](apps/kernel/public/llms.txt).
 - [Canon and RFCs](docs/canon/README.md), [kernel boundary map](docs/architecture/KERNEL-BOUNDARY.md) and [whitepaper](docs/mjn-whitepaper.md).
 - [Service spec discovery](https://jin.imajin.ai/spec/search?q=capability): route contracts live with their service, not in this README.
-- [Conformance work](https://github.com/ima-jin/imajin-ai/issues/1287): a specified suite is not completed network certification.
+- [Conformance design](docs/canon/rfcs/RFC-21-imajin-conformance-suite.md): a specified suite is not completed network certification.
 - [Entity-boundary discussion](docs/canon/rfcs/RFC-40-did-imajin-resolution.md): design questions are not a settled legal structure.
 
 ## Contributing
@@ -176,7 +176,7 @@ and the [license](LICENSE.md) define the current boundaries.
 
 ## License
 
-Source-available under the [Imajin Network License (INL) v1.0](LICENSE.md).
+Source-available under the [Imajin Network License (INL)](LICENSE.md).
 Personal, non-commercial and small-business use have the license's exemptions;
 covered commercial organizations must meet its node/network participation and
 attribution conditions. The license text governs.

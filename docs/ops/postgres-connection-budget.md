@@ -231,6 +231,12 @@ backends across **all databases and hosts**, excluding the verifier's own
 single connection. Reserved-connection setting drift fails rather than
 silently changing the budget.
 
+The checker's `configuredTarget: 60` is its older arithmetic: it omits the two
+listener diagnostic sockets now counted in the table's **62/97** worst case.
+A green capacity snapshot therefore does not validate the current configured
+total. Include both sockets in the independent process/allocation review and
+retain the 77 ceiling; do not reduce the table to match the checker.
+
 These results are **not a fleet-wide enforcement certificate**. A low
 connection snapshot is not a configured worst-case proof: separately confirm
 the table's kernel listener/cron overrides, independent reapers, optional sinks,
@@ -260,4 +266,5 @@ existing one-shot tools and disposable-database tests; it does not exempt
 whole directories. The kernel reaper is not an exception.
 `scripts/__tests__/check-extracted-app-rollout.test.mjs` covers deployed lock
 formats, stale installs/builds, allocation/replica rejection, each app's real
-health contract, secret-safe failures and the server-wide 60/97 arithmetic.
+health contract, secret-safe failures and its older server-wide 60/97 arithmetic,
+subject to the diagnostic-socket limitation above.

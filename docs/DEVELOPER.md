@@ -447,7 +447,13 @@ broker grant for purpose `legal-entity.disclosure`, scoped to the exact field
 (`legalName`, `operatingName`, or `address.line1`, `address.line2`, `address.city`,
 `address.region`, `address.postalCode`, `address.country`). Attestation-only
 consent cannot reveal raw values. An optional release-header `viewer` further
-restricts the viewer DID. No legal fields are projected anywhere.
+restricts the viewer DID. Payment-request issuance uses
+`getLegalEntity(issuerDid, null)` to freeze only anonymously released names/address
+and the effective issuer's display-name fallback in `fairManifest.issuer`.
+That snapshot is bound into `contentHash`; later edits cannot change an issued
+invoice. Client issuer objects are replaced, with no owner/on-consent bypass.
+Legacy requests are not backfilled or rehashed and show no address. See the
+[pay spec](https://jin.imajin.ai/pay/api/spec).
 
 Writes reject bad fields with HTTP 400 and cap the request and serialized
 source at the existing tax-document budget (16 KiB). Fields are limited to
