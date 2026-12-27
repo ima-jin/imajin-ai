@@ -183,6 +183,19 @@ afterEach(() => {
   setVaultInternalApiKey(undefined);
 });
 
+describe('connections route while the required vault credential is unloaded', () => {
+  it('returns 503 for org context without reading data, while personal context remains usable', async () => {
+    setVaultInternalApiKey(undefined);
+    const unavailable = await connections.GET(request(true));
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toEqual({ error: 'Kernel not ready: required vault credentials unavailable' });
+    expect(listConnections).not.toHaveBeenCalled();
+    const personal = await connections.GET(request());
+    expect(personal.status).toBe(200);
+    expect(listConnections).toHaveBeenCalledWith(PERSON);
+  });
+});
+
 describe.each([false, true])('connections identity isolation (acting as org: %s)', (acting) => {
   const did = acting ? ORG : PERSON;
   const otherDid = acting ? PERSON : ORG;
