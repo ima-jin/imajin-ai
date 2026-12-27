@@ -63,7 +63,7 @@ export async function resolveEffectiveDid(
 
   const authResult = await requireAuth(request, { service: opts.service });
   if ("error" in authResult) {
-    if (authResult.status === 403) {
+    if (authResult.status === 403 || authResult.status === 503) {
       return { ok: false, status: authResult.status, error: authResult.error };
     }
     return { ok: false, status: 401, error: "Unauthorized" };

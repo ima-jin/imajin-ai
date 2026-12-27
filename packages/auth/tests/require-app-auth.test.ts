@@ -49,6 +49,15 @@ describe('requireAppAuth — live act-as selector (#3202)', () => {
       headers: { authorization: 'Bearer test-token', 'x-acting-as': org },
     });
   }
+  it('returns 503, never authorization success or 403, while the act-as vault secret is unloaded', async () => {
+    setVaultInternalApiKey(undefined);
+    const fetchMock = vi.fn(async () => Response.json(appAuth));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await requireAppAuth(request())).toEqual({
+      error: 'Kernel not ready: required vault credentials unavailable', status: 503,
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
   function transport(membership: () => unknown, auth = appAuth) {
     setVaultInternalApiKey(randomUUID());
     const fetchMock = vi.fn(async (url: string) => Response.json(

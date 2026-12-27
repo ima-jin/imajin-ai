@@ -1,5 +1,6 @@
 import { internalFetch } from './internal-fetch.cjs';
 import { createLogger } from '@imajin/logger';
+import { VAULT_NOT_READY } from './vault-not-ready';
 import { getVaultInternalApiKey } from './internal-post';
 import { resolveAgentDelegationAuthority, validateActingAs } from './require-auth';
 const log = createLogger('auth');
@@ -105,6 +106,7 @@ export async function requireAppAuth(
   if (!userDid || isServiceToken) {
     return { error: 'Not authorized to act as this group', status: 403 };
   }
+  if (actingAs && !getVaultInternalApiKey()) return VAULT_NOT_READY;
   if (actingFor && !await resolveAgentDelegationAuthority(userDid, actingFor, options?.service)) {
     return { error: 'Not authorized to act for this identity', status: 403 };
   }
@@ -112,6 +114,7 @@ export async function requireAppAuth(
     const verified = await validateActingAs(actingFor ?? userDid, actingAs, options?.service, {
       allowMember: options?.allowMemberActAs,
     });
+    if (verified.notReady) return VAULT_NOT_READY;
     if (!verified.valid) return { error: 'Not authorized to act as this group', status: 403 };
   }
   return { appAuth: { ...result.appAuth, ...(actingAs ? { actingAs } : {}), ...(actingFor ? { actingFor } : {}) } };

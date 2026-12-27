@@ -1,8 +1,6 @@
 import { internalFetch } from './internal-fetch.cjs';
-import { createLogger } from '@imajin/logger';
 import { loadFromVault, type GrantAckHandle } from './vault-client';
-
-const log = createLogger('auth');
+import { pendingRequiredVaultLoads, retryRequiredVaultLoad } from './vault-load-retry';
 
 let deprecatedKeyWarned = false;
 
@@ -29,33 +27,39 @@ const globalState = globalThis as { [VAULT_KEY_STATE]?: VaultKeyState };
  * `<SERVICE>_VAULT_BOOTSTRAP_DID` / `_PRIVATE_KEY` identity and a
  * purpose-based grant lookup (#2245). Never throws: a missing identity or a
  * failed fetch is logged as an error and leaves the key unset, so kernel calls
- * fail closed (skipped / 401) rather than crashing boot.
+ * fail closed rather than crashing boot. Failed loads retry with capped
+ * backoff; readiness remains red until all required loads succeed.
  */
 export async function bootstrapInternalApiKey(service: string): Promise<void> {
+  return retryRequiredVaultLoad(`${service}.attestation-key`, () => loadInternalApiKey(service));
+}
+
+async function loadInternalApiKey(service: string): Promise<void> {
   const prefix = service.toUpperCase();
   const did = process.env[`${prefix}_VAULT_BOOTSTRAP_DID`];
   const privateKey = process.env[`${prefix}_VAULT_BOOTSTRAP_PRIVATE_KEY`];
   if (!did || !privateKey) {
-    log.error({}, `${prefix}_VAULT_BOOTSTRAP_DID/_PRIVATE_KEY not set — cannot fetch ATTESTATION_INTERNAL_API_KEY from the vault`);
-    return;
+    throw new Error('Vault bootstrap identity unavailable');
   }
 
-  try {
-    const credentials = await loadFromVault({
-      resolveGrantByPurpose: ATTESTATION_INTERNAL_API_KEY_PURPOSE,
-      purpose: `${service}.boot.attestation-key`,
-      keys: [{ key: VAULT_SOURCED_KEY, onMissing: 'degrade' }],
-      identity: { did, privateKey },
-    });
-    const key = credentials.values[VAULT_SOURCED_KEY];
-    if (!key) {
-      log.error({}, 'No active vault grant for ATTESTATION_INTERNAL_API_KEY — run scripts/grant-attestation-internal-api-key.ts for this service DID');
-      return;
-    }
-    globalState[VAULT_KEY_STATE] = { key, ack: credentials.acks[VAULT_SOURCED_KEY] ?? null };
-  } catch (err) {
-    log.error({ err: String(err) }, 'Vault fetch of ATTESTATION_INTERNAL_API_KEY failed at boot');
+  const credentials = await loadFromVault({
+    resolveGrantByPurpose: ATTESTATION_INTERNAL_API_KEY_PURPOSE,
+    purpose: `${service}.boot.attestation-key`,
+    keys: [{ key: VAULT_SOURCED_KEY, onMissing: 'degrade' }],
+    identity: { did, privateKey },
+  });
+  const key = credentials.values[VAULT_SOURCED_KEY];
+  if (!key) {
+    throw new Error('Required vault grant unavailable');
   }
+  globalState[VAULT_KEY_STATE] = { key, ack: credentials.acks[VAULT_SOURCED_KEY] ?? null };
+}
+
+/** No fetch, ack or secret material: safe for the watchdog and readiness routes. */
+export function getRequiredVaultReadiness(): { ready: boolean; pending: number } {
+  const pending = pendingRequiredVaultLoads();
+  const missingKey = !globalState[VAULT_KEY_STATE]?.key;
+  return { ready: !missingKey && pending === 0, pending: Math.max(pending, missingKey ? 1 : 0) };
 }
 
 /**

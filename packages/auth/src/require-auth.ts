@@ -1,5 +1,6 @@
 import { createLogger } from '@imajin/logger';
 import { getVaultInternalApiKey } from "./internal-post";
+import { VAULT_NOT_READY } from "./vault-not-ready";
 const log = createLogger('auth');
 
 import { NextResponse } from "next/server.js";
@@ -170,6 +171,7 @@ async function validateBearerToken(
 
 export interface ActingAsResult {
   valid: boolean;
+  notReady?: boolean;
   role?: string;                     // e.g. 'owner', 'admin', 'agent'
   allowedServices?: string[] | null; // null = full access
 }
@@ -192,8 +194,7 @@ export async function validateActingAs(
   const authUrl = getAuthUrl();
   const internalApiKey = getVaultInternalApiKey();
   if (!internalApiKey) {
-    log.error({}, "[AUTH] vault-sourced ATTESTATION_INTERNAL_API_KEY not loaded — cannot validate act-as");
-    return { valid: false };
+    return { valid: false, notReady: true };
   }
   try {
     const res = await internalFetch(
@@ -316,6 +317,7 @@ async function applyActingAs(
   const actingAsResult = await validateActingAs(identity.actingFor ?? identity.id, actingAs, options?.service, {
     allowMember: options?.allowMemberActAs,
   });
+  if (actingAsResult.notReady) return VAULT_NOT_READY;
   if (!actingAsResult.valid) {
     return { error: "Not authorized to act as this group", status: 403 };
   }
@@ -362,6 +364,7 @@ export async function requireAuth(
   if (!("identity" in result) || !result.identity) {
     return result;
   }
+  if (extractActingAsValue(request) && !getVaultInternalApiKey()) return VAULT_NOT_READY;
 
   if (options?.verifyChain) {
     await applyChainVerification(result.identity);

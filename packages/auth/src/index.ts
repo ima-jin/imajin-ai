@@ -272,6 +272,9 @@ export {
 export type { KnockStatus, ExternalDidVerificationState } from "./knock";
 export { loadFromVault, authenticateBootstrapIdentity } from "./vault-client";
 export { bootstrapInternalApiKey, provideInternalApiKey, getVaultInternalApiKey } from "./internal-post";
+export { getRequiredVaultReadiness } from "./internal-post";
+export { retryRequiredVaultLoad } from "./vault-load-retry";
+export { VaultNotReadyError, VAULT_NOT_READY } from "./vault-not-ready";
 export type {
   VaultBootstrapIdentity,
   VaultKeySpec,

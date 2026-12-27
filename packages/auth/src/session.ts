@@ -1,6 +1,7 @@
 import { internalFetch } from './internal-fetch.cjs';
 import { createLogger } from '@imajin/logger';
 import { getVaultInternalApiKey } from "./internal-post";
+import { VaultNotReadyError } from "./vault-not-ready";
 const log = createLogger('auth');
 
 import { SESSION_COOKIE_NAME } from "@imajin/config";
@@ -25,8 +26,7 @@ async function validateActingAsCookie(
   const authUrl = getAuthUrl();
   const internalApiKey = getVaultInternalApiKey();
   if (!internalApiKey) {
-    log.error({}, "[AUTH] vault-sourced ATTESTATION_INTERNAL_API_KEY not loaded — cannot validate act-as in getSession");
-    return { valid: false };
+    throw new VaultNotReadyError();
   }
   try {
     const res = await internalFetch(
@@ -98,6 +98,7 @@ export async function getSession(options?: SessionOptions): Promise<Identity | n
 
     return identity;
   } catch (error) {
+    if (error instanceof VaultNotReadyError) throw error;
     log.error({ err: String(error) }, "[AUTH] Session fetch failed");
     return null;
   }

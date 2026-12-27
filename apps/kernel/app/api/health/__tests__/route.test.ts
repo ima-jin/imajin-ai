@@ -13,6 +13,8 @@ import { boundSql, getPoolHealth } from '../../../../../../packages/db/src/bound
 import { operationalRegistryRows } from '@/src/lib/kernel/__tests__/fixtures/third-party-app';
 
 const { registryWhere } = vi.hoisted(() => ({ registryWhere: vi.fn() }));
+const { readiness } = vi.hoisted(() => ({ readiness: vi.fn() }));
+vi.mock('@imajin/auth', () => ({ getRequiredVaultReadiness: readiness }));
 vi.mock('@/src/db', () => ({
   db: { select: () => ({ from: () => ({ where: registryWhere }) }) },
   registryApps: { id: 'id', slug: 'slug', name: 'name', entryUrl: 'entry_url', status: 'status' },
@@ -73,8 +75,9 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(() => {
+  readiness.mockReturnValue({ ready: true, pending: 0 });
   vi.stubEnv('APP_URL', 'https://jin.imajin.ai');
-  registryWhere.mockResolvedValue(operationalRegistryRows);
+  registryWhere.mockReset().mockResolvedValue(operationalRegistryRows);
   // Prod runs in single-domain mode (base URL + path) without a
   // NEXT_PUBLIC_INPUT_URL override — that's exactly the state that exposed
   // #2345, since the "input" service was retired (see
@@ -98,6 +101,18 @@ afterEach(() => {
 });
 
 describe('GET /api/health', () => {
+  it.each(['', '?liveness=1'])('reports required vault readiness and recovers with the same DB pool %s', async suffix => {
+    readiness.mockReturnValue({ ready: false, pending: 1 });
+    const { GET } = await import('../route');
+    const request = new Request(`http://localhost:7000/api/health${suffix}`);
+    const unavailable = await GET(request);
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toMatchObject({ requiredVault: { ready: false, pending: 1 } });
+    readiness.mockReturnValue({ ready: true, pending: 0 });
+    const recovered = await GET(request);
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({ requiredVault: { ready: true, pending: 0 } });
+  });
   it('returns 503 to the watchdog when the shared DB pool fails its bound', async () => {
     checkDatabaseLivenessMock.mockResolvedValue(false);
     const { GET } = await import('../route');
@@ -105,6 +120,7 @@ describe('GET /api/health', () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({
       status: 'unavailable', database: false, pool: { max: 10, inFlight: 0, oldestCheckoutMs: 0 },
+      requiredVault: { ready: true, pending: 0 },
     });
     expect(fetch).not.toHaveBeenCalled();
     expect(registryWhere).not.toHaveBeenCalled();
@@ -116,6 +132,7 @@ describe('GET /api/health', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       status: 'alive', database: true, pool: { max: 10, inFlight: 0, oldestCheckoutMs: 0 },
+      requiredVault: { ready: true, pending: 0 },
     });
     expect(checkDatabaseLivenessMock).toHaveBeenCalledOnce();
     expect(registryWhere).not.toHaveBeenCalled();

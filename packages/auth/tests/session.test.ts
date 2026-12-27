@@ -114,25 +114,21 @@ describe('getSession — next/headers.js dynamic import', () => {
     expect(session?.actingAs).toBeUndefined();
   });
 
-  it('drops actingAs without reading process.env when the vault key is missing, even if ATTESTATION_INTERNAL_API_KEY is hand-set (#2353 step 4)', async () => {
+  it('reports not-ready without reading process.env when the vault key is missing (#2353 step 4)', async () => {
     process.env.ATTESTATION_INTERNAL_API_KEY = 'env-value-must-be-ignored';
     stubCookies({ [SESSION_COOKIE_NAME]: 'tok', 'x-acting-as': 'did:imajin:group' });
     fetchMock.mockResolvedValueOnce(jsonResponse({ did: 'did:imajin:alice' }));
 
-    const session = await getSession();
-
-    expect(session?.actingAs).toBeUndefined();
+    await expect(getSession()).rejects.toMatchObject({ name: 'VaultNotReadyError', status: 503 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     delete process.env.ATTESTATION_INTERNAL_API_KEY;
   });
 
-  it('drops actingAs when no internal API key is configured', async () => {
+  it('does not silently substitute a personal identity when the org context cannot be checked', async () => {
     stubCookies({ [SESSION_COOKIE_NAME]: 'tok', 'x-acting-as': 'did:imajin:group' });
     fetchMock.mockResolvedValueOnce(jsonResponse({ did: 'did:imajin:alice' }));
 
-    const session = await getSession();
-
-    expect(session?.actingAs).toBeUndefined();
+    await expect(getSession()).rejects.toMatchObject({ status: 503 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
