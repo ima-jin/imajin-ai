@@ -46,8 +46,8 @@ async function loadPeersFromDB(): Promise<PeerConfig[]> {
 
   return rows.map((row) => ({
     url: row.peerUrl,
-    push: row.push === 1,
-    fetch: row.fetch === 1,
+    gossip: row.push === 1,
+    readThrough: row.fetch === 1,
     sync: row.sync === 1,
   }));
 }
