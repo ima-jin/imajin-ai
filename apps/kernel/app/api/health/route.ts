@@ -3,6 +3,7 @@ import { getRequiredVaultReadiness } from '@imajin/auth';
 
 import { listOperationalApps, type OperationalApp } from '@/src/lib/kernel/operational-apps';
 import { registryAppBaseUrl } from '@/src/lib/apps/public-url';
+import { getChainEmitHealth } from '@/src/lib/auth/chain-emit-health';
 
 // #2384: kernel is also master of its own schema (auth/chat/pay/profile/
 // etc. all live in kernel-owned schemas, migrations/OWNERSHIP.md), so it
@@ -102,6 +103,11 @@ function isVaultDegraded(vault: VaultHealth): boolean {
 }
 
 export async function GET(request: Request) {
+  // Dedicated alert probe, not process liveness: do not restart away the streak.
+  if (request && new URL(request.url).searchParams.get('chain') === '1') {
+    const chainEmits = getChainEmitHealth();
+    return NextResponse.json({ chainEmits }, { status: chainEmits.status === 'degraded' ? 503 : 200 });
+  }
   const requiredVault = getRequiredVaultReadiness();
   // Test this process's actual pool without registry/vault/HTTP fan-out.
   if (request && new URL(request.url).searchParams.get('liveness') === '1') {
@@ -132,9 +138,10 @@ export async function GET(request: Request) {
   const vaultDegraded = isVaultDegraded(vault);
   const pool = getDatabasePoolHealth();
   const poolStuck = isPoolCheckoutStuck(pool);
+  const chainEmits = getChainEmitHealth();
 
   return NextResponse.json({
-    status: (() => { if (anyDown || anyMigrationsPending || vaultDegraded || poolStuck || !requiredVault.ready) { return 'degraded'; } if (allUp) { return 'operational'; } return 'degraded'; })(),
+    status: (() => { if (anyDown || anyMigrationsPending || vaultDegraded || poolStuck || !requiredVault.ready || chainEmits.status === 'degraded') { return 'degraded'; } if (allUp) { return 'operational'; } return 'degraded'; })(),
     version: process.env.NEXT_PUBLIC_VERSION || '0.0.0',
     build: process.env.NEXT_PUBLIC_BUILD_HASH || 'dev',
     timestamp: new Date().toISOString(),
@@ -142,6 +149,7 @@ export async function GET(request: Request) {
     vault,
     requiredVault,
     pool,
+    chainEmits,
     services: checks,
   }, { status: poolStuck || vaultDegraded || !requiredVault.ready ? 503 : 200 });
 }

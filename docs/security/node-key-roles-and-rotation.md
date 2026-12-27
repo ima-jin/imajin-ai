@@ -712,6 +712,9 @@ file: ``- `path` — role``.
 - `apps/kernel/app/media/api/assets/[id]/settle/confirm/route.ts` — S6
 - `packages/fair/src/receipt.ts` — S6
 - `apps/kernel/src/lib/auth/dfos.ts` — S7
+- `apps/kernel/src/lib/auth/node-genesis.ts` — S7/D2 (existing node seed only; private custody and signed genesis audit, no replacement keys or DID)
+- `apps/kernel/src/lib/auth/node-dfos-key.ts` — S7/D3 (current node-only purpose grant; validates the seed against the node public key on every use, fails closed across un-restored root rotation)
+- `apps/kernel/src/lib/auth/bootstrap-node.ts` — S7/D2 (new node identity consumes the provisioned signer and mints genesis atomically; existing identities are never re-keyed)
 - `packages/dfos/src/content-publish.ts` — S7
 - `packages/vault-core/src/seal.ts` — D1
 - `packages/vault-core/src/index.ts` — D1
