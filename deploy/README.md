@@ -205,6 +205,124 @@ Each ecosystem app has an explicit shutdown timeout. Do not shorten it to PM2's 
 
 ## PM2 restart and stopped-service checks
 
+### PM2 log rotation (ProLiant, operator-only)
+
+Use **pm2-logrotate 3.0.1**, installed by
+`scripts/setup-pm2-logrotate.sh`. No deploy hook installs it automatically.
+Run once **after merge and the approved deployment**, as `jin`, for the shared
+`PM2_HOME=/home/jin/.pm2` daemon, not once per environment. Never run this from
+an agent, via SSH automation, as root, or against a different PM2 daemon.
+
+Policy: **50 MiB per file**, checked every **30 seconds**; rotate every nonempty
+application log at **midnight in the host's local timezone**, including small
+logs; **gzip**, **14 rotated archives per log plus the active file**. Archive
+filenames use UTC with millisecond precision. The module's `TZ=UTC` setting
+affects filenames, **not the cron timezone**. This is count retention, not
+14 days: busy services can consume 14 archives sooner. Size is a polling
+threshold, not a hard disk quota; writes/compression can overshoot it.
+The module covers **all applications in this daemon**, including all current
+and future `prod-*` and `dev-*` processes, independent apps, PM2 modules, and
+PM2's own size-checked daemon logs. It has no prefix-only filter.
+Unregistered/orphan files are not automatically rotated; inventory them
+separately rather than deleting incident evidence.
+
+**First rotation preserves the 2026-12-25 20:40–21:30 UTC incident.**
+Before even installing the module (which can immediately begin rotating),
+the script stops only an existing rotation module and gzip-copies every
+`prod-*.log*` / `dev-*.log*` file, including existing rotations, into owner-only
+`/home/jin/.pm2/incident-3764/`. It tests each gzip and publishes `SHA256SUMS`
+only after all copies succeed. Already-gzipped inputs are double-gzipped in
+this snapshot. Source logs are never removed or emptied by the setup script.
+The module then uses its normal **copy/compress-then-truncate** rotation;
+it does not unlink active logs or restart applications. Like other
+copytruncate implementations, it has a small concurrent-write loss window;
+the independent pre-install snapshot protects the historical incident window,
+not a promise of lossless ongoing logging.
+
+The incident snapshot is deliberately **outside automatic retention** and
+must remain until the operator explicitly archives/releases the incident hold.
+It is one finite snapshot, not a second unbounded log stream. Ordinary rotated
+archives are aged out by the module; do not mistake its 14-file policy for an
+incident hold. Reapplying verifies and reuses the original snapshot, reinstalls
+the pinned module, reapplies settings and saves PM2 state without duplicating
+modules, cron jobs or snapshots. It never refreshes the incident snapshot.
+Failed/interrupted snapshot creation prevents installation and leaves logs
+intact; an incomplete snapshot must be inspected and **moved aside**, not
+deleted, before retrying. An existing module remains stopped on archive
+verification failure; correct the archive before reapplying.
+
+Exact one-time operator steps on the host (no manual production pull):
+
+1. Deliver the reviewed script through the normal approved deploy pipeline.
+   As `jin` in `/home/jin/prod/imajin-ai`, inspect the plan (default is dry-run,
+   which calls no PM2 commands and creates no files):
+
+   ```bash
+   export PM2_HOME=/home/jin/.pm2
+   bash scripts/setup-pm2-logrotate.sh --dry-run
+   date '+%Z %z'
+   df -h /home/jin/.pm2
+   du -ch /home/jin/.pm2/logs/prod-*.log* /home/jin/.pm2/logs/dev-*.log*
+   ```
+
+   Free space must exceed **twice all selected source bytes + 1 GiB**,
+   conservatively allowing incompressible data plus the first module rotation.
+   If not, stop and provision capacity; never make room by dropping logs.
+   Ensure `pm2`, `gzip`, `sha256sum`, `flock`, GNU `stat`/`df`, and `awk` are on
+   jin's PATH and the existing daemon's `rpc.sock` is present.
+2. Apply once and verify the held snapshot without printing log contents:
+
+   ```bash
+   bash scripts/setup-pm2-logrotate.sh --apply
+   (cd /home/jin/.pm2/incident-3764 && sha256sum --check --status SHA256SUMS)
+   gzip -t /home/jin/.pm2/incident-3764/*.gz
+   ```
+
+   Every command must exit 0. Snapshot includes `prod-jin-out.log.gz` and
+   `prod-jin-error.log.gz`; retain both. In the protected host session, confirm
+   the UTC incident window exists without displaying potentially sensitive
+   log lines (adapt only the timestamp matcher if the log format differs):
+
+   ```bash
+   gzip -cd /home/jin/.pm2/incident-3764/prod-jin-out.log.gz |
+     awk '/2026-12-25[T ](20:(4[0-9]|5[0-9])|21:([0-2][0-9]|30)):/ {n++} END {print "incident-window lines:", n+0; exit !(n>0)}'
+   ```
+
+   Exit 0 and a nonzero count establish the held window. If absent, keep all
+   files and inspect held prior rotations too; do not claim preservation
+   until the incident is located.
+3. Check only module configuration and metadata (never dump all PM2 env):
+
+   ```bash
+   pm2 get pm2-logrotate
+   pm2 pid pm2-logrotate
+   stat -c '%n %s bytes' /home/jin/.pm2/logs/prod-jin-{out,error}.log
+   find /home/jin/.pm2/logs -maxdepth 1 -type f \( -name 'prod-*__*.log.gz' -o -name 'dev-*__*.log.gz' \) -printf '%f %s bytes\n'
+   ```
+
+   Expect `max_size=50M`, `retain=14`, `compress=true`, `workerInterval=30`,
+   `rotateInterval=0 0 * * *`, `rotateModule=true`, `TZ=UTC`,
+   `dateFormat=YYYY-MM-DD_HH-mm-ss-SSS`, and a nonzero module PID.
+   Allow the 30s poll **plus compression time for the initial ~4 GB**;
+   repeat the last two commands after completion. Both initially oversized
+   jin logs (~4 GB / ~83 MB) must have new, gzip-valid `__*.log.gz` rotations
+   and smaller active files; `gzip -t <each-new-archive>` must exit 0.
+   If still oversized after 30 minutes, treat setup as unverified and inspect
+   module-local errors without flushing anything.
+4. After the next host-local midnight, repeat the archive listing and `gzip -t`
+   for a nonempty **under-50-MiB dev log**: a new archive proves age rotation
+   independently of size. Count each file's archives: at most 14 after cleanup.
+   Recheck the held snapshot checksum; it must still pass. Confirm the host's
+   existing PM2 startup service resurrects the saved module after the next
+   planned reboot; `pm2 save` alone does not install a startup service.
+5. Disable only if needed with `pm2 stop pm2-logrotate` and `pm2 save`.
+   Apps keep running; keep all active logs, rotations and incident snapshots.
+   Correct configuration and reapply to re-enable. Never use `pm2 flush`,
+   `truncate`, `rm` on logs, or `pm2 restart all` for this procedure.
+
+Offline regression checks (fake PM2, no host connection):
+`pnpm --silent test:agent scripts/__tests__/setup-pm2-logrotate.test.mjs`.
+
 `scripts/check-pm2-restarts.sh` compares restart counters within a sliding window and reports crash loops. `scripts/check-pm2-status.sh` reports parked errored/stopped declared apps, respecting intentional stops and one-shot policy. `scripts/pm2-health-check.sh` runs the install preflight and both checks with the worst exit result.
 
 The deploy workflows run the idempotent `scripts/install-pm2-health-cron.sh` per environment and execute a post-deploy check. The schedule logs problems in the environment's PM2 health log. Optional webhook configuration is stored in a protected file rather than embedded in crontab. Without a webhook, failures remain in logs and deployment results.
