@@ -46,6 +46,15 @@ afterEach(() => {
 });
 
 describe('bootstrapInternalApiKey', () => {
+  it('keeps readiness red for another required vault load even after the auth key is provided', async () => {
+    const { provideInternalApiKey, getRequiredVaultReadiness } = await import('../src/internal-post');
+    const { retryRequiredVaultLoad } = await import('../src/vault-load-retry');
+    provideInternalApiKey(VAULT_KEY);
+    await retryRequiredVaultLoad('another-required-purpose', async () => { throw new Error('unavailable'); });
+    expect(getRequiredVaultReadiness()).toEqual({ ready: false, pending: 1 });
+    await retryRequiredVaultLoad('another-required-purpose', async () => undefined);
+    expect(getRequiredVaultReadiness()).toEqual({ ready: true, pending: 0 });
+  });
   it.each(['unreachable', 'degraded'])('recovers from %s without reboot and readiness never acknowledges the grant', async failure => {
     const ack = { used: vi.fn() };
     if (failure === 'unreachable') mocks.loadFromVault.mockRejectedValueOnce(new Error('unavailable'));

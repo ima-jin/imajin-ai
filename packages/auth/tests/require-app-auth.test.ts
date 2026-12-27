@@ -58,6 +58,11 @@ describe('requireAppAuth — live act-as selector (#3202)', () => {
     });
     expect(fetchMock).toHaveBeenCalledOnce();
   });
+  it('keeps a service token selector forbidden even if the vault is not ready', async () => {
+    setVaultInternalApiKey(undefined);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...appAuth, isServiceToken: true })));
+    expect(await requireAppAuth(request())).toMatchObject({ status: 403 });
+  });
   function transport(membership: () => unknown, auth = appAuth) {
     setVaultInternalApiKey(randomUUID());
     const fetchMock = vi.fn(async (url: string) => Response.json(

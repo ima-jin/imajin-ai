@@ -40,6 +40,19 @@ beforeEach(() => {
 });
 
 describe('requireAuth — cookie-only session option', () => {
+  it('fails closed at the shared gate and returns not-ready for combined selectors without confusing unauthenticated callers', async () => {
+    const { validateActingAs, requireAuth } = await import('../src/require-auth');
+    setVaultInternalApiKey(undefined);
+    expect(await validateActingAs(PRINCIPAL, 'did:imajin:org')).toEqual({ valid: false, notReady: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    const anonymous = new Request('http://kernel.test/route', { headers: { 'x-acting-as': 'did:imajin:org' } });
+    expect(await requireAuth(anonymous)).toMatchObject({ status: 401 });
+    delete process.env.AUTH_INTERNAL_API_KEY;
+    mockSessionOk();
+    expect(await requireAuth(sessionRequest({ 'x-acting-as': 'did:imajin:org', 'x-acting-for': PRINCIPAL })))
+      .toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
   it.each(['header', 'cookie'])('returns not-ready for unloaded act-as via %s, then recovers and still denies unauthorized groups', async via => {
     const { requireAuth, authErrorResponse } = await import('../src/require-auth');
     const { resolveEffectiveDid } = await import('../src/resolve-effective-did');
