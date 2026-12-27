@@ -17,6 +17,13 @@
 4. New canonical primitive? Add a row.
 
 ## The primitives
+Remote box vault recipients use the optional `recipient` binding on the existing
+box claim, `requireBoxRecipient` for live signed claim/owner checks and
+`requireVaultBoxRecipient` before import and execution. The owner signs on `/jin`;
+the box retains its own Ed25519 key. `serviceOf` describes the owner, not authority.
+Do not borrow a human/node credential, register a recipient through generic
+identity updates, or widen the instance-signer/Tailscale exchange.
+
 Inference turns use `inferenceBrainContext(context, inferenceTurnReference(request, body))`
 and `resolveBrain` for speaker-aware credential priority. `resolveTurnSpeaker`
 verifies kernel chat references or bot/org-bound channel receipts; a raw speaker

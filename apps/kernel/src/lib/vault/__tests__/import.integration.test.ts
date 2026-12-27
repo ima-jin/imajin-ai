@@ -28,7 +28,7 @@ vi.mock('@/src/db', async () => {
   const vault = await import('@/src/db/schemas/vault');
   const approvals = await import('@/src/db/schemas/operator-approvals');
   const { forwardingDb } = await import('@/src/lib/notify/__tests__/pglite-connector-inbox-harness');
-  return { ...auth, ...vault, ...approvals, db: forwardingDb(() => h.db) };
+  return { ...auth, ...vault, ...approvals, ...await import('@/src/db/schemas/registry'), db: forwardingDb(() => h.db) };
 });
 vi.mock('@imajin/auth', async importOriginal => ({
   ...await importOriginal<typeof import('@imajin/auth')>(),
@@ -70,7 +70,12 @@ import { executeImportApproval, importedKeyField, listImportedKeyCards, validate
 import { importFingerprint, stageImport, purgeImportedStaging } from '../import-staging';
 import { listImportOwners, canExecuteImport } from '../import-authority';
 import { getNodeSigningIdentity, _resetSealingCache } from '../sealing';
-import { fetchGrantSecret, listGrantsForGrantee, vaultService } from '../index';
+import { fetchGrantSecret, listGrantsForGrantee, vaultService, sealAndGrantStaticSecret } from '../index';
+import { prepareInstanceEvent } from '@/src/lib/auth/instance-event-signing';
+import { approveBoxClaim, exchangeBoxClaim, issueBoxClaim, revokeBoxClaim } from '@/src/lib/auth/box-claims';
+import { boxClaimContent, boxRecipientContent, boxClaimRevokeContent } from '@/src/lib/auth/box-claim-contract';
+import { didFromPublicKey } from '@/src/lib/auth/crypto';
+import { deriveXKeypairFromEd25519 } from '@imajin/vault-core';
 import { introspectGrant, issueGrant, revokeGrant, revokeGrantCapability } from '@/src/lib/auth/grants';
 import { cloudflarePurpose, cloudflareZoneDid } from '@/src/lib/cloudflare/contract';
 import {
@@ -171,6 +176,76 @@ async function imported(secret: string, extra: Record<string, unknown> = {}) {
 
 describe('vault import acceptance — real SQL, signatures, encryption and grants', () => {
   const revoke = (ownerDid: string, field: string) => DELETE(request({ ownerDid, field }));
+
+  async function boxRecipient(consume = true) {
+    await db.update(identityMembers).set({ role: 'owner' });
+    const instanceId = 'inst_vault_box';
+    const genesis = await prepareInstanceEvent({
+      eventId: 'iev_box', instanceId, ownerDid: ORG, actorDid: HUMAN, agentDid: AGENT,
+      handle: 'box-jin', name: 'Fixture', template: 'example/fixture@main:box',
+      target: 'owner-box', harness: 'openclaw', sequence: 0, previousEventId: null,
+      at: new Date().toISOString(), context_id: instanceId, context_type: 'agent.instance',
+    }, 'created');
+    await db.insert(attestations).values(genesis.row);
+    const signer = generateKeypair();
+    const did = didFromPublicKey(signer.publicKey);
+    const delivery = deriveXKeypairFromEd25519(signer.privateKey, 'box-fixture');
+    const claim = await issueBoxClaim({ instanceId, boxPublicKey: delivery.publicKey,
+      recipient: { did, publicKey: signer.publicKey,
+        proof: crypto.signSync(boxRecipientContent(instanceId, delivery.publicKey, did, signer.publicKey), signer.privateKey) } });
+    const decidedAt = new Date().toISOString();
+    const signed = (contentHash: string) => ({ decidedAt, operatorSignature: { alg: 'ed25519', keyId: personKeys.publicKey,
+      sig: crypto.signSync(canonicalize({ contentHash, decision: 'approve', decidedAt }), personKeys.privateKey) } });
+    await approveBoxClaim(ORG, HUMAN, instanceId, { code: claim.code, ...signed(boxClaimContent(instanceId, claim.code, ORG)) });
+    if (consume) {
+      await sealAndGrantStaticSecret(`agent-key:${ORG}:${AGENT}`, agentKeys.privateKey, {
+        principalDid: ORG, granteeDid: getNodeSigningIdentity().senderDid, purpose: `agent-instance:${AGENT}`,
+      });
+      await exchangeBoxClaim({ instanceId, claimId: claim.claimId, exchangeToken: claim.exchangeToken });
+    }
+    return { did, withdraw: () => revokeBoxClaim(ORG, HUMAN, instanceId,
+      { claimId: claim.claimId, ...signed(boxClaimRevokeContent(instanceId, claim.claimId, ORG)) }) };
+  }
+
+  it('imports a generic purpose-bound grant for a claimed box under its acting business owner', async () => {
+    const box = await boxRecipient();
+    const secret = randomBytes(32).toString('hex');
+    const proposal = await propose(secret, { consumerDid: box.did, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    const card = await approve(proposal.proposalId);
+    expect(await executeImportApproval(card)).toEqual({ ok: true });
+    h.identity = { id: box.did, scope: 'actor', subtype: 'box' };
+    const listed = await listRoute(request({}, 'https://kernel.test/api/vault/delegation/grants?purpose=provider-call'));
+    const { grants } = await listed.json();
+    expect(grants).toHaveLength(1);
+    const result = await fetchRoute(request({}), { params: Promise.resolve({ grantId: grants[0].grantId }) });
+    expect(result.status).toBe(200);
+    expect((await result.json()).value === secret).toBe(true);
+  });
+
+  it.each(['personal', 'foreign', 'unclaimed', 'revoked'])('refuses %s box imports before staging any submitted value', async mode => {
+    const box = await boxRecipient(mode !== 'unclaimed');
+    if (mode === 'personal') h.identity = { id: HUMAN, scope: 'actor', subtype: 'human' };
+    if (mode === 'foreign') {
+      await db.insert(identities).values({ id: STRANGER, scope: 'business', publicKey: generateKeypair().publicKey });
+      await db.insert(identityMembers).values({ identityDid: STRANGER, memberDid: HUMAN, role: 'owner' });
+      h.identity = { id: HUMAN, scope: 'actor', subtype: 'human', actingAs: STRANGER };
+    }
+    if (mode === 'revoked') await box.withdraw();
+    const before = structuredClone(h.vault);
+    const result = await POST(request({ ownerDid: mode === 'foreign' ? STRANGER : ORG,
+      consumerDid: box.did, purpose: 'box-fixture', secret: randomBytes(32).toString('hex') }));
+    expect(result.status).toBe(403);
+    expect(h.vault).toEqual(before);
+  });
+
+  it('rechecks a box claim at approval execution, not just when the import was proposed', async () => {
+    const box = await boxRecipient();
+    const proposal = await propose(randomBytes(32).toString('hex'), { consumerDid: box.did });
+    const card = await approve(proposal.proposalId);
+    await box.withdraw();
+    expect(await executeImportApproval(card)).toMatchObject({ ok: false });
+    expect(await db.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.grantedTo, box.did))).toEqual([]);
+  });
 
   it.each([HUMAN, ORG])('destroys %s import, every grant and owner recovery, with a signed attributed record', async ownerDid => {
     h.identity = { id: HUMAN, scope: 'actor', subtype: 'human', ...(ownerDid === ORG ? { actingAs: ORG } : {}) };

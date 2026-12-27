@@ -77,6 +77,7 @@ import { POST as authenticateRoute } from '@/app/auth/api/authenticate/route';
 import { POST as validateRoute } from '@/app/auth/api/validate/route';
 import { POST as fetchRoute } from '@/app/api/vault/delegation/grants/[grantId]/fetch/route';
 import { GET as grantsRoute } from '@/app/api/vault/delegation/grants/route';
+import { POST as ackRoute } from '@/app/api/vault/delegation/grants/[grantId]/ack/route';
 import { NextRequest } from 'next/server';
 import { authenticateBootstrapIdentity, loadFromVault } from '@imajin/auth';
 import { sealAndGrantStaticSecret } from '@/src/lib/vault';
@@ -151,6 +152,7 @@ function ddl(table: PgTable) {
     else if (column.default !== undefined) fallback = ` DEFAULT '${JSON.stringify(column.default)}'`;
     return `"${column.name}" ${column.getSQLType()}${column.primary ? ' PRIMARY KEY' : ''}${column.notNull ? ' NOT NULL' : ''}${fallback}`;
   });
+
   return `CREATE TABLE "${config.schema}"."${config.name}" (${columns.join(',')})`;
 }
 beforeAll(async () => {
@@ -592,6 +594,7 @@ describe('owner-box claim ceremony', () => {
       h.auth = result.valid ? { identity: result.identity } : { error: 'Invalid token', status: 401 };
       if (url.includes('/delegation/grants?')) return grantsRoute(req);
       if (url.endsWith('/fetch')) return fetchRoute(req, grantContext(grant.id));
+      if (url.endsWith('/ack')) return ackRoute(req, grantContext(grant.id));
       throw new Error('Unexpected in-memory route');
     }));
     const token = await authenticateBootstrapIdentity('https://kernel.test/auth', { did, privateKey: signer.privateKey });
@@ -600,6 +603,11 @@ describe('owner-box claim ceremony', () => {
       purpose: 'box-fixture', resolveGrantByPurpose: 'box-fixture', keys: [{ key: 'fixture', onMissing: 'fail' }] });
     expect(loaded.values.fixture === grant.secret).toBe(true);
     expect(loaded.acks.fixture).toBeDefined();
+    loaded.acks.fixture.used('fixture-use');
+    await vi.waitFor(async () => {
+      const [row] = await database.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.id, grant.id));
+      expect(row.ackOutcome).toBe('used');
+    });
     const issued = (await database.select().from(attestations)).find(row => row.type === 'instance.claim.issued')!;
     expect(issued.payload).toMatchObject({ recipient: { did, publicKey: signer.publicKey } });
     // Never record fetched values or bootstrap private keys in diagnostic arrays.
@@ -684,19 +692,72 @@ describe('owner-box claim ceremony', () => {
     expect(await database.select().from(identities).where(eq(identities.id, didFromPublicKey(signer.publicKey)))).toEqual([]);
   });
 
-  it.each(['did', 'publicKey', 'proof', 'foreign-instance', 'foreign-delivery', 'extra', 'null'])('refuses invalid recipient %s without registration', async mode => {
+  it.each(['did', 'malformed-did', 'publicKey', 'proof', 'malformed-proof', 'foreign-instance', 'foreign-delivery', 'extra', 'null'])('refuses invalid recipient %s without registration', async mode => {
     const f = await fixture();
     const signer = generateKeypair();
     const recipient = recipientInput(f.instance.instanceId, f.keys.publicKey, signer);
     if (mode === 'did') recipient.did = didFromPublicKey(generateKeypair().publicKey);
+    if (mode === 'malformed-did') recipient.did = 'did:foreign:invalid';
     if (mode === 'publicKey') recipient.publicKey = 'invalid';
     if (mode === 'proof') recipient.proof = '0'.repeat(128);
+    if (mode === 'malformed-proof') recipient.proof = 'invalid';
     if (mode === 'foreign-instance') recipient.proof = recipientInput('inst_foreign', f.keys.publicKey, signer).proof;
     if (mode === 'foreign-delivery') recipient.proof = recipientInput(f.instance.instanceId, box().publicKey, signer).proof;
     const input = mode === 'extra' ? { ...recipient, privateKey: 'forbidden' } : recipient;
     const response = await issueClaim(post({ instanceId: f.instance.instanceId, boxPublicKey: f.keys.publicKey,
       recipient: mode === 'null' ? null : input }));
-    expect(response.status).toBe(['extra', 'publicKey', 'null'].includes(mode) ? 400 : 403);
+    expect(response.status).toBe(['extra', 'publicKey', 'null', 'malformed-did', 'malformed-proof'].includes(mode) ? 400 : 403);
+  });
+
+  it.each(['did', 'publicKey', 'proof'])('requires recipient field %s', async field => {
+    const f = await fixture();
+    const recipient: Record<string, unknown> = recipientInput(f.instance.instanceId, f.keys.publicKey, generateKeypair());
+    delete recipient[field];
+    expect((await issueClaim(post({ instanceId: f.instance.instanceId, boxPublicKey: f.keys.publicKey, recipient }))).status).toBe(400);
+  });
+
+  it.each([
+    { claimId: 'invalid' }, { decidedAt: 'invalid' }, { decidedAt: '2000-01-01T00:00:00.000Z' },
+    { decidedAt: '2000-99-99T00:00:00.000Z' }, { operatorSignature: undefined }, { operatorSignature: {} }, { extra: true },
+  ])('refuses malformed withdrawal without adding history: %j', async patch => {
+    const f = await recipientFixture();
+    const before = await database.select().from(attestations);
+    expect((await revokeClaim(post(revocation(f.instance.instanceId, f.claim.claimId, patch)), context(f.instance.instanceId))).status).toBe(400);
+    expect(await database.select().from(attestations)).toEqual(before);
+  });
+
+  it('requires a valid withdrawal signature and an approved claim', async () => {
+    const f = await recipientFixture();
+    const signed = revocation(f.instance.instanceId, f.claim.claimId);
+    expect((await revokeClaim(post({ ...signed, operatorSignature: { ...signed.operatorSignature,
+      sig: '0'.repeat(128) } }), context(f.instance.instanceId))).status).toBe(403);
+    const claimId = `bclaim_${randomBytes(16).toString('hex')}`;
+    expect((await revokeClaim(post(revocation(f.instance.instanceId, claimId)), context(f.instance.instanceId))).status).toBe(404);
+  });
+
+  it('rolls recipient registration back when approval history cannot be signed', async () => {
+    const signer = generateKeypair();
+    const f = await fixture({}, signer);
+    vi.spyOn(await import('../emit-mechanical-attestation'), 'prepareMechanicalAttestation').mockRejectedValueOnce(new Error('Unavailable'));
+    expect((await approveClaim(post(approval(f.instance.instanceId, f.claim.code)), context(f.instance.instanceId))).status).toBe(503);
+    expect(await database.select().from(identities).where(eq(identities.id, didFromPublicKey(signer.publicKey)))).toEqual([]);
+  });
+
+  it.each(['actingAs', 'actingFor'])('refuses a box %s selector on enumeration and fetch', async selector => {
+    const f = await recipientFixture();
+    h.auth = { identity: { id: f.did, subtype: 'box', [selector]: ORG } };
+    const grant = await recipientGrant(f.did);
+    expect((await grantsRoute(new Request('https://kernel.test/api/vault/delegation/grants'))).status).toBe(403);
+    expect((await fetchRoute(post({}), grantContext(grant.id))).status).toBe(403);
+  });
+
+  it('consumes a bootstrap challenge only once under concurrent valid authentication', async () => {
+    const f = await recipientFixture();
+    const proof = await (await challengeRoute(authRequest({ id: f.did }))).json();
+    const body = { id: f.did, challengeId: proof.challengeId, signature: crypto.signSync(proof.challenge, f.signer.privateKey) };
+    const results = await Promise.all([1, 2].map(() => authenticateRoute(authRequest(body))));
+    expect(results.map(response => response.status).sort()).toEqual([200, 400]);
+    expect(await database.select().from(tokens).where(eq(tokens.identityId, f.did))).toHaveLength(1);
   });
 
   it('refuses an existing recipient identity, rolling back approval rather than taking over its key', async () => {

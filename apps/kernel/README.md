@@ -150,6 +150,44 @@ never a private key or `keypairPath`. The local store API is write-only but its
 SQLite value is not cryptographically encrypted at rest. Protect disk and backups.
 Loss before custody commit fails closed without a second export.
 
+### Remote box vault recipients
+
+A remote box can also register its **own** signing DID through that same claim.
+It generates a separate Ed25519 keypair locally and keeps the private key there;
+only `recipient: {did, publicKey, proof}` accompanies the existing instance ID
+and X25519 delivery public key. The DID uses base58 of the full public key.
+The proof signs the canonical `owner-box.recipient` intent binding both public
+keys and the instance. The [auth spec](https://jin.imajin.ai/auth/api/spec)
+defines its exact bytes and validation rules.
+
+The human owner's approval on `/jin` is the signing event. In the same
+transaction the kernel registers an `actor/box` identity and retains the
+recipient binding and box proof in signed claim history. `serviceOf` names the
+verified acting business, not the human's personal DID; it grants no membership,
+agent capability or vault access by itself. Existing identities cannot be
+adopted through this flow. Clients omitting `recipient` retain the existing
+agent-signer and optional Tailscale exchange, without a box recipient.
+The supplied owner-box runner currently uses that legacy exchange; a recipient
+client must retain its separately generated signing key locally.
+
+After the one-time claim exchange commits, the box uses
+`authenticateBootstrapIdentity(authServiceUrl, {did, privateKey})` with its own
+key. A grant's `recipientDid` is this DID (`consumerDid` at import,
+`grantedTo` in the vault). Import requires that box's live signed owner and
+matching human acting context. Discovery and fetch use the existing purpose-bound
+vault routes and `loadFromVault`; grant expiry, withdrawal and private-custody
+exclusions still apply. Authentication and token validation recheck the live
+claim so an old bearer cannot outlive withdrawal. A ten-minute claim-code
+deadline does not expire an already consumed registration.
+
+Owner-countersigned `DELETE /auth/api/agents/instances/{id}/claim` appends
+`instance.claim.revoked`; it deletes no rows. Withdrawal is final for the
+instance and blocks pending exchange, future claims and recipient authentication
+or fetch. Destroyed instances and suspended box identities also fail closed.
+The [vault spec](https://jin.imajin.ai/vault/api/spec) describes the grant binding.
+Recipient registration imports or delivers no specific secret; worker-key
+delivery and live hosted-box enrollment are separate operations.
+
 Installation fetches the selected repository through PAT-bound GitHub authority
 at a full commit SHA. The template owns its unprivileged script and declared
 steps; claim approval grants neither repository access nor runtime capabilities.

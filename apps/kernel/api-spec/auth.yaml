@@ -765,10 +765,23 @@ paths:
       operationId: issueOwnerBoxClaim
       summary: First-boot box requests an instance-bound approval code
       description: |
-        Unauthenticated bootstrap only. Body has exactly instanceId and
-        boxPublicKey (64 lowercase hex X25519 public key, low-order points refused).
+        Unauthenticated bootstrap only. Body has instanceId and
+        boxPublicKey (64 lowercase hex X25519 public key, low-order points refused),
+        plus optional recipient:{did,publicKey,proof}. No other fields accepted.
         Existing live owner-box business instance required; no new agent identity.
+        A remote box generates its own separate Ed25519 recipient key locally;
+        the private key never leaves the box. recipient.did is did:imajin:
+        followed by base58 of the full 32-byte Ed25519 publicKey. proof is its
+        lowercase hex signature over canonical JSON {purpose:"owner-box.recipient",
+        instanceId,boxPublicKey,recipientDid:recipient.did,publicKey:recipient.publicKey}.
+        This binds signing-key possession to this instance and delivery key.
+        Issuance creates no identity or vault authority. The human owner's
+        existing /jin claim approval is the signing event that atomically
+        registers actor/box and its serviceOf owner binding in signed history.
+        Existing identities cannot be taken over. Calls without recipient keep
+        the existing signer/Tailscale exchange and create no box principal.
         Returns 201 {claimId,code,exchangeToken,agentDid,expiresAt,pollInterval:5}.
+        A recipient request additionally returns recipientDid.
         Display only the 12-character uppercase hex code. Keep the independent
         256-bit exchangeToken and box private key on the box, never in args/logs.
         Ten-minute TTL. Only code/token hashes are retained in signed history.
@@ -787,10 +800,18 @@ paths:
               properties:
                 instanceId: { type: string, pattern: '^inst_[a-zA-Z0-9_-]{1,100}$' }
                 boxPublicKey: { type: string, pattern: '^[a-f0-9]{64}$' }
+                recipient:
+                  type: object
+                  additionalProperties: false
+                  required: [did, publicKey, proof]
+                  properties:
+                    did: { type: string, description: "did:imajin:<base58(full Ed25519 public key)>" }
+                    publicKey: { type: string, pattern: '^[a-f0-9]{64}$' }
+                    proof: { type: string, pattern: '^[a-f0-9]{128}$' }
       responses:
         "201": { description: Code and independent exchange credential returned once }
         "400": { description: Malformed input or unusable box key }
-        "403": { description: Suspended or non-business owner }
+        "403": { description: Suspended or non-business owner, invalid recipient proof or revoked claim }
         "404": { description: Unknown instance }
         "409": { description: Destroyed, hosted or already claimed instance }
         "429": { description: IP admission or pending-instance limit }
@@ -823,11 +844,21 @@ paths:
         A dropped success response is not replayable: fail closed, never
         silently reissue. Tier 1 custody is unsupported and fails closed.
         All responses private no-store; admission limited to 60/IP/minute.
+        A consumed recipient-bound claim activates the box principal for
+        POST /auth/api/challenge {id:recipientDid}, then POST /auth/api/authenticate
+        {id:recipientDid,challengeId,signature:sign(challenge,boxPrivateKey)}.
+        authenticateBootstrapIdentity uses exactly these existing endpoints.
+        No human, kernel or production credential is supplied by the box.
+        Challenge issuance, authentication and bearer validation recheck live
+        signed instance/claim history; unclaimed, revoked, destroyed or suspended
+        boxes fail closed, including previously issued tokens. The ten-minute
+        claim deadline gates approval/exchange, not an already consumed claim's
+        lifetime. Vault grant expiry and withdrawal remain independent gates.
       security: []
       responses:
         "200": { description: One box-bound sealed delivery }
         "400": { description: Malformed JSON, unknown fields or invalid identifiers/token }
-        "403": { description: Suspended owner }
+        "403": { description: Suspended owner or revoked claim }
         "404": { description: Unknown claim, wrong token or foreign instance }
         "409": { description: Instance no longer claimable }
         "410": { description: Expired or consumed claim }
@@ -857,14 +888,66 @@ paths:
         Appends signed instance.claim.approved containing actor DID and proof,
         not the plaintext code/token/key. Approval gives no authority to run
         templates or change delegation capabilities. All responses no-store.
+        If the issued claim includes a recipient, approval also registers its
+        public actor/box identity in the same transaction, with serviceOf set to
+        the verified acting business DID, never the personal session DID.
+        The recipient binding and box proof remain in node-signed issued,
+        approved and consumed history. The existing code-hash approval intent
+        binds this immutable issued claim; the approval surface is unchanged.
       responses:
         "200": { description: '{status: approved, instanceId}; no secret reveal' }
         "400": { description: Malformed input or missing/stale signature }
         "401": { description: Authentication required }
         "403": { description: Non-owner, denied act-as, revoked key or invalid signature }
         "404": { description: Foreign instance, personal context or unknown code }
-        "409": { description: Already approved/consumed or instance no longer claimable }
+        "409": { description: Already approved/consumed, recipient already registered or instance no longer claimable }
         "410": { description: Code expired }
+        "503": { description: Storage/signing unavailable }
+    delete:
+      tags: [auth]
+      operationId: revokeOwnerBoxClaim
+      summary: Withdraw the box claim with a current human owner's countersignature
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: X-Acting-As, in: header, schema: { type: string } }
+      description: |
+        Body exactly {claimId,decidedAt,operatorSignature:{keyId,alg:ed25519,sig}}.
+        Uses the same current human owner and verified acting-business checks as
+        approval. decidedAt is within 60 seconds; the human signs canonical
+        {contentHash,decision:"approve",decidedAt}, where contentHash is canonical
+        {purpose:"owner-box.claim.revoke",instanceId,claimId,ownerDid}.
+        Appends node-signed instance.claim.revoked with the human proof.
+        No rows, identities or history are deleted; identical withdrawals are
+        idempotent. Withdrawal is instance-wide and final, including after
+        consumption or claim-code expiry; it stops pending exchange, further
+        claims, bootstrap auth and vault reads by an already-authenticated box.
+        Existing instance signer and Tailscale envelopes are not widened.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [claimId, decidedAt, operatorSignature]
+              properties:
+                claimId: { type: string, pattern: '^bclaim_[a-f0-9]{32}$' }
+                decidedAt: { type: string, format: date-time }
+                operatorSignature:
+                  type: object
+                  required: [keyId, alg, sig]
+                  properties:
+                    keyId: { type: string }
+                    alg: { type: string, const: ed25519 }
+                    sig: { type: string }
+      responses:
+        "200": { description: "{status: revoked, instanceId}; private no-store" }
+        "400": { description: Malformed input or stale/missing signature }
+        "401": { description: Authentication required }
+        "403": { description: Unauthorized current owner, acting context or signature }
+        "404": { description: Foreign instance or approved claim absent }
+        "409": { description: Destroyed instance }
         "503": { description: Storage/signing unavailable }
   /api/agents/instances/{id}/tailnet:
     parameters:
