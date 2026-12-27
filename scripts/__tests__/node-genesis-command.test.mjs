@@ -73,7 +73,9 @@ it('contains shutdown failures', async () => {
 });
 it('documents the explicit environment/custody path, idempotency and post-merge operator checks', () => {
   const docs = readFileSync(new URL('../../docs/ops/dfos-relay-recovery.md', import.meta.url), 'utf8');
-  expect(docs).toContain('--env-file=apps/kernel/.env.local scripts/mint-node-genesis.ts');
+  expect(docs).toContain('--env-file=apps/kernel/.env.local');
+  expect(docs).toContain('apps/kernel/dist/node-identity/mint-node-genesis.mjs');
+  expect(docs).toContain('pnpm build:node-identity');
   expect(docs).toContain('vault.dev.json');
   expect(docs).toContain('scripts/bootstrap-node-identity.ts');
   expect(docs).toContain('status:"exists"');

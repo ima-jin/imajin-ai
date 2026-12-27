@@ -55,6 +55,7 @@ import { bootstrapNodeIdentity } from '../bootstrap-node';
 import { nodeDfosKeyField, nodeDfosSigningKey } from '../node-dfos-key';
 import { createAttestationEntry } from '../dfos';
 import { getChainEmitHealth, recordChainEmitResult } from '../chain-emit-health';
+import { ingestLocalNodeOperations } from '@/src/lib/registry/relay/local-node-ingest';
 
 const runtimeKeys = generateKeypair();
 const existingKeys = generateKeypair();
@@ -276,6 +277,11 @@ it('bootstraps a new node from the provisioned signer with genesis, owner, profi
   expect(node).toMatchObject({ publicKey: runtimeKeys.publicKey, subtype: 'node', name: 'New Node' });
   expect(await database.select().from(identityMembers)).toMatchObject([{ identityDid: result.nodeDid, memberDid: 'did:imajin:operator', role: 'owner' }]);
   expect(await database.select().from(profiles)).toMatchObject([{ did: result.nodeDid, displayName: 'New Node' }]);
+  const audits = await database.select().from(attestations);
+  expect(audits).toEqual(expect.arrayContaining([expect.objectContaining({
+    type: 'identity.created', contextType: 'node.bootstrap',
+    payload: { publicKey: runtimeKeys.publicKey, name: 'New Node', operatorDid: 'did:imajin:operator' },
+  })]));
   expect(await store.getIdentityChain(result.dfosDid)).toBeDefined();
   const before = await snapshot();
   expect(await bootstrapNodeIdentity()).toMatchObject({ status: 'exists', nodeDid: result.nodeDid });
@@ -286,4 +292,49 @@ it('refuses a different node selector and missing runtime custody rather than fa
   await expect(nodeDfosSigningKey('did:imajin:other')).rejects.toThrow();
   vi.stubEnv('AUTH_PRIVATE_KEY', '');
   await expect(nodeDfosSigningKey(h.nodeDid)).rejects.toThrow();
+});
+
+it('ingests only verified signed operations and handles duplicates without growing relay history', async () => {
+  await mint();
+  const [chain] = await database.select().from(identityChains);
+  const before = await snapshot();
+  expect(await ingestLocalNodeOperations(chain.log)).toBe(true);
+  expect(await snapshot()).toEqual(before);
+  expect(await ingestLocalNodeOperations(['not-a-jws'])).toBe(false);
+  expect(await snapshot()).toEqual(before);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('uses the provisioned signer for a new node without generating another key or requiring legacy MFA custody', async () => {
+  await client.exec('UPDATE relay.relay_config SET imajin_did = NULL');
+  vi.stubEnv('MFA_ENCRYPTION_KEY', '');
+  const result = await bootstrapNodeIdentity();
+  h.nodeDid = result.nodeDid;
+  expect(result.relayAccepted).toBe(true);
+  const signing = await nodeDfosSigningKey(result.nodeDid);
+  expect(signing.publicKeyHex).toBe(runtimeKeys.publicKey);
+  const [profile] = await database.select().from(profiles);
+  expect(profile.displayName).toBe('Imajin Node');
+  expect(await database.select().from(identityMembers)).toEqual([]);
+});
+
+it.each(['no-auth', 'tier1', 'vault-failure'])('rolls back new-node bootstrap on %s', async fault => {
+  await client.exec('UPDATE relay.relay_config SET imajin_did = NULL');
+  if (fault === 'no-auth') vi.stubEnv('AUTH_PRIVATE_KEY', '');
+  if (fault === 'tier1') { vi.stubEnv('VAULT_OWNER_X_PUB', 'configured'); vi.stubEnv('VAULT_OWNER_ED_PUB', 'configured'); }
+  if (fault === 'vault-failure') h.saveError = true;
+  const before = await snapshot();
+  await expect(bootstrapNodeIdentity()).rejects.toThrow();
+  expect(await snapshot()).toEqual(before);
+  expect(ingestOperations).not.toHaveBeenCalled();
+});
+
+it('will not replace even a deactivated or malformed existing chain', async () => {
+  await mint();
+  await database.update(identityChains).set({ isDeleted: true, log: [] });
+  const before = await snapshot();
+  vi.mocked(ingestOperations).mockClear();
+  expect(await mint()).toMatchObject({ status: 'exists' });
+  expect(await snapshot()).toEqual(before);
+  expect(ingestOperations).not.toHaveBeenCalled();
 });

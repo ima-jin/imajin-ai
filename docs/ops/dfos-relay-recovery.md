@@ -108,13 +108,19 @@ through a shell variable, or returned in command JSON.
 
 ### Dev command (after merge)
 
-On the documented dev host, as `jin`, from `/home/jin/dev/imajin-ai`:
+On the documented dev host, as `jin`, from `/home/jin/dev/imajin-ai`, build the
+operator entrypoints once after the normal package build:
 
 ```bash
-VAULT_PATH="$HOME/.imajin/vault.dev.json" pnpm exec tsx \
-  --tsconfig apps/kernel/tsconfig.json \
-  --env-file=apps/kernel/.env.local scripts/mint-node-genesis.ts
+pnpm build:node-identity
+VAULT_PATH="$HOME/.imajin/vault.dev.json" node \
+  --env-file=apps/kernel/.env.local \
+  apps/kernel/dist/node-identity/mint-node-genesis.mjs
 ```
+
+The source entrypoint is `scripts/mint-node-genesis.ts`. Do not run the kernel
+source through tsx's CommonJS transform: DFOS packages are import-only ESM.
+The build has no credential input, DB access or network calls.
 
 Expect exit 0 and one public JSON result with `status:"created"`,
 `nodeDid` equal to the pre-run configured DID, `dfosDid`, `headCid`, and
@@ -145,14 +151,18 @@ protected node configuration first. Bootstrap now consumes that provisioned
 signer, rather than silently generating a different, disconnected node key:
 
 ```bash
-VAULT_PATH="$HOME/.imajin/vault.dev.json" pnpm exec tsx \
-  --tsconfig apps/kernel/tsconfig.json \
-  --env-file=apps/kernel/.env.local scripts/bootstrap-node-identity.ts
+pnpm build:node-identity
+VAULT_PATH="$HOME/.imajin/vault.dev.json" node \
+  --env-file=apps/kernel/.env.local \
+  apps/kernel/dist/node-identity/bootstrap-node-identity.mjs
 ```
+
+This is the ESM build of `scripts/bootstrap-node-identity.ts`.
 
 `NODE_NAME` and `NODE_OPERATOR_DID` remain optional protected configuration.
 Bootstrap writes the identity, optional operator ownership through current
 `auth.identity_members`, profile, config, genesis and custody in one transaction,
+including an `identity.created` audit binding the configured name and operator,
 then awaits local relay ingest. On an existing node it preserves the identity
 and invokes the same missing-chain check; a present chain is a strict no-op.
 
@@ -180,7 +190,7 @@ and invokes the same missing-chain check; a present chain is a strict no-op.
   `GET /registry/relay/proof/v1/identities/<percent-encoded-dfosDid>` must return
   200 with the retained DID/head and nonempty `seenKeys`.
 - **Production — separate operator authorization after merge and dev proof:**
-  from the deployed production repository root, use the same mint command with
+  from `/home/jin/prod/imajin-ai`, use the same mint command with
   `VAULT_PATH="$HOME/.imajin/vault.prod.json"` and that checkout's
   `apps/kernel/.env.local`; repeat for `status:"exists"`, then repeat the exact
   node-service probe and health GET above on port **7000** and inspect `prod-jin`

@@ -1,8 +1,9 @@
 import { sql } from 'drizzle-orm';
-import { db, identities, identityMembers, profiles } from '@/src/db';
+import { db, identities, identityMembers, profiles, attestations } from '@/src/db';
 import { getNodeSigningIdentity, isVaultTier1 } from '@/src/lib/vault/sealing';
 import { didFromPublicKey } from './crypto';
 import { deliverNodeGenesis, lockNodeConfig, mintNodeGenesis } from './node-genesis';
+import { prepareMechanicalAttestation } from './emit-mechanical-attestation';
 
 /** Bootstrap consumes the provisioned node signing key; it never silently re-keys a node. */
 export async function bootstrapNodeIdentity(options: { name?: string; operatorDid?: string } = {}) {
@@ -26,6 +27,10 @@ export async function bootstrapNodeIdentity(options: { name?: string; operatorDi
       UPDATE relay.relay_config SET imajin_did = ${nodeDid},
         node_operator_did = ${options.operatorDid ?? null} WHERE id = 'singleton'
     `);
+    await tx.insert(attestations).values(await prepareMechanicalAttestation({
+      subjectDid: nodeDid, type: 'identity.created', contextId: nodeDid, contextType: 'node.bootstrap',
+      payload: { publicKey: node.senderPubkey, name, operatorDid: options.operatorDid ?? null },
+    }, undefined, { issuerDid: nodeDid, privateKey: node.privateKeyHex }));
     return mintNodeGenesis(tx, nodeDid);
   });
   return deliverNodeGenesis(result);
