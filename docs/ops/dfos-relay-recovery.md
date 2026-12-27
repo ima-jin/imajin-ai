@@ -1,4 +1,5 @@
 # Kernel DFOS relay recovery
+<!-- Node genesis recovery procedure is being added under issue #3796. -->
 
 ## Diagnose before changing state
 
