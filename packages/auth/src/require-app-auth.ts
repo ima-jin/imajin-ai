@@ -145,8 +145,7 @@ async function authenticateApp(
 
   const internalApiKey = getVaultInternalApiKey();
   if (!internalApiKey) {
-    log.error({}, '[APP-AUTH] vault-sourced ATTESTATION_INTERNAL_API_KEY not loaded — cannot validate app authorization');
-    return { error: 'Auth service misconfigured', status: 503 };
+    return VAULT_NOT_READY;
   }
 
   try {

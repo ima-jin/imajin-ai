@@ -209,16 +209,18 @@ describe('requireAppAuth — legacy X-App-* path vault key (#2353 step 4)', () =
     });
   }
 
-  it('fails closed (503) when the vault key is missing, even if ATTESTATION_INTERNAL_API_KEY is hand-set', async () => {
+  it.each([false, true])('fails closed with not-ready when the vault key is missing, ignoring env (act-as: %s)', async acting => {
     setVaultInternalApiKey(undefined);
     process.env.ATTESTATION_INTERNAL_API_KEY = 'env-value-must-be-ignored';
     const fetchMock = vi.fn();
     global.fetch = fetchMock as unknown as typeof fetch;
 
     try {
-      const result = await requireAppAuth(legacyRequest(), { scope: 'connections:read' });
+      const request = legacyRequest();
+      if (acting) request.headers.set('x-acting-as', 'did:imajin:org');
+      const result = await requireAppAuth(request, { scope: 'connections:read' });
 
-      expect(result).toEqual({ error: 'Auth service misconfigured', status: 503 });
+      expect(result).toEqual({ error: 'Kernel not ready: required vault credentials unavailable', status: 503 });
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       delete process.env.ATTESTATION_INTERNAL_API_KEY;
