@@ -1,5 +1,7 @@
 # Kernel DFOS relay recovery
 
+Outbound gossip can be paused independently of local relay recovery.
+
 ## Diagnose before changing state
 
 `identity state has no seenKeys; replay the chain` is the protocol's
