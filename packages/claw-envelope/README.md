@@ -27,7 +27,12 @@ and the provisioner it informs ([#1933](https://github.com/ima-jin/imajin-ai/iss
    DID-derived store id, never raw key material in argv or rendered files.
    After sealing, confirm the gateway starts; `config validate` alone is not sufficient.
    The hooks default and both notification targets are `agent:main:main`, with
-   the same singleton allowed prefix; the shared verifier refuses other defaults.
+   exactly `agent:main:main` and `agent:main:imajin-peer:` as allowed prefixes.
+   The latter admits controller-routed peer DM sessions without changing the
+   default or granting controller authority. The shared verifier refuses missing,
+   narrowed, duplicate, wrong-agent or over-broad lists and other defaults;
+   stale main-only pinned bundles fail before apply. Workspace-only refresh
+   does not install runtime hooks or establish live delivery.
    The canonical `mcp.servers.imajin` declaration is disabled and credential-free.
    Rendering does not repair the host's trusted calling-agent authentication seam:
    keep it disabled until verified, or use a separately verified isolated one-agent

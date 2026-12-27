@@ -410,6 +410,14 @@ close them as the work lands. As of this writing:
   Personal-operator Alpha triage can permanently delete selected intake rows,
   but retains a PII-free node-signed audit atomically; org/delegated sessions
   cannot use it. This intake-specific exception does not erase signed history.
+- **Watchdog delivery has route-only custody.** An independent vault-generated
+  `kernel.ops-events` credential is accepted through `x-ops-events-key` only by
+  the exact loopback ops-events POST handler, never other internal routes.
+  Approved per-environment provisioning writes its protected owner-only file;
+  cron receives no additional grant or kernel-wide key. Unsafe files or stale
+  custody refuse delivery and retain receipts. Pending alerts warn, not fail
+  healthy apps; HTTP/PM2/state failures still fail. Rotation needs the next
+  approved deploy to refresh the file. See the [delivery runbook](deploy/README.md#http-liveness-watchdog).
 - **Other in-memory rate limiting is per-process.** In multi-worker deployments, in-memory limits apply per worker.
   Route/limiter namespaces separate quotas for the same IP; existing windows
   and limits are unchanged. The durable public-form quota does not make these

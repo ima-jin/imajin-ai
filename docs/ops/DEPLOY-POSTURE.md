@@ -187,8 +187,9 @@ requiring two consecutive all-healthy rounds with unchanged PM2 PIDs/restart
 counters before and after HTTP. Requests and PM2 snapshots keep their five-second
 bounds; capped backoff does not turn persistent errors, redirects or restart loops
 into success. This phase neither restarts processes nor writes watchdog state.
-It then runs the existing restart/status/HTTP watchdog gate, including pending
-alert delivery. Dev and prod opt into readiness; cron stays single-shot.
+It then runs the restart/status/HTTP watchdog gate and separately attempts pending
+alert delivery. Alert backlog warns without failing healthy apps.
+Dev and prod opt into readiness; cron stays single-shot.
 Diagnostics expose only allowlisted process metadata and bounded exit-code/signal
 records, never raw logs or full environments. PM2 online alone remains insufficient.
 
@@ -196,7 +197,22 @@ records, never raw logs or full environments. PM2 online alone remains insuffici
 
 The kernel's ecosystem working directory anchors ownership, as in the deploy scripts. The kernel and HTTP listeners in that directory always use `/api/health?liveness=1`; a path declaration cannot override their protection. Other listeners opt in with `env.LIVENESS_PATH` in their ecosystem entry, for example `"/health"`; the existing separate kernel services explicitly declare their kernel health path. A declaration must be a loopback-relative absolute path, not a URL. Portless workers and undeclared apps are not HTTP-probed, restarted or given failure counters or receipts by the liveness probe. A declared path returning anything outside the successful HTTP range remains a failure.
 
-On state load, counters and pending receipts for apps no longer selected are pruned; delivered receipt history and pending receipts for current targets remain. The wrapper reads the installer's webhook file through `PM2_ALERT_WEBHOOK_FILE` (or its default per-scope path) and exports `RESTART_ALERT_WEBHOOK` to the probe, without printing the URL. Both post-deploy checks use the same per-scope file as cron. Real pending receipts keep the watchdog non-zero until delivered.
+On state load, counters and pending receipts for apps no longer selected are pruned; delivered receipt history and pending receipts for current targets remain. Pending receipts report `level: "warn"` and `pendingEvents`, including quiet cron output, without changing the app-health exit status. HTTP, PM2 and state failures still fail; never clear the outbox to silence a warning.
+
+Approved kernel provisioning writes an independent vault-generated
+`kernel.ops-events` credential atomically to
+`~/.config/imajin/pm2-ops-events-key.<scope>` (0600). Deploy and cron read the same
+file and send `x-ops-events-key` only to the loopback ops-events POST handler;
+other internal routes reject it. The cron bootstrap DID still receives only its
+cron secret, never this credential or a kernel-wide key. The plain Node probe
+refuses missing/unsafe files without loading a kernel env file or bootstrap key.
+`IMAJIN_LIVENESS_CREDENTIAL_FILE` changes only the shared file path.
+Vault rotation needs an approved deploy to refresh it; a stale copy leaves
+receipts pending. The protected webhook selected by `PM2_ALERT_WEBHOOK_FILE`
+remains the fallback. Each sweep attempts up to five retained receipts with
+original IDs/payloads and persists accepted delivery before continuing.
+Follow the [owned delivery runbook](../../deploy/README.md#http-liveness-watchdog);
+no manual credential copy, new cron grant or state-file edit is required.
 
 The probe exclusively locks its state file. A lock whose recorded owner is provably absent is reclaimed without discarding counters, cooldowns or receipts. An empty or unparseable owner expires after three probe intervals (45 seconds), covering a crash between exclusive creation and writing the PID. A fresh ownerless lock, live PID of any age, denied owner lookup, changing lock metadata or concurrent recovery fails closed. Configuration errors name the ecosystem path, state errors name the operation and state path, and PM2 lookup errors name the affected app. Diagnostics use bounded error codes, not raw configuration or subprocess text. An unavailable PM2 lookup fails the watchdog while other targets are still checked.
 
