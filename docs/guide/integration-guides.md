@@ -40,8 +40,11 @@ for main-session routing, existing-provision preparation and live verification;
 workspace-only re-apply does not install runtime config.
 
 Keep `hooks.defaultSessionKey` equal to both `agent:main:main` notification
-targets and the singleton allowed prefix. Verify sustained gateway startup
-through the launcher and a real wake, not just config validation. Bundles also
+targets, with exactly `agent:main:main` and `agent:main:imajin-peer:` allowed
+prefixes. Stale main-only pinned bundles fail verification before apply.
+Peer-session admission grants no controller authority; workspace-only apply
+does not install runtime hooks. Verify sustained gateway startup through the
+launcher and real default/peer wakes, not just config validation. Bundles also
 declare `mcp.servers.imajin` disabled and credential-free; trusted host caller
 binding is still blocked. Follow the [MCP runbook](../ops/openclaw-mcp.md) before
 enabling a separately verified isolated one-agent OAuth profile. The org's native

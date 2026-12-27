@@ -88,7 +88,9 @@ See [first boot](agents/openclaw-first-boot.md#notification-wakes) for runtime
 setup; a workspace-only refresh does not install hooks.
 
 Keep `hooks.defaultSessionKey` and both notification targets at `agent:main:main`,
-with only that allowed prefix. Verify actual supervised startup as well as config
+with exactly `agent:main:main` and `agent:main:imajin-peer:` as allowed prefixes.
+Main-only pinned bundles fail verification before apply; workspace refresh does
+not install runtime hooks. Verify actual supervised startup as well as config
 validation. Generated `mcp.servers.imajin` is disabled and credential-free; no
 environment token or org toggle repairs the still-blocked runtime caller binding.
 See the [MCP runbook](ops/openclaw-mcp.md) for isolated-agent OAuth requirements.
@@ -159,9 +161,15 @@ See the [DB package](../packages/db/README.md) for metric limits.
 Kernel-owned listeners always use the DB-aware kernel liveness path. Independent
 HTTP listeners opt in through their ecosystem entry's `LIVENESS_PATH`, a
 loopback-relative path such as `/health`; undeclared apps and portless workers
-are not HTTP-probed or restarted by the watchdog. `PM2_ALERT_WEBHOOK_FILE`
-selects its protected webhook file; production post-deploy checks use the same
-file as cron. See [liveness operations](ops/DEPLOY-POSTURE.md#health-checks-and-liveness).
+are not HTTP-probed or restarted by the watchdog. Approved environment-specific
+kernel provisioning writes an independent vault-generated ops-events credential
+to `~/.config/imajin/pm2-ops-events-key.<scope>` (0600). Deploy and cron read that
+same protected file, not a bootstrap key, kernel env file or kernel-wide key.
+`IMAJIN_LIVENESS_CREDENTIAL_FILE` overrides only the path and must match in both.
+`PM2_ALERT_WEBHOOK_FILE` selects the protected fallback webhook file.
+Pending receipts remain visible warnings, not health failures; do not clear them.
+See [liveness operations](ops/DEPLOY-POSTURE.md#health-checks-and-liveness) for
+route-only custody, rotation and delivery limits.
 
 Use root SQL migrations through `scripts/migrate.mjs` or `scripts/migrate.sh`.
 Never use `drizzle-kit push`, reset a deployed database or delete migration rows.

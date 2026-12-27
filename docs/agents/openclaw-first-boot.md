@@ -53,9 +53,12 @@ Keep both rendered `plugins.entries.imajin.config.wsNotifications` and
 `agents.main.wsNotifications`: map mode does not inherit the top-level block.
 They select `connection:request-received` and `chat:message`, target
 `agent:main:main`, and set `sessionPerWake: false`. Merge the rendered top-level
-Gateway `hooks` block too; it permits only main-agent hooks with the main-session
-prefix. Keep `hooks.defaultSessionKey: "agent:main:main"` equal to both notification
-targets and the singleton `allowedSessionKeyPrefixes`. Omitting it makes core
+Gateway `hooks` block too; it permits only main-agent hooks. Keep
+`hooks.defaultSessionKey: "agent:main:main"` equal to both notification targets.
+`allowedSessionKeyPrefixes` must contain exactly `agent:main:main` and
+`agent:main:imajin-peer:` so controller-routed peer DMs can use isolated sessions.
+Missing, narrowed, duplicate, wrong-agent or broader lists fail verification;
+stale main-only pinned bundles are refused before apply. Omitting the default makes core
 choose `hook:<uuid>`, which the narrow policy rejects at gateway startup; do not
 widen the prefix policy to bypass this. Plugin hook tokens remain `store` / `default` SecretRefs.
 Core `hooks.token` is instead the whole `${NAME}` string, with NAME equal to
@@ -97,8 +100,10 @@ fail before launch; ambient token values are not a fallback. Core withholds this
 whole-template variable from its host exec children, not all plugin subprocesses.
 Confirm that the supervised gateway actually starts and stays running through
 the launcher: config validation can pass a block that core refuses at startup.
-Then send a DM and verify a wake in `agent:main:main`, subject to the compatible
-chat consumer below. Verify a real eligible connection-request notification
+Then verify a default notification wake in `agent:main:main` and, with a compatible
+plugin, a controller-routed peer DM in `agent:main:imajin-peer:<peer>`, subject to
+the compatible chat consumer below. The prefix list is admission configuration,
+not controller authority or proof of routing. Verify a real eligible connection-request notification
 reaches the agent socket, durable injection and admitted Gateway turn.
 Provision verification establishes configuration, not live delivery.
 The chat-message scope is forward-compatible configuration; its consumer
