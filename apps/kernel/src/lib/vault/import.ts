@@ -16,6 +16,7 @@ import { cloudflarePurpose, cloudflareZoneDid, isCloudflareImport, isCloudflareP
 import { requireCloudflareImportBinding, verifyCloudflareImportToken } from './cloudflare-import';
 import { issueGrant } from '@/src/lib/auth/grants';
 import { requireDeploymentReadBinding, validDeploymentReadMetadata, type DeploymentReadImport } from './deployment-read-binding';
+import { requireVaultBoxRecipient } from './box-recipient';
 
 const log = createLogger('kernel:vault:import');
 const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
@@ -166,6 +167,7 @@ export async function executeImportApproval(card: OperatorApprovalCard): Promise
     });
     if (expectedHash !== card.contentHash || !(await canExecuteImport(card.operatorDid, detail.ownerDid))) throw new Error('Unavailable');
     requireDeploymentReadBinding(detail);
+    await requireVaultBoxRecipient(detail.consumerDid, detail.ownerDid);
     await requireCloudflareImportBinding(detail);
     if (detail.cloudflare) {
       const [current] = await db.select({ status: operatorApprovals.status, contentHash: operatorApprovals.contentHash })
@@ -186,6 +188,7 @@ export async function executeImportApproval(card: OperatorApprovalCard): Promise
       if (stored?.status !== 'approved' || stored.contentHash !== expectedHash) throw new Error('Unavailable');
       if (!(await canExecuteImport(card.operatorDid, detail.ownerDid, tx))) throw new Error('Unavailable');
       requireDeploymentReadBinding(detail);
+      await requireVaultBoxRecipient(detail.consumerDid, detail.ownerDid, tx);
       phase = 'binding-check';
       await requireCloudflareImportBinding(detail, tx);
       phase = 'rotation-target';

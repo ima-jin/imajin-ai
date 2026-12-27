@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db, identities, tokens } from '@/src/db';
 import { eq, and, isNull, gt } from 'drizzle-orm';
 import { withLogger } from '@imajin/logger';
+import { boxIdentityActive } from '@/src/lib/auth/box-recipient-auth';
 
 /**
  * POST /api/validate
@@ -57,6 +58,10 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
         valid: false,
         error: 'Identity not found',
       });
+    }
+
+    if (!await boxIdentityActive(identity)) {
+      return NextResponse.json({ valid: false, error: 'Box recipient unavailable' });
     }
 
     return NextResponse.json({

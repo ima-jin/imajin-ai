@@ -11,7 +11,7 @@ vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 const h = vi.hoisted(() => ({
   db: null as unknown, auth: {} as Record<string, unknown>, seeds: [] as string[],
   vault: { version: 1, entries: [] } as VaultFile,
-  saveError: false, log: vi.fn(), publish: vi.fn(),
+  saveError: false, bootstrapTransport: false, log: vi.fn(), publish: vi.fn(),
 }));
 vi.mock('@/src/db', async () => ({
   ...await import('@/src/db/schemas/auth'), ...await import('@/src/db/schemas/registry'),
@@ -32,6 +32,8 @@ vi.mock('@imajin/bus', () => ({ publish: h.publish }));
 vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: vi.fn() }));
 vi.mock('@imajin/logger', () => ({
   createLogger: () => ({ debug: h.log, info: h.log, warn: h.log, error: h.log }),
+  withLogger: (_name: string, handler: (request: Request, context: unknown) => unknown) =>
+    (request: Request) => handler(request, { log: { debug: h.log, info: h.log, warn: h.log, error: h.log } }),
 }));
 vi.mock('@/src/lib/vault/vault-repository', () => ({
   getVaultRepository: () => ({
@@ -45,7 +47,7 @@ vi.mock('@/src/lib/vault/vault-repository', () => ({
 vi.mock('../did-connections', () => ({ getDidConnectionStates: vi.fn().mockResolvedValue(new Map()) }));
 
 import { canonicalize, crypto, generateKeypair } from '@imajin/auth';
-import { identities, identityMembers, attestations, channelLinks, delegationGrants, agentProvisions } from '@/src/db/schemas/auth';
+import { identities, identityMembers, attestations, channelLinks, delegationGrants, agentProvisions, challenges, tokens } from '@/src/db/schemas/auth';
 import { registryApps } from '@/src/db/schemas/registry';
 import { vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests } from '@/src/db/schemas/vault';
 import { POST as create, GET as list } from '@/app/auth/api/agents/instances/route';
@@ -65,8 +67,19 @@ import { controllersOf } from '../agent-controllers';
 import { mintSealedAgentIdentity } from '../agent-identity';
 import { POST as issueClaim } from '@/app/auth/api/agents/box-claims/route';
 import { POST as exchangeClaim } from '@/app/auth/api/agents/box-claims/exchange/route';
-import { POST as approveClaim } from '@/app/auth/api/agents/instances/[id]/claim/route';
-import { boxClaimContent, BOX_CLAIM_TTL_MS } from '../box-claim-contract';
+import { POST as approveClaim, DELETE as revokeClaim } from '@/app/auth/api/agents/instances/[id]/claim/route';
+import { boxClaimContent, BOX_CLAIM_TTL_MS, boxRecipientContent, boxClaimRevokeContent } from '../box-claim-contract';
+import { didFromPublicKey } from '../crypto';
+import { requireBoxRecipient } from '../box-claims';
+import { requireVaultBoxRecipient } from '@/src/lib/vault/box-recipient';
+import { POST as challengeRoute } from '@/app/auth/api/challenge/route';
+import { POST as authenticateRoute } from '@/app/auth/api/authenticate/route';
+import { POST as validateRoute } from '@/app/auth/api/validate/route';
+import { POST as fetchRoute } from '@/app/api/vault/delegation/grants/[grantId]/fetch/route';
+import { GET as grantsRoute } from '@/app/api/vault/delegation/grants/route';
+import { NextRequest } from 'next/server';
+import { authenticateBootstrapIdentity, loadFromVault } from '@imajin/auth';
+import { sealAndGrantStaticSecret } from '@/src/lib/vault';
 import { countersignedMessage } from '@/src/lib/notify/operator-countersign-fields';
 import { deriveXKeypairFromEd25519, unsealSecret, unwrapFieldKey } from '@imajin/vault-core';
 import { randomBytes } from 'node:crypto';
@@ -101,7 +114,7 @@ const OTHER = 'did:imajin:instance-other';
 const nodeKeys = generateKeypair();
 const humanKeys = generateKeypair();
 const tables = [identities, identityMembers, attestations, channelLinks, registryApps,
-  delegationGrants, agentProvisions, vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests, usageIncurred];
+  delegationGrants, agentProvisions, vaultDelegationGrants, vaultOwnerEnvelopes, vaultGrantRequests, usageIncurred, challenges, tokens];
 let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let responses: unknown[];
@@ -162,6 +175,7 @@ beforeEach(async () => {
   h.seeds = [];
   h.vault = { version: 1, entries: [] };
   h.saveError = false;
+  h.bootstrapTransport = false;
   h.publish.mockResolvedValue({});
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unexpected runtime RPC')));
   vi.stubEnv('AUTH_PRIVATE_KEY', nodeKeys.privateKey);
@@ -184,7 +198,7 @@ afterEach(async () => {
   const persisted = await Promise.all(tables.map(table => database.select().from(table)));
   const visible = JSON.stringify([responses, persisted, h.vault, h.log.mock.calls, h.publish.mock.calls]);
   expect(h.seeds.some(seed => visible.includes(seed)), 'Agent private material escaped custody').toBe(false);
-  expect(fetch).not.toHaveBeenCalled();
+  if (!h.bootstrapTransport) expect(fetch).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   _resetSealingCache();
@@ -504,16 +518,211 @@ describe('owner-box claim ceremony', () => {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': randomBytes(16).toString('hex') },
     body: JSON.stringify(body),
   });
-  async function fixture(overrides = {}) {
+  async function fixture(overrides = {}, recipientKeys?: ReturnType<typeof generateKeypair>) {
     const { instance } = await created(overrides);
     await database.update(identities).set({ publicKey: humanKeys.publicKey }).where(eq(identities.id, HUMAN));
     await database.insert(identityMembers).values({ identityDid: ORG, memberDid: HUMAN, role: 'owner', addedBy: HUMAN });
     const keys = box();
-    const response = await issueClaim(post({ instanceId: instance.instanceId, boxPublicKey: keys.publicKey }));
+    const recipient = recipientKeys ? recipientInput(instance.instanceId, keys.publicKey, recipientKeys) : undefined;
+    const response = await issueClaim(post({ instanceId: instance.instanceId, boxPublicKey: keys.publicKey, recipient }));
     expect(response.status).toBe(201);
     const claim = await json(response);
     return { instance, keys, claim };
   }
+  function recipientInput(instanceId: string, boxPublicKey: string, signer: ReturnType<typeof generateKeypair>) {
+    const did = didFromPublicKey(signer.publicKey);
+    return { did, publicKey: signer.publicKey,
+      proof: crypto.signSync(boxRecipientContent(instanceId, boxPublicKey, did, signer.publicKey), signer.privateKey) };
+  }
+  function revocation(instanceId: string, claimId: string, patch = {}) {
+    const decidedAt = new Date().toISOString();
+    return { claimId, decidedAt, operatorSignature: {
+      alg: 'ed25519', keyId: humanKeys.publicKey,
+      sig: crypto.signSync(countersignedMessage({
+        contentHash: boxClaimRevokeContent(instanceId, claimId, ORG), decision: 'approve', decidedAt,
+      }), humanKeys.privateKey),
+    }, ...patch };
+  }
+  async function recipientFixture(consume = true) {
+    const signer = generateKeypair();
+    const f = await fixture({}, signer);
+    const id = f.instance.instanceId;
+    expect((await approveClaim(post(approval(id, f.claim.code)), context(id))).status).toBe(200);
+    if (consume) expect((await exchangeClaim(post(exchangeBody(id, f.claim)))).status).toBe(200);
+    return { ...f, signer, did: didFromPublicKey(signer.publicKey) };
+  }
+  function authRequest(body: unknown) {
+    return new NextRequest('https://kernel.test/auth/api', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  }
+  async function recipientGrant(did: string, ownerDid = ORG, extra = {}) {
+    const secret = randomBytes(32).toString('hex');
+    h.seeds.push(secret);
+    const sealed = await sealAndGrantStaticSecret(`vault-imported-key:box_${randomBytes(8).toString('hex')}`, secret, {
+      principalDid: ownerDid, granteeDid: did, purpose: 'box-fixture', expiresAt: new Date(Date.now() + 60_000), ...extra,
+    });
+    return { id: sealed.grantId!, secret };
+  }
+  const grantContext = (grantId: string) => ({ params: Promise.resolve({ grantId }) });
+
+  it('registers only the locally generated public identity at owner signing, then authenticates and fetches as the box', async () => {
+    const signer = generateKeypair();
+    const { instance, claim } = await fixture({}, signer);
+    const did = didFromPublicKey(signer.publicKey);
+    expect(claim.recipientDid).toBe(did);
+    expect((await challengeRoute(authRequest({ id: did }))).status).toBe(404);
+    expect((await approveClaim(post(approval(instance.instanceId, claim.code)), context(instance.instanceId))).status).toBe(200);
+    expect((await challengeRoute(authRequest({ id: did }))).status).toBe(403);
+    const [identity] = await database.select().from(identities).where(eq(identities.id, did));
+    expect(identity).toMatchObject({ scope: 'actor', subtype: 'box', publicKey: signer.publicKey,
+      metadata: { instanceId: instance.instanceId, serviceOf: [ORG] }, handle: null, name: null });
+    expect(await database.select().from(identityMembers).where(eq(identityMembers.memberDid, did))).toEqual([]);
+    expect((await exchangeClaim(post(exchangeBody(instance.instanceId, claim)))).status).toBe(200);
+    expect(await requireBoxRecipient(did, ORG)).toMatchObject({ recipientDid: did, ownerDid: ORG, agentDid: instance.agentDid });
+    await expect(requireVaultBoxRecipient(did, ORG)).resolves.toMatchObject({ recipientDid: did, ownerDid: ORG });
+    const grant = await recipientGrant(did);
+    h.bootstrapTransport = true;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const req = new NextRequest(url, init);
+      if (url.endsWith('/api/challenge')) return challengeRoute(req);
+      if (url.endsWith('/api/authenticate')) return authenticateRoute(req);
+      const token = req.headers.get('authorization')?.slice(7);
+      const validated = await validateRoute(authRequest({ token }));
+      const result = await validated.json();
+      h.auth = result.valid ? { identity: result.identity } : { error: 'Invalid token', status: 401 };
+      if (url.includes('/delegation/grants?')) return grantsRoute(req);
+      if (url.endsWith('/fetch')) return fetchRoute(req, grantContext(grant.id));
+      throw new Error('Unexpected in-memory route');
+    }));
+    const token = await authenticateBootstrapIdentity('https://kernel.test/auth', { did, privateKey: signer.privateKey });
+    expect(await (await validateRoute(authRequest({ token }))).json()).toMatchObject({ valid: true, identity: { id: did, subtype: 'box' } });
+    const loaded = await loadFromVault({ authServiceUrl: 'https://kernel.test/auth', identity: { did, privateKey: signer.privateKey },
+      purpose: 'box-fixture', resolveGrantByPurpose: 'box-fixture', keys: [{ key: 'fixture', onMissing: 'fail' }] });
+    expect(loaded.values.fixture === grant.secret).toBe(true);
+    expect(loaded.acks.fixture).toBeDefined();
+    const issued = (await database.select().from(attestations)).find(row => row.type === 'instance.claim.issued')!;
+    expect(issued.payload).toMatchObject({ recipient: { did, publicKey: signer.publicKey } });
+    // Never record fetched values or bootstrap private keys in diagnostic arrays.
+    expect(JSON.stringify(h.log.mock.calls)).not.toContain(grant.secret);
+  });
+
+  it.each(['unclaimed', 'wrong-recipient', 'foreign-owner', 'expired', 'revoked-grant', 'destroyed', 'suspended'])(
+    'refuses box vault access at the %s boundary', async mode => {
+      const f = await recipientFixture(mode !== 'unclaimed');
+      h.auth = { identity: { id: f.did, scope: 'actor', subtype: 'box' } };
+      const grant = await recipientGrant(mode === 'wrong-recipient' ? f.instance.agentDid : f.did,
+        mode === 'foreign-owner' ? OTHER : ORG);
+      if (mode === 'expired') await database.update(vaultDelegationGrants).set({ expiresAt: new Date(0) }).where(eq(vaultDelegationGrants.id, grant.id));
+      if (mode === 'revoked-grant') await database.update(vaultDelegationGrants).set({ status: 'revoked' }).where(eq(vaultDelegationGrants.id, grant.id));
+      if (mode === 'destroyed') await change(f.instance.instanceId, 'destroy', 403);
+      if (mode === 'destroyed') {
+        h.auth = { identity: { id: HUMAN, actingAs: ORG, actingAsRole: 'owner' } };
+        await change(f.instance.instanceId, 'destroy');
+        h.auth = { identity: { id: f.did, scope: 'actor', subtype: 'box' } };
+      }
+      if (mode === 'suspended') await database.update(identities).set({ suspendedAt: new Date() }).where(eq(identities.id, f.did));
+      const response = await fetchRoute(post({}), grantContext(grant.id));
+      expect(response.status).toBe(mode === 'wrong-recipient' ? 404 : 403);
+      expect(await response.text()).not.toContain(grant.secret);
+      if (mode === 'foreign-owner') {
+        await expect(requireVaultBoxRecipient(f.did, OTHER)).rejects.toThrow();
+        expect(await (await grantsRoute(new Request('https://kernel.test/api/vault/delegation/grants'))).json()).toEqual({ grants: [] });
+      }
+    });
+
+  it('revokes a consumed claim with owner proof, retaining every row and invalidating existing bootstrap tokens', async () => {
+    const f = await recipientFixture();
+    const challenge = await (await challengeRoute(authRequest({ id: f.did }))).json();
+    const body = { id: f.did, challengeId: challenge.challengeId, signature: crypto.signSync(challenge.challenge, f.signer.privateKey) };
+    const authenticated = await authenticateRoute(authRequest(body));
+    expect(authenticated.status).toBe(200);
+    const { token } = await authenticated.json();
+    const before = await database.select().from(attestations);
+    const revoke = () => revokeClaim(post(revocation(f.instance.instanceId, f.claim.claimId)), context(f.instance.instanceId));
+    expect((await revoke()).status).toBe(200);
+    expect((await revoke()).status).toBe(200);
+    const after = await database.select().from(attestations);
+    expect(after).toHaveLength(before.length + 1);
+    for (const row of before) expect(after).toContainEqual(row);
+    const row = after.find(row => row.type === 'instance.claim.revoked')!;
+    expect(crypto.verifySync(row.signature, canonicalize({
+      subject_did: row.subjectDid, type: row.type, context_id: row.contextId,
+      context_type: row.contextType, payload: row.payload, issued_at: row.issuedAt.getTime(),
+    }), nodeKeys.publicKey)).toBe(true);
+    expect(await boxClaimState(f.instance.instanceId, ORG, f.instance.agentDid)).toBe('unclaimed');
+    expect((await challengeRoute(authRequest({ id: f.did }))).status).toBe(403);
+    expect((await authenticateRoute(authRequest(body))).status).toBe(403);
+    expect(await (await validateRoute(authRequest({ token }))).json()).toMatchObject({ valid: false });
+    await expect(requireBoxRecipient(f.did)).rejects.toMatchObject({ status: 403 });
+    await expect(requireVaultBoxRecipient(f.did, ORG)).rejects.toMatchObject({ status: 403 });
+    h.auth = { identity: { id: f.did, subtype: 'box' } };
+    const grant = await recipientGrant(f.did);
+    expect((await fetchRoute(post({}), grantContext(grant.id))).status).toBe(403);
+    expect(ceremonyAttestationRejection('instance.claim.revoked')).toContain('instance ceremony');
+  });
+
+  it('revocation before exchange prevents consumption and reissuance', async () => {
+    const f = await recipientFixture(false);
+    expect((await revokeClaim(post(revocation(f.instance.instanceId, f.claim.claimId)), context(f.instance.instanceId))).status).toBe(200);
+    expect((await exchangeClaim(post(exchangeBody(f.instance.instanceId, f.claim)))).status).toBe(403);
+    expect((await issueClaim(post({ instanceId: f.instance.instanceId, boxPublicKey: f.keys.publicKey }))).status).toBe(403);
+    expect((await approveClaim(post(approval(f.instance.instanceId, f.claim.code)), context(f.instance.instanceId))).status).toBe(403);
+  });
+
+  it.each(['personal', 'foreign', 'admin', 'removed', 'restricted', 'agent'])('refuses %s context for recipient approval and revocation', async mode => {
+    const signer = generateKeypair();
+    const f = await fixture({}, signer);
+    if (mode === 'personal') h.auth = { identity: { id: HUMAN, subtype: 'human' } };
+    if (mode === 'foreign') h.auth = { identity: { id: HUMAN, actingAs: OTHER, actingAsRole: 'owner' } };
+    if (mode === 'admin') await database.update(identityMembers).set({ role: 'admin' });
+    if (mode === 'removed') await database.update(identityMembers).set({ removedAt: new Date() });
+    if (mode === 'restricted') await database.update(identityMembers).set({ allowedServices: ['vault'] });
+    if (mode === 'agent') h.auth = { identity: { id: f.instance.agentDid, subtype: 'agent', actingFor: ORG } };
+    const expected = ['personal', 'foreign'].includes(mode) ? 404 : 403;
+    expect((await approveClaim(post(approval(f.instance.instanceId, f.claim.code)), context(f.instance.instanceId))).status).toBe(expected);
+    expect((await revokeClaim(post(revocation(f.instance.instanceId, f.claim.claimId)), context(f.instance.instanceId))).status).toBe(expected);
+    expect(await database.select().from(identities).where(eq(identities.id, didFromPublicKey(signer.publicKey)))).toEqual([]);
+  });
+
+  it.each(['did', 'publicKey', 'proof', 'foreign-instance', 'foreign-delivery', 'extra', 'null'])('refuses invalid recipient %s without registration', async mode => {
+    const f = await fixture();
+    const signer = generateKeypair();
+    const recipient = recipientInput(f.instance.instanceId, f.keys.publicKey, signer);
+    if (mode === 'did') recipient.did = didFromPublicKey(generateKeypair().publicKey);
+    if (mode === 'publicKey') recipient.publicKey = 'invalid';
+    if (mode === 'proof') recipient.proof = '0'.repeat(128);
+    if (mode === 'foreign-instance') recipient.proof = recipientInput('inst_foreign', f.keys.publicKey, signer).proof;
+    if (mode === 'foreign-delivery') recipient.proof = recipientInput(f.instance.instanceId, box().publicKey, signer).proof;
+    const input = mode === 'extra' ? { ...recipient, privateKey: 'forbidden' } : recipient;
+    const response = await issueClaim(post({ instanceId: f.instance.instanceId, boxPublicKey: f.keys.publicKey,
+      recipient: mode === 'null' ? null : input }));
+    expect(response.status).toBe(['extra', 'publicKey', 'null'].includes(mode) ? 400 : 403);
+  });
+
+  it('refuses an existing recipient identity, rolling back approval rather than taking over its key', async () => {
+    const signer = generateKeypair();
+    const f = await fixture({}, signer);
+    const did = didFromPublicKey(signer.publicKey);
+    await database.insert(identities).values({ id: did, publicKey: signer.publicKey, scope: 'actor', subtype: 'human' });
+    expect((await approveClaim(post(approval(f.instance.instanceId, f.claim.code)), context(f.instance.instanceId))).status).toBe(409);
+    expect((await database.select().from(attestations)).some(row => row.type === 'instance.claim.approved')).toBe(false);
+  });
+
+  it('refuses invalid bootstrap signatures, replay, expired challenges and recipient history tampering', async () => {
+    const f = await recipientFixture();
+    const proof = await (await challengeRoute(authRequest({ id: f.did }))).json();
+    const body = { id: f.did, challengeId: proof.challengeId, signature: crypto.signSync(proof.challenge, f.signer.privateKey) };
+    expect((await authenticateRoute(authRequest({ ...body, signature: crypto.signSync(proof.challenge, humanKeys.privateKey) }))).status).toBe(401);
+    expect((await authenticateRoute(authRequest(body))).status).toBe(200);
+    expect((await authenticateRoute(authRequest(body))).status).toBe(400);
+    const expired = await (await challengeRoute(authRequest({ id: f.did }))).json();
+    await database.update(challenges).set({ expiresAt: new Date(0) });
+    expect((await authenticateRoute(authRequest({ id: f.did, challengeId: expired.challengeId,
+      signature: crypto.signSync(expired.challenge, f.signer.privateKey) }))).status).toBe(400);
+    const [approval] = (await database.select().from(attestations)).filter(row => row.type === 'instance.claim.approved');
+    await database.update(attestations).set({ signature: 'invalid' }).where(eq(attestations.id, approval.id));
+    expect((await challengeRoute(authRequest({ id: f.did }))).status).toBe(403);
+  });
   function approval(instanceId: string, code: string, patch = {}) {
     const decidedAt = new Date(Date.now()).toISOString();
     return { code, decidedAt, operatorSignature: {
