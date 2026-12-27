@@ -32,7 +32,7 @@ printf 'pm2 install %s\n' "$MODULE"
 for (( i=0; i<${#SETTINGS[@]}; i+=2 )); do
   printf 'pm2 set pm2-logrotate:%s %q\n' "${SETTINGS[i]}" "${SETTINGS[i+1]}"
 done
-printf 'pm2 save\n'
+printf 'pm2 restart pm2-logrotate\npm2 save\n'
 [[ "$MODE" == --apply ]] || exit 0
 
 die() { printf 'setup-pm2-logrotate: %s\n' "$1" >&2; exit 1; }

@@ -203,9 +203,7 @@ The workflows save process state and run `scripts/assert-pm2-listeners.sh` to es
 
 Each ecosystem app has an explicit shutdown timeout. Do not shorten it to PM2's default or use an npm wrapper to work around a stale invocation.
 
-## PM2 restart and stopped-service checks
-
-### PM2 log rotation (ProLiant, operator-only)
+## PM2 log rotation (ProLiant, operator-only)
 
 Use **pm2-logrotate 3.0.1**, installed by
 `scripts/setup-pm2-logrotate.sh`. No deploy hook installs it automatically.
@@ -322,6 +320,8 @@ Exact one-time operator steps on the host (no manual production pull):
 
 Offline regression checks (fake PM2, no host connection):
 `pnpm --silent test:agent scripts/__tests__/setup-pm2-logrotate.test.mjs`.
+
+## PM2 restart and stopped-service checks
 
 `scripts/check-pm2-restarts.sh` compares restart counters within a sliding window and reports crash loops. `scripts/check-pm2-status.sh` reports parked errored/stopped declared apps, respecting intentional stops and one-shot policy. `scripts/pm2-health-check.sh` runs the install preflight and both checks with the worst exit result.
 

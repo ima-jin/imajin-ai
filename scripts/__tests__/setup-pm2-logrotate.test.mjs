@@ -112,6 +112,7 @@ describe('operator-only PM2 rotation setup', () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('pm2 install pm2-logrotate@3.0.1');
     expect(result.stdout).toContain('max_size 50M');
+    expect(result.stdout).toContain('pm2 restart pm2-logrotate\npm2 save');
     expect(calls()).toEqual([]);
     expect(existsSync(archive)).toBe(false);
     expect(existsSync(join(pm2Home, '.imajin-logrotate.lock'))).toBe(false);
