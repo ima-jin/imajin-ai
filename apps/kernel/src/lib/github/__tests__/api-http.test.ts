@@ -92,6 +92,19 @@ describe('generic GitHub API transport', () => {
     expect(logger).not.toHaveBeenCalled();
     logger.mockRestore();
   });
+  it('streams a fragmented short REST response without waiting for the guard tail to fill', async () => {
+    const token = randomBytes(32).toString('hex');
+    const chunks = ['{"number":', '1', '}'];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks.shift();
+        if (chunk === undefined) controller.close();
+        else controller.enqueue(Buffer.from(chunk));
+      },
+    }), { headers: { 'Content-Type': 'application/json' } })));
+    const req = request();
+    expect(await (await fetchGithubApi(req, target(req), token)).json()).toEqual({ number: 1 });
+  });
 });
 
 describe('GraphQL write provenance', () => {

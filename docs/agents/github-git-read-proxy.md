@@ -265,6 +265,29 @@ If multiple live bindings match, select one with `X-Imajin-Grant-Id`.
 `X-Acting-For` can additionally narrow the granting owner. Neither selector
 creates authority or overrides a consent-bound owner.
 
+### Route and protocol regression checks
+
+From the repository root, run:
+
+```sh
+pnpm exec vitest run apps/kernel/src/lib/github/__tests__/write-proxy.integration.test.ts apps/kernel/src/lib/github/__tests__/git-http.test.ts apps/kernel/src/lib/github/__tests__/api-http.test.ts apps/kernel/src/lib/github/__tests__/git-cli.test.ts apps/kernel/src/lib/github/__tests__/api-cli.test.ts
+```
+
+The integration matrix exercises the real route, authority, PAT lookup, audit
+and transport code for push discovery/upload, REST PR creation/comments and
+GraphQL enqueue. Storage, grant introspection and signing are boundary doubles;
+GitHub fixtures decide success versus a read-only PAT's 403. Tests assert the
+agent DID, grant ID, PAT label, repository and operation in signed-record inputs,
+and refusal before custody/upstream access after revocation. Transport regressions
+cover raw/base64/Basic credential reflections across chunks and short fragmented
+responses completing without a stall.
+
+The CLI tests run stock git and gh through the loopback and kernel HTTP boundaries
+with synthetic GitHub responses and plugin-only credential delivery. They do not
+prove deployed credentials or permissions. No GitHub PAT or Imajin JWT is supplied
+to those CLI processes. Perform live checks only after merge with operator-created
+grants and the installed private plugin channel; never hand a JWT to gh/git.
+
 ## One-time box setup for stock gh and git
 
 Box setup installs local routing; operator grants and agent self-consent remain required.

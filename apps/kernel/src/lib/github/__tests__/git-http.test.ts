@@ -109,9 +109,13 @@ describe('sealed credential upstream transport', () => {
     expect(JSON.stringify([...response.headers])).not.toContain(token);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
-  it.each([false, true])('rejects reflected credentials even split across chunks (encoded %s)', async encoded => {
+  it.each(['raw', 'base64', 'basic'] as const)('rejects %s credential reflections even split across chunks', async form => {
     const token = randomBytes(32).toString('hex');
-    const reflected = encoded ? Buffer.from(`x-access-token:${token}`).toString('base64') : token;
+    const reflected = {
+      raw: token,
+      base64: Buffer.from(token).toString('base64'),
+      basic: Buffer.from(`x-access-token:${token}`).toString('base64'),
+    }[form];
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(Buffer.from(reflected.slice(0, 10)));
@@ -129,6 +133,19 @@ describe('sealed credential upstream transport', () => {
     expect(await (await fetchGitRead(request(), target(), token)).text()).not.toContain(token);
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(token, { headers: { 'Content-Type': token } })));
     expect((await fetchGitRead(request(), target(), token)).status).toBe(502);
+  });
+  it.each([4, 256])('finishes a %s-byte response delivered one byte at a time without stalling', async size => {
+    const token = randomBytes(32).toString('hex');
+    const bytes = Buffer.alloc(size, 0);
+    let offset = 0;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset === bytes.length) controller.close();
+        else controller.enqueue(bytes.subarray(offset, ++offset));
+      },
+    }), { headers: { 'Content-Type': advertisement } })));
+    const response = await fetchGitRead(request(), target(), token);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
   });
   it('sanitizes pack stream errors and propagates consumer cancellation upstream', async () => {
     const token = randomBytes(32).toString('hex');
