@@ -15,6 +15,7 @@ import GrantScopePicker, { readGrantConnectionPins, type GrantConnectionChoice }
 import FirstGrantForm, { type GrantAudience } from './first-grant-form';
 import AgentConnections, { type AgentConnectionsData } from './agent-connections';
 import GrantCapabilityConnection from './grant-capability-connection';
+import GithubGrantPin from './github-grant-pin';
 import { MyAgentsPanel } from '@/app/jin/my-agents-panel';
 import { EmployeeRebind } from './employee-rebind';
 import OwnerBinding from './owner-binding';
@@ -363,6 +364,17 @@ function GrantCard({
       {Object.entries(grant.connectionPins ?? {}).map(([provider, slot]) => (
         <p key={provider} className="text-xs text-gray-400 break-all">Pinned {provider} slot: {slot}</p>
       ))}
+      <GithubGrantPin
+        audience={grant.audience}
+        connectionPins={grant.connectionPins}
+        capability={[...activeCapabilities].find(capability => capability.startsWith('github:'))}
+        connections={connections}
+        disabled={!canAct || !!actionLoading}
+        onRepair={pins => {
+          const capability = [...activeCapabilities].find(capability => capability.startsWith('github:'));
+          if (capability) onPinCapability(grant.grantId, capability, pins);
+        }}
+      />
       {expiryWarning && <p role="alert" className="text-xs text-amber-400">{expiryWarning}</p>}
       <div className="flex flex-wrap gap-1.5">
         {grant.capabilities.map((cap) => (

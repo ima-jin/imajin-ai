@@ -208,7 +208,8 @@ describe('organization grant acceptance (#2997)', () => {
   it('cryptographically binds provider pins in issued and capability-added events', async () => {
     const connectionPins = { github: 'artifact' };
     const response = await issue(request('POST', { body: {
-      agentDid: AGENT, capabilities: ['github:read'], audience: { type: 'all' }, connectionPins,
+      agentDid: AGENT, capabilities: ['github:read'],
+      audience: { type: 'dids', values: ['did:imajin:github-connection:artifact'] }, connectionPins,
     } }));
     expect(response.status).toBe(201);
     const { grant } = await response.json();

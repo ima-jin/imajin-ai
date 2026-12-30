@@ -153,6 +153,14 @@ primary fallback. Unpinned grants retain their existing selection behavior. Gran
 issuance/capability-add signs the pin with the lifecycle event; bootstrap authority
 is unchanged. The `/auth/agents` shared scope picker reads only non-secret choices
 from `/auth/api/grants/connections` under the verified acting grant principal.
+For GitHub token grants, the exact credential audience is the source of truth:
+`githubGrantPinError` in `github/grant-pin.ts` refuses a conflicting pin on
+issuance and capability updates, without rewriting the audience or credential kind.
+The first-grant picker submits a matching audience/pin pair. Existing mismatches
+are visible on `/auth/agents`; **Use audience slot** repairs the pin through the
+same owner-authenticated, signed update rail. To target another slot, issue a new
+credential-bound grant instead. Unbound or ambiguous audiences require reissuance;
+they are never converted into a guessed OAuth, PAT or installation authority.
 
 For app-hosted connectors, use `/connections/api/upstreams` to declare targets on
 the existing app registration, `/connections/api/upstreams/connection` for personal

@@ -19,6 +19,18 @@ const pickScopes = (scopes: string[]) => {
 };
 
 describe('credential audience issuance', () => {
+  it.each([human, org])('refuses inconsistent credential metadata for $name', grantor => {
+    const onIssue = vi.fn();
+    render(<FirstGrantForm agentLabel="agent" grantor={grantor} submitting={false}
+      connections={[{ ...credential('github-connection'), slot: 'artifactads' }]} onIssue={onIssue} />);
+    const form = pickScopes(['github:read']);
+    fireEvent.change(screen.getByLabelText('GitHub credential audience for agent'), {
+      target: { value: 'did:imajin:github-connection:primary' },
+    });
+    fireEvent.submit(form);
+    expect(onIssue).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('disagrees with audience slot primary');
+  });
   it('lists sealed PAT labels without asking the owner to type an audience DID', () => {
     const onIssue = vi.fn();
     const connections = ['repo-writer', 'workflow-writer'].map(slot => ({
