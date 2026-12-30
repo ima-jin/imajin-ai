@@ -205,7 +205,7 @@ Each ecosystem app has an explicit shutdown timeout. Do not shorten it to PM2's 
 
 ## PM2 log rotation (ProLiant, operator-only)
 
-Use **pm2-logrotate 3.0.1**, installed by
+Use **pm2-logrotate**, pinned and installed by
 `scripts/setup-pm2-logrotate.sh`. No deploy hook installs it automatically.
 Run once **after merge and the approved deployment**, as `jin`, for the shared
 `PM2_HOME=/home/jin/.pm2` daemon, not once per environment. Never run this from
@@ -224,7 +224,7 @@ PM2's own size-checked daemon logs. It has no prefix-only filter.
 Unregistered/orphan files are not automatically rotated; inventory them
 separately rather than deleting incident evidence.
 
-**First rotation preserves the 2026-12-25 20:40–21:30 UTC incident.**
+**First rotation preserves the incident window recorded in the deployment PR.**
 Before even installing the module (which can immediately begin rotating),
 the script stops only an existing rotation module and gzip-copies every
 `prod-*.log*` / `dev-*.log*` file, including existing rotations, into owner-only
@@ -279,11 +279,21 @@ Exact one-time operator steps on the host (no manual production pull):
    Every command must exit 0. Snapshot includes `prod-jin-out.log.gz` and
    `prod-jin-error.log.gz`; retain both. In the protected host session, confirm
    the UTC incident window exists without displaying potentially sensitive
-   log lines (adapt only the timestamp matcher if the log format differs):
+   log lines. Set `INCIDENT_DATE`, `INCIDENT_START_UTC` and `INCIDENT_END_UTC`
+   from the reviewed PR's incident window (UTC date and `HH:MM:SS` bounds).
+   Adapt only the timestamp matcher if the log format differs:
 
    ```bash
+   : "${INCIDENT_DATE:?Set the UTC incident date from the reviewed PR}"
+   : "${INCIDENT_START_UTC:?Set the UTC start time from the reviewed PR}"
+   : "${INCIDENT_END_UTC:?Set the UTC end time from the reviewed PR}"
    gzip -cd /home/jin/.pm2/incident-3764/prod-jin-out.log.gz |
-     awk '/2026-12-25[T ](20:(4[0-9]|5[0-9])|21:([0-2][0-9]|30)):/ {n++} END {print "incident-window lines:", n+0; exit !(n>0)}'
+     awk -v day="$INCIDENT_DATE" -v start="$INCIDENT_START_UTC" -v end="$INCIDENT_END_UTC" '
+       index($0, day) {
+         clock = substr($0, index($0, day) + length(day) + 1, 8)
+         if (clock >= start && clock <= end) n++
+       }
+       END {print "incident-window lines:", n+0; exit !(n>0)}'
    ```
 
    Exit 0 and a nonzero count establish the held window. If absent, keep all

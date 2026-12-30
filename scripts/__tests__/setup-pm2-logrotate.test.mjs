@@ -244,16 +244,31 @@ describe('operator-only PM2 rotation setup', () => {
     expect(existsSync(join(archive, 'SHA256SUMS'))).toBe(true);
   });
 
+  it('counts only the configured UTC incident window using the runbook command', () => {
+    const docs = readFileSync(join(root, 'deploy/README.md'), 'utf8');
+    const program = docs.split(`awk -v day="$INCIDENT_DATE" -v start="$INCIDENT_START_UTC" -v end="$INCIDENT_END_UTC" '`)[1].split("'")[0];
+    const args = ['-v', 'day=2026-12-25', '-v', 'start=20:40:00', '-v', 'end=21:30:59', program];
+    const outside = '2026-12-25T20:39:59Z before\n2026-12-25T21:31:00Z after\n2026-12-26T20:45:00Z other day\n';
+    const found = spawnSync('awk', args, { input: outside + incident, encoding: 'utf8' });
+    expect(found.status).toBe(0);
+    expect(found.stdout.trim()).toBe('incident-window lines: 2');
+    const absent = spawnSync('awk', args, { input: outside, encoding: 'utf8' });
+    expect(absent.status).toBe(1);
+    expect(absent.stdout.trim()).toBe('incident-window lines: 0');
+  });
+
   it('documents exact reproducible operator commands and the incident hold outside retention', () => {
     const docs = readFileSync(join(root, 'deploy/README.md'), 'utf8');
     for (const required of [
       'bash scripts/setup-pm2-logrotate.sh --dry-run',
       'bash scripts/setup-pm2-logrotate.sh --apply',
-      '2026-12-25 20:40–21:30 UTC', 'outside automatic retention',
+      'incident window recorded in the deployment PR', 'outside automatic retention',
+      'INCIDENT_DATE', 'INCIDENT_START_UTC', 'INCIDENT_END_UTC',
       '50 MiB', '30 seconds', '14 rotated archives',
       'midnight in the host', 'under-50-MiB dev log',
       'sha256sum --check --status SHA256SUMS',
     ]) expect(docs).toContain(required);
     for (const [key, value] of policy) expect(docs).toContain(`${key}=${value}`);
+    expect(docs).not.toMatch(/\bv\d+\.\d+(?:\.\d+)?\b|(?:issues|pull)\/\d+|#\d{3,}|\b\d{4}-\d{2}-\d{2}\b/);
   });
 });
