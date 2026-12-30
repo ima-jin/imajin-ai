@@ -51,6 +51,12 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -64,14 +70,29 @@ jobs:
           git -C dfos fetch --depth 1 origin 0d09b39c3079b7c9f25f0845fd6c2a63db9a67cd
           git -C dfos checkout --detach FETCH_HEAD
 
+      - name: Start mounted relay transport
+        env:
+          CONFORMANCE_TARGET_URL: ${{ github.event.inputs.relay_url || 'https://dev-registry.imajin.ai/relay' }}
+        run: |
+          export CONFORMANCE_PROXY_ENV="$RUNNER_TEMP/relay-conformance.env"
+          node scripts/relay-conformance-proxy.mjs > "$RUNNER_TEMP/relay-conformance-proxy.log" 2>&1 &
+          PROXY_PID=$!
+          for attempt in $(seq 1 30); do
+            if [ -s "$CONFORMANCE_PROXY_ENV" ]; then
+              cat "$CONFORMANCE_PROXY_ENV" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            kill -0 "$PROXY_PID" || exit 1
+            sleep 1
+          done
+          exit 1
+
       - name: Run conformance tests
         id: suite
         # Conformance suite moved to its own Go module: packages/relay-conformance
         # (was packages/dfos-web-relay/conformance — that path is now empty and
         # silently passed zero tests).
         working-directory: dfos/packages/relay-conformance
-        env:
-          RELAY_URL: ${{ github.event.inputs.relay_url || 'https://dev-registry.imajin.ai/relay' }}
         run: |
           echo "🔍 Testing relay at: $RELAY_URL"
           # Preserve Go's status even for a panic/build failure after some passes.
@@ -135,5 +156,5 @@ jobs:
             await github.rest.issues.createComment({
               ...context.repo,
               issue_number: 3689,
-              body: `DFOS relay conformance is red.\n\n${summary}\n\n[Run and job summary](${url})\n\n@imajin-jin please investigate; no failures are expected by #3689.`,
+              body: `DFOS relay conformance is red.\n\n${summary}\n\n[Run and job summary](${url})\n\n@imajin-jin please investigate; compare failures with the explicit expected-test list in #3689.`,
             });

@@ -18,7 +18,11 @@ describe('DFOS 0.55.0 post-deploy conformance contract', () => {
     expect(workflow.on.workflow_run).toEqual({ workflows: ['Deploy to Dev'], types: ['completed'], branches: ['main'] });
     expect(job.if).toContain("github.event.workflow_run.conclusion == 'success'");
     expect(run['working-directory']).toBe('dfos/packages/relay-conformance');
-    expect(run.env.RELAY_URL).toContain('https://dev-registry.imajin.ai/relay');
+    const transport = job.steps.find(step => step.name === 'Start mounted relay transport');
+    expect(transport.env.CONFORMANCE_TARGET_URL).toContain('https://dev-registry.imajin.ai/relay');
+    expect(transport.run).toContain('node scripts/relay-conformance-proxy.mjs');
+    expect(transport.run).toContain('>> "$GITHUB_ENV"');
+    expect(run.env).toBeUndefined();
   });
 
   it.each([

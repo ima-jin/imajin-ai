@@ -1,93 +1,29 @@
-# Relay writes: DFOS proofs for attested peers (#2132)
+# Relay write admission
 
-## Background
+## Ruling
 
-`apps/kernel/src/lib/registry/relay/auth.ts` gates every relay write
-(`POST`/`PUT`/`PATCH`/`DELETE` on `/registry/relay/*`) behind `@imajin/auth`'s
-`requireAuth` — a verified Imajin session cookie or `Authorization: Bearer
-<imajin-token>`. That left the DFOS protocol's own signed-request scheme,
-`Authorization: DFOS <proof>`, unrecognized: any non-Imajin DFOS peer got a
-401 before the relay ever saw the request (#454, tracked and deferred; the
-gap surfaced concretely as 79/80 DFOS relay-conformance failures, #2132).
+DECISION ruled a — Ryan, 2026-12-19. The relay admits self-certifying DFOS operations (the operation's own JWS signature verifies) without an Imajin session, matching the advertised `ingestion: open`. Abuse control moves to the admission policy (rate limits, size bounds), with a security pass before it ships. The conformance suite stays as written and should go green.
 
-## Ruling (2026-09-26)
+The [ruling on #3689](https://github.com/ima-jin/imajin-ai/issues/3689#issuecomment-7876549538) supersedes the earlier attested-peer-only operation-deposit restriction. The legacy attested-peer JWT and Imajin session/Bearer adapters remain available; they do not exempt an operation from its own signature and chain-permission checks.
 
-Relay writes accept `Authorization: DFOS <proof>`, verified per protocol
-0.2.0, **for attested peers only**. The admission gate is expressed as an
-attestation, not a config file or allow-list table — dark-forest default: a
-cryptographically valid proof alone does not admit a peer. Imajin
-Bearer/session stays as an additional accepted scheme, unchanged. Open
-admission of any valid DFOS DID (no attestation gate) is explicitly
-deferred.
+## Write boundary and Security pass
 
-## Design
+- Only credential-free `POST /proof/v1/operations` bypasses Imajin session auth. Upstream 0.55 verifies each operation's own JWS, key role, chain linkage and permissions before committing verified state. Anonymous deposit never acquires an Imajin identity or trusts `x-acting-as` / `x-imajin-relay-writer`.
+- Native `DFOS` API-AUTH identity proofs reach the upstream verifier only on operation ingestion and `PUT /content/:contentId/blob/:operationCID`. An unverified `typ` dispatches to a verifier; it is not an admission decision. Blob upload still requires a current auth-key signature, exact request binding and operation-signer/delegated resource authority. Anonymous blobs remain 401.
+- All other mutating routes and verbs retain `authorizeRelayWrite` / `requireAuth`. Presented Imajin or legacy JWT credentials still fail closed; no failed delegation or invalid credential falls back to anonymous deposit. Authenticated audit attribution uses `resolveActingDid`, including organization context. Client-supplied writer headers are always stripped.
+- Requests to both write endpoints consume process-local global (3,000/minute) and IP (1,200/minute) budgets before auth, body reads or relay initialization. Global admission is checked before creating per-IP limiter entries. The upstream `admissionPolicy` adds a shared 3,000-operation-submission/minute budget, independent of newly minted DIDs. Proxy limits return 429 with `Retry-After`; upstream policy refusal returns 403. The canonical `@imajin/config` limiter owns expiry. Limits are per process, not a durable fleet-wide quota; the global budget remains effective even if a client can influence a forwarded IP. Operators should enforce edge connection/bandwidth limits too.
+- Upstream caps request bodies at **16 MiB**, checking declared length and actual streamed bytes, and operation batches at **1–100 strings** before JWS work. Oversized requests return 413; malformed JSON/shape returns 400. No credential bypasses these caps.
+- Replay: identical signed operations are content-addressed duplicates, not new verified log entries. API-AUTH writes require a fresh `jti`; repeated proofs return 409. Method, configured authority, relay-local target, body hash, timestamp and current auth key remain bound. The default replay cache is process-local; multiple workers require a shared replay store before claiming fleet-wide replay protection. Legacy JWT freshness/audience and peer-attestation checks are unchanged; they are not request-bound API-AUTH.
+- Attacker scope: a stranger can publish new self-owned identities, signed operations on chains it controls, and valid public credentials/countersignatures. This does not mint an Imajin session, membership, delegation or mailbox authority, nor grant access to another owner's private blobs. Upstream's raw pending-operation buffer can retain dependency-missing envelopes before their signer is resolvable; those are not verified state and remain a storage/verification-load risk within the request limits. This change adds no row deletion or schema changes. Outbound gossip to `relay.dfos.com` remains paused.
 
-- **Scheme detection** (`apps/kernel/src/lib/registry/relay/auth.ts`):
-  `authorizeRelayWrite` inspects `Authorization` first. A `DFOS <proof>`
-  value is authoritative — it is verified on its own terms and never falls
-  through to `requireAuth`. Any other scheme (or none) is unaffected;
-  `requireAuth`'s semantics are untouched (`packages/auth/src/require-auth.ts`
-  is not modified by this change).
-- **Proof verification**
-  (`apps/kernel/src/lib/registry/relay/dfos-write-auth.ts`): `<proof>` is a
-  DFOS auth-token JWT (`iss`/`sub`/`aud`/`exp`/`iat`). DFOS protocol 0.55
-  dropped the upstream auth-token wrapper, so
-  `apps/kernel/src/lib/registry/relay/legacy-auth-token.ts` keeps these
-  claim semantics over `@metalabel/dfos-protocol/crypto`'s `verifyJwt`;
-  #3307 retains this adapter for the compatibility reasons below.
-  The JWS `kid` header (`did:dfos:xxx#key_yyy`) names the signer; the
-  signer's current auth key is resolved from this relay's own `RelayStore`
-  (`getIdentityChain`) and passed to that local `verifyAuthToken` along with this relay's own DFOS DID as the expected
-  audience. Any failure — malformed token, unknown signer, bad signature,
-  wrong audience, expired — is a 401 `invalid_proof`, independent of
-  attestation status.
-- **Admission gate** (`apps/kernel/src/lib/registry/relay/peer-attestations.ts`):
-  a verified proof's peer DID must additionally hold a live (unrevoked,
-  unexpired) `relay.peer` attestation issued by this node's own identity
-  (`packages/auth/src/types/attestation.ts`). No attestation → 403
-  `peer_not_attested`. Lookups are cached in-process for 30s
-  (`RELAY_PEER_ATTESTATION_CACHE_TTL_MS`) so an admitted peer's steady-state
-  writes don't each cost a DB round trip; a revoke is visible to new checks
-  immediately and to cached ones within that window.
-- **Admit / revoke path**: no UI, no config file — an operator runs
-  `npx tsx scripts/relay-peer-admit.ts <peerDid>` /
-  `npx tsx scripts/relay-peer-revoke.ts <peerDid>` against the target
-  kernel's database. These call `admitRelayPeer` / `revokeRelayPeer`
-  directly (mint/revoke the `relay.peer` attestation), the same functions
-  the relay's own admission check reads.
-- **Read paths are unchanged.** This is a write-path change only.
-
-## DFOS 0.55: one operation-write gate
-
-The upstream `proof-required` ingestion ladder is **not equivalent** to the
-#2132 ruling: API-AUTH accepts request-bound identity proofs, not
-`Authorization: DFOS <auth-token JWT>`, Imajin Bearer tokens or session cookies.
-It would reject the explicitly retained credential schemes before evaluating
-an `admissionPolicy`. `dfos-write-auth.ts` therefore remains active, not dead
-compatibility code. Its JWT proves a current auth key and the relay-DID audience;
-it is not an API-AUTH host-bound/replay-cached request proof.
-
-`createCustomRelay` explicitly sets `ingestion: 'open'` and a pass-through
-`admissionPolicy`. The Next proxy remains the sole operation admission decision.
-After successful authorization it removes `Authorization` and cookies **only
-for POST /proof/v1/operations**, because upstream rejects presented non-API-AUTH
-headers even in open mode. Rejected requests never reach ingestion, and the
-client cannot supply the trusted writer audit header. The internal Hono app
-must never be mounted publicly without the Next gate. Peer sync remains an
-operator-configured pull path, not unauthenticated public ingestion.
-
-Content writes keep their existing outer gate and upstream API-AUTH/resource
-authorization; this change does not translate legacy credentials into API-AUTH
-blob credentials or weaken resource permissions.
-
-### Authority and discovery
+## Authority and discovery
 
 `RELAY_AUTHORITY` configures API-AUTH's expected host, not a header-derived
 authority: dev `dev-registry.imajin.ai`, prod `registry.imajin.ai`. Proofs for
 other hosts fail closed. The legacy `jin.imajin.ai/registry/relay` path (and dev
 equivalent) keeps public proof-plane reads. API-AUTH-authenticated routes on
 either mount accept only proofs naming the configured canonical authority;
-legacy operation credentials retain their original relay-DID/Imajin semantics.
+native operation proofs use API-AUTH; legacy operation credentials retain their original relay-DID/Imajin semantics.
 The existing Next proxy removes `/registry/relay` before handing a request to
 the embedded relay. Its API-AUTH verifier therefore sees the relay-local
 origin-form target (for example `/content/<id>/blob`, including the query),
@@ -109,29 +45,21 @@ Follow [environment/routing configuration](ENVIRONMENTS.md#dfos-relay-authority)
 for operator validation/reload and credential-free checks. Source configuration
 and fixture tests are not a fresh live-host verification.
 
-## Operator runbook
+## Legacy peer administration
 
-```bash
-# Admit a peer (mints a relay.peer attestation for its DFOS DID)
-DATABASE_URL=... AUTH_PRIVATE_KEY=... \
-  npx tsx scripts/relay-peer-admit.ts did:dfos:cnnnft9f8a2rn938d6nkz38r847v2kr
+`Authorization: DFOS <auth-token JWT>` is distinguished from native API-AUTH by the signed envelope type, then verified with the retained `legacy-auth-token.ts` adapter and current auth keys in the local relay store. Audience is the relay DID, and the DID must hold an unrevoked, unexpired node-issued `relay.peer` attestation (30-second cache). Invalid proof is 401; a valid unattested peer JWT is 403. Native API-AUTH and anonymous self-certifying deposit do not require a peer attestation.
 
-# Revoke a peer (marks every live relay.peer attestation for that DID revoked)
-DATABASE_URL=... \
-  npx tsx scripts/relay-peer-revoke.ts did:dfos:cnnnft9f8a2rn938d6nkz38r847v2kr
-```
+Operators can still use `scripts/relay-peer-admit.ts <peerDid>` and `scripts/relay-peer-revoke.ts <peerDid>` under the documented database/configuration boundary. Revocation changes state and retains evidence; it does not erase history.
 
-A revoked peer's next write is denied within
-`RELAY_PEER_ATTESTATION_CACHE_TTL_MS` (30s) of the revoke landing.
+## Conformance suite
 
-## API surface
+`.github/workflows/relay-conformance.yml` runs the unchanged upstream Go suite at commit `0d09b39c3079b7c9f25f0845fd6c2a63db9a67cd` (DFOS 0.55.0), with Go 1.26, after successful main dev deployments and weekly on Monday 08:00 UTC.
 
-`apps/kernel/api-spec/registry.yaml`'s `/relay/{path}` `POST`/`PUT`
-operations list a new `dfosAuth` security scheme (an `apiKey`-style header
-scheme documenting the `Authorization: DFOS <proof>` format — OpenAPI has no
-native "custom scheme name" construct) alongside the pre-existing
-`cookieAuth`/`bearerAuth`, and document the new `peer_not_attested` 403
-case.
+The suite mixes explicitly relay-local proof targets with targets derived from its request URL. `scripts/relay-conformance-proxy.mjs` supplies a loopback-root transport to the mounted relay and sets `RELAY_AUTHORITY` to the configured target host. It streams requests/responses without changing signed proof bytes, body bytes or queries; it does not authenticate, resign or weaken the relay. This avoids manufacturing a `/relay` path-binding mismatch solely in the test transport. Requests to the deployed API must still sign the documented relay-local target.
+
+A failed job always triggers an independent notification job, including container, setup, empty-suite, panic and build failures. It posts the passed/total summary and run link to #3689 and mentions `@imajin-jin`. No upstream tests are modified, filtered or changed to success. `scripts/relay-conformance-expected.json` enumerates the exact remaining mismatches also recorded on #3689: synchronous index-fixture expectations against our external projector, and disabled signing-mailbox POST 501 expectations against the intentionally retained 401 gate. The workflow stays red and notifies even for these known failures; additional failures are not accepted.
+
+The opt-in local route harness uses the real library and an in-memory store (not dev): clone that immutable upstream source, put Go 1.26 on PATH, then run `DFOS_CONFORMANCE_SOURCE=/path/to/dfos/packages/relay-conformance pnpm --silent test:agent 'apps/kernel/app/registry/relay/[[...path]]/__tests__/conformance.integration.test.ts'`. It checks there are no failures beyond the explicit list and retains Go output in `/tmp/3689-go-conformance.log`. Normal unit runs skip this network/toolchain-dependent harness.
 
 ## Public index discovery
 
@@ -139,7 +67,7 @@ The Postgres relay implements the upstream 0.55.0 index read/write store
 contracts. Its public index serves read-only, non-authoritative discovery hints;
 clients verify the corresponding signed proof-plane records. The relay's served
 `/openapi.json` defines the index resources and filters. No index mutation
-endpoint is exposed and existing write gates remain unchanged.
+endpoint is exposed; index projection remains external to operation admission.
 
 `relay.relay_index_rows` holds the upstream projection rows,
 `relay.relay_index_memberships` retains proved-key and accepted-signer reverse
@@ -176,29 +104,3 @@ in these links. A private profile does not publish its name through the index.
 These setup links are not evidence that a particular dev DID has been verified;
 capture the actual DID detail link after deployment.
 
-## Conformance suite
-
-`.github/workflows/relay-conformance.yml` runs the upstream
-`github.com/metalabel/dfos` `packages/relay-conformance` Go suite against a
-live dev relay, defaulting to `https://dev-registry.imajin.ai/relay`.
-It pins release 0.55.0 at commit
-`0d09b39c3079b7c9f25f0845fd6c2a63db9a67cd`, uses its required Go 1.26 toolchain,
-and runs automatically after a successful main `Deploy to Dev` workflow, as
-well as on its weekly schedule. The job summary records passed/total and
-remaining failures, and build/panic failures cannot silently report success.
-Direct routing does not change admission. That suite's `createIdentity()` / `createContent()` helpers
-submit unsigned-request identity/content-chain operations (no `Authorization`
-header at all — self-certifying by the operation's own JWS signature, per
-the upstream protocol's actual write contract) and only use `Authorization:
-Bearer <auth-token>` for the blob endpoints. **This change does not, by
-itself, flip that suite green**: the identity/content-chain creation calls
-it exercises never carry a `DFOS`-scheme header for this admission gate to
-recognize, so they still fall through to the unchanged `requireAuth` path
-and still 401. What this change unblocks is exactly what the ruling scoped:
-a **DFOS peer holding a signed auth-token proof and admitted via
-`relay.peer`** can now write through this gate — real federation traffic
-from an attested peer, not the specific unauthenticated-by-design identity/
-content-op calls the upstream conformance suite happens to make. Reconciling
-the conformance suite's expectations with this admission model (or annotating
-`relay-conformance.yml`) is tracked separately — see the #2132 PR body for
-the open question.

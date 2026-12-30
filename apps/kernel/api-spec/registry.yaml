@@ -1127,11 +1127,15 @@ paths:
       operationId: relayPost
       summary: DFOS web relay — catch-all POST handler
       description: |
-        Writes require either a verified Imajin DID (#454) or an attested
-        DFOS peer proof (#2132, dfosAuth). The effective DID is forwarded to
-        the relay as `x-imajin-relay-writer` for audit; any client-supplied
-        value for that header is discarded.
+        POST /proof/v1/operations admits credential-free deposits whose own
+        JWS and chain permissions verify, matching ingestion: open (#3689).
+        Native API-AUTH is verified by the relay; legacy attested-peer JWTs
+        and Imajin session/Bearer adapters remain available. Other POSTs
+        retain the auth gate. Client-supplied writer headers are discarded.
+        Requests are rate-limited, bodies capped at 16 MiB, and batches at
+        1–100 operations; per-item rejection is reported in a 200 response.
       security:
+        - {} # Anonymous self-certifying deposit only; other POSTs require auth.
         - cookieAuth: []
         - bearerAuth: []
         - dfosAuth: []
@@ -1150,7 +1154,7 @@ paths:
         "200":
           description: Relay response
         "401":
-          description: Not authenticated, or an invalid/expired/replayed DFOS proof — relay writes require a verified DID or a valid DFOS proof
+          description: Not authenticated, or invalid/expired DFOS proof
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1159,6 +1163,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "400":
+          description: Invalid body or operation batch
+        "409":
+          description: API-AUTH request proof already seen
+        "413":
+          description: Request exceeds the streamed 16 MiB bound
+        "429":
+          description: Relay submission rate exceeded (Retry-After header)
         "503":
           description: Auth service unavailable
           content:
@@ -1169,10 +1181,12 @@ paths:
       operationId: relayPut
       summary: DFOS web relay — catch-all PUT handler
       description: |
-        Writes require either a verified Imajin DID (#454) or an attested
-        DFOS peer proof (#2132, dfosAuth). The effective DID is forwarded to
-        the relay as `x-imajin-relay-writer` for audit; any client-supplied
-        value for that header is discarded.
+        PUT /content/:contentId/blob/:operationCID accepts native API-AUTH
+        proofs without an Imajin session, but still verifies request binding,
+        replay protection and blob resource authority. Anonymous uploads are
+        denied. All other PUTs retain the legacy auth gate. Bodies are capped
+        at 16 MiB and requests are rate-limited. Client writer headers are
+        discarded; authenticated Imajin attribution uses the acting DID.
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -1192,7 +1206,7 @@ paths:
         "200":
           description: Relay response
         "401":
-          description: Not authenticated, or an invalid/expired/replayed DFOS proof — relay writes require a verified DID or a valid DFOS proof
+          description: Not authenticated, or invalid/expired DFOS proof
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1201,6 +1215,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "400":
+          description: Invalid body or operation batch
+        "409":
+          description: API-AUTH request proof already seen
+        "413":
+          description: Request exceeds the streamed 16 MiB bound
+        "429":
+          description: Relay submission rate exceeded (Retry-After header)
         "503":
           description: Auth service unavailable
           content:
