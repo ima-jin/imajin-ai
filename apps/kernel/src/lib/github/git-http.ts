@@ -45,19 +45,24 @@ export function guardedBody(body: ReadableStream<Uint8Array>, credentials: reado
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
-        const { value, done } = await reader.read();
-        pending = Buffer.concat([pending, Buffer.from(value ?? [])]);
-        if (needles.some(needle => pending.includes(needle))) {
-          await reader.cancel();
-          controller.error(new Error('Git upstream stream rejected'));
-          return;
+        // A pull that emits nothing may not be called again: fill the guard
+        // window (or reach EOF) before yielding to downstream backpressure.
+        while (true) {
+          const { value, done } = await reader.read();
+          pending = Buffer.concat([pending, Buffer.from(value ?? [])]);
+          if (needles.some(needle => pending.includes(needle))) {
+            await reader.cancel();
+            controller.error(new Error('Git upstream stream rejected'));
+            return;
+          }
+          const ready = done ? pending.length : Math.max(0, pending.length - tailSize);
+          if (ready > 0) {
+            controller.enqueue(pending.subarray(0, ready));
+            pending = pending.subarray(ready);
+          }
+          if (done) controller.close();
+          if (done || ready > 0) return;
         }
-        const ready = done ? pending.length : Math.max(0, pending.length - tailSize);
-        if (ready > 0) {
-          controller.enqueue(pending.subarray(0, ready));
-          pending = pending.subarray(ready);
-        }
-        if (done) controller.close();
       } catch {
         controller.error(new Error('Git upstream stream unavailable'));
       }
@@ -97,7 +102,7 @@ export async function fetchGitRead(request: Request, target: GitReadTarget, toke
       return gitError([401, 403, 404].includes(upstream.status) ? 404 : 502);
     }
     if (!upstream.body) return gitError(502);
-    return new Response(guardedBody(upstream.body, [token, encoded]), {
+    return new Response(guardedBody(upstream.body, [token, Buffer.from(token).toString('base64'), encoded]), {
       headers: { 'Content-Type': target.contentType, 'Cache-Control': 'no-store' },
     });
   } catch {
