@@ -34,7 +34,7 @@ export async function mintNodeGenesis(tx: NodeGenesisTransaction, nodeDid: strin
   }
   if (!process.env.AUTH_PRIVATE_KEY || isVaultTier1()) throw new Error('Node signing custody is not configured');
   const [identity] = await tx.select().from(identities).where(eq(identities.id, nodeDid)).for('update');
-  if (!identity || identity.scope !== 'actor' || identity.subtype !== 'node' || identity.suspendedAt) {
+  if (identity?.scope !== 'actor' || identity.subtype !== 'node' || identity.suspendedAt) {
     throw new Error('Configured identity is not an active node');
   }
   const seed = await existingNodeSeed(tx, nodeDid, identity.publicKey);
@@ -68,7 +68,7 @@ async function existingNodeSeed(tx: NodeGenesisTransaction, nodeDid: string, pub
   // Never permit that rail's deterministic development fallback for recovery.
   if (!/^[a-f0-9]{64}$/i.test(process.env.MFA_ENCRYPTION_KEY ?? '')) throw new Error('Node key encryption is not configured');
   const [stored] = await tx.select().from(storedKeys).where(eq(storedKeys.did, nodeDid)).for('update');
-  if (!stored || stored.keyDerivation !== 'aes-256-gcm' || stored.salt !== 'server-side') {
+  if (stored?.keyDerivation !== 'aes-256-gcm' || stored.salt !== 'server-side') {
     throw new Error('Existing node key unavailable');
   }
   try {

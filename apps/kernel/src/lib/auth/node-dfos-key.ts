@@ -21,7 +21,7 @@ export async function nodeDfosSigningKey(nodeDid: string) {
     if (!process.env.AUTH_PRIVATE_KEY || nodeDid !== await getNodeDidFromConfig()) throw new Error(UNAVAILABLE);
     const node = getNodeSigningIdentity();
     const [identity] = await db.select().from(identities).where(eq(identities.id, nodeDid)).limit(1);
-    if (!identity || identity.subtype !== 'node' || identity.suspendedAt) throw new Error(UNAVAILABLE);
+    if (identity?.subtype !== 'node' || identity.suspendedAt) throw new Error(UNAVAILABLE);
     // Nodes already using the runtime signing key need no custody migration.
     if (identity.publicKey === node.senderPubkey) {
       return { privateKeyHex: node.privateKeyHex, publicKeyHex: node.senderPubkey };
