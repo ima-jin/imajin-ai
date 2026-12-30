@@ -103,4 +103,3 @@ Relay selection is stored in the explorer's local storage, not encoded
 in these links. A private profile does not publish its name through the index.
 These setup links are not evidence that a particular dev DID has been verified;
 capture the actual DID detail link after deployment.
-

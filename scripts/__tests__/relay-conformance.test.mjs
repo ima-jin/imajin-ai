@@ -10,6 +10,22 @@ const job = workflow.jobs.conformance;
 const run = job.steps.find(step => step.name === 'Run conformance tests');
 
 describe('DFOS 0.55.0 post-deploy conformance contract', () => {
+  it('records the ruled open-ingestion decision and keeps expected failures explicit without filtering the suite', () => {
+    const docs = readFileSync(new URL('../../docs/relay-dfos-peer-admission.md', import.meta.url), 'utf8');
+    expect(docs).toContain('DECISION ruled a — Ryan, 2026-12-19.');
+    expect(docs).toContain("the operation's own JWS signature verifies");
+    expect(docs).toContain('`ingestion: open`');
+    const expected = JSON.parse(readFileSync(new URL('../relay-conformance-expected.json', import.meta.url), 'utf8'));
+    expect(expected.issue).toBe(3689);
+    expect(expected.tests).toHaveLength(27);
+    expect(new Set(expected.tests).size).toBe(27);
+    expect(expected.tests.every(name => /^Test[A-Za-z0-9]+$/.test(name))).toBe(true);
+    expect(run.run).toContain('go test -v -count=1 ./...');
+    expect(run.run).not.toContain('-skip');
+    expect(run.run).not.toContain('-run');
+    expect(run.run).toContain('exit "$SUITE_STATUS"');
+  });
+
   it('pins the release commit/toolchain and runs automatically only after a successful main dev deploy', () => {
     const clone = job.steps.find(step => step.name === 'Clone DFOS repo').run;
     expect(clone).toContain('fetch --depth 1 origin 0d09b39c3079b7c9f25f0845fd6c2a63db9a67cd');
