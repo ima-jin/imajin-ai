@@ -5,8 +5,10 @@ import { parseDfosAuthorization, verifyDfosWrite, type DfosWriteAuthDeps } from 
  * AuthZ for the mounted DFOS web relay (#454, #2132).
  *
  * The relay is proxied wholesale at `/registry/relay/*`, so we cannot annotate
- * individual library routes. Instead we gate by HTTP method: every mutating
- * verb must carry either a verified Imajin DID (session cookie or Bearer
+ * individual library routes. The proxy exempts only anonymous operation
+ * ingestion and native API-AUTH on the two protocol write routes (#3689);
+ * upstream verifies their signatures and permissions before committing.
+ * All other mutating requests must carry a verified Imajin DID (cookie or Bearer
  * token, via the same `requireAuth` used by every other kernel service
  * route) or a DFOS protocol proof (`Authorization: DFOS <proof>`, #2132)
  * from an attested peer DID. Reads stay open so the proof log remains
@@ -18,10 +20,8 @@ import { parseDfosAuthorization, verifyDfosWrite, type DfosWriteAuthDeps } from 
  *
  * PATCH/DELETE are gated too even though the library exposes none today — a
  * future relay version must not become writable by accident.
- * Operation ingestion uses upstream `open` + a pass-through admissionPolicy:
- * this compatibility gate is the only admission decision (#3307). Content
- * writes additionally retain upstream's resource authorization, not a second
- * peer-admission decision.
+ * Operation ingestion uses upstream `open` plus bounded admission policy.
+ * Content writes always retain upstream's resource authorization.
  */
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 

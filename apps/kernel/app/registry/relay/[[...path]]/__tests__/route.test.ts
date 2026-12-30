@@ -155,6 +155,14 @@ beforeEach(() => {
 // ─── Tests ──────────────────────────────────────────────────────────────────
 
 describe('relay proxy authZ (#454)', () => {
+  it('passes anonymous deposit to the JWS verifier without trusting writer or acting-as headers', async () => {
+    const res = await POST(makeRequest(OPERATIONS_URL, {
+      method: 'POST', headers: { [WRITER_HEADER]: 'forged', 'x-acting-as': GROUP_DID }, body: '{}',
+    }));
+    expect(res.status).toBe(200);
+    expect(mockRequireAuth).not.toHaveBeenCalled();
+    expect(forwardedRequest().headers.get(WRITER_HEADER)).toBeNull();
+  });
   it('maps stored per-peer switches to DFOS options once on lazy boot', async () => {
     vi.useFakeTimers();
     vi.resetModules();
@@ -223,7 +231,7 @@ describe('relay proxy authZ (#454)', () => {
 
   describe('writes require a verified DID', () => {
     it.each(WRITE_HANDLERS)('rejects an unauthenticated %s with 401', async (method, handler) => {
-      const res = await handler(makeRequest(OPERATIONS_URL, { method }));
+      const res = await handler(makeRequest(OPERATIONS_URL + '/other', { method }));
 
       expect(res.status).toBe(401);
       await expect(res.json()).resolves.toEqual({ error: 'Not authenticated' });
@@ -234,7 +242,7 @@ describe('relay proxy authZ (#454)', () => {
     it('propagates a 503 when the auth service is unavailable', async () => {
       mockRequireAuth.mockResolvedValue({ error: 'Auth service unavailable', status: 503 });
 
-      const res = await POST(makeRequest(OPERATIONS_URL, { method: 'POST' }));
+      const res = await POST(makeRequest(OPERATIONS_URL, { method: 'POST', headers: { cookie: 'session=present' } }));
 
       expect(res.status).toBe(503);
       expect(mockRelayFetch).not.toHaveBeenCalled();
@@ -246,7 +254,7 @@ describe('relay proxy authZ (#454)', () => {
         status: 403,
       });
 
-      const res = await POST(makeRequest(OPERATIONS_URL, { method: 'POST' }));
+      const res = await POST(makeRequest(OPERATIONS_URL, { method: 'POST', headers: { cookie: 'session=present' } }));
 
       expect(res.status).toBe(403);
       expect(mockRelayFetch).not.toHaveBeenCalled();
@@ -282,7 +290,7 @@ describe('relay proxy authZ (#454)', () => {
       const res = await POST(
         makeRequest(OPERATIONS_URL, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', cookie: 'session=present' },
           body: JSON.stringify({ operations: ['jws.token'] }),
         }),
       );
@@ -315,7 +323,7 @@ describe('relay proxy authZ (#454)', () => {
         identity: { id: WRITER_DID, actingAs: GROUP_DID },
       });
 
-      await POST(makeRequest(OPERATIONS_URL, { method: 'POST', body: '{}' }));
+      await POST(makeRequest(OPERATIONS_URL, { method: 'POST', headers: { cookie: 'session=present' }, body: '{}' }));
 
       expect(forwardedRequest().headers.get(WRITER_HEADER)).toBe(GROUP_DID);
     });
@@ -326,7 +334,7 @@ describe('relay proxy authZ (#454)', () => {
       await POST(
         makeRequest(OPERATIONS_URL, {
           method: 'POST',
-          headers: { [WRITER_HEADER]: 'did:imajin:spoofed' },
+          headers: { [WRITER_HEADER]: 'did:imajin:spoofed', cookie: 'session=present' },
           body: '{}',
         }),
       );
