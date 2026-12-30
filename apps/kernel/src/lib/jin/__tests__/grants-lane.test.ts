@@ -12,6 +12,11 @@ const {
   mockListVaultKeyCards,
   mockListDelegateGrantBearersForPrincipal,
   mockMintedKeyField,
+  mockFetchGrantSecret,
+  mockAckGrant,
+  mockClaimSigningKey,
+  mockVerifyBootstrapFetchAuth,
+  mockPublish,
 } = vi.hoisted(() => {
   let queue: unknown[][] = [];
   const pushWhereResult = (rows: unknown[]) => queue.push(rows);
@@ -45,6 +50,11 @@ const {
     mockListVaultKeyCards: vi.fn(),
     mockListDelegateGrantBearersForPrincipal: vi.fn(),
     mockMintedKeyField: vi.fn((did: string) => `vault-minted-key:${did}`),
+    mockFetchGrantSecret: vi.fn(),
+    mockAckGrant: vi.fn(),
+    mockClaimSigningKey: vi.fn(),
+    mockVerifyBootstrapFetchAuth: vi.fn(),
+    mockPublish: vi.fn().mockResolvedValue({}),
   };
 });
 
@@ -193,6 +203,26 @@ vi.mock('@/src/lib/vault/import-authority', () => ({
   listImportOwners: vi.fn(async (did: string) => [{ did, name: did }]),
 }));
 
+vi.mock('@imajin/bus', () => ({ publish: mockPublish }));
+vi.mock('@imajin/logger', () => ({ createLogger: () => ({ error: vi.fn() }) }));
+vi.mock('@/src/lib/kernel/cors', () => ({
+  corsHeaders: () => ({}),
+  corsOptions: () => new Response(null, { status: 204 }),
+}));
+vi.mock('@/src/lib/vault/key-cards', () => ({
+  getMintedKeyByDid: vi.fn().mockResolvedValue({ publicKey: 'test-public-key' }),
+}));
+vi.mock('@/src/lib/vault/sealing', () => ({
+  getNodeSigningIdentity: () => ({ senderDid: 'did:imajin:node' }),
+}));
+vi.mock('@/src/lib/apps/signing-key-claims', () => ({
+  APP_SIGNING_KEY_PURPOSE: 'app-signing-key',
+  claimSigningKey: mockClaimSigningKey,
+}));
+vi.mock('@/src/lib/apps/bootstrap-fetch-auth', () => ({
+  verifyBootstrapFetchAuth: mockVerifyBootstrapFetchAuth,
+}));
+
 vi.mock('drizzle-orm', () => ({
   and: (...args: unknown[]) => ({ and: args }),
   eq: (...args: unknown[]) => ({ eq: args }),
@@ -207,6 +237,8 @@ vi.mock('@/src/lib/auth/grants', () => ({
 
 vi.mock('@/src/lib/vault', () => ({
   listVaultKeyCards: mockListVaultKeyCards,
+  fetchGrantSecret: mockFetchGrantSecret,
+  ackGrant: mockAckGrant,
 }));
 
 vi.mock('@/src/lib/vault/mint', () => ({
@@ -228,6 +260,8 @@ import {
   type AppAuthorizationSummary,
 } from '../grants-lane';
 import { listImportOwners } from '@/src/lib/vault/import-authority';
+import { POST as claim } from '../../../../app/api/apps/claim/route';
+import { POST as bootFetch } from '../../../../app/api/apps/signing-key/fetch/route';
 
 const OPERATOR_DID = 'did:imajin:operator';
 
@@ -343,6 +377,85 @@ describe('listAuthGrantsForDelegator (#2997)', () => {
 });
 
 describe('listGrantsForOperator', () => {
+  function vaultGrant(purpose: string | null, lastFetchedAt: string | null, ackOutcome: string | null = null) {
+    return {
+      grantId: 'signing-grant', grantedTo: 'did:imajin:app', purpose,
+      status: 'active', expiresAt: null, consumedAt: null, oneTime: false,
+      lastFetchedAt, ackedAt: ackOutcome ? lastFetchedAt : null, ackOutcome,
+      ackEvidence: ackOutcome ? { kind: 'consumer-use', ref: 'audit-ref' } : null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+  }
+
+  function setVaultCard(grant: ReturnType<typeof vaultGrant>, activeConsumer = false) {
+    mockListVaultKeyCards.mockResolvedValue([{
+      did: 'did:imajin:app', purpose: 'app-signing-key', timeline: [],
+      grant: activeConsumer ? null : grant, grants: activeConsumer ? [grant] : [],
+    }]);
+  }
+
+  it.each(['claim', 'bootstrap-key'] as const)('keeps app-signing-key unacked and non-pending after %s delivery', async (via) => {
+    const grant = vaultGrant('app-signing-key', null);
+    setVaultCard(grant);
+    const before = await listGrantsForOperator(OPERATOR_DID);
+    expect(before[0]).toMatchObject({ ackState: null, lastUsedAt: null });
+    mockFetchGrantSecret.mockImplementation(async () => {
+      grant.lastFetchedAt = '2026-12-20T10:20:05.000Z';
+      return { status: 'ok', value: 'test-only-key', grant };
+    });
+    mockClaimSigningKey.mockResolvedValue({
+      status: 'ok', slug: 'test-app', appDid: grant.grantedTo, grantId: grant.grantId,
+    });
+    mockVerifyBootstrapFetchAuth.mockResolvedValue({
+      status: 'ok', binding: { slug: 'test-app', appDid: grant.grantedTo, grantId: grant.grantId },
+    });
+    const route = via === 'claim' ? claim : bootFetch;
+    const body = via === 'claim'
+      ? { claimCode: 'test-only-code', bootstrapPublicKey: 'a'.repeat(64) }
+      : { appDid: grant.grantedTo, timestamp: Date.now(), nonce: 'test-nonce', signature: 'test-signature' };
+    const response = await route(new Request('http://localhost/api/apps/test', {
+      method: 'POST', body: JSON.stringify(body),
+    }) as Parameters<typeof route>[0]);
+    expect(response.status).toBe(200);
+    expect(mockFetchGrantSecret).toHaveBeenCalledWith({ grantId: grant.grantId, granteeDid: grant.grantedTo });
+    expect(mockPublish).toHaveBeenCalledWith('apps.signing-key.fetched', expect.objectContaining({
+      payload: expect.objectContaining({ via, outcome: 'ok', grantId: grant.grantId }),
+    }));
+    expect(mockAckGrant).not.toHaveBeenCalled();
+    expect(grant).toMatchObject({ ackOutcome: null, ackedAt: null, ackEvidence: null });
+    const snapshot = structuredClone(grant);
+    const cards = await listGrantsForOperator(OPERATOR_DID);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      ackState: null, ackEvidence: null, lastUsedAt: grant.lastFetchedAt,
+      status: 'active', revocable: true, capabilities: ['app-signing-key'],
+    });
+    expect(grant).toEqual(snapshot);
+  });
+
+  it.each([
+    ['app-signing-key', null, null],
+    ['app-signing-key', '2026-12-20T10:20:05Z', null],
+    ['gha-runner', '2026-12-20T10:20:05Z', 'pending'],
+    ['runtime-fetch', '2026-12-20T10:20:05Z', 'pending'],
+    [null, '2026-12-20T10:20:05Z', 'pending'],
+    ['gha-runner', null, null],
+  ])('uses grant purpose %s, not the key label, for inferred ack state', async (purpose, fetchedAt, expected) => {
+    setVaultCard(vaultGrant(purpose, fetchedAt), true);
+    const cards = await listGrantsForOperator(OPERATOR_DID);
+    expect(cards[0].ackState).toBe(expected);
+    expect(cards[0].lastUsedAt).toBe(fetchedAt);
+  });
+
+  it.each(['app-signing-key', 'gha-runner'])('preserves every recorded outcome and evidence for %s', async (purpose) => {
+    for (const outcome of ['used', 'failed', 'discarded']) {
+      const grant = vaultGrant(purpose, '2026-12-20T10:20:05Z', outcome);
+      setVaultCard(grant);
+      const cards = await listGrantsForOperator(OPERATOR_DID);
+      expect(cards[0]).toMatchObject({ ackState: outcome, ackEvidence: grant.ackEvidence });
+    }
+  });
+
   it('shows group zone grants through the existing revoke lane, but not unrelated group grants', async () => {
     vi.mocked(listImportOwners).mockResolvedValueOnce([
       { did: OPERATOR_DID, name: 'Operator' }, { did: 'did:imajin:group', name: 'Group' },
