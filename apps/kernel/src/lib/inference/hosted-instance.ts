@@ -10,7 +10,7 @@ const refused = () => new ExternalMcpError(403, 'Hosted instance is not started 
 
 async function verifyOwnershipBinding(ownerDid: string, instanceId: string, agentDid: string) {
   const binding = projectInstance(await instanceHistory(ownerDid, db, instanceId));
-  if (!binding || binding.payload.template !== EXISTING_AGENT_TEMPLATE
+  if (binding?.payload.template !== EXISTING_AGENT_TEMPLATE
     || binding.payload.agentDid !== agentDid) throw refused();
 }
 

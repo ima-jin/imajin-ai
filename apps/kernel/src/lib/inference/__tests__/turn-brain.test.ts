@@ -47,6 +47,14 @@ describe('strict relationship priority', () => {
     await expect(resolveTurnBrain(context)).rejects.toMatchObject({ status: 403 });
     expect(h.resolve).not.toHaveBeenCalled();
   });
+  it.each([{ rows: [] }, { rows: [{ subtype: 'agent', suspendedAt: new Date() }] }])(
+    'refuses a missing or suspended actor before credential access', async ({ rows }) => {
+      h.select.mockResolvedValue(rows);
+      await expect(resolveTurnBrain(context)).rejects.toMatchObject({ status: 403, code: 'identity_inactive' });
+      expect(h.resolve).not.toHaveBeenCalled();
+      expect(h.speaker).not.toHaveBeenCalled();
+    },
+  );
   it.each(['connection_not_loaded', 'credential_unavailable', 'connection_suspended'] as const)(
     'hosted %s never attempts another identity or key', async code => {
       h.instance.mockResolvedValue({ ownerDid: ORG, instanceId: 'inst_hosted' });

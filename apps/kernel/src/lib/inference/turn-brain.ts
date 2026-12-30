@@ -32,6 +32,12 @@ async function resolveHostedTurnBrain(
   return { ...brain, actorDid: caller.actorDid, instanceId: instance.instanceId, keySource: 'org' };
 }
 
+async function requireActiveInferenceActor(actorDid: string) {
+  const [actor] = await db.select().from(identities).where(eq(identities.id, actorDid)).limit(1);
+  if (!actor || actor.suspendedAt) throw new ExternalMcpError(403, 'Inference identity unavailable', 'identity_inactive');
+  return actor;
+}
+
 /** Credential priority is DID-major: requested model selection never outranks a relationship. */
 export async function resolveTurnBrain(context: BrainCredentialContext, options?: ResolveBrainOptions): Promise<ResolvedBrain> {
   const caller = context.caller ?? { actorDid: context.ownerDid! };
@@ -40,8 +46,7 @@ export async function resolveTurnBrain(context: BrainCredentialContext, options?
   // Preserve the canonical live assignment/service gate before touching any key.
   const principal = await resolveConnectionPrincipal(caller, 'infer');
   const orgContext = 'orgContext' in principal ? principal.orgContext : undefined;
-  const [actor] = await db.select().from(identities).where(eq(identities.id, caller.actorDid)).limit(1);
-  if (!actor || actor.suspendedAt) throw new ExternalMcpError(403, 'Inference identity unavailable', 'identity_inactive');
+  const actor = await requireActiveInferenceActor(caller.actorDid);
   if (!isAgentCapableSubtype(actor.subtype)) {
     return { ...await resolveBrain({ ...principal, exclusive: true }, options), actorDid: caller.actorDid };
   }
