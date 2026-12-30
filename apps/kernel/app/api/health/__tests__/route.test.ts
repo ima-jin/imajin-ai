@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import type postgres from 'postgres';
 import { boundSql, getPoolHealth } from '../../../../../../packages/db/src/bounds';
 import { operationalRegistryRows } from '@/src/lib/kernel/__tests__/fixtures/third-party-app';
+import { recordChainEmitResult } from '@/src/lib/auth/chain-emit-health';
 
 const { registryWhere } = vi.hoisted(() => ({ registryWhere: vi.fn() }));
 const { readiness } = vi.hoisted(() => ({ readiness: vi.fn() }));
@@ -76,6 +77,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   readiness.mockReturnValue({ ready: true, pending: 0 });
+  recordChainEmitResult(true);
   vi.stubEnv('APP_URL', 'https://jin.imajin.ai');
   registryWhere.mockReset().mockResolvedValue(operationalRegistryRows);
   // Prod runs in single-domain mode (base URL + path) without a
@@ -112,6 +114,25 @@ describe('GET /api/health', () => {
     const recovered = await GET(request);
     expect(recovered.status).toBe(200);
     expect(await recovered.json()).toMatchObject({ requiredVault: { ready: true, pending: 0 } });
+  });
+  it('exposes consecutive chain failures without fan-out, alerts at N and recovers on success', async () => {
+    const { GET } = await import('../route');
+    const probe = () => GET(new Request('http://localhost:7000/api/health?chain=1'));
+    recordChainEmitResult(false);
+    recordChainEmitResult(false);
+    expect((await probe()).status).toBe(200);
+    recordChainEmitResult(false);
+    const degraded = await probe();
+    expect(degraded.status).toBe(503);
+    expect(await degraded.json()).toEqual({ chainEmits: { status: 'degraded', consecutiveFailures: 3, threshold: 3 } });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(registryWhere).not.toHaveBeenCalled();
+    expect(getVaultHealthMock).not.toHaveBeenCalled();
+    expect((await (await GET()).json()).status).toBe('degraded');
+    recordChainEmitResult(true);
+    const healthy = await probe();
+    expect(healthy.status).toBe(200);
+    expect(await healthy.json()).toEqual({ chainEmits: { status: 'ok', consecutiveFailures: 0, threshold: 3 } });
   });
   it('returns 503 to the watchdog when the shared DB pool fails its bound', async () => {
     checkDatabaseLivenessMock.mockResolvedValue(false);

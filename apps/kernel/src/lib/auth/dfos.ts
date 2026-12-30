@@ -14,6 +14,8 @@ import { withDatabaseLane } from '@imajin/db/server';
 import { RetryBudget } from '@/src/lib/async/retry-budget';
 import { internalFetch } from '../../../../../packages/auth/src/internal-fetch.cjs';
 import { recordChainEmitResult } from './chain-emit-health';
+import { nodeDfosSigningKey } from './node-dfos-key';
+import { ingestLocalNodeOperations } from '@/src/lib/registry/relay/local-node-ingest';
 
 const log = createLogger('kernel');
 const emissionRetries = new RetryBudget();
@@ -123,10 +125,15 @@ export async function verifyClientChain(
  */
 export async function storeDfosChain(
   imajinDid: string,
-  chain: { did: string; log: string[]; headCid: string }
+  chain: { did: string; log: string[]; headCid: string },
+  options: {
+    executor?: Pick<typeof db, 'select' | 'insert'>;
+    ingest?: boolean;
+  } = {},
 ): Promise<boolean> {
+  const executor = options.executor ?? db;
   // Check if already bridged
-  const existing = await db
+  const existing = await executor
     .select()
     .from(identityChains)
     .where(eq(identityChains.did, imajinDid))
@@ -139,7 +146,7 @@ export async function storeDfosChain(
   const credId = `cred_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
 
   // Store chain + credential
-  await db.insert(identityChains).values({
+  await executor.insert(identityChains).values({
     did: imajinDid,
     dfosDid: chain.did,
     log: chain.log,
@@ -147,7 +154,7 @@ export async function storeDfosChain(
     keyCount: 1,
   });
 
-  await db.insert(credentials).values({
+  await executor.insert(credentials).values({
     id: credId,
     did: imajinDid,
     type: 'dfos',
@@ -156,9 +163,11 @@ export async function storeDfosChain(
   });
 
   // Also ingest into the relay so it enters the gossip network
-  ingestToRelay(chain.log).catch(err =>
-    log.error({ imajinDid, err: String(err) }, 'relay ingest failed after storing chain')
-  );
+  if (options.ingest !== false) {
+    ingestToRelay(chain.log).catch(err =>
+      log.error({ imajinDid, err: String(err) }, 'relay ingest failed after storing chain')
+    );
+  }
 
   return true;
 }
@@ -284,7 +293,7 @@ export async function checkAllChainConsistency(): Promise<Array<{
  * Emit an attestation as a DFOS content chain genesis entry.
  *
  * Uses the node's DFOS DID (looked up from identity_chains via getNodeDid())
- * and AUTH_PRIVATE_KEY to sign a content chain genesis operation, then ingests
+ * and its custody-backed signing key to sign a content genesis operation, then ingests
  * it into the local relay. The DB remains the operational store — the chain
  * provides the verifiable, portable proof.
  *
@@ -345,14 +354,16 @@ async function appendAttestationEntry(
 
   try {
     const verified = await verifyChain(chain.log as string[]);
-    const keyId = verified.authKeys[0]?.id;
-    if (!keyId) {
+    const signing = await nodeDfosSigningKey(nodeDid);
+    const keyId = verified.authKeys.find(key =>
+      key.publicKeyMultibase === hexToMultibase(signing.publicKeyHex))?.id;
+    if (!keyId || verified.did !== chain.dfosDid) {
       log.warn({ dfosDid: chain.dfosDid }, 'createAttestationEntry: no auth keys in chain');
       return false;
     }
 
     const kid = `${chain.dfosDid}#${keyId}`;
-    const signer = createSigner(privateKey);
+    const signer = createSigner(signing.privateKeyHex);
 
     // Build the attestation content document (schema from issue #640)
     const content = {
@@ -388,13 +399,13 @@ async function appendAttestationEntry(
     // For now, the chain entry proves existence — attestation bytes are not
     // uploaded as a retrievable blob via getDocuments().
 
-    const ok = await ingestToRelay([jwsToken]);
+    const ok = await ingestLocalNodeOperations([jwsToken]);
     if (!ok) {
       log.warn({ type: params.type }, 'createAttestationEntry: relay ingest failed');
     }
     return ok;
-  } catch (err) {
-    log.error({ err: String(err), type: params.type }, 'createAttestationEntry: error');
+  } catch {
+    log.error({ type: params.type }, 'createAttestationEntry: signing or delivery failed');
     return false;
   }
 }

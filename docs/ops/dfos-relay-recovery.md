@@ -73,6 +73,137 @@ The local adapter cannot repair a remote relay's cached projection. A generic
 HTTP resubmission may be classified as duplicate before that remote replays;
 do not claim it repairs `seenKeys`. Request remote operator action instead.
 
+## Missing node chain: genesis, not replay
+
+Use this case **only when `auth.identity_chains` has no row for the existing
+`relay.relay_config.imajin_did`**. An absent relay projection alone is not
+permission to mint. There is no history to replay in the missing-node-chain
+case. The existing Imajin DID, public key, memberships and profile stay unchanged.
+The resulting DFOS DID is its chain credential, not a replacement Imajin identity.
+Never rotate or generate a key to make this procedure pass.
+
+### Preconditions and custody
+
+Deploy the reviewed change through the normal pipeline first. Back up the
+database and environment's vault through protected operator tooling. Run as the
+kernel's OS owner from the deployed repository root, with the **same** protected
+environment file and `VAULT_PATH` as the listener. Package outputs must already
+be built by deployment. No secret is supplied as an argument, printed, copied
+through a shell variable, or returned in command JSON.
+
+- `AUTH_PRIVATE_KEY` must already be provisioned. No deterministic dev signer
+  fallback is allowed. Tier 1/external-owner custody refuses this operation.
+- If the configured node public key matches the node signing identity, that
+  existing signer is used. Otherwise the original bootstrap's
+  `auth.stored_keys` entry must be `aes-256-gcm`, `salt=server-side`;
+  the existing `MFA_ENCRYPTION_KEY` must be present and correct. Missing,
+  malformed, unauthentic or mismatched material fails closed.
+- The seed must match `auth.identities.public_key` for the active configured
+  node. `RELAY_DID`, a human session, and `x-acting-as` are never node selectors.
+- The existing private `vault-group-key` namespace holds a node-only,
+  non-expiring `node-dfos-signing` purpose grant sealed by the runtime node
+  signing identity. Generic vault read/fetch/export routes cannot release it.
+  A retained `vault.key.imported` attestation binds the node, DFOS DID, genesis
+  head, field and grant. No new schema or storage table is required.
+
+### Dev command (after merge)
+
+On the documented dev host, as `jin`, from `/home/jin/dev/imajin-ai`, build the
+operator entrypoints once after the normal package build:
+
+```bash
+pnpm build:node-identity
+VAULT_PATH="$HOME/.imajin/vault.dev.json" node \
+  --env-file=apps/kernel/.env.local \
+  apps/kernel/dist/node-identity/mint-node-genesis.mjs
+```
+
+The source entrypoint is `scripts/mint-node-genesis.ts`. Do not run the kernel
+source through tsx's CommonJS transform: DFOS packages are import-only ESM.
+The build has no credential input, DB access or network calls.
+
+Expect exit 0 and one public JSON result with `status:"created"`,
+`nodeDid` equal to the pre-run configured DID, `dfosDid`, `headCid`, and
+`relayAccepted:true`. Run exactly the same command again: expect exit 0,
+`status:"exists"`, the same DID/head, no new credential/audit/custody rows
+and no relay submission. Even a retained/deactivated chain row is a no-op;
+the command cannot overwrite it or mint a replacement.
+
+Bootstrap and repair lock the same relay singleton row. Chain, credential,
+custody grant and signed audit commit together. Only then does the script call
+the installed relay's `ingestOperations` with the existing `PostgresRelayStore`.
+This trusted in-process node path performs full protocol verification without
+borrowing a human credential, weakening the public HTTP admission gate,
+bootstrapping another relay, or contacting a gossip peer.
+
+The listener registers this SQL writer during kernel boot, after vault loading
+and before credential emissions. Shared auth/mail imports do not initialize the
+relay store. An unregistered writer fails closed and contributes to the emission
+health signal; standalone genesis tools call the same verified writer directly.
+
+**Failure after commit:** exit 1 with `relayAccepted:false` means the original
+genesis is retained, not rolled back or regenerated. A crash after commit has the
+same recovery rule. Another mint run is still a strict no-op, not proof of relay
+delivery. Follow the replay procedure with the original `auth.identity_chains.log`
+through the authenticated operations endpoint and require every result to be
+`new` or `duplicate`. Never remove the row or mint again. Missing/corrupt custody
+requires operator investigation, not an automatic re-seal or re-key.
+
+### New-node bootstrap
+
+For a genuinely new node, provision `AUTH_PRIVATE_KEY` through the normal
+protected node configuration first. Bootstrap now consumes that provisioned
+signer, rather than silently generating a different, disconnected node key:
+
+```bash
+pnpm build:node-identity
+VAULT_PATH="$HOME/.imajin/vault.dev.json" node \
+  --env-file=apps/kernel/.env.local \
+  apps/kernel/dist/node-identity/bootstrap-node-identity.mjs
+```
+
+This is the ESM build of `scripts/bootstrap-node-identity.ts`.
+
+`NODE_NAME` and `NODE_OPERATOR_DID` remain optional protected configuration.
+Bootstrap writes the identity, optional operator ownership through current
+`auth.identity_members`, profile, config, genesis and custody in one transaction,
+including an `identity.created` audit binding the configured name and operator,
+then awaits local relay ingest. On an existing node it preserves the identity
+and invokes the same missing-chain check; a present chain is a strict no-op.
+
+### Post-merge verify
+
+- On **dev only**, execute the mint and second-run commands above; retain the
+  public DID/head/status results and compare them with pre-run config.
+- With the node's existing internal-service custody rail, no human session or
+  `x-acting-as`, send `POST http://127.0.0.1:3000/auth/api/attestations/chain-emit`
+  with `Content-Type: application/json` and body
+  `{ "issuer_did": "<nodeDid from mint JSON>", "subject_did": "<same nodeDid>", "type": "vouch", "context_id": "dfos-node-genesis-verify", "context_type": "ops", "payload": { "probe": true } }`.
+  Omit `issued_at` so this is a fresh probe **after** genesis, not a backfill.
+  Expect HTTP 200, `ok:true`; `ok:false` is failure. Never paste the service
+  bearer into a command or substitute an environment-key fallback.
+- `GET http://127.0.0.1:3000/api/health?chain=1` with no session/acting identity
+  must return 200 with
+  `{ "chainEmits": { "status": "ok", "consecutiveFailures": 0, "threshold": 3 } }`.
+  In the same `dev-jin` process, a prior streak of at least three failures must
+  produce `chain.emit.recovered` on that successful probe. If no streak existed
+  since restart, `ok:true` plus the zero health counter is the recovery evidence;
+  do not manufacture failures or reissue old attestations.
+- For the ten minutes beginning with that request, inspect `dev-jin` structured
+  logs for zero new `node has no DFOS identity chain` skips and zero new
+  `chain.emit.degraded`; retain timestamps/counts. The chain identity read at
+  `GET /registry/relay/proof/v1/identities/<percent-encoded-dfosDid>` must return
+  200 with the retained DID/head and nonempty `seenKeys`.
+- **Production — separate operator authorization after merge and dev proof:**
+  from `/home/jin/prod/imajin-ai`, use the same mint command with
+  `VAULT_PATH="$HOME/.imajin/vault.prod.json"` and that checkout's
+  `apps/kernel/.env.local`; repeat for `status:"exists"`, then repeat the exact
+  node-service probe and health GET above on port **7000** and inspect `prod-jin`
+  over the same ten-minute window. This run does not authorize or execute it.
+
+Gossip posture is separate work; this procedure neither enables nor disables
+`relay.dfos.com`. It does not reissue previously skipped attestations.
+
 ## Post-deployment verification
 
 Run on dev first, then separately authorized production. Use service credentials
@@ -120,3 +251,12 @@ For an unattended log check, match `chain.emit.degraded` in the kernel structure
 error stream and page the node operator; follow this procedure rather than
 silently retrying indefinitely. Tests verify threshold, continued failure,
 reset, recovery and integration with the real append function.
+
+The same counter is an unattended HTTP alert:
+`GET /api/health?chain=1` returns 503 at three consecutive skips/failures and
+200 after success, with only `chainEmits.status`, `consecutiveFailures` and
+`threshold`. The aggregate `/api/health` also reports chain degradation.
+Poll the chain-specific URL for alerting; **do not use it as a restart/liveness
+probe**, since restarting discards the process-local evidence. The existing
+`?liveness=1` database watchdog is unchanged. Query the listener that emitted
+the operations; a different worker/process does not share its counter.

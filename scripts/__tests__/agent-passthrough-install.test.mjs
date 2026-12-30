@@ -17,7 +17,11 @@ const directories = [LIBEXEC, '/var/lib/imajin', STATE, '/etc/imajin', UNITS];
 let root;
 
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'imajin-install-')); });
-afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+afterEach(async () => {
+  // An early normalization rejection can precede other parallel mkdir callbacks.
+  // Keep the fail-closed assertions unchanged; bound retries to fixture teardown.
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
 
 it('checks every bundle input and its ancestry even on dry-run', async () => {
   const inspect = vi.fn(async () => ({ uid: 0, mode: 0o755, isSymbolicLink: () => false }));

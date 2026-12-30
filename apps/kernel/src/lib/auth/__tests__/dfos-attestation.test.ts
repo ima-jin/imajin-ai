@@ -7,7 +7,7 @@ import { createCustomRelay } from '@/src/lib/registry/relay/create-relay';
 import { databaseLane } from '@imajin/db/server';
 
 const h = vi.hoisted(() => ({
-  limit: vi.fn(), node: vi.fn(), health: vi.fn(), defer: vi.fn(),
+  limit: vi.fn(), node: vi.fn(), health: vi.fn(), defer: vi.fn(), signing: vi.fn(), ingest: vi.fn(),
 }));
 vi.mock('@imajin/db', async original => ({
   ...await original<typeof import('@imajin/db')>(), deferAfterCommit: h.defer,
@@ -18,6 +18,8 @@ vi.mock('@/src/db', () => ({
 }));
 vi.mock('@/src/lib/kernel/node-identity', () => ({ getNodeDid: h.node }));
 vi.mock('../chain-emit-health', () => ({ recordChainEmitResult: h.health }));
+vi.mock('../node-dfos-key', () => ({ nodeDfosSigningKey: h.signing }));
+vi.mock('@/src/lib/registry/relay/local-node-ingest', () => ({ ingestLocalNodeOperations: h.ingest }));
 vi.mock('@imajin/logger', () => ({ createLogger: () => ({ warn: vi.fn(), error: vi.fn() }) }));
 
 import { createAttestationEntry } from '../dfos';
@@ -31,6 +33,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.node.mockResolvedValue('did:imajin:node');
   h.defer.mockReturnValue(false);
+  h.ingest.mockResolvedValue(false);
 });
 
 it('attributes DFOS database work and backs off repeated failed emissions', async () => {
@@ -50,6 +53,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 async function setup() {
   const pair = createNewEd25519Keypair();
   vi.stubEnv('AUTH_PRIVATE_KEY', bytesToHex(pair.privateKey));
+  h.signing.mockResolvedValue({ privateKeyHex: bytesToHex(pair.privateKey), publicKeyHex: bytesToHex(pair.publicKey) });
   vi.stubEnv('REGISTRY_SERVICE_URL', 'http://relay.test/registry');
   const chain = await createIdentityChain({
     privateKeyHex: bytesToHex(pair.privateKey), publicKeyHex: bytesToHex(pair.publicKey),
@@ -70,6 +74,13 @@ it.each(['did:imajin:personal', 'did:imajin:organization'])('appends a verifiabl
   const fetch = vi.fn(async (url: string, options: RequestInit) =>
     relay.app.request(new URL(url).pathname.replace('/registry/relay', ''), options));
   vi.stubGlobal('fetch', fetch);
+  h.ingest.mockImplementation(async operations => {
+    const response = await fetch('http://relay.test/registry/relay/proof/v1/operations', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operations }),
+    });
+    const body = await response.json();
+    return body.results.every((result: { status: string }) => result.status === 'new' || result.status === 'duplicate');
+  });
   const input = { ...params, issuer_did, issued_at: new Date() };
   expect(await createAttestationEntry(input)).toBe(true);
   expect(h.health).toHaveBeenCalledWith(true);
@@ -106,6 +117,23 @@ it('counts a rejected relay response, even when HTTP status is 200', async () =>
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ results: [{ status: 'rejected' }] })));
   expect(await createAttestationEntry(params)).toBe(false);
   expect(h.health).toHaveBeenCalledWith(false);
+});
+
+it('refuses a signer not present in the chain without contacting the relay', async () => {
+  await setup();
+  const other = createNewEd25519Keypair();
+  h.signing.mockResolvedValue({ privateKeyHex: bytesToHex(other.privateKey), publicKeyHex: bytesToHex(other.publicKey) });
+  vi.stubGlobal('fetch', vi.fn());
+  expect(await createAttestationEntry(params)).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('refuses a stored chain DID that differs from the verified genesis', async () => {
+  const chain = await setup();
+  h.limit.mockResolvedValue([{ dfosDid: 'did:dfos:other', log: chain.log }]);
+  vi.stubGlobal('fetch', vi.fn());
+  expect(await createAttestationEntry(params)).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it('does not reset health for queued delivery, then counts the actual post-commit failure', async () => {

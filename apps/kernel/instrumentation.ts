@@ -38,6 +38,9 @@ export async function register() {
     const { loadVaultAtBoot } = await import('@/src/lib/vault/vault-repository');
     await loadVaultAtBoot();
 
+    const { registerKernelNodeWriter } = await import('@/src/lib/registry/relay/local-node-writer');
+    registerKernelNodeWriter();
+
     const { startTailnetPoller } = await import('@/src/lib/tailscale/poller');
     startTailnetPoller();
 

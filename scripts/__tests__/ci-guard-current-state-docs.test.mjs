@@ -32,6 +32,12 @@ const run = dir => spawnSync(process.execPath, [script], {
 });
 
 describe('current-state consumer documentation guard', () => {
+  it.each([...CONSUMER_FILES, 'docs/guide/canonical-patterns.md', 'docs/ops/dfos-relay-recovery.md'])(
+    'keeps issue, release-version and date references out of current-state %s', file => {
+      const text = readFileSync(join(root, file), 'utf8');
+      expect(text).not.toMatch(/#\d+|\bv\d+\.\d+\.\d+\b|\b20\d{2}-\d{2}-\d{2}\b/);
+    },
+  );
   it.each([
     '## v0.9.9 addendum', '# v12.123.456', '### Release ADDENDUM',
     '#### Version delta', '###### Current v1.2.3 behavior',
