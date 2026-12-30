@@ -14,6 +14,7 @@ const {
   mockDecodeMultikey,
   mockVerifyAuthToken,
   mockIsRelayPeerAttested,
+  mockPeerRows,
 } = vi.hoisted(() => {
     process.env.RELAY_STORE = 'memory';
     process.env.RELAY_DID = 'did:dfos:relay-under-test';
@@ -30,6 +31,7 @@ const {
       mockDecodeMultikey: vi.fn(),
       mockVerifyAuthToken: vi.fn(),
       mockIsRelayPeerAttested: vi.fn(),
+      mockPeerRows: [] as Array<{ peerUrl: string; push: number; fetch: number; sync: number }>,
     };
   });
 
@@ -56,7 +58,7 @@ vi.mock('drizzle-orm', () => ({ eq: (...args: unknown[]) => ({ eq: args }) }));
 vi.mock('@/src/db', () => ({
   db: {
     // No peers configured and no persisted relay_config row.
-    select: () => ({ from: () => ({ where: () => Promise.resolve([]) }) }),
+    select: () => ({ from: () => ({ where: () => Promise.resolve(mockPeerRows) }) }),
     insert: () => ({
       values: () => ({ onConflictDoUpdate: () => Promise.resolve() }),
     }),
@@ -153,6 +155,31 @@ beforeEach(() => {
 // ─── Tests ──────────────────────────────────────────────────────────────────
 
 describe('relay proxy authZ (#454)', () => {
+  it('maps stored per-peer switches to DFOS options once on lazy boot', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    mockPeerRows.push(
+      { peerUrl: 'https://relay.dfos.com', push: 0, fetch: 1, sync: 1 },
+      { peerUrl: 'https://peer.example', push: 1, fetch: 0, sync: 0 },
+    );
+    try {
+      const fresh = await import('../route');
+      expect((await fresh.GET(makeRequest(LOG_URL))).status).toBe(200);
+      expect((await fresh.GET(makeRequest(LOG_URL))).status).toBe(200);
+      expect(mockCreateCustomRelay).toHaveBeenCalledTimes(1);
+      expect(mockCreateCustomRelay).toHaveBeenCalledWith(expect.objectContaining({
+        peers: [
+          { url: 'https://relay.dfos.com', gossip: false, readThrough: true, sync: true },
+          { url: 'https://peer.example', gossip: true, readThrough: false, sync: false },
+        ],
+      }));
+    } finally {
+      mockPeerRows.length = 0;
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   describe('reads stay open', () => {
     it.each(['identities', 'operations'])('keeps index %s public and preserves pagination without trusting acting-as headers', async (family) => {
       const url = `https://test.imajin.ai/registry/relay/index/v0/${family}?limit=2&after=opaque`;

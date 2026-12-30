@@ -1,5 +1,38 @@
 # Kernel DFOS relay recovery
 
+Outbound gossip can be paused independently of local relay recovery.
+
+## Pause or resume outbound gossip
+
+`RELAY_GOSSIP_PAUSED_PEERS` is a comma-separated list of peer base URLs in the
+kernel's runtime configuration (`apps/kernel/.env.local`, loaded by its Node
+env-file entrypoint). When unset it defaults to `https://relay.dfos.com` in
+both prod and dev, including already-persisted peers with `push=1`. No peer
+credentials belong in this setting. Spaces and trailing slashes are ignored.
+The pause affects only outbound `submitOperations`; read-through, scheduled
+sync, peer cursors and local ingestion remain intact. Other peers are unchanged.
+
+The existing `relay.relay_peers.push` flag also controls gossip per peer:
+`push=0` maps to DFOS `gossip:false`, independently of the pause list.
+The `fetch` flag maps to `readThrough`, and `sync` retains its own switch.
+No peer rows or history are removed, and this change writes no database state.
+
+At lazy relay initialization (the first admitted relay request after kernel
+start), each configured paused peer emits exactly one info event
+`relay.gossip.paused` with message `[relay] Outbound gossip paused` and its
+credential-free peer address. There are no per-operation pause logs.
+The upstream gossip loop excludes that peer, so it cannot issue
+`submitOperations` or produce its associated 501 errors.
+
+After operator approval to resume, remove only that peer's URL from
+`RELAY_GOSSIP_PAUSED_PEERS`; if it is the only entry, explicitly set
+`RELAY_GOSSIP_PAUSED_PEERS=`. **Unsetting the variable restores the default
+pause.** Its existing `push` flag must still be 1. Apply the config through the
+normal environment restart/deploy path (PM2 must adopt the updated environment);
+no code change, identity rotation, cursor reset or chain replay is needed.
+To pause it again, restore its URL and restart. Do not contact the remote
+operator or resume writes until the node is conforming and approval is given.
+
 ## Diagnose before changing state
 
 `identity state has no seenKeys; replay the chain` is the protocol's
