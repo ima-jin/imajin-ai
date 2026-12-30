@@ -3,7 +3,9 @@
  *
  * Wires the shared scope-manifest route factory for the GitHub connector.
  * GET returns { manifestAssetId, activeScopes, validScopes, configSealed, tokenSealed, flow, clientId,
- * externalGrantClientCount }. `externalGrantClientCount` (#2308) is a COUNT ONLY of external
+ * externalGrantClientCount, oauthWorkflowPermission }. `oauthWorkflowPermission` is a
+ * display-only projection of GitHub's granted token scope, not an imajin grant.
+ * `externalGrantClientCount` (#2308) is a COUNT ONLY of external
  * MCP/OAuth clients holding their own grant of a github:* scope — never the connector's own
  * grant, and never a per-grant listing (that belongs on #2288's Grants lane).
  * POST validates scopes fail-closed, publishes, returns { published, assetId, activeScopes }.
@@ -22,7 +24,7 @@ import {
   countExternalGitHubScopeGrantees,
   VALID_GITHUB_SCOPES,
 } from '@/src/lib/github/scope-manifest';
-import { configField, oauthVaultField, readConfigSetup, vaultField } from '@/src/lib/github/connector';
+import { configField, oauthVaultField, readConfigSetup, readOAuthWorkflowPermission, vaultField } from '@/src/lib/github/connector';
 import { vaultFieldStatus } from '@/src/lib/vault';
 
 export const { GET, POST, OPTIONS } = createConnectorScopeManifestRoute({
@@ -61,6 +63,11 @@ export const { GET, POST, OPTIONS } = createConnectorScopeManifestRoute({
       flow: setup?.flow ?? null,
       clientId: setup?.clientId ?? null,
       externalGrantClientCount,
+      // Read only a usable OAuth bundle in the current owner/slot context.
+      // Missing metadata is unknown, never inferred from the requested scope.
+      oauthWorkflowPermission: oauthStatus === 'ready'
+        ? await readOAuthWorkflowPermission(ownerDid).catch(() => 'unknown')
+        : null,
     };
   },
 });

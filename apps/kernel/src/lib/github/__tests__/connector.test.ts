@@ -211,6 +211,7 @@ import {
   exchangeCodeAndStore,
   readConfigFlow,
   readConfigSetup,
+  readOAuthWorkflowPermission,
   readGitRepository,
   proxyGitRepository,
   proxyGithubApi,
@@ -422,6 +423,25 @@ describe('bound PAT proxy custody', () => {
     oauthResponse = undefined;
     await expect(proxyGithubApi(selected, request(), target, vi.fn())).rejects.toThrow('github_bound_connection_unavailable');
     expect(installationToken).not.toHaveBeenCalled();
+  });
+  it.each(['repo', 'repo,workflow'])('forwards receive-pack with an OAuth token granted %s without adding grant permissions', async scope => {
+    const token = randomBytes(32).toString('hex');
+    oauthResponse = JSON.stringify({ accessToken: token, scope });
+    const selected = { ...authority('personal'), credential: 'oauth' as const };
+    const parsed = {
+      repo: 'ima-jin/imajin-ai', suffix: 'git-receive-pack' as const,
+      contentType: 'application/x-git-receive-pack-result',
+    };
+    const request = new Request('https://kernel.test/github/git/ima-jin/imajin-ai.git/git-receive-pack', {
+      method: 'POST', body: new Uint8Array([0, 1, 2, 3]),
+    });
+    vi.mocked(fetch).mockResolvedValue(new Response('0000', { headers: { 'Content-Type': parsed.contentType } }));
+    const response = await proxyGitRepository(selected, request, parsed);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('0000');
+    expect(loadMock.mock.calls).toEqual([[oauthVaultField(OWNER, 'personal')]]);
+    expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get('authorization'))
+      .toBe(`Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`);
   });
   it('classifies explicit employee custody refusal without swallowing unrelated failures', async () => {
     const { GithubConnectionUnavailable } = await import('../proxy-layers');
@@ -1385,7 +1405,8 @@ describe('buildAuthorizeUrl (#1333)', () => {
     expect(url).toContain('https://github.com/login/oauth/authorize');
     expect(url).toContain('client_id=cid');
     expect(url).toContain('state=state123');
-    expect(url).toContain(`scope=${GITHUB_OAUTH_SCOPE}`);
+    expect(new URL(url).searchParams.get('scope')).toBe('repo workflow');
+    expect(GITHUB_OAUTH_SCOPE).toBe('repo workflow');
     expect(url).toContain(encodeURIComponent(CONFIG.redirectUri));
   });
 });
@@ -1413,18 +1434,18 @@ describe('exchangeCodeAndStore (#1333)', () => {
     expect(registerIdentity).toHaveBeenCalledWith(expect.objectContaining({ accountLogin: null, installationId: null }));
     expect(sealMock).toHaveBeenCalledOnce();
   });
-  it('exchanges the auth code and seals the token bundle per-DID', async () => {
+  it.each(['repo', 'repo,workflow'])('exchanges the auth code and seals the actual token scope %s per-DID', async scope => {
     setConfig();
     (fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
-      json: async () => ({ access_token: 'gho_at', scope: 'repo', token_type: 'bearer' }),
+      json: async () => ({ access_token: 'gho_at', scope, token_type: 'bearer' }),
     });
 
     await exchangeCodeAndStore(OWNER, 'code123');
 
     const oauthCall = sealMock.mock.calls.find(([field]) => field === oauthVaultField(OWNER));
     expect(oauthCall).toBeDefined();
-    expect(JSON.parse(oauthCall![1] as string)).toMatchObject({ accessToken: 'gho_at', scope: 'repo' });
+    expect(JSON.parse(oauthCall![1] as string)).toMatchObject({ accessToken: 'gho_at', scope });
 
     const [url, init] = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(url).toBe('https://github.com/login/oauth/access_token');
@@ -1477,7 +1498,7 @@ describe('GitHub device flow (#1391)', () => {
     expect(url).toBe('https://github.com/login/device/code');
     const body = new URLSearchParams(init.body as string);
     expect(body.get('client_id')).toBe('cid-device');
-    expect(body.get('scope')).toBe(GITHUB_OAUTH_SCOPE);
+    expect(body.get('scope')).toBe('repo workflow');
     expect(body.get('client_secret')).toBeNull();
     expect(grantResult).toMatchObject({
       userCode: 'ABCD-1234',
@@ -1485,18 +1506,18 @@ describe('GitHub device flow (#1391)', () => {
     });
   });
 
-  it('seals the token at github-oauth:${did} — same custody as the auth-code path', async () => {
+  it.each(['repo', 'repo,workflow'])('seals the actual device token scope %s at github-oauth:${did}', async scope => {
     setDeviceConfig();
     (fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
-      json: async () => ({ access_token: 'gho_device', scope: 'repo', token_type: 'bearer' }),
+      json: async () => ({ access_token: 'gho_device', scope, token_type: 'bearer' }),
     });
 
     await expect(pollDeviceTokenOnce(OWNER, 'dev-code-xyz')).resolves.toBe('authorized');
 
     const oauthCall = sealMock.mock.calls.find(([field]) => field === oauthVaultField(OWNER));
     expect(oauthCall).toBeDefined();
-    expect(JSON.parse(oauthCall![1] as string)).toMatchObject({ accessToken: 'gho_device', scope: 'repo' });
+    expect(JSON.parse(oauthCall![1] as string)).toMatchObject({ accessToken: 'gho_device', scope });
   });
 
   it('reports pending without sealing while the human has not authorized yet', async () => {
@@ -1514,6 +1535,44 @@ describe('GitHub device flow (#1391)', () => {
     setDeviceConfig();
 
     await expect(buildAuthorizeUrl(OWNER, 'state123')).rejects.toThrow(/github_flow_mismatch/);
+  });
+});
+
+describe('GitHub-granted workflow permission', () => {
+  it.each([
+    ['repo,workflow', 'granted'],
+    ['workflow repo', 'granted'],
+    ['repo, workflow,read:org', 'granted'],
+    ['repo', 'missing'],
+    ['repo,workflow:read', 'missing'],
+    ['', 'missing'],
+    [undefined, 'unknown'],
+    [null, 'unknown'],
+  ])('uses the recorded token scope %s rather than the requested scope', async (scope, expected) => {
+    sealedOAuth({ scope });
+    expect(await readOAuthWorkflowPermission(OWNER)).toBe(expected);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not infer OAuth permission from a PAT-only connection', async () => {
+    expect(await readOAuthWorkflowPermission(OWNER)).toBeNull();
+    expect(loadMock.mock.calls).toEqual([[oauthVaultField(OWNER)]]);
+  });
+
+  it.each(['did:imajin:human', 'did:imajin:org'])('reads only the selected owner and slot: %s', async ownerDid => {
+    const token = randomBytes(32).toString('hex');
+    loadMock.mockImplementation(async (field: string) => field === oauthVaultField(ownerDid, 'work')
+      ? JSON.stringify({ accessToken: token, scope: 'repo' })
+      : JSON.stringify({ accessToken: token, scope: 'repo,workflow' }));
+    expect(await withConnectorConnection('github', ownerDid, 'work', () =>
+      readOAuthWorkflowPermission(ownerDid))).toBe('missing');
+    expect(loadMock.mock.calls).toEqual([[oauthVaultField(ownerDid, 'work')]]);
+  });
+
+  it('does not treat a denied vault read as a granted workflow permission', async () => {
+    loadMock.mockRejectedValue(new VaultDelegationError('denied', { field: 'test', nodeDid: OWNER }));
+    await expect(readOAuthWorkflowPermission(OWNER)).rejects.toThrow('github_credential_pending');
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 

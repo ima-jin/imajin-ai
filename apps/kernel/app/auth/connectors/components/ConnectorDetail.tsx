@@ -71,6 +71,8 @@ interface OAuthConnectorStatus {
 type GitHubAuthFlow = 'device' | 'authorization_code';
 
 interface GitHubStatus extends OAuthConnectorStatus {
+  /** GitHub-granted token permission, separate from imajin scope grants. */
+  oauthWorkflowPermission?: 'granted' | 'missing' | 'unknown' | null;
   /** Public app identifier from this connection's sealed config; never a secret or token. */
   clientId?: string | null;
   /**
@@ -1332,6 +1334,16 @@ function GitHubConnectorCard({ entry }: Readonly<{ entry: ConnectorEntry }>) {
               onConnected={refreshStatus}
             />
             {status.tokenSealed && <GitHubOrgAccessNote clientId={status.clientId} />}
+            {status.oauthWorkflowPermission === 'missing' && (
+              <p className="text-xs text-amber-400 mt-2">
+                This OAuth connection is missing GitHub&apos;s workflow permission. Reconnect and approve repo + workflow to push changes to .github/workflows/. Existing repository access still works.
+              </p>
+            )}
+            {status.oauthWorkflowPermission === 'unknown' && (
+              <p className="text-xs text-amber-400 mt-2">
+                This OAuth connection&apos;s workflow permission could not be verified. Reconnect and approve repo + workflow before pushing changes to .github/workflows/.
+              </p>
+            )}
           </div>
 
           {/* ── Step 3: Grant scopes ── */}

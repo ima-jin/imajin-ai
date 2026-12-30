@@ -8,12 +8,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // apart. GET/POST/OPTIONS behaviour is tested in
 // src/lib/kernel/__tests__/scope-manifest-route.test.ts.
 
-const { capturedOpts, mockHandlers, statusMock, readConfigFlowMock, countExternalGrantsMock } = vi.hoisted(() => ({
+const { capturedOpts, mockHandlers, statusMock, readConfigFlowMock, countExternalGrantsMock, workflowMock } = vi.hoisted(() => ({
   capturedOpts: { current: null as Record<string, unknown> | null },
   mockHandlers: { GET: vi.fn(), POST: vi.fn(), OPTIONS: vi.fn() },
   statusMock: vi.fn(),
   readConfigFlowMock: vi.fn(),
   countExternalGrantsMock: vi.fn(),
+  workflowMock: vi.fn(),
 }));
 
 vi.mock('@/src/lib/kernel/scope-manifest-route', () => ({
@@ -36,6 +37,7 @@ vi.mock('@/src/lib/github/connector', () => ({
   oauthVaultField: (did: string) => `github-oauth:${did}`,
   vaultField: (did: string) => `github-pat:${did}`,
   readConfigSetup: readConfigFlowMock,
+  readOAuthWorkflowPermission: workflowMock,
 }));
 
 vi.mock('@/src/lib/vault', () => ({ vaultFieldStatus: statusMock }));
@@ -52,11 +54,12 @@ describe('GitHub scope-manifest route wiring (#1521)', () => {
     readConfigFlowMock.mockResolvedValue(null);
     countExternalGrantsMock.mockReset();
     countExternalGrantsMock.mockResolvedValue(0);
+    workflowMock.mockReset().mockResolvedValue(null);
   });
 
-  async function getExtraFields(): Promise<Record<string, unknown>> {
+  async function getExtraFields(ownerDid = OWNER): Promise<Record<string, unknown>> {
     const fn = capturedOpts.current?.getExtraFields as (ownerDid: string) => Promise<Record<string, unknown>>;
-    return fn(OWNER);
+    return fn(ownerDid);
   }
 
   it('reports configSealed/tokenSealed true and credentialPending false when everything is ready', async () => {
@@ -69,6 +72,7 @@ describe('GitHub scope-manifest route wiring (#1521)', () => {
       flow: 'authorization_code',
       clientId: 'public-app-id',
       externalGrantClientCount: 0,
+      oauthWorkflowPermission: null,
     });
   });
 
@@ -83,6 +87,7 @@ describe('GitHub scope-manifest route wiring (#1521)', () => {
       flow: null,
       clientId: null,
       externalGrantClientCount: 0,
+      oauthWorkflowPermission: null,
     });
   });
 
@@ -102,6 +107,7 @@ describe('GitHub scope-manifest route wiring (#1521)', () => {
       flow: null,
       clientId: null,
       externalGrantClientCount: 0,
+      oauthWorkflowPermission: null,
     });
   });
 
@@ -122,6 +128,32 @@ describe('GitHub scope-manifest route wiring (#1521)', () => {
   });
 
   // ── Device flow discriminator (#1391) ──────────────────────────────────────
+
+  it.each(['granted', 'missing', 'unknown'])('projects only the OAuth workflow permission: %s', async permission => {
+    statusMock.mockResolvedValue('ready');
+    workflowMock.mockResolvedValue(permission);
+    expect(await getExtraFields()).toMatchObject({ tokenSealed: true, oauthWorkflowPermission: permission });
+    expect(workflowMock).toHaveBeenCalledWith(OWNER);
+  });
+
+  it.each(['absent', 'pending-grant', 'unverifiable'])('does not unseal an OAuth bundle that is %s', async oauthStatus => {
+    statusMock.mockImplementation(async (field: string) => field.startsWith('github-oauth:') ? oauthStatus : 'ready');
+    expect(await getExtraFields()).toMatchObject({ tokenSealed: true, oauthWorkflowPermission: null });
+    expect(workflowMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps repository access usable when OAuth scope metadata cannot be read', async () => {
+    statusMock.mockResolvedValue('ready');
+    workflowMock.mockRejectedValue(new Error('vault unavailable'));
+    expect(await getExtraFields()).toMatchObject({ tokenSealed: true, oauthWorkflowPermission: 'unknown' });
+  });
+
+  it.each(['did:imajin:personal', 'did:imajin:acting-org'])('reads workflow status for the resolved acting owner %s', async ownerDid => {
+    statusMock.mockResolvedValue('ready');
+    workflowMock.mockResolvedValue('missing');
+    expect(await getExtraFields(ownerDid)).toMatchObject({ oauthWorkflowPermission: 'missing' });
+    expect(workflowMock).toHaveBeenCalledWith(ownerDid);
+  });
 
   it('reports the sealed device-mode flow so the UI can show the right step 2', async () => {
     statusMock.mockResolvedValue('ready');
