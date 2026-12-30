@@ -100,6 +100,23 @@ describe('createCustomRelay', () => {
     expect(infoMock).toHaveBeenCalledTimes(1);
   });
 
+  it('normalizes long trailing slash runs without changing path-specific peer selection', async () => {
+    vi.stubEnv('RELAY_GOSSIP_PAUSED_PEERS', 'https://peer.example/nested');
+    const peers = [
+      { url: `https://peer.example/nested${'/'.repeat(10_000)}` },
+      { url: 'https://peer.example/nested/other' },
+    ];
+    await createCustomRelay({ store: STORE, peers });
+    expect(createRelayMock.mock.calls[0][0].peers).toEqual([
+      { ...peers[0], gossip: false }, peers[1],
+    ]);
+    expect(infoMock).toHaveBeenCalledTimes(1);
+    expect(infoMock).toHaveBeenCalledWith(
+      { event: 'relay.gossip.paused', peer: 'https://peer.example/nested' },
+      '[relay] Outbound gossip paused',
+    );
+  });
+
   it('re-enables gossip with an explicitly empty list but preserves a stored disable', async () => {
     vi.stubEnv('RELAY_GOSSIP_PAUSED_PEERS', '');
     const peers = [{ url: 'https://relay.dfos.com' }, { url: 'https://peer.example', gossip: false }];

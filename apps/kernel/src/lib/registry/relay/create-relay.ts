@@ -8,7 +8,9 @@ const log = createLogger('kernel');
 function peerAddress(value: string): string {
   const url = new URL(value);
   // Match equivalent peer URLs and never log credentials, query or fragment.
-  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  let end = url.pathname.length;
+  while (url.pathname[end - 1] === '/') end -= 1;
+  return `${url.origin}${url.pathname.slice(0, end)}`;
 }
 
 function configureGossip(peers?: PeerConfig[]): PeerConfig[] | undefined {
