@@ -117,11 +117,11 @@ Operator steps (repeat for dev/prod, do not execute from an agent run):
 ## Reboot ordering and required vault credentials
 
 PM2 resurrection can start the kernel before PostgreSQL is accepting queries.
-On the 2026-12-27 reboot this gap was about 70 seconds. The kernel now awaits
-one vault-secret load attempt, then retries failed required loads in the
-background after **1, 2, 4, 8, 16, then at most 30 seconds** between attempts,
-until successful. Attempts are single-flight per process/credential, use the
-existing bounded DB/HTTP transports, and log a secret-free retry diagnostic.
+The kernel awaits one vault-secret load attempt, then retries failed required
+loads in the background after **1, 2, 4, 8, 16, then at most 30 seconds**
+between attempts, until successful. Attempts are single-flight per
+process/credential, use the existing bounded DB/HTTP transports, and log a
+secret-free retry diagnostic.
 Boot does not wait forever silently; `/api/health` and
 `/api/health?liveness=1` return **503** with `requiredVault.ready: false`
 while required loads are pending. Health checks never fetch or acknowledge a
