@@ -136,6 +136,11 @@ This trusted in-process node path performs full protocol verification without
 borrowing a human credential, weakening the public HTTP admission gate,
 bootstrapping another relay, or contacting a gossip peer.
 
+The listener registers this SQL writer during kernel boot, after vault loading
+and before credential emissions. Shared auth/mail imports do not initialize the
+relay store. An unregistered writer fails closed and contributes to the emission
+health signal; standalone genesis tools call the same verified writer directly.
+
 **Failure after commit:** exit 1 with `relayAccepted:false` means the original
 genesis is retained, not rolled back or regenerated. A crash after commit has the
 same recovery rule. Another mint run is still a strict no-op, not proof of relay

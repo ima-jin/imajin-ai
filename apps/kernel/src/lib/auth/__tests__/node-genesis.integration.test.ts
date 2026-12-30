@@ -56,6 +56,7 @@ import { nodeDfosKeyField, nodeDfosSigningKey } from '../node-dfos-key';
 import { createAttestationEntry } from '../dfos';
 import { getChainEmitHealth, recordChainEmitResult } from '../chain-emit-health';
 import { ingestLocalNodeOperations } from '@/src/lib/registry/relay/local-node-ingest';
+import { registerKernelNodeWriter } from '@/src/lib/registry/relay/local-node-writer';
 
 const runtimeKeys = generateKeypair();
 const existingKeys = generateKeypair();
@@ -103,6 +104,7 @@ beforeEach(async () => {
   h.results = [];
   h.vault = { version: 1, entries: [] };
   h.saveError = false;
+  registerKernelNodeWriter();
   vi.stubEnv('AUTH_PRIVATE_KEY', runtimeKeys.privateKey);
   vi.stubEnv('MFA_ENCRYPTION_KEY', randomBytes(32).toString('hex'));
   vi.stubEnv('REGISTRY_SERVICE_URL', 'http://relay.test/registry');
@@ -137,6 +139,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   _resetSealingCache();
+  Reflect.deleteProperty(globalThis, Symbol.for('imajin.dfos.local-node-writer'));
 });
 
 async function mint() {

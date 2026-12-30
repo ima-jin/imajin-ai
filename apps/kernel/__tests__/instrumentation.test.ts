@@ -23,6 +23,10 @@ vi.mock('@/src/lib/auth/session-resolver', () => ({
 const mockEnsureWebhookSigner = vi.hoisted(() => vi.fn());
 const mockEnsureChainObserver = vi.hoisted(() => vi.fn());
 const mockStartTailnetPoller = vi.hoisted(() => vi.fn());
+const mockRegisterNodeWriter = vi.hoisted(() => vi.fn());
+vi.mock('@/src/lib/registry/relay/local-node-writer', () => ({
+  registerKernelNodeWriter: mockRegisterNodeWriter,
+}));
 vi.mock('@/src/lib/tailscale/poller', () => ({ startTailnetPoller: mockStartTailnetPoller }));
 vi.mock('@/src/lib/loops/bus-chain', () => ({
   ensureBusChainObserverRegistered: mockEnsureChainObserver,
@@ -75,9 +79,19 @@ afterEach(() => {
   mockEnsureWebhookSigner.mockClear();
   mockEnsureChainObserver.mockClear();
   mockStartTailnetPoller.mockClear();
+  mockRegisterNodeWriter.mockClear();
 });
 
 describe('kernel instrumentation register()', () => {
+  it('registers the verified SQL node writer after vault load and before credential emissions', async () => {
+    setRuntime('nodejs');
+    await register();
+    expect(mockRegisterNodeWriter).toHaveBeenCalledOnce();
+    expect(mockLoadVaultAtBoot.mock.invocationCallOrder[0])
+      .toBeLessThan(mockRegisterNodeWriter.mock.invocationCallOrder[0]);
+    expect(mockRegisterNodeWriter.mock.invocationCallOrder[0])
+      .toBeLessThan(mockProvideVaultInternalApiKey.mock.invocationCallOrder[0]);
+  });
   it('starts the tailnet poll backstop only after signed vault custody has loaded', async () => {
     setRuntime('nodejs');
     await register();
@@ -160,6 +174,8 @@ describe('kernel instrumentation register()', () => {
 
     expect(mockProvideVaultInternalApiKey).not.toHaveBeenCalled();
     expect(mockStartTailnetPoller).not.toHaveBeenCalled();
+    expect(mockRegisterNodeWriter).not.toHaveBeenCalled();
+    expect(mockRegisterNodeWriter).not.toHaveBeenCalled();
   });
 
   it('does not load the vault outside the nodejs runtime (e.g. edge)', async () => {

@@ -124,7 +124,8 @@ vi.mock('@/src/db', () => ({
   registryApps: {},
 }));
 
-vi.mock('drizzle-orm', () => ({
+vi.mock('drizzle-orm', async importOriginal => ({
+  ...await importOriginal<typeof import('drizzle-orm')>(),
   eq: (...args: unknown[]) => ({ eq: args }),
   or: (...args: unknown[]) => ({ or: args }),
 }));

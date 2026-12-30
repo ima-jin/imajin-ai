@@ -5,7 +5,7 @@ import { db, identities, identityChains, storedKeys, attestations } from '@/src/
 import { getNodeSigningIdentity, isVaultTier1 } from '@/src/lib/vault/sealing';
 import { decryptSecret } from './encrypt';
 import { storeDfosChain } from './dfos';
-import { ingestLocalNodeOperations } from '@/src/lib/registry/relay/local-node-ingest';
+import { writeLocalNodeOperations } from '@/src/lib/registry/relay/local-node-writer';
 import { nodeDfosKeyField, NODE_DFOS_PURPOSE } from './node-dfos-key';
 import { prepareMechanicalAttestation } from './emit-mechanical-attestation';
 
@@ -83,7 +83,7 @@ async function existingNodeSeed(tx: NodeGenesisTransaction, nodeDid: string, pub
 /** Commit first: retries must retain the SAME signed genesis after a delivery failure. */
 export async function deliverNodeGenesis(result: Awaited<ReturnType<typeof mintNodeGenesis>>): Promise<NodeGenesisResult> {
   if (result.status === 'exists') return result;
-  const relayAccepted = await ingestLocalNodeOperations(result.log);
+  const relayAccepted = await writeLocalNodeOperations(result.log);
   return { status: result.status, nodeDid: result.nodeDid, dfosDid: result.dfosDid, headCid: result.headCid, relayAccepted };
 }
 
