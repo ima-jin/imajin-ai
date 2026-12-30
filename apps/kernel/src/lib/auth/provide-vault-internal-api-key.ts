@@ -20,7 +20,7 @@ import { ATTESTATION_INTERNAL_API_KEY_PURPOSE } from './require-internal-api-key
 const SUBSCRIBED = Symbol.for('imajin.kernel.internal-api-key-subscribed');
 const state = globalThis as { [SUBSCRIBED]?: boolean };
 
-export async function provideVaultInternalApiKey(): Promise<void> {
+export function provideVaultInternalApiKey(): Promise<void> {
   if (!state[SUBSCRIBED]) {
     state[SUBSCRIBED] = true;
     subscribeToSecret(internalSecretField(ATTESTATION_INTERNAL_API_KEY_PURPOSE), () => provideVaultInternalApiKey());
