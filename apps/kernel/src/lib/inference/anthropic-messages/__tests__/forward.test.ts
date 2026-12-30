@@ -74,6 +74,39 @@ describe('forwardAnthropicMessages', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(['transport', 'body', 'stream'] as const)('records a failed hosted %s attempt exactly once', async failure => {
+    const brain = { ...ANTHROPIC_BRAIN, instanceId: 'inst_hosted', actorDid: 'did:imajin:hosted',
+      keySource: 'org' as const };
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(new Error('Upstream unavailable')); },
+    });
+    if (failure === 'transport') fetchMock.mockRejectedValueOnce(new Error('Upstream unavailable'));
+    else fetchMock.mockResolvedValueOnce(new Response(stream));
+    const prepared = applySealedModel(JSON.stringify({ messages: [], stream: failure === 'stream' }), brain.modelId);
+    if (!prepared.ok) throw new Error('Expected body');
+    try {
+      const response = await forwardAnthropicMessages(brain, prepared.value, { sessionId: 'hosted-session' }, {});
+      await response.text();
+    } catch { /* The caller also observes the upstream refusal. */ }
+    await vi.waitFor(() => expect(mockRecordInferenceUsage).toHaveBeenCalledTimes(1));
+    expect(mockRecordInferenceUsage).toHaveBeenCalledWith(expect.objectContaining({
+      principalDid: brain.credentialDid, agentDid: brain.actorDid, instanceId: 'inst_hosted',
+      sessionId: 'hosted-session', status: 'error',
+    }));
+  });
+
+  it('meters a final hosted SSE frame without a trailing newline exactly once', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(
+      'data: {"type":"message_start","message":{"usage":{"input_tokens":3}}}\n\n'
+      + 'data: {"type":"message_delta","usage":{"output_tokens":2}}',
+    ));
+    const prepared = applySealedModel('{"messages":[],"stream":true}', ANTHROPIC_BRAIN.modelId);
+    if (!prepared.ok) throw new Error('Expected body');
+    await (await forwardAnthropicMessages({ ...ANTHROPIC_BRAIN, instanceId: 'inst_hosted' }, prepared.value, {}, {})).text();
+    await vi.waitFor(() => expect(mockRecordInferenceUsage).toHaveBeenCalledTimes(1));
+    expect(mockRecordInferenceUsage).toHaveBeenCalledWith(expect.objectContaining({ tokensIn: 3, tokensOut: 2, instanceId: 'inst_hosted' }));
+  });
+
   it('forwards a non-streaming request to api.anthropic.com/v1/messages with x-api-key auth', async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ id: 'msg_1', usage: { input_tokens: 10, output_tokens: 5 } }), {

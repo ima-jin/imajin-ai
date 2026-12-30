@@ -42,6 +42,27 @@ describe('forwardAnthropic', () => {
     vi.clearAllMocks();
     mockGetModel.mockReturnValue(FAKE_MODEL);
   });
+  it('records one hosted failed generation and no fallback', async () => {
+    mockGenerateText.mockRejectedValueOnce(new Error('Upstream unavailable'));
+    await expect(forwardAnthropic({ ...ANTHROPIC_BRAIN, instanceId: 'inst_hosted', actorDid: 'did:imajin:hosted' },
+      { messages: [] }, { turnId: 'hosted-turn' })).rejects.toThrow();
+    expect(mockRecordInferenceUsage).toHaveBeenCalledTimes(1);
+    expect(mockRecordInferenceUsage).toHaveBeenCalledWith(expect.objectContaining({
+      instanceId: 'inst_hosted', agentDid: 'did:imajin:hosted', turnId: 'hosted-turn', status: 'error',
+    }));
+  });
+  it('does not double meter when a hosted SDK stream fires both error and finish', async () => {
+    async function* emptyStream() { yield { type: 'text-delta', text: 'partial' }; }
+    mockStreamText.mockReturnValueOnce({ fullStream: emptyStream() });
+    const response = await forwardAnthropic({ ...ANTHROPIC_BRAIN, instanceId: 'inst_hosted', keySource: 'org' },
+      { messages: [], stream: true }, {});
+    const { onError, onFinish } = mockStreamText.mock.calls[0][0];
+    await onError();
+    onFinish({ finishReason: 'error', usage: {}, response: {} });
+    await response.text();
+    expect(mockRecordInferenceUsage).toHaveBeenCalledTimes(1);
+    expect(mockRecordInferenceUsage).toHaveBeenCalledWith(expect.objectContaining({ instanceId: 'inst_hosted', status: 'error' }));
+  });
   it('protects personal turn keys in generated responses, usage and SDK failures', async () => {
     const brain = { ...ANTHROPIC_BRAIN, keySource: 'speaker_personal' as const };
     mockGenerateText.mockResolvedValueOnce({

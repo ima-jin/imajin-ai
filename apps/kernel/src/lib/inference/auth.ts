@@ -10,7 +10,13 @@ export interface InferenceAuthContext {
   /** Verified credential ceiling; inference access is never a tool scope. */
   toolAuth?: { scopes: readonly string[]; serviceToken: boolean };
 }
-export interface VerifiedInferenceOrgContext { memberDid: string; orgDid: string; assignedAgentDid?: string }
+export interface VerifiedInferenceOrgContext {
+  memberDid: string;
+  orgDid: string;
+  assignedAgentDid?: string;
+  /** Set only after the signed instance registry and live assignment checks. */
+  instanceId?: string;
+}
 
 export type InferenceAuthResult =
   | { ok: true; context: InferenceAuthContext }

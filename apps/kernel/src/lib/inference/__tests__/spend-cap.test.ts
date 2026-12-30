@@ -111,6 +111,25 @@ describe('checkSpendCap', () => {
 // ── enforceSpendCap ──────────────────────────────────────────────────────────
 
 describe('enforceSpendCap', () => {
+  it.each([
+    { amountUsd: -1, period: 'daily' },
+    { amountUsd: 1, period: 'unknown' },
+  ])('refuses a malformed hosted cap %j', async cap => {
+    await expect(enforceSpendCap('conn_x', cap, { failClosed: true })).rejects.toMatchObject({ status: 503 });
+  });
+  it('refuses hosted inference when its budget cannot be measured', async () => {
+    mockWhere.mockRejectedValueOnce(new Error('connection reset'));
+    await expect(enforceSpendCap('conn_x', { amountUsd: 10, period: 'daily' }, { failClosed: true }))
+      .rejects.toMatchObject({ status: 503, message: 'Organization inference budget unavailable' });
+  });
+  it('refuses a non-finite hosted spend total', async () => {
+    mockWhere.mockResolvedValueOnce([{ total: 'NaN' }]);
+    await expect(enforceSpendCap('conn_x', { amountUsd: 10, period: 'daily' }, { failClosed: true }))
+      .rejects.toMatchObject({ status: 503 });
+  });
+  it('retains uncapped hosted inference when no budget is configured', async () => {
+    await expect(enforceSpendCap('conn_x', null, { failClosed: true })).resolves.toBeUndefined();
+  });
   it('is a no-op when no cap is declared', async () => {
     await expect(enforceSpendCap('conn_x', null)).resolves.toBeUndefined();
     expect(mockSelect).not.toHaveBeenCalled();

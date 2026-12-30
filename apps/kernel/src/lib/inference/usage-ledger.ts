@@ -45,6 +45,8 @@ import type { TurnAttribution } from './turn-speaker';
 const log = createLogger('kernel:inference:usage-ledger');
 
 export interface RecordInferenceUsageParams extends TurnAttribution {
+  /** Verified hosted instance id, carried in the signed emitter metadata. */
+  instanceId?: string;
   sessionId?: string;
   turnId?: string;
   /** Owner DID whose sealed connector card supplied the credential. */
@@ -160,7 +162,7 @@ export async function recordInferenceUsage(params: RecordInferenceUsageParams): 
       status,
       agentDid,
       warpRunId,
-      metadata,
+      metadata: params.instanceId ? { ...metadata, instanceId: params.instanceId } : metadata,
       speakerDid: params.speakerDid,
       keySource: params.keySource,
       speakerReferenceId: params.speakerReferenceId,

@@ -29,7 +29,7 @@ import type { ChatCompletionsRequestBody, CompletionsRequestMetadata } from './t
 import { recordInferenceUsage } from '../usage-ledger';
 import { inferenceError, inferenceStream, inferenceText, protectedInference } from '../org-inference-safety';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
-import { turnUsageAttribution } from '../turn-usage';
+import { recordHostedInferenceFailure, turnUsageAttribution } from '../turn-usage';
 
 const log = createLogger('kernel:inference:completions:anthropic');
 
@@ -101,6 +101,7 @@ async function generateAnthropic(
   body: ChatCompletionsRequestBody,
   meta: CompletionsRequestMetadata,
 ): Promise<Response> {
+  let recorded = false;
   try {
     const result = await generateText({
       model,
@@ -127,7 +128,7 @@ async function generateAnthropic(
       },
       'completions passthrough: anthropic completion finished',
     );
-
+    recorded = true;
     await recordInferenceUsage({
       sessionId: meta.sessionId,
       turnId: meta.turnId,
@@ -150,6 +151,7 @@ async function generateAnthropic(
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
+    if (!recorded) await recordHostedInferenceFailure(brain, meta);
     if (brain.orgUsage) throw new ExternalMcpError(502, 'Organization inference upstream unavailable');
     if (brain.keySource) throw new ExternalMcpError(502, 'Inference upstream unavailable');
     rethrowAsTimeout(brain.connector, err);
@@ -165,8 +167,14 @@ function streamAnthropic(
   body: ChatCompletionsRequestBody,
   meta: CompletionsRequestMetadata,
 ): Response {
+  let recorded = false;
+  const recordFailure = async () => {
+    if (recorded || !brain.instanceId) return;
+    recorded = true;
+    await recordHostedInferenceFailure(brain, meta);
+  };
   const result = streamText({
-    ...(protectedInference(brain) ? { onError: () => { /* Provider diagnostics may contain a key; the stream emits a safe error. */ } } : {}),
+    ...(protectedInference(brain) ? { onError: recordFailure } : {}),
     model,
     messages,
     tools,
@@ -176,6 +184,8 @@ function streamAnthropic(
     ...(body.max_tokens !== undefined ? { maxOutputTokens: body.max_tokens } : {}),
     ...(body.temperature !== undefined ? { temperature: body.temperature } : {}),
     onFinish: ({ finishReason, usage, response }) => {
+      if (recorded) return;
+      recorded = true;
       log.info(
         {
           connector: brain.connector,
@@ -222,6 +232,7 @@ function streamAnthropic(
         // went out, so the only graceful option left is a final error frame
         // rather than an unhandled rejection that hangs the connection.
         log.warn({ connector: brain.connector, err: inferenceError(brain, err) }, 'completions passthrough: anthropic stream failed');
+        await recordFailure();
         controller.enqueue(sseEncode({ error: { message: 'upstream_error', type: 'upstream_error' } }));
       } finally {
         controller.enqueue(SSE_DONE_FRAME);

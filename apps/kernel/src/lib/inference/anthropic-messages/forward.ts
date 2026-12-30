@@ -24,7 +24,7 @@ import type { CompletionsRequestMetadata } from '../completions/types';
 import { recordInferenceUsage } from '../usage-ledger';
 import { inferenceError, inferenceStream, inferenceText } from '../org-inference-safety';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
-import { turnUsageAttribution } from '../turn-usage';
+import { recordHostedInferenceFailure, turnUsageAttribution } from '../turn-usage';
 
 const log = createLogger('kernel:inference:anthropic-messages');
 
@@ -155,7 +155,10 @@ export async function forwardAnthropicMessages(
       headers: upstreamHeaders(brain, headers, body.stream ? 'text/event-stream' : 'application/json'),
       body: body.value,
     },
-  );
+  ).catch(async error => {
+    await recordHostedInferenceFailure(brain, meta);
+    throw error;
+  });
 
   if (!upstream.ok) {
     log.warn(
@@ -168,12 +171,15 @@ export async function forwardAnthropicMessages(
 
   if (body.stream && upstream.body) {
     const [clientBody, meterBody] = inferenceStream(brain, upstream.body).tee();
-    meterAnthropicMessagesStream(meterBody, brain, meta);
+    meterAnthropicMessagesStream(meterBody, brain, meta, upstream.ok);
     return new Response(clientBody, { status: upstream.status, headers: outHeaders });
   }
 
-  const text = inferenceText(brain, await upstream.text());
-  await recordAnthropicMessagesUsage(text, brain, meta);
+  const text = inferenceText(brain, await upstream.text().catch(async error => {
+    await recordHostedInferenceFailure(brain, meta);
+    throw error;
+  }));
+  await recordAnthropicMessagesUsage(text, brain, meta, upstream.ok);
   return new Response(text, { status: upstream.status, headers: outHeaders });
 }
 
@@ -250,6 +256,7 @@ async function writeAnthropicMessagesUsage(
   meta: CompletionsRequestMetadata,
   usage: AnthropicUsage,
   externalId: AnthropicExternalId,
+  status?: 'error',
 ): Promise<void> {
   await recordInferenceUsage({
     sessionId: meta.sessionId,
@@ -262,6 +269,7 @@ async function writeAnthropicMessagesUsage(
     model: brain.modelId,
     tokensIn: usage.input_tokens,
     tokensOut: usage.output_tokens,
+    ...(status ? { status } : {}),
     // #2204: the `msg_...` id Anthropic assigns this call.
     externalId: externalId === undefined ? undefined : inferenceText(brain, externalId),
     metadata: {
@@ -285,6 +293,7 @@ async function recordAnthropicMessagesUsage(
   rawBody: string,
   brain: ResolvedBrain,
   meta: CompletionsRequestMetadata,
+  upstreamOk: boolean,
 ): Promise<void> {
   let parsed: { id?: string; usage?: AnthropicUsage } | undefined;
   try {
@@ -292,7 +301,7 @@ async function recordAnthropicMessagesUsage(
   } catch {
     // Not JSON (or not an object) — nothing to meter from, record the call anyway.
   }
-  await writeAnthropicMessagesUsage(brain, meta, parsed?.usage ?? {}, parsed?.id);
+  await writeAnthropicMessagesUsage(brain, meta, parsed?.usage ?? {}, parsed?.id, upstreamOk ? undefined : 'error');
 }
 
 /** Accumulated usage + the `message_start` event's message id, mutated line by line while draining the SSE tap (#2204). */
@@ -339,6 +348,7 @@ function meterAnthropicMessagesStream(
   body: ReadableStream<Uint8Array>,
   brain: ResolvedBrain,
   meta: CompletionsRequestMetadata,
+  upstreamOk: boolean,
 ): void {
   (async () => {
     const reader = body.getReader();
@@ -346,18 +356,26 @@ function meterAnthropicMessagesStream(
     let buffer = '';
     const meter: AnthropicStreamMeter = { usage: {}, externalId: undefined };
 
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const line of lines) {
-        mergeSseUsageLine(line, meter);
+    let failed = !upstreamOk;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          mergeSseUsageLine(line, meter);
+        }
       }
+      mergeSseUsageLine(buffer + decoder.decode(), meter);
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      reader.releaseLock();
+      await writeAnthropicMessagesUsage(brain, meta, meter.usage, meter.externalId, failed ? 'error' : undefined);
     }
-
-    await writeAnthropicMessagesUsage(brain, meta, meter.usage, meter.externalId);
   })().catch((err: unknown) => {
     log.warn({ err: inferenceError(brain, err), connector: brain.connector }, 'anthropic messages passthrough: usage stream tap failed');
   });
