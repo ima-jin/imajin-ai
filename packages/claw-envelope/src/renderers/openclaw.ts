@@ -37,6 +37,8 @@ const HARNESS = 'openclaw';
 const DEFAULT_KERNEL_BASE_URL = 'https://jin.imajin.ai';
 
 export interface RenderOpenClawOptions {
+  /** Tool-output compaction for this agent's bundle; omit to enable, false to opt out. */
+  tokenjuice?: boolean;
   /** Explicit owner-box HTTPS ingress; credentials are read only at runtime. */
   controlUi?: OpenClawControlOptions;
   /**
@@ -119,7 +121,7 @@ function keypairStoreName(envelope: ContextEnvelope): string {
 }
 
 /** Plugin map mode plus the non-secret legacy passthrough bootstrap fields. */
-function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, mcpResourceUrl: string, publicOrigin?: string): string {
+function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, mcpResourceUrl: string, tokenjuice: boolean, publicOrigin?: string): string {
   const embeddings = envelope.config.memoryEmbeddings
     ? validateMemoryEmbeddings(envelope.config.memoryEmbeddings) : undefined;
   const wsNotifications = {
@@ -151,6 +153,7 @@ function openclawJson(envelope: ContextEnvelope, kernelBaseUrl: string, mcpResou
     },
     plugins: {
       entries: {
+        tokenjuice: { enabled: tokenjuice },
         imajin: {
           enabled: true,
           hooks: { allowConversationAccess: true },
@@ -338,6 +341,18 @@ separate from the Imajin plugin's \`nodeUrl\`/\`agents.main\` identity map. See
 if you want to route OpenClaw's own model calls through the kernel's
 inference passthrough — that is an independent, optional step.
 
+### Tool-output compaction (Tokenjuice)
+
+Also merge the generated \`plugins.entries.tokenjuice\` entry. Tokenjuice is
+enabled by default for newly rendered bundles; a caller can opt out for an
+agent with \`renderOpenClaw(envelope, { tokenjuice: false })\`, which emits
+\`plugins.entries.tokenjuice.enabled: false\`. Install \`@openclaw/tokenjuice\`
+through OpenClaw's plugin installer if it is not already available.
+It shortens noisy \`exec\`/\`bash\` results, not commands or exact file reads.
+Rendering does not apply configuration or restart an existing agent; existing
+agents change only on their next deliberate bundle apply.
+See [OpenClaw Tokenjuice](https://docs.openclaw.ai/tools/tokenjuice).
+
 ${envelope.config.memoryEmbeddings ? `### Semantic memory through the agent's inference channel
 
 Also merge the generated top-level \`memory.search\` block and the plugin's
@@ -410,7 +425,7 @@ export function renderOpenClaw(envelope: ContextEnvelope, opts: RenderOpenClawOp
       .map(([name, content]) => ({ relativePath: `envelope/${name}`, content })),
     ...Array.from(workspaceNames).filter(name => workspace[name] !== undefined)
       .map(name => ({ relativePath: `openclaw/${name}`, content: workspace[name] })),
-    { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.mcpResourceUrl ?? 'https://mcp.imajin.ai/mcp', opts.controlUi?.publicOrigin) },
+    { relativePath: 'openclaw/openclaw.json', content: openclawJson(envelope, kernelBaseUrl, opts.mcpResourceUrl ?? 'https://mcp.imajin.ai/mcp', opts.tokenjuice ?? true, opts.controlUi?.publicOrigin) },
     { relativePath: 'openclaw/gateway-with-wake.mjs', content: wakeGatewayLauncher(openClawWakeReference(envelope.agentDid)) },
     { relativePath: 'openclaw/SETUP.md', content: setupMd(envelope) + (opts.controlUi ? `
 ## Owner-box HTTPS Control UI
