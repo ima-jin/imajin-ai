@@ -20,6 +20,7 @@
     "@imajin/chat": "workspace:*",
     "@imajin/cid": "workspace:*",
     "@imajin/claw-envelope": "workspace:*",
+    "@imajin/claw-provisioner": "workspace:*",
     "@imajin/config": "workspace:*",
     "@imajin/db": "workspace:*",
     "@imajin/dfos": "workspace:*",

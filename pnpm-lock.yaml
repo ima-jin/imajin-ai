@@ -214,6 +214,9 @@ importers:
       '@imajin/claw-envelope':
         specifier: workspace:*
         version: link:../../packages/claw-envelope
+      '@imajin/claw-provisioner':
+        specifier: workspace:*
+        version: link:../../packages/claw-provisioner
       '@imajin/config':
         specifier: workspace:*
         version: link:../../packages/config

@@ -24,6 +24,10 @@ const mockEnsureWebhookSigner = vi.hoisted(() => vi.fn());
 const mockEnsureChainObserver = vi.hoisted(() => vi.fn());
 const mockStartTailnetPoller = vi.hoisted(() => vi.fn());
 vi.mock('@/src/lib/tailscale/poller', () => ({ startTailnetPoller: mockStartTailnetPoller }));
+const mockInstanceRuntime = vi.hoisted(() => vi.fn());
+vi.mock('@/src/lib/auth/instance-runtime', () => ({
+  registerImajinMlRuntime: mockInstanceRuntime,
+}));
 vi.mock('@/src/lib/loops/bus-chain', () => ({
   ensureBusChainObserverRegistered: mockEnsureChainObserver,
 }));
@@ -75,6 +79,7 @@ afterEach(() => {
   mockEnsureWebhookSigner.mockClear();
   mockEnsureChainObserver.mockClear();
   mockStartTailnetPoller.mockClear();
+  mockInstanceRuntime.mockClear();
 });
 
 describe('kernel instrumentation register()', () => {
@@ -84,6 +89,11 @@ describe('kernel instrumentation register()', () => {
     expect(mockStartTailnetPoller).toHaveBeenCalledOnce();
     expect(mockLoadVaultAtBoot.mock.invocationCallOrder[0])
       .toBeLessThan(mockStartTailnetPoller.mock.invocationCallOrder[0]);
+  });
+  it('registers only the imajin-ml lifecycle adapter at server boot', async () => {
+    setRuntime('nodejs');
+    await register();
+    expect(mockInstanceRuntime).toHaveBeenCalledOnce();
   });
   it('registers the in-process cookie resolver before serving requests', async () => {
     setRuntime('nodejs');
@@ -176,5 +186,6 @@ describe('kernel instrumentation register()', () => {
     expect(mockEnsureWebhookSigner).not.toHaveBeenCalled();
     expect(mockEnsureChainObserver).not.toHaveBeenCalled();
     expect(mockStartTailnetPoller).not.toHaveBeenCalled();
+    expect(mockInstanceRuntime).not.toHaveBeenCalled();
   });
 });
