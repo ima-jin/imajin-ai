@@ -1,0 +1,7 @@
+# Install as root:root 0440 at /etc/sudoers.d/warp-worker after visudo validation.
+# Fail closed: no sysbox installation/configuration grant is defined by #3678.
+# #3114 must supply reviewed fixed commands/root-owned helpers before any grant.
+# Never add this user to sudo, docker, lxd or another privileged group.
+Defaults:warp-worker env_reset
+Defaults:warp-worker secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+warp-worker ALL=(ALL:ALL) !ALL
