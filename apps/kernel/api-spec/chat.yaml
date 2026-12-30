@@ -62,7 +62,7 @@ components:
         mediaPath: { type: string, nullable: true }
         mediaAssetId: { type: string, nullable: true }
         mediaMeta: { type: object, nullable: true }
-        signature: { type: string, nullable: true, description: "Node chain signature (best-effort, may be null)" }
+        signature: { type: string, nullable: true, description: "Agent-subtype sends require an Ed25519 signature by the agent key. Human/presence sends retain best-effort node chain signatures; historical messages may be unsigned." }
         editedAt: { type: string, format: date-time, nullable: true }
         deletedAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
@@ -782,7 +782,21 @@ paths:
     post:
       tags: [chat]
       operationId: sendDMessage
-      summary: Send a message to a DID-keyed conversation — soft DIDs blocked; auto-creates conversation; node signs payload
+      summary: Send a message to a DID-keyed conversation — agent signatures required; human/presence node signing unchanged
+      description: |
+        Agent-subtype senders are determined from the stored effective identity,
+        not a request subtype or the signed-in personal identity. The kernel signs
+        using the agent's existing purpose-bound custody when available. Without
+        custody, clients must supply signature and createdAt together.
+        Sign canonicalize({conversationDid, content, fromDid, createdAt}) using
+        the agent's Ed25519 key; conversationDid is the canonical resolved
+        conversation DID, fromDid the authenticated effective sender, and createdAt
+        an exact ISO timestamp (including milliseconds and Z) within five minutes.
+        This signature covers those four fields, not reply/media metadata.
+        Invalid supplied proofs never fall back to custody. No unsigned agent
+        message or chat membership/conversation write is persisted on refusal.
+        Human and presence senders retain best-effort chain-gated node signing
+        and ignore client signature/timestamp fields.
       security:
         - cookieAuth: []
       parameters:
@@ -810,6 +824,8 @@ paths:
                 mediaAssetId: { type: string }
                 mediaMeta: { type: object }
                 conversationName: { type: string }
+                signature: { type: string, description: "Optional agent Ed25519 hex signature; requires createdAt" }
+                createdAt: { type: string, format: date-time, description: "Client-signed agent timestamp; requires signature" }
       responses:
         "201":
           description: Message sent
@@ -820,7 +836,11 @@ paths:
                 properties:
                   message: { $ref: "#/components/schemas/MessageV2" }
         "403":
-          description: Soft DID or access denied
+          description: Soft DID, access denied, unavailable agent identity or invalid agent signature
+        "400":
+          description: Invalid content or malformed/missing paired agent signature and timestamp
+        "503":
+          description: Stored sender or agent signing custody unavailable; no message is stored
 
   /api/d/{did}/messages/{msgId}:
     patch:

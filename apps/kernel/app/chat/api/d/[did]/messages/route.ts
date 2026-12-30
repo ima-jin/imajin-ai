@@ -5,7 +5,7 @@ import { eq, and, desc, lt, isNull, inArray } from 'drizzle-orm';
 
 const log = createLogger('kernel');
 import { db, conversationsV2, messagesV2, messageReactionsV2, identities } from '@/src/db';
-import { requireAuth, isVerifiedTier, canonicalize, crypto as authCrypto, resolveActingDid, resolveComposedBy } from '@imajin/auth';
+import { requireAuth, isVerifiedTier, resolveActingDid, resolveComposedBy } from '@imajin/auth';
 import { jsonResponse, errorResponse, generateId } from '@/src/lib/kernel/utils';
 import { corsOptions, corsHeaders } from "@/src/lib/kernel/cors";
 import {
@@ -18,35 +18,21 @@ import { resolveDmConversationTarget } from '@/src/lib/chat/dm-guard';
 import { resolveDmSendRecipient } from '@/src/lib/chat/dm-pod-membership';
 
 import { checkAccess } from '@/src/lib/kernel/access';
-import { getChainByImajinDid } from '@/src/lib/auth/dfos';
-import { verifyChain } from '@imajin/dfos';
+import { signChatMessage, MessageSigningError } from '@/src/lib/chat/message-signing';
 import { processMentions } from '@/src/lib/chat/mentions';
 import { notifyMessageRecipients } from '@/src/lib/chat/notify-message';
-
-/**
- * Sign a message payload with the node's platform key.
- * Only signs for chain-verified identities. Best-effort: returns null on failure.
- */
-async function signMessagePayload(fromDid: string, payload: string): Promise<string | null> {
-  const privateKey = process.env.AUTH_PRIVATE_KEY;
-  if (!privateKey) return null;
-
-  try {
-    const chain = await getChainByImajinDid(fromDid);
-    if (!chain) return null;
-
-    const verified = await verifyChain(chain.log as string[]);
-    if (verified.isDeleted || verified.authKeys.length === 0) return null;
-
-    return authCrypto.signSync(payload, privateKey);
-  } catch {
-    return null;
-  }
-}
 
 async function verifyDidAccess(requesterDid: string, targetDid: string): Promise<boolean> {
   const result = await checkAccess(requesterDid, targetDid);
   return result.allowed;
+}
+
+function messageSendError(error: unknown, cors: Record<string, string>) {
+  if (error instanceof MessageSigningError) {
+    return errorResponse(error.message, error.status, cors);
+  }
+  log.error({ err: String(error) }, 'Failed to send message');
+  return errorResponse('Failed to send message', 500, cors);
 }
 
 /**
@@ -222,6 +208,12 @@ export async function POST(
       return errorResponse(`Invalid contentType: ${contentType}`, 400, cors);
     }
 
+    // Agent signing must succeed before any conversation/member/message writes.
+    const { signature, createdAt } = await signChatMessage({
+      conversationDid: did, fromDid: effectiveDid, content,
+      signature: body.signature, createdAt: body.createdAt,
+    });
+
     // Auto-create conversation (if needed) and track sender as member
     await ensureConversation(did, effectiveDid, conversationName ?? null, recipientDid ?? null);
 
@@ -244,16 +236,6 @@ export async function POST(
     }
 
     const messageId = generateId('msg');
-    const createdAt = new Date();
-
-    // Sign if sender has chain identity — best-effort, never blocks delivery
-    const signaturePayload = canonicalize({
-      conversationDid: did,
-      content,
-      fromDid: effectiveDid,
-      createdAt: createdAt.toISOString(),
-    });
-    const signature = await signMessagePayload(effectiveDid, signaturePayload);
 
     await db.insert(messagesV2).values({
       id: messageId,
@@ -330,7 +312,6 @@ export async function POST(
 
     return jsonResponse({ message: enrichedMessage ?? message }, 201, cors);
   } catch (error) {
-    log.error({ err: String(error) }, 'Failed to send message');
-    return errorResponse('Failed to send message', 500, cors);
+    return messageSendError(error, cors);
   }
 }

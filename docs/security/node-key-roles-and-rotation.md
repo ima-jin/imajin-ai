@@ -659,7 +659,7 @@ file: ``- `path` — role``.
 - `apps/kernel/src/lib/auth/box-claims.ts` — S3/D2 (node-signed issue/approve/consume attestations and X25519 public-key admission; independent human owner proof is required; node-root rotation invalidates pending ten-minute claims rather than trusting history under a new key)
 - `apps/kernel/src/lib/auth/box-install.ts` — S3 (node-signed redeploy selections and receipts retaining the independently verified box-agent signature; the agent key stays on the box; current-node verification fails closed after root rotation until instance/claim history is supported by the reviewed key-history migration)
 - `apps/kernel/src/lib/profile/ssh-keys.ts` — S3 (transactional node-signed public-key add/remove history; public SSH keys are not derived from the node root; current-node verification fails closed after root rotation, like the owner-box instance/claim history, until reviewed key-history support is available; never silently re-sign retained records)
-- `apps/kernel/src/lib/vault/agent-key-delivery.ts` — D2/D3 (current purpose-bound business custody is opened only in-process and resealed to the approved box; generic fetch stays forbidden; node-root rotation fails closed until existing custody is deliberately restored, never re-minted)
+- `apps/kernel/src/lib/vault/agent-key-delivery.ts` — D2/D3 (current purpose-bound business custody opens only in-process to sign with the independent agent key or reseal to the approved box; generic fetch stays forbidden; node-root rotation fails closed until existing custody is deliberately restored, never re-minted)
 - `apps/kernel/src/lib/vault/tailnet-key.ts` — D2/D3 (instance/version/owner-bound enrollment custody opens only inside an approved claim exchange and is resealed to its box X25519 key; no generic fetch or rotation export; node-root rotation fails closed until custody is deliberately restored, never silently reissued)
 - `apps/kernel/src/lib/auth/box-tailnet-history.ts` — S3 (node-signed sealing metadata, box-observation receipts and owner-confirmation attestations; current-node verification fails closed across root rotation until retained history has a reviewed key-history migration)
 - `apps/kernel/src/lib/auth/agent-identity.ts` — D2/D3 (sealed instance-agent keys use business-subject, node-recipient vault grants; no plaintext return or generic fetch/rotation export; node-root rotation requires restoring the existing custody through the reviewed root-rotation procedure, never silently minting a replacement agent key)
@@ -678,7 +678,7 @@ file: ``- `path` — role``.
 - `scripts/key-rotation.mjs` — S3
 - `scripts/lib/key-rotation-cli.mjs` — S3
 - `apps/kernel/app/auth/api/identity/[did]/sign/route.ts` — S4
-- `apps/kernel/app/chat/api/d/[did]/messages/route.ts` — S4
+- `apps/kernel/src/lib/chat/message-signing.ts` — S4 (human/presence messages retain best-effort chain-gated node signing; agent messages use their independent key through custody or verified client proof, never a node-key fallback)
 - `apps/kernel/app/oauth/authorize/route.ts` — S4
 - `apps/kernel/app/api/auth/authorize/route.ts` — S4
 - `apps/kernel/app/api/auth/revoke/route.ts` — S4
