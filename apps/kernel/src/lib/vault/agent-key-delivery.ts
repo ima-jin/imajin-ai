@@ -37,7 +37,7 @@ async function readAgentKey(tx: Transaction, ownerDid: string, agentDid: string)
 }
 
 /** Sign in-process only; ownership comes from retained provision/instance history. */
-export async function signCustodiedAgentMessage(agentDid: string, payload: string): Promise<string> {
+export function signCustodiedAgentMessage(agentDid: string, payload: string): Promise<string> {
   return db.transaction(async tx => {
     const owner = await resolveStoredAgentOwner(agentDid, tx);
     if (!owner) throw new Error('Agent custody unavailable');
