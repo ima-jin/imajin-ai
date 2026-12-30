@@ -25,17 +25,27 @@ export function estimatedCost(created, deleted, hourly) {
 /** Audit methods must persist before returning; production uses an append-only signed journal. */
 export function controller(config, { cloud, github, audit, delivery, now = Date.now, id = () => randomBytes(8).toString('hex') }) {
   const record = (event, fields) => audit.append({ event, at: now(), ownerDid: config.ownerDid, ...fields });
-  async function inventory() {
+  async function inventory(tolerateGitHubFailure = false) {
     const servers = (await cloud.list(config.owner)).filter(server => managedServer(server, config));
-    const runners = (await github.list()).filter(runner => managedRunner(runner, config));
-    return { servers, runners };
+    try {
+      const runners = (await github.list()).filter(runner => managedRunner(runner, config));
+      return { servers, runners, githubAvailable: true };
+    } catch {
+      if (!tolerateGitHubFailure) throw new Error('Runner inventory unavailable');
+      return { servers, runners: [], githubAvailable: false };
+    }
   }
   async function cleanup(server, runner, reason) {
     let failed = false;
     // Deregistration cannot prevent deletion after a provider refusal (or busy 422).
     if (runner) {
-      try { await github.remove(runner.id); }
-      catch { failed = true; await record('runner.cleanup-pending', { runnerId: runner.id, name: runner.name }); }
+      try {
+        await github.remove(runner.id);
+        await record('runner.deregistered', { runnerId: runner.id, name: runner.name });
+      } catch {
+        failed = true;
+        await record('runner.cleanup-pending', { runnerId: runner.id, name: runner.name }).catch(() => { failed = true; });
+      }
     }
     if (server) {
       try {
@@ -45,10 +55,27 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
           cost: estimatedCost(server.created, now(), hourly) });
       } catch {
         failed = true;
-        await record('vm.cleanup-pending', { serverId: server.id, name: server.name });
+        await record('vm.cleanup-pending', { serverId: server.id, name: server.name }).catch(() => { failed = true; });
       }
     }
     if (failed) throw new Error('Cleanup incomplete; retry down or reap');
+  }
+  async function reapServer(server, runner, events, githubAvailable) {
+    const age = now() - Date.parse(server.created);
+    if (!Number.isFinite(age) || age < 0) throw new Error('Invalid server creation time');
+    if (!githubAvailable) {
+      if (age >= config.maxSeconds * 1000) await cleanup(server, null, 'maximum-lifetime');
+      return;
+    }
+    const observations = events.filter(item => item.name === server.name && ['runner.idle', 'runner.busy'].includes(item.event));
+    const last = observations.at(-1);
+    const busy = runner?.busy === true;
+    const idleSince = last?.event === 'runner.idle' ? last.at : now();
+    const event = busy ? 'runner.busy' : 'runner.idle';
+    if (last?.event !== event) await record(event, { name: server.name, serverId: server.id });
+    const deadline = age >= config.maxSeconds * 1000;
+    const idle = !busy && age >= config.bootSeconds * 1000 && now() - idleSince >= config.idleSeconds * 1000;
+    if (deadline || idle) await cleanup(server, runner, deadline ? 'maximum-lifetime' : 'idle-ttl');
   }
   return {
     async up(count = 1) {
@@ -99,39 +126,27 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
         orphanRunners: runners.filter(runner => !servers.some(server => server.name === runner.name)).map(item => ({ id: item.id, name: item.name })) };
     },
     async down() {
-      const { servers, runners } = await inventory();
+      const { servers, runners, githubAvailable } = await inventory(true);
       const outcomes = await Promise.allSettled([
         ...servers.map(server => cleanup(server, runners.find(item => item.name === server.name), 'operator')),
         ...runners.filter(runner => !servers.some(server => server.name === runner.name)).map(runner => cleanup(null, runner, 'orphan')),
       ]);
-      if (outcomes.some(item => item.status === 'rejected')) throw new Error('Cleanup incomplete; retry down');
+      if (!githubAvailable || outcomes.some(item => item.status === 'rejected')) throw new Error('Cleanup incomplete; retry down');
       return { remaining: 0 };
     },
     async reap() {
-      const { servers, runners } = await inventory();
+      const { servers, runners, githubAvailable } = await inventory(true);
       const events = await audit.read();
       const failures = [];
       for (const server of servers) {
         const runner = runners.find(item => item.name === server.name);
-        const age = now() - Date.parse(server.created);
-        if (!Number.isFinite(age) || age < 0) throw new Error('Invalid server creation time');
-        const observations = events.filter(item => item.name === server.name && ['runner.idle', 'runner.busy'].includes(item.event));
-        const last = observations.at(-1);
-        const busy = runner?.busy === true;
-        const idleSince = last?.event === 'runner.idle' ? last.at : now();
-        if (busy && last?.event !== 'runner.busy') await record('runner.busy', { name: server.name, serverId: server.id });
-        if (!busy && last?.event !== 'runner.idle') await record('runner.idle', { name: server.name, serverId: server.id });
-        const deadline = age >= config.maxSeconds * 1000;
-        const idle = !busy && age >= config.bootSeconds * 1000 && now() - idleSince >= config.idleSeconds * 1000;
-        if (deadline || idle) {
-          try { await cleanup(server, runner, deadline ? 'maximum-lifetime' : 'idle-ttl'); }
-          catch { failures.push(server.id); }
-        }
+        try { await reapServer(server, runner, events, githubAvailable); }
+        catch { failures.push(server.id); }
       }
       for (const runner of runners.filter(item => !servers.some(server => server.name === item.name))) {
         try { await cleanup(null, runner, 'orphan'); } catch { failures.push(runner.id); }
       }
-      if (failures.length) throw new Error('Reap incomplete; retry reap or down');
+      if (!githubAvailable || failures.length) throw new Error('Reap incomplete; retry reap or down');
       return { checked: servers.length };
     },
   };

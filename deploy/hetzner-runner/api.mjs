@@ -53,7 +53,7 @@ export function createHetzner(token, transport) {
     },
     async create(body) {
       const result = await request('POST', '/servers', body);
-      if (!Number.isSafeInteger(result?.server?.id)) throw new Error('Invalid server creation response');
+      if (!Number.isSafeInteger(result?.server?.id) || result.server.id <= 0) throw new Error('Invalid server creation response');
       return result.server;
     },
     async remove(id) {
@@ -87,7 +87,8 @@ export function createGitHub(config, appKey, ack, transport, now = Date.now) {
         repositories: ['imajin-ai'], permissions: { administration: 'write' },
       });
     } catch { ack.failed('app-token-refused'); throw new Error('GitHub App installation unavailable'); }
-    if (typeof result?.token !== 'string' || !result.token || !Number.isFinite(Date.parse(result.expires_at))) {
+    if (typeof result?.token !== 'string' || !result.token || !Number.isFinite(Date.parse(result.expires_at))
+      || Date.parse(result.expires_at) <= now() + 60_000) {
       ack.failed('invalid-app-token'); throw new Error('GitHub App token unavailable');
     }
     ack.used('installation-token-created');
@@ -104,7 +105,7 @@ export function createGitHub(config, appKey, ack, transport, now = Date.now) {
         name, runner_group_id: 1, labels: ['self-hosted', 'Linux', 'X64', 'imajin-self-hosted', config.label],
         work_folder: '_work',
       });
-      if (!Number.isSafeInteger(result?.runner?.id) || typeof result.encoded_jit_config !== 'string'
+      if (!Number.isSafeInteger(result?.runner?.id) || result.runner.id <= 0 || typeof result.encoded_jit_config !== 'string'
         || !result.encoded_jit_config) throw new Error('Invalid JIT response');
       return { id: result.runner.id, value: result.encoded_jit_config };
     },

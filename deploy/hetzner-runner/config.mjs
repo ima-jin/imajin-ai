@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { URL } from 'node:url';
 
 export const REPOSITORY = 'ima-jin/imajin-ai';
 export const BLOCKED = 'Runner up unavailable: owner-approved ephemeral box vault delivery is not integrated (#3785 / #3792); no VM created';

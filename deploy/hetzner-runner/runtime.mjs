@@ -48,7 +48,10 @@ export async function signedJournal(path, identity) {
       await file.sync();
     },
     async read() {
-      const contents = await file.readFile({ encoding: 'utf8' });
+      const reader = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      let contents;
+      try { contents = await reader.readFile({ encoding: 'utf8' }); }
+      finally { await reader.close(); }
       try {
         return contents.split('\n').filter(Boolean).map(line => {
           const entry = JSON.parse(line);

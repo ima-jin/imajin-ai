@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { URL } from 'node:url';
 import { BLOCKED } from './config.mjs';
 
 /** No existing unattended ephemeral claim/delivery integration; never bypass it. */
@@ -28,7 +29,8 @@ export async function consumeJit({ identity, grantId, authServiceUrl }, load = v
   try {
     const value = credentials.values.JIT_CONFIG;
     if (!value || !ack) throw new Error('JIT grant unavailable');
-    await execute(value, () => ack.used('jit-listener-started'));
+    await execute(value);
+    ack.used('jit-job-completed');
   } catch {
     ack?.failed('jit-listener-failed');
     throw new Error('JIT listener unavailable');
@@ -38,14 +40,13 @@ export async function consumeJit({ identity, grantId, authServiceUrl }, load = v
 }
 
 /** GitHub CommandSettings removes ACTIONS_RUNNER_INPUT_* before launching jobs. */
-export function executeJit(value, started, launch = spawn) {
+export function executeJit(value, launch = spawn) {
   return new Promise((resolve, reject) => {
     const child = launch('/run/imajin-ci/runner/bin/Runner.Listener', ['run'], {
       cwd: '/run/imajin-ci/runner', stdio: 'ignore',
       env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/run/imajin-ci/runner',
         ACTIONS_RUNNER_INPUT_JITCONFIG: value },
     });
-    child.once('spawn', started);
     child.once('error', () => reject(new Error('JIT listener unavailable')));
     child.once('exit', code => code === 0 ? resolve() : reject(new Error('JIT listener unavailable')));
   });

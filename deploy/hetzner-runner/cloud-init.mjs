@@ -43,9 +43,9 @@ runcmd:
   - [mkdir, -p, /srv/ci/pnpm-store, /srv/ci/turbo-cache, /run/imajin-ci]
   - [mount, -t, tmpfs, -o, 'size=2G,mode=0700,nosuid,nodev', tmpfs, /run/imajin-ci]
   - [mkdir, -p, /run/imajin-ci/runner]
-  - [curl, --fail, --silent, --show-error, --proto, '=https', --tlsv1.2, --location, --output, /run/imajin-ci/runner.tar.gz, '${archive.url}']
+  - [curl, --fail, --silent, --show-error, --proto, '=https', --proto-redir, '=https', --tlsv1.2, --location, --output, /run/imajin-ci/runner.tar.gz, '${archive.url}']
   - [sh, -c, "printf '%s  %s\\\\n' '${archive.sha256}' /run/imajin-ci/runner.tar.gz | sha256sum --check --status"]
   - [tar, -xzf, /run/imajin-ci/runner.tar.gz, -C, /run/imajin-ci/runner]
-  - [chown, -R, 'imajin-ci:imajin-ci', /run/imajin-ci/runner]
+  - [chown, -R, 'imajin-ci:imajin-ci', /run/imajin-ci]
 `;
 }
