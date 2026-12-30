@@ -1,4 +1,5 @@
 /** Owner MCP entrypoint; explicit surfaces import the registry-free dispatcher. */
+// Keep owner tool dependencies narrow enough for source-graph inspection.
 import { handleMcpRpc as dispatchMcpRpc, type McpSurface } from './dispatcher';
 import { discoverResult, type JsonRpcMessage } from './protocol';
 import { ALL_TOOLS, toolByName } from './tools';
