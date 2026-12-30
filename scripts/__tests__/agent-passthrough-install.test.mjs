@@ -19,7 +19,7 @@ let root;
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'imajin-install-')); });
 afterEach(async () => {
   // An early normalization rejection can precede other parallel mkdir callbacks.
-  // Keep the fail-closed assertions unchanged; bound retries to fixture teardown.
+  // Keep the fail-closed assertions unchanged; confine lifecycle changes to fixture teardown.
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
