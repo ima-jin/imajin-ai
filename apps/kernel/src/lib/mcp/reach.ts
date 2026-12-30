@@ -5,7 +5,7 @@ import { publishedTopicLabels } from '@/src/lib/jin/front-door';
 import { MAX_REACH_MESSAGE_LENGTH, MAX_REPLY_HANDLE_LENGTH } from '@/src/lib/auth/reach-delivery-input';
 import { normalizeBrokerTerm } from '@imajin/auth/broker-consent-vocabulary';
 import { discoverResult } from './protocol';
-import type { McpSurface } from './server';
+import type { McpSurface } from './dispatcher';
 import type { McpTool } from './types';
 import { reachResourceUrls } from './reach-resource';
 import { buildReachCard } from '@/src/lib/auth/reach-discovery';
