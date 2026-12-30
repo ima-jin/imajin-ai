@@ -56,12 +56,16 @@ it('waits for pending and follow-up fixture writes before removing the temp dire
   const remove = vi.fn(rm);
   fixtureIO.track(first.promise).then(() => fixtureIO.track(second.promise));
   const cleaning = cleanup(root, remove);
-  expect(remove).not.toHaveBeenCalled();
-  first.resolve();
-  await first.promise;
-  expect(remove).not.toHaveBeenCalled();
-  second.resolve();
-  await cleaning;
+  try {
+    expect(remove).not.toHaveBeenCalled();
+    first.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(remove).not.toHaveBeenCalled();
+  } finally {
+    first.resolve();
+    second.resolve();
+    await cleaning;
+  }
   expect(remove).toHaveBeenCalledOnce();
   expect(remove).toHaveBeenCalledWith(root, {
     recursive: true, force: true, maxRetries: 5, retryDelay: 50,
