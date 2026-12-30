@@ -219,7 +219,7 @@ describe('vault import acceptance — real SQL, signatures, encryption and grant
     expect(grants).toHaveLength(1);
     const result = await fetchRoute(request({}), { params: Promise.resolve({ grantId: grants[0].grantId }) });
     expect(result.status).toBe(200);
-    expect((await result.json()).value === secret).toBe(true);
+    expect(importFingerprint((await result.json()).value)).toBe(importFingerprint(secret));
   });
 
   it.each(['personal', 'foreign', 'unclaimed', 'revoked'])('refuses %s box imports before staging any submitted value', async mode => {

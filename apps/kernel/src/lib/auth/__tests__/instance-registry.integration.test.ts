@@ -83,7 +83,7 @@ import { authenticateBootstrapIdentity, loadFromVault } from '@imajin/auth';
 import { sealAndGrantStaticSecret } from '@/src/lib/vault';
 import { countersignedMessage } from '@/src/lib/notify/operator-countersign-fields';
 import { deriveXKeypairFromEd25519, unsealSecret, unwrapFieldKey } from '@imajin/vault-core';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { rateLimit } from '@imajin/config';
 import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -601,7 +601,8 @@ describe('owner-box claim ceremony', () => {
     expect(await (await validateRoute(authRequest({ token }))).json()).toMatchObject({ valid: true, identity: { id: did, subtype: 'box' } });
     const loaded = await loadFromVault({ authServiceUrl: 'https://kernel.test/auth', identity: { did, privateKey: signer.privateKey },
       purpose: 'box-fixture', resolveGrantByPurpose: 'box-fixture', keys: [{ key: 'fixture', onMissing: 'fail' }] });
-    expect(loaded.values.fixture === grant.secret).toBe(true);
+    const receivedFingerprint = createHash('sha256').update(loaded.values.fixture).digest('hex');
+    expect(receivedFingerprint).toBe(createHash('sha256').update(grant.secret).digest('hex'));
     expect(loaded.acks.fixture).toBeDefined();
     loaded.acks.fixture.used('fixture-use');
     await vi.waitFor(async () => {
