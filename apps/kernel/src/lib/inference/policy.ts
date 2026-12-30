@@ -19,7 +19,7 @@
 import { eq } from 'drizzle-orm';
 import { APICallError } from 'ai';
 import { db, inferenceSessions } from '@/src/db';
-import { getModel, generateText } from '@imajin/llm';
+import { getModel, generateText } from '@imajin/llm/model';
 import { createLogger } from '@imajin/logger';
 import { resolveBrain, ModelDeprecatedError, type BrainCredentialContext, type ResolvedBrain } from './brain';
 import type { CandidateIntent, InferenceContext, IntentVocabulary } from './types';

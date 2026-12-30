@@ -20,7 +20,7 @@ vi.mock('drizzle-orm', () => ({
 
 const mockGetModel = vi.hoisted(() => vi.fn());
 const mockGenerateText = vi.hoisted(() => vi.fn());
-vi.mock('@imajin/llm', () => ({
+vi.mock('@imajin/llm/model', () => ({
   getModel: mockGetModel,
   generateText: mockGenerateText,
 }));
