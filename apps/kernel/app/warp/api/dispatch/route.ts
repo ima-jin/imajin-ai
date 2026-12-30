@@ -62,7 +62,7 @@ import {
   type DispatchAgentRunInput,
   type WarpMcpServerConfig,
 } from '@/src/lib/warp/dispatch';
-import { warpErrorResponse } from '@/src/lib/warp/route-errors';
+import { warpErrorLogFields, warpErrorResponse } from '@/src/lib/warp/route-errors';
 import { claimTerminalPublish } from '@/src/lib/warp/run-watch-sweep';
 import { isWarpBriefTooLarge, WARP_BRIEF_MAX_BYTES } from '@/src/lib/warp/brief-limit';
 import { WarpBriefSizeError } from '@/src/lib/warp/errors';
@@ -228,8 +228,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(run, { status: 201, headers: cors });
   } catch (err) {
-    log.error({ principalDid }, 'Warp dispatch failed');
-    return warpErrorResponse(err, cors);
+    log.error(warpErrorLogFields(err), 'Warp dispatch failed');
+    return warpErrorResponse(err, cors, { orgHeldKey: Boolean(acting.caller?.actingAs) });
   }
 }
 

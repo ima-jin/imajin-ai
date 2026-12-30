@@ -11,10 +11,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
 
-const { mockRequireAuth } = vi.hoisted(() => ({ mockRequireAuth: vi.fn() }));
+const { mockRequireAuth, mockRequireAppAuth, mockLogError } = vi.hoisted(() => ({
+  mockRequireAuth: vi.fn(), mockRequireAppAuth: vi.fn(), mockLogError: vi.fn(),
+}));
 
 vi.mock('@imajin/auth', () => ({
   requireAuth: mockRequireAuth,
+  requireAppAuth: mockRequireAppAuth,
   resolveActingDid: (identity: { id: string }) => identity.id,
 }));
 
@@ -24,7 +27,7 @@ vi.mock('@/src/lib/kernel/cors', () => ({
 }));
 
 vi.mock('@imajin/logger', () => ({
-  createLogger: () => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }),
+  createLogger: () => ({ error: mockLogError, info: vi.fn(), warn: vi.fn() }),
 }));
 
 vi.mock('@/src/lib/warp/dispatch', () => ({
@@ -57,9 +60,9 @@ const RUN = {
 
 type RouteRequest = Parameters<typeof POST>[0];
 
-function makeReq(body: unknown, opts: { rawBody?: string } = {}): RouteRequest {
+function makeReq(body: unknown, opts: { rawBody?: string; headers?: HeadersInit } = {}): RouteRequest {
   return {
-    headers: new Headers(),
+    headers: new Headers(opts.headers),
     json: async () => {
       if (opts.rawBody !== undefined) throw new Error('invalid json');
       return body;
@@ -75,6 +78,7 @@ function dispatchInput(): Record<string, unknown> {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireAuth.mockResolvedValue({ identity: { id: OWNER_DID } });
+  mockRequireAppAuth.mockResolvedValue({ notAppToken: true });
   vi.mocked(dispatchAgentRun).mockResolvedValue(RUN);
   vi.mocked(watchRun).mockResolvedValue(undefined);
 });
@@ -100,6 +104,49 @@ describe('authentication', () => {
   it('answers CORS pre-flight', async () => {
     const res = await OPTIONS(makeReq({}));
     expect(res.status).toBe(204);
+  });
+});
+
+describe.each([false, true])('upstream failures (org-held key: %s)', (orgHeldKey) => {
+  it.each([401, 403, 500, 503])('returns and logs safe metadata for upstream %i', async (status) => {
+    const orgDid = 'did:imajin:artifact';
+    mockRequireAuth.mockResolvedValueOnce({
+      identity: { id: OWNER_DID, ...(orgHeldKey ? { actingAs: orgDid } : {}) },
+    });
+    const err = Object.assign(new WarpApiError('credential-sentinel', {
+      status, code: 'provider_failure', traceId: 'trace-dispatch', detail: 'sealed-material-sentinel',
+    }), { headers: { authorization: 'authorization-sentinel' } });
+    vi.mocked(dispatchAgentRun).mockRejectedValueOnce(err);
+
+    const res = await POST(makeReq({ prompt: 'go' }, {
+      headers: { authorization: 'authorization-sentinel', ...(orgHeldKey ? { 'x-acting-as': orgDid } : {}) },
+    }));
+
+    expect(mockRequireAuth).toHaveBeenCalledWith(expect.objectContaining({
+      headers: expect.any(Headers),
+    }), { service: 'warp', allowMemberActAs: true });
+    expect(dispatchAgentRun).toHaveBeenCalledWith(
+      orgHeldKey ? orgDid : OWNER_DID, { prompt: 'go' },
+      ...(orgHeldKey ? [{ actorDid: OWNER_DID, actingAs: orgDid }] : []),
+    );
+    expect(res.status).toBe(status >= 500 ? 502 : 403);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      error: status >= 500 ? 'warp_upstream_error' : 'warp_key_rejected', upstreamStatus: status,
+      code: 'provider_failure', traceId: 'trace-dispatch',
+    });
+    if (status < 500) {
+      expect(body.detail).toContain('/auth/connectors → Warp → Settings');
+      expect(body.detail.includes('org-held Warp key')).toBe(orgHeldKey);
+      expect(body.retryable).toBe(false);
+      expect(JSON.stringify(body)).not.toContain('sentinel');
+    }
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://app.imajin.ai');
+    expect(mockLogError).toHaveBeenCalledTimes(1);
+    expect(mockLogError).toHaveBeenCalledWith(
+      { status, code: 'provider_failure', traceId: 'trace-dispatch' }, 'Warp dispatch failed',
+    );
+    expect(watchRun).not.toHaveBeenCalled();
   });
 });
 
@@ -393,5 +440,7 @@ describe('failure mapping', () => {
 
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toContain(AGENT_KEY);
+    expect(mockLogError).toHaveBeenCalledTimes(1);
+    expect(mockLogError).toHaveBeenCalledWith({}, 'Warp dispatch failed');
   });
 });

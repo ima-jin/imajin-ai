@@ -20,7 +20,7 @@ import { createLogger } from '@imajin/logger';
 import { corsHeaders } from '@/src/lib/kernel/cors';
 import { listAgentRuns, type ListAgentRunsInput } from '@/src/lib/warp/dispatch';
 import { warpActingDid } from '@/src/lib/warp/route-context';
-import { warpErrorResponse } from '@/src/lib/warp/route-errors';
+import { warpErrorLogFields, warpErrorResponse } from '@/src/lib/warp/route-errors';
 
 const log = createLogger('kernel');
 
@@ -73,8 +73,8 @@ export async function GET(request: NextRequest) {
     const page = await listAgentRuns(acting.did, filters, ...(acting.caller ? [acting.caller] as const : []));
     return NextResponse.json(page, { headers: cors });
   } catch (err) {
-    log.error({ err: String(err), principalDid: acting.did }, 'Warp run list failed');
-    return warpErrorResponse(err, cors);
+    log.error(warpErrorLogFields(err), 'Warp run list failed');
+    return warpErrorResponse(err, cors, { orgHeldKey: Boolean(acting.caller?.actingAs) });
   }
 }
 
