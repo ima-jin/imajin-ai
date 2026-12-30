@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 // Keep this route's static dependency graph within the edge-class inspection bound.
 import { resolveReachBearer, resolveReachRecipient } from '@/src/lib/access/reach-bearer';
-import { handleMcpRpc } from '@/src/lib/mcp/server';
+import { handleMcpRpc } from '@/src/lib/mcp/dispatcher';
 import { createReachSurface } from '@/src/lib/mcp/reach';
 import { resolveReachDiscovery } from '@/src/lib/auth/reach-discovery';
 import { REACH_GATED_TOOLS, REACH_SCOPE, reachResourceUrls } from '@/src/lib/mcp/reach-resource';
