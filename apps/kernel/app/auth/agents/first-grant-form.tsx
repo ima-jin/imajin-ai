@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { isKnownGrantScope } from '@imajin/auth/grant-scopes';
 import GrantScopePicker, { readGrantConnectionPins, type GrantConnectionChoice } from './grant-scope-picker';
+import { githubGrantPinError } from '@/src/lib/github/grant-pin';
 
 export type GrantAudience = { type: 'all' } | { type: 'dids'; values: string[] };
 
@@ -42,6 +43,11 @@ export default function FirstGrantForm({ agentLabel, submitting, onIssue, connec
       }
       audience = { type: 'dids', values: [credential.audienceDid] };
       pins = { ...pins, github: credential.slot };
+    }
+    const pinError = githubGrantPinError(audience, pins);
+    if (pinError) {
+      setError(pinError);
+      return;
     }
     setError('');
     onIssue(capabilities, pins, audience);

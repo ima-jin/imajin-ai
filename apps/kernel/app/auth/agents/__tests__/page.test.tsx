@@ -155,6 +155,34 @@ it('cancels a pending status-message timer when the agents page unmounts', async
 });
 
 describe('provider connection picker', () => {
+  it.each([false, true])('repairs an existing primary/artifactads mismatch with one control in org context = %s', async isOrganization => {
+    const did = isOrganization ? 'did:imajin:artifact' : 'did:imajin:ryan';
+    const audience = { type: 'dids' as const, values: ['did:imajin:github-connection:primary'] };
+    const currentGrant = grant({
+      delegatorDid: did, audience, connectionPins: { github: 'artifactads' },
+      capabilities: [{ capability: 'github:read', status: 'active', revokedAt: null }],
+    });
+    const spy = installFetch([agent({ grants: [currentGrant] })], {
+      '/auth/api/grants/connections': async () => Response.json({ ownerDid: did, connections: [
+        { provider: 'github', slot: 'primary', label: 'Primary' },
+      ] }),
+      '/auth/api/grants/grant_1/capabilities/': async (_url, init) => {
+        currentGrant.connectionPins = JSON.parse(String(init?.body)).connectionPins;
+        return Response.json({ added: false, connectionPins: currentGrant.connectionPins });
+      },
+    }, { did, name: 'Owner', isOrganization, actorDid: 'did:imajin:ryan' });
+    render(<AgentsPage />);
+    const repair = await screen.findByRole('button', { name: 'Use audience slot primary' });
+    await waitFor(() => expect(repair).toHaveProperty('disabled', false));
+    expect(screen.getByText(/GitHub connection mismatch:/).textContent).toContain('artifactads disagrees with audience slot primary');
+    fireEvent.click(repair);
+    await waitFor(() => expect(screen.queryByText(/GitHub connection mismatch:/)).toBeNull());
+    expect(spy).toHaveBeenCalledWith('/auth/api/grants/grant_1/capabilities/github%3Aread', expect.objectContaining({
+      method: 'PUT', credentials: 'include', body: JSON.stringify({ connectionPins: { github: 'primary' } }),
+    }));
+    expect(currentGrant.audience).toEqual(audience);
+    expect(screen.getByText('Pinned github slot: primary')).toBeDefined();
+  });
   it('serializes only non-empty string pin fields, never file objects or unrelated form values', () => {
     const data = new FormData();
     data.append('connectionPin:github', new File([], 'not-a-slot'));

@@ -41,6 +41,7 @@ import { isCloudflareZoneAudience } from '@/src/lib/cloudflare/contract';
 import { previousGrantLeaseMs, grantStatusLabel, type GrantStatusLabel } from './grant-lease';
 import { ConnectionPinError, validateConnectionPins, type ConnectionPins } from '../kernel/grant-connection-pins';
 import { scopeSpellings } from '@imajin/auth/scope-vocabulary';
+import { githubGrantPinError } from '../github/grant-pin';
 
 export { grantStatusLabel, type GrantStatusLabel } from './grant-lease';
 
@@ -235,6 +236,8 @@ export async function issueGrant(input: IssueGrantInput, executor: DbExecutor = 
     };
   }
   const audience = input.audience;
+  const pinError = githubGrantPinError(audience, connectionPins);
+  if (pinError) return { error: pinError, status: 400 };
   if (valid.some(capability => capability.startsWith('cloudflare:')) && !isCloudflareZoneAudience(audience)) {
     return { error: 'Cloudflare capabilities require one exact zone DID audience', status: 400 };
   }
@@ -443,6 +446,9 @@ export function addGrantCapability(params: {
       if (error instanceof ConnectionPinError) return { error: error.message, status: error.status };
       throw error;
     }
+    const connectionPins = { ...grant.connectionPins, ...addedPins };
+    const pinError = githubGrantPinError(grant.audience, connectionPins);
+    if (pinError) return { error: pinError, status: 400 };
     const [existing] = await tx
       .select({ id: delegationGrantCapabilities.id, status: delegationGrantCapabilities.status })
       .from(delegationGrantCapabilities)
@@ -455,7 +461,6 @@ export function addGrantCapability(params: {
     if (added && hasConflictingConnectionPins(grant.connectionPins, addedPins)) {
       return { error: 'Change the connection on an existing provider capability before adding another', status: 409 };
     }
-    const connectionPins = { ...grant.connectionPins, ...addedPins };
     if (pinsChanged) {
       await tx.update(delegationGrants).set({ connectionPins, updatedAt: new Date() })
         .where(eq(delegationGrants.id, params.grantId));
