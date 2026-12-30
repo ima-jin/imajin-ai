@@ -106,6 +106,13 @@ paths:
       summary: Discover the authenticated recipient's existing grants
       description: |
         Cookie/bearer callers retain the existing metadata-only list contract.
+        Claimed actor/box principals authenticate as themselves using
+        authenticateBootstrapIdentity and their locally held Ed25519 key.
+        The box's recipientDid is the claim's recipient.did; its grants use
+        grantedTo = recipientDid (consumerDid at import). Box enumeration
+        includes only grants whose subject is the signed claim owner.
+        Unclaimed, revoked, destroyed and suspended boxes are refused; acting
+        selectors cannot substitute another identity.
         Deployment-read callers use the deploymentRead signature header and
         exact purpose infer-passthrough/github-deploy-read. The server checks
         its configured owner and gateway DID/public key, then filters active,
@@ -128,6 +135,10 @@ paths:
       summary: Fetch an existing delegation grant using its intended recipient
       description: |
         This is the pre-existing fetch surface, not a second secret store.
+        A box bearer caller must match grantedTo exactly and hold a consumed,
+        unrevoked signed claim under the grant's subject owner. A foreign-owner
+        grant cannot widen this binding. The existing grant status, expiry,
+        one-time consumption and private-custody exclusions still apply.
         Ordinary cookie/bearer behavior is unchanged EXCEPT that reserved
         deployment purpose and immutable deployimport_ fields refuse generic
         plaintext fetch. Deployment requests require an empty body and a
@@ -700,6 +711,13 @@ paths:
         rechecks ownership authority and executes `sealAndGrantStaticSecret`
         with principalDid = ownerDid and granteeDid = consumerDid, attesting
         `vault.key.imported`. This reuses v2 delegation custody, not a new store.
+        A claimed box is a general consumer: set consumerDid to its recipientDid.
+        The current acting identity must be that box's signed business owner;
+        personal context is not an implicit business action. Box claim state
+        and owner binding are checked before staging, again at approved
+        execution and inside its transaction. Claim approval alone creates no
+        grant and delivers no worker credential. No Warp-specific purpose,
+        provider key or consumer file is provisioned by recipient registration.
 
         Consumers discover the purpose-bound grant through `imajin_vault`
         `list_grants` and resolve it with `fetch`; services can use the existing
@@ -775,7 +793,7 @@ paths:
                 purpose: { type: string, minLength: 1, maxLength: 200 }
                 consumerDid:
                   type: string
-                  description: Agent or service DID receiving the purpose-bound v2 grant.
+                  description: Agent, service or claimed box recipientDid receiving the purpose-bound v2 grant.
                 secret:
                   type: string
                   writeOnly: true

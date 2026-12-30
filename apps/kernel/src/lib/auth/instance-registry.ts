@@ -9,7 +9,6 @@ import { INSTANCE_TYPES, instanceEventProof, projectInstance, type InstanceEvent
 import { prepareInstanceEvent } from './instance-event-signing';
 import { EXISTING_AGENT_TEMPLATE } from './agent-owner-binding-contract';
 
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const log = createLogger('kernel');
 let deliveryFailures = 0;
 
@@ -47,7 +46,7 @@ export function validateInstanceInput(value: unknown): CreateInstanceInput {
     template: input.template, target: input.target, harness: input.harness };
 }
 
-export async function requireBusiness(ownerDid: string, tx: Transaction | typeof db = db, lock = false) {
+export async function requireBusiness(ownerDid: string, tx: Pick<typeof db, 'select'> = db, lock = false) {
   const query = tx.select({ handle: identities.handle, scope: identities.scope }).from(identities)
     .where(and(eq(identities.id, ownerDid), isNull(identities.suspendedAt))).limit(1);
   const [owner] = await (lock ? query.for('update') : query);
@@ -56,7 +55,7 @@ export async function requireBusiness(ownerDid: string, tx: Transaction | typeof
 }
 
 /** Immutable attestations are the sole registry store; no runtime RPC or status table. */
-export async function instanceHistory(ownerDid: string, tx: Transaction | typeof db = db, instanceId?: string) {
+export async function instanceHistory(ownerDid: string, tx: Pick<typeof db, 'select'> = db, instanceId?: string) {
   const rows = await tx.select().from(attestations).where(and(
     eq(attestations.contextType, 'agent.instance'), inArray(attestations.type, [...INSTANCE_TYPES]),
     sql`${attestations.payload}->>'ownerDid' = ${ownerDid}`,

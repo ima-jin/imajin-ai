@@ -133,7 +133,7 @@ Business profile **Agents** shows template, target, requested state and all-time
 
 Personal `/jin` agent/Keys/owner-box cards pause under another acting identity. Node vault cards require the node DID; denied polling stops without relaxing route authorization.
 
-Owner-box keys use business-subject Tier 0 custody, never a Local download or generic vault export. The current human business owner approves a ten-minute box-bound code; only that box decrypts the one-time exchange. The runner commits to OpenClaw's local store before polling; templates receive opaque SecretRefs, not keys. SQLite store values are not encrypted at rest: protect disk/backups. Loss before custody commit has no second export.
+Owner-box keys use business-subject Tier 0 custody, never Local download/generic export. The human business owner approves a ten-minute code; only the bound box decrypts once. The runner stores the signer in OpenClaw before polling; templates get SecretRefs. SQLite is unencrypted: protect disk/backups; custody failure has no second export. Box vault recipients keep their own local signer; owner approval binds the acting business.
 
 Full-SHA PAT-bound templates own unprivileged steps; signed observations bind each run. Only changed refs or explicit redeploy rerun them. `/jin` readiness requires fresh declared checks, never stored progress; public discovery confers no action authority.
 

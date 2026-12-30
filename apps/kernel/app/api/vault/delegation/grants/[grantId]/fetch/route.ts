@@ -8,6 +8,7 @@ import { GRANT_NOT_FOUND_STATUS, GRANT_NOT_FOUND_ERROR, publishVaultDelegationAu
 import { isCloudflarePurpose } from '@/src/lib/cloudflare/contract';
 import { deploymentReadRoute, isDeploymentReadRequest } from '@/src/lib/vault/deployment-read-route';
 import { DEPLOYMENT_READ_PURPOSE } from '@/src/lib/vault/deployment-read-binding';
+import { boxVaultAccess } from '@/src/lib/auth/box-recipient-auth';
 
 const log = createLogger('kernel');
 
@@ -102,6 +103,11 @@ export async function POST(request: Request, props: { params: Promise<{ grantId:
       || grant.purpose === DEPLOYMENT_READ_PURPOSE || isDeploymentReadImportedKeyField(grant.field)
       || isCloudflarePurpose(grant.purpose) || isCloudflareImportedKeyField(grant.field))) {
       return NextResponse.json({ error: 'Unable to fetch this grant' }, {
+        status: 403, headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+    if (!await boxVaultAccess(authResult.identity, grant?.subject)) {
+      return NextResponse.json({ error: 'Box recipient unavailable' }, {
         status: 403, headers: { 'Cache-Control': 'no-store' },
       });
     }

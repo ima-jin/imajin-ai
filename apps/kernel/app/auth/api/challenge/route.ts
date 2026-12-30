@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { CHALLENGE_TTL } from '@imajin/auth';
 import { withLogger } from '@imajin/logger';
+import { boxIdentityActive } from '@/src/lib/auth/box-recipient-auth';
 
 /**
  * POST /api/challenge
@@ -33,6 +34,10 @@ export const POST = withLogger('kernel', async (request: NextRequest, { log }) =
         { error: 'Identity not found' },
         { status: 404 }
       );
+    }
+
+    if (!await boxIdentityActive(identity)) {
+      return NextResponse.json({ error: 'Box recipient unavailable' }, { status: 403 });
     }
 
     // Generate challenge

@@ -8,3 +8,12 @@ export function boxClaimContent(instanceId: string, code: string, ownerDid: stri
 }
 
 export const BOX_CLAIM_TTL_MS = 10 * 60 * 1000;
+
+/** Proof of the box's own signing key, separate from the X25519 delivery key. */
+export function boxRecipientContent(instanceId: string, boxPublicKey: string, recipientDid: string, publicKey: string) {
+  return canonicalize({ purpose: 'owner-box.recipient', instanceId, boxPublicKey, recipientDid, publicKey });
+}
+
+export function boxClaimRevokeContent(instanceId: string, claimId: string, ownerDid: string) {
+  return canonicalize({ purpose: 'owner-box.claim.revoke', instanceId, claimId, ownerDid });
+}

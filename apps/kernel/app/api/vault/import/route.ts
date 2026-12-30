@@ -1,6 +1,6 @@
 /** Paste once; all responses and approval records contain metadata only. */
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@imajin/auth';
+import { requireAuth, resolveActingDid } from '@imajin/auth';
 import { enforceRoutePolicy } from '@imajin/auth/delegation-policy';
 import { corsHeaders } from '@/src/lib/kernel/cors';
 import { generateId } from '@/src/lib/kernel/id';
@@ -15,6 +15,7 @@ import { requireCloudflareImportBinding } from '@/src/lib/vault/cloudflare-impor
 import { listDomains } from '@/src/lib/domains/service';
 import { normalizeDeploymentReadImport, requireDeploymentReadBinding } from '@/src/lib/vault/deployment-read-binding';
 import { revokeImportedCredential, validImportRevoke } from '@/src/lib/vault/import-revoke';
+import { requireVaultBoxRecipient } from '@/src/lib/vault/box-recipient';
 
 export const dynamic = 'force-dynamic';
 
@@ -94,6 +95,10 @@ export async function POST(request: NextRequest) {
   try {
     if (!(await canExecuteImport(auth.approverDid, detail.ownerDid))) return auth.fail('Approver cannot authorize this owner', 403);
     try { requireDeploymentReadBinding(detail); } catch { return auth.fail('Deployment binding unavailable', 403); }
+    try {
+      const box = await requireVaultBoxRecipient(detail.consumerDid, detail.ownerDid);
+      if (box && resolveActingDid(auth.identity) !== detail.ownerDid) return auth.fail('Box owner acting context required', 403);
+    } catch { return auth.fail('Box recipient unavailable', 403); }
     try { await requireCloudflareImportBinding(detail); } catch { return auth.fail('Verified zone binding unavailable', 403); }
     try { await requireImportRotationTarget(detail); } catch { return auth.fail('Import rotation target unavailable', 409); }
     stagingRef = await stageImport(proposalId, auth.approverDid, detail, raw.secret);

@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db, identities, challenges, tokens } from '@/src/db';
 import { eq, and, isNull, gt } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
-import { TOKEN_TTL } from '@imajin/auth';
+import { TOKEN_TTL, crypto } from '@imajin/auth';
 import { createLogger } from '@imajin/logger';
+import { boxIdentityActive } from '@/src/lib/auth/box-recipient-auth';
 
 const log = createLogger('kernel');
 
@@ -51,6 +52,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!await boxIdentityActive(identity)) {
+      return NextResponse.json({ error: 'Box recipient unavailable' }, { status: 403 });
+    }
+
     // Get and validate challenge
     const [challenge] = await db
       .select()
@@ -72,13 +77,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Verify signature
-    // The signature should be over the challenge string directly
-    await import('@imajin/auth');
-    
-    // For challenge-response, we verify a raw signature over the challenge string
-    // Not a full SignedMessage - just signature(challenge, privateKey)
-    const isValid = await verifyRawSignature(
+    // Reuse the shared verifier over the exact challenge, not a SignedMessage.
+    const isValid = crypto.verifySync(
       signature,
       challenge.challenge,
       identity.publicKey
@@ -91,11 +91,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Mark challenge as used
-    await db
+    // A challenge is one-use even when two valid proofs arrive concurrently.
+    const consumed = await db
       .update(challenges)
       .set({ usedAt: new Date() })
-      .where(eq(challenges.id, challengeId));
+      .where(and(eq(challenges.id, challengeId), isNull(challenges.usedAt), gt(challenges.expiresAt, new Date())))
+      .returning({ id: challenges.id });
+    if (!consumed.length) {
+      return NextResponse.json({ error: 'Invalid or expired challenge' }, { status: 400 });
+    }
 
     // Generate token
     const tokenId = `imajin_tok_${randomBytes(24).toString('hex')}`;
@@ -125,41 +129,4 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     );
   }
-}
-
-/**
- * Verify a raw Ed25519 signature (not a SignedMessage)
- * Used for challenge-response authentication
- */
-async function verifyRawSignature(
-  signatureHex: string,
-  message: string,
-  publicKeyHex: string
-): Promise<boolean> {
-  try {
-    const { sha512 } = await import('@noble/hashes/sha2.js');
-    const ed = await import('@noble/ed25519');
-    
-    // Configure sha512 (required for @noble/ed25519 v2)
-    (ed.etc as { sha512Sync?: (...m: Uint8Array[]) => Uint8Array }).sha512Sync = (...m: Uint8Array[]) => sha512(ed.etc.concatBytes(...m));
-    
-    // Convert hex strings to bytes
-    const signature = hexToBytes(signatureHex);
-    const publicKey = hexToBytes(publicKeyHex);
-    const messageBytes = new TextEncoder().encode(message);
-    
-    return ed.verify(signature, messageBytes, publicKey);
-  } catch (error) {
-    log.error({ err: String(error) }, 'Signature verification error');
-    return false;
-  }
-}
-
-/** Decode a hex string to bytes. */
-function hexToBytes(hex: string): Uint8Array {
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
-  return bytes;
 }

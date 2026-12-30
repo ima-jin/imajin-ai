@@ -4,6 +4,7 @@ import { createLogger } from '@imajin/logger';
 import { listGrantsForGrantee } from '@/src/lib/vault';
 import { toVaultErrorResponse } from '@/src/lib/vault/errors';
 import { deploymentReadRoute, isDeploymentReadRequest } from '@/src/lib/vault/deployment-read-route';
+import { boxRecipientBinding } from '@/src/lib/auth/box-recipient-auth';
 
 const log = createLogger('kernel');
 
@@ -39,12 +40,19 @@ export async function GET(request: Request) {
   const purpose = new URL(request.url).searchParams.get('purpose');
 
   try {
+    const box = authResult.identity.subtype === 'box' ? await boxRecipientBinding(granteeDid) : null;
+    if (box && (authResult.identity.actingAs || authResult.identity.actingFor)) {
+      return NextResponse.json({ error: 'Box must act as itself' }, { status: 403 });
+    }
     const grants = await listGrantsForGrantee({
       granteeDid,
       purpose: purpose ?? undefined,
     });
-    return NextResponse.json({ grants });
+    return NextResponse.json({ grants: box ? grants.filter(grant => grant.subject === box.ownerDid) : grants });
   } catch (error) {
+    if (authResult.identity.subtype === 'box') {
+      return NextResponse.json({ error: 'Box recipient unavailable' }, { status: 403 });
+    }
     log.error({ err: String(error), granteeDid, purpose }, 'Vault delegation/grants listing error');
     return toVaultErrorResponse(error, 'Failed to list delegation grants', 500);
   }
