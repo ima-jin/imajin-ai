@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { db, attestations } from '@/src/db';
-import { getInstance, instanceHistory } from '@/src/lib/auth/instance-registry';
+import { getInstance, instanceHistory } from '@/src/lib/auth/instance-reader';
 import { projectInstance } from '@/src/lib/auth/instance-events';
 import { EXISTING_AGENT_TEMPLATE } from '@/src/lib/auth/agent-owner-binding-contract';
 import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';

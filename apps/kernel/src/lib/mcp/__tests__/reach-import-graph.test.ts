@@ -45,6 +45,14 @@ function dependencies(filename: string, seen = new Set<string>()): Set<string> {
 }
 
 describe('reach MCP import boundary', () => {
+  it('keeps owner MCP below 590 files without optional tools or instance provisioning', () => {
+    const graph = dependencies(join(kernel, 'app/mcp/route.ts'));
+    expect(graph.size).toBeLessThanOrEqual(590);
+    expect(graph.has(join(kernel, '../../packages/llm/src/tools/index.ts'))).toBe(false);
+    expect(graph.has(join(kernel, 'src/lib/auth/instance-registry.ts'))).toBe(false);
+    expect(graph.has(join(kernel, 'src/lib/auth/agent-identity.ts'))).toBe(false);
+  });
+
   it('keeps at least 200 files of inspection headroom and excludes the owner registry', () => {
     const graph = dependencies(route);
     expect(graph.size).toBeLessThanOrEqual(400);
@@ -52,8 +60,8 @@ describe('reach MCP import boundary', () => {
     expect(graph.has(join(kernel, 'src/lib/mcp/server.ts'))).toBe(false);
   });
 
-  it('keeps all four HTTP exports statically classified without overrides', () => {
-    const routes = scanKernelRoutes(kernel).filter(entry => entry.path === '/reach/{handle}/mcp');
+  it.each(['/reach/{handle}/mcp', '/mcp'])('keeps all four HTTP exports statically classified without overrides: %s', path => {
+    const routes = scanKernelRoutes(kernel).filter(entry => entry.path === path);
     expect(routes.map(entry => entry.method)).toEqual(['DELETE', 'GET', 'OPTIONS', 'POST']);
     for (const entry of routes) {
       expect(entry.class).toBe('proxy-unsafe');

@@ -125,6 +125,7 @@ export default defineConfig({
       { find: '@imajin/email', replacement: resolve(__dirname, 'packages/email/src/index.ts') },
       { find: '@imajin/emit', replacement: resolve(__dirname, 'packages/emit/src/index.ts') },
       { find: '@imajin/input', replacement: resolve(__dirname, 'packages/input/src/index.ts') },
+      { find: '@imajin/llm/model', replacement: resolve(__dirname, 'packages/llm/src/model.ts') },
       { find: '@imajin/llm', replacement: resolve(__dirname, 'packages/llm/src/index.ts') },
       { find: '@imajin/media', replacement: resolve(__dirname, 'packages/media/src/index.ts') },
       { find: '@imajin/nanoclaw-imajin-channel', replacement: resolve(__dirname, 'packages/nanoclaw-imajin-channel/src/index.ts') },

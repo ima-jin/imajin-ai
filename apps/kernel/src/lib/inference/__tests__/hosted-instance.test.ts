@@ -5,7 +5,7 @@ vi.mock('@/src/db', () => ({
   attestations: { subjectDid: 'subject', contextType: 'context', type: 'type', payload: 'payload' },
   db: { select: () => ({ from: () => ({ where: h.rows }) }) },
 }));
-vi.mock('@/src/lib/auth/instance-registry', () => ({ getInstance: h.get, instanceHistory: h.history }));
+vi.mock('@/src/lib/auth/instance-reader', () => ({ getInstance: h.get, instanceHistory: h.history }));
 vi.mock('@/src/lib/auth/instance-events', () => ({ projectInstance: h.project }));
 
 import { hostedInferenceInstance } from '../hosted-instance';
