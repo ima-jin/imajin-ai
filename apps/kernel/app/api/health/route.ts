@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { getRequiredVaultReadiness } from '@imajin/auth';
 
 import { listOperationalApps, type OperationalApp } from '@/src/lib/kernel/operational-apps';
 import { registryAppBaseUrl } from '@/src/lib/apps/public-url';
@@ -101,13 +102,14 @@ function isVaultDegraded(vault: VaultHealth): boolean {
 }
 
 export async function GET(request: Request) {
+  const requiredVault = getRequiredVaultReadiness();
   // Test this process's actual pool without registry/vault/HTTP fan-out.
   if (request && new URL(request.url).searchParams.get('liveness') === '1') {
     const database = await checkDatabaseLiveness();
     const pool = getDatabasePoolHealth();
-    const alive = database && !isPoolCheckoutStuck(pool);
+    const alive = database && !isPoolCheckoutStuck(pool) && requiredVault.ready;
     return NextResponse.json(
-      { status: alive ? 'alive' : 'unavailable', database, pool },
+      { status: alive ? 'alive' : 'unavailable', database, pool, requiredVault },
       { status: alive ? 200 : 503 },
     );
   }
@@ -132,13 +134,14 @@ export async function GET(request: Request) {
   const poolStuck = isPoolCheckoutStuck(pool);
 
   return NextResponse.json({
-    status: (() => { if (anyDown || anyMigrationsPending || vaultDegraded || poolStuck) { return 'degraded'; } if (allUp) { return 'operational'; } return 'degraded'; })(),
+    status: (() => { if (anyDown || anyMigrationsPending || vaultDegraded || poolStuck || !requiredVault.ready) { return 'degraded'; } if (allUp) { return 'operational'; } return 'degraded'; })(),
     version: process.env.NEXT_PUBLIC_VERSION || '0.0.0',
     build: process.env.NEXT_PUBLIC_BUILD_HASH || 'dev',
     timestamp: new Date().toISOString(),
     migrations,
     vault,
+    requiredVault,
     pool,
     services: checks,
-  }, { status: poolStuck ? 503 : 200 });
+  }, { status: poolStuck || vaultDegraded || !requiredVault.ready ? 503 : 200 });
 }

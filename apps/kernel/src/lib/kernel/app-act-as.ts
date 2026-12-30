@@ -11,7 +11,7 @@
  * This module holds no authority logic of its own: it composes the operator flag
  * with the existing gate and only ever narrows the result.
  */
-import { validateActingAs } from '@imajin/auth';
+import { validateActingAs, VAULT_NOT_READY } from '@imajin/auth';
 
 export const ACT_AS_NOT_APPROVED_ERROR = {
   error: 'act_as_not_approved',
@@ -30,7 +30,7 @@ export const ACT_AS_INVALID_ERROR = {
 
 export type MintActAsResult =
   | { actingAs: string | undefined }
-  | { refusal: { error: string; error_description: string }; status: 400 | 403 };
+  | { refusal: { error: string; error_description: string }; status: 400 | 403 | 503 };
 
 /**
  * Decide whether a mint request may carry an act-as claim.
@@ -58,6 +58,9 @@ export async function resolveMintActAs(
 
   const groupDid = actAs.trim();
   const result = await validateActingAs(callerDid, groupDid);
+  if (result.notReady) {
+    return { refusal: { error: 'kernel_not_ready', error_description: VAULT_NOT_READY.error }, status: 503 };
+  }
   if (!result.valid || (result.allowedServices && result.allowedServices.length > 0)) {
     return { refusal: ACT_AS_NOT_AUTHORIZED_ERROR, status: 403 };
   }

@@ -40,6 +40,45 @@ beforeEach(() => {
 });
 
 describe('requireAuth — cookie-only session option', () => {
+  it('fails closed at the shared gate and returns not-ready for combined selectors without confusing unauthenticated callers', async () => {
+    const { validateActingAs, requireAuth } = await import('../src/require-auth');
+    setVaultInternalApiKey(undefined);
+    expect(await validateActingAs(PRINCIPAL, 'did:imajin:org')).toEqual({ valid: false, notReady: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    const anonymous = new Request('http://kernel.test/route', { headers: { 'x-acting-as': 'did:imajin:org' } });
+    expect(await requireAuth(anonymous)).toMatchObject({ status: 401 });
+    delete process.env.AUTH_INTERNAL_API_KEY;
+    mockSessionOk();
+    expect(await requireAuth(sessionRequest({ 'x-acting-as': 'did:imajin:org', 'x-acting-for': PRINCIPAL })))
+      .toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+  it.each(['header', 'cookie'])('returns not-ready for unloaded act-as via %s, then recovers and still denies unauthorized groups', async via => {
+    const { requireAuth, authErrorResponse } = await import('../src/require-auth');
+    const { resolveEffectiveDid } = await import('../src/resolve-effective-did');
+    const org = 'did:imajin:org';
+    const request = () => sessionRequest(via === 'header'
+      ? { 'x-acting-as': org }
+      : { cookie: `imajin_session=${SESSION_TOKEN}; x-acting-as=${org}` });
+    setVaultInternalApiKey(undefined);
+    mockSessionOk(PRINCIPAL);
+    const notReady = await requireAuth(request());
+    expect(notReady).toEqual({ error: 'Kernel not ready: required vault credentials unavailable', status: 503 });
+    if ('error' in notReady) expect(authErrorResponse(notReady).status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    mockSessionOk(PRINCIPAL);
+    expect(await resolveEffectiveDid(request(), { scope: 'connections:read', service: 'connections' }))
+      .toMatchObject({ ok: false, status: 503 });
+    mockSessionOk(PRINCIPAL);
+    expect(await requireAuth(sessionRequest())).toHaveProperty('identity.id', PRINCIPAL);
+    setVaultInternalApiKey(ATTESTATION_KEY);
+    mockSessionOk(PRINCIPAL);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ valid: true, role: 'owner' }));
+    expect(await requireAuth(request())).toHaveProperty('identity.actingAs', org);
+    mockSessionOk(PRINCIPAL);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ valid: false }));
+    expect(await requireAuth(request())).toEqual({ error: 'Not authorized to act as this group', status: 403 });
+  });
   it.each(['app+jwt', 'app-service+jwt'])('rejects %s even when placed in the session cookie', async (typ) => {
     const { requireAuth } = await import('../src/require-auth');
     const token = `${Buffer.from(JSON.stringify({ alg: 'EdDSA', typ })).toString('base64url')}.payload.signature`;

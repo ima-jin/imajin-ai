@@ -29,7 +29,9 @@ restart, failure counter or receipt for that independent app.
 For the kernel, this query checks **the same shared pool with SELECT 1**,
 bounded to **1.5 seconds**, cancelling the query on timeout. A full/wedged pool
 returns 503 rather than a false process-only 200. No separate connection can
-mask pool exhaustion, and no vault, registry or HTTP fan-out runs here.
+mask pool exhaustion. The route also checks process-local required-vault-load
+readiness (no vault I/O, registry or HTTP fan-out); an unloaded required
+credential returns 503 even after the DB pool itself recovers.
 `/api/health` without the query retains its aggregate readiness
 contract. Restarting the kernel for a sibling's readiness failure would amplify
 an outage; do not point this watchdog at aggregate readiness.
@@ -111,6 +113,40 @@ Operator steps (repeat for dev/prod, do not execute from an agent run):
    restore health, then verifies the receipt. No PM2 command is executed.
 6. To disable, stop the appropriate watchdog unit. PM2 apps remain untouched.
    Keep state/outbox so pending alerts and cooldowns survive re-enabling.
+
+## Reboot ordering and required vault credentials
+
+PM2 resurrection can start the kernel before PostgreSQL is accepting queries.
+The kernel awaits one vault-secret load attempt, then retries failed required
+loads in the background after **1, 2, 4, 8, 16, then at most 30 seconds**
+between attempts, until successful. Attempts are single-flight per
+process/credential, use the existing bounded DB/HTTP transports, and log a
+secret-free retry diagnostic.
+Boot does not wait forever silently; `/api/health` and
+`/api/health?liveness=1` return **503** with `requiredVault.ready: false`
+while required loads are pending. Health checks never fetch or acknowledge a
+secret. The watchdog's existing grace/cooldown remains unchanged.
+
+Act-as stays fail-closed while `ATTESTATION_INTERNAL_API_KEY` is unloaded:
+authenticated act-as requests receive **503 not-ready**, not a misleading
+403 membership denial. Personal requests that need no act-as validation
+retain their existing behavior. Server components receive a
+`VaultNotReadyError` rather than silently substituting personal identity.
+Successful retry restores act-as without a manual PM2 restart or vault event;
+vault update/rotation events also refresh the in-memory handoff.
+Userspace `bootstrapInternalApiKey` uses the same retry mechanism.
+
+Ordering the host's PM2 startup unit after `postgresql.service` (or the
+actual PostgreSQL instance unit, e.g. `postgresql@16-main.service`) is optional
+defense in depth, not a correctness requirement or a restart runbook. Unit
+ordering alone does not prove DB readiness. Any host unit change is a separate
+reviewed operator action; no live server changes are part of this fix.
+If readiness stays red, inspect the retry diagnostic and existing provisioning
+configuration without printing credentials; automatic retry never bypasses
+grant validation or replaces a rejected credential with an environment value.
+
+Regression coverage (no live DB/PM2): run
+`pnpm --silent test:agent packages/auth/tests/vault-load-retry.test.ts packages/auth/tests/internal-post.test.ts apps/kernel/src/lib/auth/__tests__/provide-vault-internal-api-key.test.ts apps/kernel/app/api/health/__tests__/route.test.ts`.
 
 ## Authentication deadlines
 

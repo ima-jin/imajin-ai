@@ -8,7 +8,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ validateActingAsMock: vi.fn() }));
-vi.mock('@imajin/auth', () => ({ validateActingAs: mocks.validateActingAsMock }));
+vi.mock('@imajin/auth', async importOriginal => ({
+  ...await importOriginal<typeof import('@imajin/auth')>(),
+  validateActingAs: mocks.validateActingAsMock,
+}));
 
 import {
   resolveMintActAs,
@@ -26,6 +29,13 @@ beforeEach(() => {
 });
 
 describe('resolveMintActAs (#2639 / #2644)', () => {
+  it('returns not-ready rather than permission-denied while the required vault key is unloaded', async () => {
+    mocks.validateActingAsMock.mockResolvedValue({ valid: false, notReady: true });
+    expect(await resolveMintActAs(GROUP_DID, USER_DID, { actAsAllowed: true })).toEqual({
+      refusal: { error: 'kernel_not_ready', error_description: 'Kernel not ready: required vault credentials unavailable' },
+      status: 503,
+    });
+  });
   it('does nothing when no actAs is requested — no gate call, even for an unapproved app', async () => {
     expect(await resolveMintActAs(undefined, USER_DID, { actAsAllowed: false })).toEqual({ actingAs: undefined });
     expect(await resolveMintActAs(null, USER_DID, { actAsAllowed: false })).toEqual({ actingAs: undefined });
