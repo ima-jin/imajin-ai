@@ -34,12 +34,15 @@ async function pages(request, path, key) {
 export function createHetzner(token, transport) {
   const request = jsonClient('https://api.hetzner.cloud/v1', async () => token, transport);
   return {
-    list: owner => pages(request, `/servers?label_selector=${encodeURIComponent(`imajin-ci=ephemeral,owner=${owner}`)}`, 'servers'),
+    list: owner => {
+      const selector = encodeURIComponent(`imajin-ci=ephemeral,owner=${owner}`);
+      return pages(request, `/servers?label_selector=${selector}`, 'servers');
+    },
     async price(config) {
       const { pricing } = await request('GET', '/pricing');
       const { server_types: types } = await request('GET', '/server_types');
       const type = types?.find(item => item.name === config.serverType);
-      if (!type || type.architecture !== 'x86') throw new Error('An x86 Hetzner server type is required');
+      if (type?.architecture !== 'x86') throw new Error('An x86 Hetzner server type is required');
       const price = pricing?.server_types?.find(item => item.id === type.id)
         ?.prices?.find(item => item.location === config.location);
       const compute = Number(price?.price_hourly?.gross);

@@ -13,7 +13,8 @@ export function renderCloudInit({ maxSeconds }, archive, boot) {
   if (boot) {
     if (!/^ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?: [a-zA-Z0-9_-]+)?$/.test(boot.sshPublicKey)
       || !/^inst_[A-Za-z0-9_-]+$/.test(boot.instanceId)) throw new Error('Invalid public box bootstrap');
-    key = `    ssh_authorized_keys:\n      - ${JSON.stringify(`restrict,command="/usr/local/lib/imajin/ci-channel" ${boot.sshPublicKey}`)}\n`;
+    const authorizedKey = `restrict,command="/usr/local/lib/imajin/ci-channel" ${boot.sshPublicKey}`;
+    key = `    ssh_authorized_keys:\n      - ${JSON.stringify(authorizedKey)}\n`;
     files += cloudFile('/etc/imajin/ci-public.json', JSON.stringify({
       instanceId: boot.instanceId, authServiceUrl: boot.authServiceUrl, bootSeconds: boot.bootSeconds,
     }));
@@ -28,11 +29,11 @@ case "$SSH_ORIGINAL_COMMAND" in
   *) exit 1 ;;
 esac
 `, '0755');
-    files += cloudFile('/usr/local/lib/imajin/ci-node.sh', `#!/bin/sh
+    files += cloudFile('/usr/local/lib/imajin/ci-node.sh', String.raw`#!/bin/sh
 set -eu
 archive=/var/cache/imajin-ci-node.tar.xz
 curl --fail --silent --show-error --proto '=https' --tlsv1.2 https://nodejs.org/dist/v24.16.0/node-v24.16.0-linux-x64.tar.xz -o "$archive"
-printf '%s  %s\\n' d804845d34eddc21dc1092b519d643ef40b1f58ec5dec5c22b1f4bd8fabde6c9 "$archive" | sha256sum --check --status
+printf '%s  %s\n' d804845d34eddc21dc1092b519d643ef40b1f58ec5dec5c22b1f4bd8fabde6c9 "$archive" | sha256sum --check --status
 mkdir -p /opt/imajin-node
 tar -xJf "$archive" --strip-components=1 -C /opt/imajin-node
 `, '0755');
@@ -59,7 +60,7 @@ StandardOutput=null
 StandardError=null
 `);
   }
-  return `#cloud-config
+  return String.raw`#cloud-config
 package_update: true
 packages:
   - ca-certificates
@@ -104,7 +105,7 @@ ${files}runcmd:
   - [mount, -t, tmpfs, -o, 'size=2G,mode=0700,nosuid,nodev', tmpfs, /run/imajin-ci]
   - [mkdir, -p, /run/imajin-ci/runner]
   - [curl, --fail, --silent, --show-error, --proto, '=https', --proto-redir, '=https', --tlsv1.2, --location, --output, /run/imajin-ci/runner.tar.gz, '${archive.url}']
-  - [sh, -c, "printf '%s  %s\\\\n' '${archive.sha256}' /run/imajin-ci/runner.tar.gz | sha256sum --check --status"]
+  - [sh, -c, "printf '%s  %s\\n' '${archive.sha256}' /run/imajin-ci/runner.tar.gz | sha256sum --check --status"]
   - [tar, -xzf, /run/imajin-ci/runner.tar.gz, -C, /run/imajin-ci/runner]
   - [chown, -R, 'imajin-ci:imajin-ci', /run/imajin-ci]
 ${boot ? '  - [sh, /usr/local/lib/imajin/ci-node.sh]\n  - [systemctl, daemon-reload]\n  - [systemctl, enable, --now, imajin-ci.path]\n' : ''}

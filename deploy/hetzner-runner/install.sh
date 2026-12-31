@@ -7,9 +7,9 @@ checkout=$2
 [[ $account =~ ^[a-z_][a-z0-9_-]*$ && $checkout =~ ^/[a-zA-Z0-9_./-]+$ && -d $checkout && ! -L $checkout ]]
 uid=$(id -u "$account")
 [[ $uid != 0 ]]
-test -s "$checkout/deploy/hetzner-runner/dist/guest.mjs"
-test -s "$checkout/deploy/hetzner-runner/dist/wire.mjs"
-test -f /etc/imajin/hetzner-runner.json
+[[ -s $checkout/deploy/hetzner-runner/dist/guest.mjs ]]
+[[ -s $checkout/deploy/hetzner-runner/dist/wire.mjs ]]
+[[ -f /etc/imajin/hetzner-runner.json ]]
 node_binary=$(command -v node)
 [[ $node_binary =~ ^/[a-zA-Z0-9_./-]+$ ]]
 "$node_binary" -e 'if (Number(process.versions.node.split(".")[0]) < 24) process.exit(1)'

@@ -53,7 +53,7 @@ export async function guest(config, {
     catch (error) { if (error.code !== 'ENOENT') throw new Error('Invalid grant delivery'); }
     await pause(2000);
   }
-  if (!delivery || delivery.recipientDid !== identity.did || delivery.instanceId !== config.instanceId
+  if (delivery?.recipientDid !== identity.did || delivery.instanceId !== config.instanceId
     || !Number.isFinite(delivery.expiresAt) || delivery.expiresAt <= now() || delivery.expiresAt > until) throw new Error('Foreign or expired JIT grant');
   await remove(`${ROOT}/grant.json`);
   const load = async params => {

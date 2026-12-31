@@ -22,9 +22,9 @@ export function parseArgs(argv) {
 
 export function validateConfig(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid runner configuration');
-  const allowed = ['ownerDid', 'authServiceUrl', 'bootstrapPath', 'statePath', 'appId', 'installationId',
-    'serverType', 'location', 'idleSeconds', 'bootSeconds', 'maxSeconds', 'maxHourlyEur', 'sourceRef'];
-  if (Object.keys(raw).some(key => !allowed.includes(key))) throw new Error('Unknown runner configuration field');
+  const allowed = new Set(['ownerDid', 'authServiceUrl', 'bootstrapPath', 'statePath', 'appId', 'installationId',
+    'serverType', 'location', 'idleSeconds', 'bootSeconds', 'maxSeconds', 'maxHourlyEur', 'sourceRef']);
+  if (Object.keys(raw).some(key => !allowed.has(key))) throw new Error('Unknown runner configuration field');
   if (!DID.test(raw.ownerDid) || typeof raw.bootstrapPath !== 'string' || !raw.bootstrapPath.startsWith('/')
     || typeof raw.statePath !== 'string' || !raw.statePath.startsWith('/')) throw new Error('Explicit owner and absolute controller paths required');
   const url = new URL(raw.authServiceUrl);

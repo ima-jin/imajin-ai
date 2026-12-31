@@ -67,7 +67,7 @@ export async function kernelClient(config, identity, wire, transport = globalThi
       // The Inbox witness is explicitly the HUMAN; it is not an ownership fallback.
       const inbox = await call('GET', '/jin/api/operator-approvals?source=vault', undefined, false);
       const card = inbox.approvals?.find(item => item.proposalId === proposal.proposalId);
-      if (!card || card.source !== 'vault' || card.kind !== 'vault:import' || card.status !== 'pending'
+      if (card?.source !== 'vault' || card.kind !== 'vault:import' || card.status !== 'pending'
         || card.detail?.ownerDid !== config.ownerDid || card.detail.consumerDid !== recipientDid
         || card.detail.purpose !== purpose || card.detail.expiresAt !== expiry || card.detail.label !== name
         || card.detail.fingerprint !== createHash('sha256').update(value).digest('hex')) throw new Error('Import proposal binding mismatch');
