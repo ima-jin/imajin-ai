@@ -2,11 +2,11 @@
  * Tests for the Warp route error mapping (#1428).
  *
  * These pin the distinction the routes depend on: a caller missing the grant gets
- * an actionable 403/409, whereas an upstream fault becomes a 502 that does not
- * invite the caller to re-authenticate against us.
+ * an actionable 403/409, rejected upstream keys get a typed 403, and upstream
+ * outages remain 502 without inviting re-authentication against us.
  */
 import { describe, it, expect } from 'vitest';
-import { warpErrorResponse } from '../route-errors';
+import { warpErrorLogFields, warpErrorResponse } from '../route-errors';
 import { WarpApiError } from '../errors';
 
 const CORS = { 'Access-Control-Allow-Origin': 'https://app.imajin.ai' };
@@ -41,6 +41,21 @@ describe('gate failures are actionable', () => {
   });
 });
 
+describe('error log allowlist', () => {
+  it('includes only status, code and traceId, never arbitrary error properties', () => {
+    const err = Object.assign(new WarpApiError('credential-sentinel', {
+      status: 403, code: 'unauthorized', traceId: 'trace-log', detail: 'sealed-material-sentinel',
+    }), { headers: { authorization: 'authorization-sentinel' } });
+    expect(warpErrorLogFields(err)).toEqual({ status: 403, code: 'unauthorized', traceId: 'trace-log' });
+  });
+
+  it.each([new Error('credential-sentinel'), 'sealed-material-sentinel', null])(
+    'keeps non-Warp failures opaque (%s)', (err) => {
+      expect(warpErrorLogFields(err)).toEqual({});
+    },
+  );
+});
+
 describe('upstream failures are reported as upstream', () => {
   it('passes a 4xx through with its problem metadata', async () => {
     const response = warpErrorResponse(
@@ -65,24 +80,48 @@ describe('upstream failures are reported as upstream', () => {
     });
   });
 
-  it('does not echo an upstream 401 as our own 401', async () => {
-    // A rejected Warp key is not something the caller can fix by re-authenticating
-    // with us, so surfacing 401 here would send them down the wrong path.
-    const response = warpErrorResponse(
-      new WarpApiError('warp_api_error: 401 Not authorized', { status: 401 }),
-      CORS,
-    );
+  describe.each([false, true])('org-held key: %s', (orgHeldKey) => {
+    it.each([401, 403])('maps upstream %i to an actionable typed 403', async (status) => {
+      const response = warpErrorResponse(
+        new WarpApiError('untrusted upstream message', {
+          status, code: 'unauthorized', traceId: 'trace-rejected',
+          detail: 'untrusted upstream detail', retryable: true,
+        }),
+        CORS,
+        { orgHeldKey },
+      );
 
-    expect(response.status).toBe(502);
-    expect(await bodyOf(response)).toMatchObject({ upstreamStatus: 401 });
+      expect(response.status).toBe(403);
+      expect(response.headers.get('Access-Control-Allow-Origin')).toBe(CORS['Access-Control-Allow-Origin']);
+      const body = await bodyOf(response);
+      expect(body).toEqual({
+        error: 'warp_key_rejected', upstreamStatus: status, retryable: false,
+        code: 'unauthorized', traceId: 'trace-rejected',
+        detail: expect.stringContaining('/auth/connectors → Warp → Settings'),
+      });
+      expect(String(body.detail).includes('org-held Warp key')).toBe(orgHeldKey);
+      expect(JSON.stringify(body)).not.toContain('untrusted upstream');
+    });
+
+    it.each([500, 503])('keeps upstream %i on the 502 path', async (status) => {
+      const response = warpErrorResponse(
+        new WarpApiError('upstream outage', { status, retryable: true }),
+        CORS,
+        { orgHeldKey },
+      );
+      expect(response.status).toBe(502);
+      expect(await bodyOf(response)).toEqual({
+        error: 'warp_upstream_error', upstreamStatus: status, retryable: true,
+      });
+    });
   });
 
-  it('maps an upstream 5xx to 502', () => {
-    const response = warpErrorResponse(
-      new WarpApiError('warp_api_error: 500 boom', { status: 500 }),
-      CORS,
-    );
-    expect(response.status).toBe(502);
+  it('omits absent upstream metadata on rejected-key responses', async () => {
+    const response = warpErrorResponse(new WarpApiError('rejected', { status: 401 }), CORS);
+    expect(await bodyOf(response)).toEqual({
+      error: 'warp_key_rejected', upstreamStatus: 401, retryable: false,
+      detail: expect.stringContaining('/auth/connectors → Warp → Settings'),
+    });
   });
 
   it('omits problem fields that were absent rather than sending nulls', async () => {

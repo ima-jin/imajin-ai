@@ -16,14 +16,28 @@ import { ExternalMcpError } from '@/src/lib/kernel/external-mcp-policy';
 
 /** Status Warp returned, mapped to what *our* caller should see. */
 function statusForUpstream(upstream: number): number {
-  // Our sealed key being rejected is not the caller's authentication problem —
-  // returning 401 here would invite a client to re-authenticate against us,
-  // which cannot fix a bad or revoked Warp key. It is an upstream fault.
-  if (upstream === 401 || upstream === 403) return 502;
+  // Do not invite re-authentication against Imajin for a rejected Warp key.
+  // A typed 403 remains actionable without intermediaries replacing a 502 body.
+  if (upstream === 401 || upstream === 403) return 403;
   if (upstream >= 500) return 502;
   return upstream;
 }
-function upstreamErrorResponse(err: WarpApiError, cors: Record<string, string>): NextResponse {
+function upstreamErrorResponse(err: WarpApiError, cors: Record<string, string>, orgHeldKey: boolean): NextResponse {
+  if (err.status === 401 || err.status === 403) {
+    return NextResponse.json(
+      {
+        error: 'warp_key_rejected',
+        upstreamStatus: err.status,
+        detail: orgHeldKey
+          ? 'Warp rejected the org-held Warp key. Ask an org admin to update it at /auth/connectors → Warp → Settings while acting as the org.'
+          : 'Warp rejected the sealed Warp key. Update it at /auth/connectors → Warp → Settings.',
+        retryable: false,
+        ...(err.code === undefined ? {} : { code: err.code }),
+        ...(err.traceId === undefined ? {} : { traceId: err.traceId }),
+      },
+      { status: statusForUpstream(err.status), headers: cors },
+    );
+  }
   return NextResponse.json(
     {
       error: 'warp_upstream_error',
@@ -37,14 +51,24 @@ function upstreamErrorResponse(err: WarpApiError, cors: Record<string, string>):
   );
 }
 
+/** Never serialize an error, its message/detail, or the request into route logs. */
+export function warpErrorLogFields(err: unknown): { status?: number; code?: string; traceId?: string } {
+  if (!(err instanceof WarpApiError)) return {};
+  return { status: err.status, code: err.code, traceId: err.traceId };
+}
+
 /**
  * Translate a dispatch/status failure into a JSON response.
  *
  * Gate failures are deliberately distinguishable from upstream failures: a
  * caller that is missing the grant needs to visit the connector, whereas an
- * upstream failure is nothing they can act on.
+ * rejected upstream credentials need updating rather than re-authentication.
  */
-export function warpErrorResponse(err: unknown, cors: Record<string, string>): NextResponse {
+export function warpErrorResponse(
+  err: unknown,
+  cors: Record<string, string>,
+  { orgHeldKey = false }: { orgHeldKey?: boolean } = {},
+): NextResponse {
   if (err instanceof WarpHostError) {
     return NextResponse.json({ error: err.code, detail: err.message }, { status: err.status, headers: cors });
   }
@@ -85,7 +109,7 @@ export function warpErrorResponse(err: unknown, cors: Record<string, string>): N
   }
 
   if (err instanceof WarpApiError) {
-    return upstreamErrorResponse(err, cors);
+    return upstreamErrorResponse(err, cors, orgHeldKey);
   }
 
   const message = err instanceof Error ? err.message : String(err);
