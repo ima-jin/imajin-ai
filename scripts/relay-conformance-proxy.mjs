@@ -49,11 +49,11 @@ export function createConformanceProxy(target) {
     }
     const headers = allowedHeaders(incoming.headers, REQUEST_HEADERS);
     headers.host = base.host;
-    const upstream = send({
-      protocol: base.protocol, hostname: base.hostname, port: base.port,
-      method: incoming.method, path: `${prefix}${resolved.pathname}${resolved.search}`,
-      headers,
-    }, response => {
+    // URL setters cannot reinterpret a path/query as a protocol or authority.
+    const destination = new URL(base);
+    destination.pathname = `${prefix}${resolved.pathname}`;
+    destination.search = resolved.search;
+    const upstream = send(destination, { method: incoming.method, headers }, response => {
       // No Location or Set-Cookie forwarding: this transport cannot redirect
       // the suite to another origin or establish a session on its behalf.
       outgoing.writeHead(response.statusCode ?? 502, allowedHeaders(response.headers, RESPONSE_HEADERS));

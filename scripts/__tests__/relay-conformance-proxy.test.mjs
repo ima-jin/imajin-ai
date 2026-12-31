@@ -51,6 +51,27 @@ it('transports the root suite to a mount without changing proof bytes, query, me
 });
 
 it.each([
+  '/proof/v1/identities/did%3Adfos%3Atest?after=a%2Fb&next=%26',
+  '/proof/v1/log?next=https%3A%2F%2Fattacker.invalid%2Foutside',
+])('preserves the mounted path/query bytes without changing the fixed destination: %s', async path => {
+  const seen = [];
+  const target = createServer((incoming, outgoing) => {
+    seen.push({ path: incoming.url, host: incoming.headers.host });
+    outgoing.end();
+  });
+  const origin = await listen(target);
+  const proxy = createConformanceProxy(`${origin}/relay`);
+  try {
+    expect((await rawRequest(await listen(proxy), path)).status).toBe(200);
+    expect(seen).toEqual([{ path: `/relay${path}`, host: new URL(origin).host }]);
+  } finally {
+    proxy.closeAllConnections();
+    target.closeAllConnections();
+    await Promise.all([new Promise(resolve => proxy.close(resolve)), new Promise(resolve => target.close(resolve))]);
+  }
+});
+
+it.each([
   'http://attacker.invalid/proof/v1/operations',
   '//attacker.invalid/proof/v1/operations',
   '/../outside',
