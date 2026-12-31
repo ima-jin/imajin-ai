@@ -75,6 +75,12 @@ close them as the work lands. As of this writing:
   planned under [#1070](https://github.com/ima-jin/imajin-ai/issues/1070), not implemented.
   There is no forward secrecy or post-compromise security guarantee yet. Do not treat chat as
   equivalent to Signal-class messaging.
+  Agent-subtype sends require the effective agent's own key through existing
+  instance custody or a verified client signature and recent timestamp, before
+  chat writes. Invalid proofs never fall back to node signing. Human/presence
+  sends retain best-effort node signatures; history is not backfilled.
+  Noncustodied plugins need compatible signing support before rollout.
+  The proof excludes reply/media metadata; see the [chat spec](https://jin.imajin.ai/chat/api/spec).
 - **Soft DIDs are low-assurance.** Email-backed soft identities exist for low-friction onboarding.
   They are rate-limited and require email verification before a session is issued, but they are not
   a substitute for key-based (hard) DIDs for high-value actions.
@@ -122,6 +128,13 @@ close them as the work lands. As of this writing:
   SSH banner or historical receipt. Profile-key removal takes effect on
   redeploy; it does not end an already-open session. See the
   [owner-box contract](deploy/owner-box/README.md).
+  Optional box recipients hold a separate locally generated signing key.
+  Owner approval binds the public recipient to the verified acting business;
+  consumed, unrevoked signed history gates authentication and owner-bound vault
+  grants, including previously issued bearers. Claim withdrawal retains history
+  and is final for the instance. Registration delivers no worker key or grant.
+  The current legacy runner does not opt in; see the
+  [recipient guide](apps/kernel/README.md#remote-box-vault-recipients).
 - **Control UI proxy trust includes local processes.** Only HTTPS ingress may
   be public; gateway and auth proxy bind loopback. The ingress must overwrite
   attribution headers, and the auth proxy rebuilds identity from live kernel
@@ -143,6 +156,10 @@ close them as the work lands. As of this writing:
   acting delegator. This does not alter inference selection or the GitHub
   proxy's separate audience-PAT binding. Expiry labels are derived on reads;
   they do not change stored grants or enforcement.
+  GitHub pins must agree with the single exact credential audience. Conflicting
+  writes refuse without retargeting it; **Use audience slot** repairs only a
+  connected same-owner pin through the signed update rail. Another credential
+  requires reissuance, not a changed pin.
 - **Agent connections require owner-key proof.** Connecting or disconnecting
   two controlled agent/presence identities needs a fresh five-minute single-use
   human signature bound to the acting owner, pair and action. Org brokering
@@ -361,6 +378,12 @@ close them as the work lands. As of this writing:
   session-only and current-controller-gated in verified personal/org context;
   values are write-only, metadata never unseals, and removal retains tombstones.
   Org fallback metadata and Warp `not-probed` status are not credential tests.
+  Signed-registry hosted instances instead use only the owning org's sealed
+  connector after started-state and live assignment checks, for turn and
+  non-turn calls. No speaker/personal/agent/app/platform fallback is permitted.
+  Configured malformed or unmeasurable budgets refuse before unseal, as do
+  exhausted caps. Signed usage bills the org with agent/instance attribution;
+  separate hosted-runtime integration is not established by kernel tests.
 - **Connection mail has an SMTP crash window.** A signed durable claim commits
   before sending, with no DB transaction held during SMTP. Only confirmed
   pre-transport failures retry. Pending/uncertain/abandoned claims and outcome

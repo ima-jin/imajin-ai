@@ -179,8 +179,13 @@ DID-based messaging. Every conversation is itself a DID:
 - `did:imajin:group:<hash>` — group channel (deterministic from members)
 - `did:imajin:event:<id>` — event conversation
 
-Real-time delivery uses WebSocket on the kernel HTTP server. Message signing is best-effort
-with the platform key for chain-verified identities, not a mandatory sender-DID signature.
+Real-time delivery uses WebSocket on the kernel HTTP server. Agent-subtype messages
+require the effective agent's own key, through existing instance custody or a verified
+client signature and recent timestamp; missing proof/custody refuses before chat writes.
+Human/presence messages retain best-effort node signing for chain-verified identities.
+Reply/media metadata is outside the agent signature, and old messages are not backfilled.
+Noncustodied plugins require compatible signing support before rollout; the
+[chat spec](https://jin.imajin.ai/chat/api/spec) owns the exact payload.
 Chat uses TLS in transit, with plaintext at rest on the hosting node in
 `chat.messages_v2.content`. Push notifications carry the first 200 characters of the
 message preview. End-to-end encryption (MLS with mandatory hybrid post-quantum encryption)
