@@ -83,6 +83,20 @@ Any `connectionPins.github` must name that same slot.
 
 ## Employee-first layering
 
+### OAuth workflow permission
+
+Both authorization-code and device flows request GitHub `repo workflow`.
+Existing repo-only connections remain usable; reconnect and approve the added
+permission before pushing changes under `.github/workflows/`. The connector
+card's `oauthWorkflowPermission` reports `granted` or `missing` from GitHub's
+recorded token-response scope, `unknown` when metadata is absent/unavailable,
+and null without a usable OAuth bundle. The warning is advisory, never an
+inferred Imajin grant or proof that requested scope was granted. PAT and
+organization App permissions are unchanged. See the
+[GitHub spec](https://jin.imajin.ai/github/api/spec).
+
+### Credential layering
+
 An org agent's accepted, stored employee binding determines the employee;
 the JWT's registrant and caller-supplied identities cannot substitute another
 person. The employee separately grants their own connection using audience
@@ -218,6 +232,15 @@ come from that personal owner; acting-org App installations come from that org.
 Collapsed grant cards display the audience and pin, and connector grant links
 open the matching card. Installation grants are the read baseline, not a write
 credential.
+
+The exact credential audience is authoritative. Issuance and capability updates
+refuse a conflicting GitHub pin with HTTP 400, without changing audience, kind,
+scopes or expiry. Existing mismatches show **Use audience slot** on the grant:
+the verified owner can repair just the pin through the signed update rail when
+the audience slot is connected under that owner. Revoked/pending grants or
+missing capabilities cannot use repair to restore authority. To select a
+different credential, issue a new credential-bound grant; ambiguous/unbound
+audiences require reissuance, never a guessed OAuth/PAT/installation binding.
 
 Connector slots name their provider kind and own server-captured `accountLogin`
 or `installationId`, not an inferred email. Legacy connected OAuth with no login

@@ -68,6 +68,11 @@ Await signing-key bootstrap before serving requests. With an existing keystore,
 non-4xx fetch failures retry within a request-inclusive 120-second budget, then
 exit with code 1 for supervisor restart. Explicit HTTP 4xx fails immediately;
 first-boot one-time claims never auto-retry. The SDK owns timeout/backoff details.
+Required kernel/userspace vault boot loads use a separate single-flight,
+capped background retry until recovery; health and authenticated act-as report
+not-ready 503 while required credentials are unloaded. Server components throw
+`VaultNotReadyError`, never substitute personal identity; see
+[boot readiness](../deploy/README.md#reboot-ordering-and-required-vault-credentials).
 Extracted apps need the published SDK upgrade and rebuild/restart; kernel source
 support does not update an installed consumer.
 
@@ -88,6 +93,15 @@ Fetch the owning service spec for request schemas, required scopes and refusal b
 For app secrets, manifest sync adds declaration slots only. Generation or masked operator input needs a separate countersignature before a value is granted. Runtime adoption loads approved vault credentials into typed server-only configuration before dynamically importing database or server modules. Never put credentials in manifests, client bundles, chat or logs. See the [author](app-self-secrets-author.md) and [operator](app-self-secrets-operator.md) guides.
 
 A configured human operator in personal context can restore a cleared app from `/jin` revoked history through a proposal pinned to its current signed revoke, or explicitly marked legacy evidence with the recorded revocation timestamp and no invented receipt. Missing timestamps refuse. A mandatory verified countersignature precedes any change; the same app identity/declarations return with retained history and linked reinstatement evidence, never silently restored secrets.
+
+## Communication
+
+Agent-subtype chat sends require the stored effective agent key through instance
+custody or paired client signature/recent timestamp; invalid proofs never fall
+back and missing custody/proof refuses before chat writes. Human/presence signing
+and history are unchanged. The [chat spec](https://jin.imajin.ai/chat/api/spec)
+defines canonical fields and statuses; noncustodied plugins need signing support
+before rollout.
 
 ## Attribution and payments
 
@@ -168,6 +182,28 @@ Use the calling agent's own credentials and explicit principal grants. Discover 
 Verified recent message/channel references select eligible inference credentials in the order speaker personal → agent own → speaker org grant → authorized org. Invalid references continue without a speaker; raw DIDs confer no key access. Speakerless turns use agent own → authorized org. Recorded speaker/source/reference is separate from billing, which stays with the credential owner. Current human controllers can inspect metadata and recent turns, or seal/remove an agent's own key, in **Keys** on `/jin` and connector pages; values are never readable and removal retains signed history. Org-granted Warp diagnostics share dispatch's live authorization/custody policy without probing a credential. The [kernel guide](../apps/kernel/README.md#connectors-and-inference) explains these boundaries.
 
 Owners curate each connector's Offered models independently of its default; consumers see offers plus that default, even for an empty list. Org-held consumers use the org's list. Namespaced `imajin.contextWindow`/`imajin.maxOutputTokens` prefer provider metadata, then explicit family limits, with null for unknowns. Curation changes discovery, not explicit-model authority. App-token self-discovery adds grant-grouped `delegatedConnectors` with grantor, scopes, slot and denied reasons; unavailable grant metadata is explicit, not an empty-success claim. No credentials are read or returned.
+
+Signed-registry hosted instances are the exception to speaker priority: unique
+started history and a live inference assignment bind turn/non-turn requests to
+the owning org's sealed connector only. Invalid/unmeasurable configured budgets
+refuse before unseal; no speaker, personal, agent, app or platform fallback.
+The shared emitter bills the org with agent/instance/session/turn attribution.
+This is kernel routing support, not deployed hosted-runtime or duplicate-meter
+acceptance. Org model management reads canonical node self-custody and transitional
+owner-subject custody without relaxing provenance or lifecycle refusals.
+
+For GitHub, the exact credential audience is authoritative over its matching
+pin. **Use audience slot** repairs only the pin through the signed owner rail;
+another credential requires a new grant. OAuth code/device flows request
+`repo workflow`; repo-only tokens still work and need reconnect for workflow
+writes. Granted metadata, not requested scope, drives the advisory status.
+See the [GitHub runbook](agents/github-git-read-proxy.md).
+
+Warp key rejection is HTTP 403 `warp_key_rejected` with original `upstreamStatus`
+and `retryable: false`, not a session-login failure. Dispatch/runs in verified org
+context point the org admin to the org-held key in connector Settings; personal
+context points to its own sealed key. Upstream 5xx remains 502. Catch logs contain
+only typed status/code/traceId, never raw exceptions or request material.
 
 For staff provisions, select a full-SHA workspace template through the verified owner's existing GitHub OAuth authority. Manifest ownership preserves staff files while refreshing template-owned instructions and skills; legacy missing-manifest behavior remains separate. Explicit semantic-memory configuration uses the agent-authenticated passthrough and existing connector budget, with workspace-only keyword fallback on unavailable embeddings. See the [provisioner guide](agents/envelope-provisioner.md#staff-workspaces-and-semantic-memory) for both contracts and plugin prerequisites.
 

@@ -151,6 +151,11 @@ Keep a nonzero acquire deadline of at least 2ms; one-slot processes admit no
 background DB work. The connection-budget runbook owns retry/hold bounds.
 
 Both kernel health modes expose `pool: {max, inFlight, oldestCheckoutMs}`.
+They also expose process-local `requiredVault: {ready, pending}` and return 503
+while registered required loads are unavailable. Failed boot loads retry
+single-flight with capped backoff until recovery, without health-triggered secret
+fetch/ack. Authenticated act-as stays not-ready (503), never a personal fallback
+or false membership denial. See [reboot ordering](../deploy/README.md#reboot-ordering-and-required-vault-credentials).
 `DB_POOL_CHECKOUT_THRESHOLD_MS` defaults to 300000 ms; an age strictly above it
 returns 503, while 0 disables this signal only. It measures caller-visible work,
 including acquisition/response wait, not backend socket occupancy: caller
@@ -218,6 +223,13 @@ live spec, such as [auth](https://jin.imajin.ai/auth/api/spec),
 ## Environment validation
 
 ### DFOS relay authority
+
+`RELAY_GOSSIP_PAUSED_PEERS` is a comma-separated runtime list of peer URLs;
+unset defaults to `https://relay.dfos.com`, including persisted push-enabled
+peers. Explicitly empty resumes that default only after operator approval and
+environment restart; the stored push flag must still permit gossip.
+Read-through, sync, cursors and local writes remain independent. Keep credentials
+out of this setting and follow [relay recovery](ops/dfos-relay-recovery.md).
 
 [`deploy/caddy/registry.caddy`](../deploy/caddy/registry.caddy) is the source of
 truth for `registry.imajin.ai` and `dev-registry.imajin.ai`. It is a fragment

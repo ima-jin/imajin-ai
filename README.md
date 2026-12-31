@@ -22,8 +22,8 @@ and [whitepaper](docs/mjn-whitepaper.md) for the limits.
 ## What you can do today
 
 - Give agents distinct DIDs, issue scoped grants and revoke access without erasing history.
-- Connect providers under your verified personal or organization identity; label GitHub PATs and bind each agent to an exact credential. Occupied org service-key slots refuse duplicate loads; cards expose connection and member-grant targets.
-- Sign in to registered apps, communicate through authorized channels and inspect signed records.
+- Connect providers under your verified personal or organization identity; bind GitHub grants to an exact credential audience and matching slot, and reconnect OAuth for workflow-file permission.
+- Send agent messages with the agent's own key; hosted business-instance inference uses only its owning org's authorized sealed connector.
 - Issue payment requests with disclosure-filtered issuer snapshots and record attribution and settlement.
 
 These describe source capabilities, not proof of a host rollout. Follow the
@@ -131,11 +131,11 @@ bypass actor or manual CI dispatch.
 ## Project status
 
 <!-- stats:start -->
-Source snapshot: `db4811bc9bfe7d6a1ce83401ac9fdd4616996580`.
+Source snapshot: `e1a01426de73f851dc57d66d3dedaf150ef63ab5`.
 
 | Repository metric | Generated value |
 | --- | ---: |
-| Commits (full history at source snapshot) | 7655 |
+| Commits (full history at source snapshot) | 7738 |
 | Workspace services | 3 |
 | Workspace packages | 31 |
 <!-- stats:end -->

@@ -101,7 +101,17 @@ Each service reports migration state from its own database connection. The kerne
 
 Migration failure, build failure, listener reaping failure and restart failure are deployment failures. The build report distinguishes restart failure from compilation/port-reaping failures. Use the [deployment runbook](../../deploy/README.md) for exit-code interpretation.
 
-PM2 `online` proves a process exists, not that HTTP responds. Kernel process-liveness checks use a bounded query through the shared DB pool, with no vault or sibling HTTP fan-out. Aggregate readiness answers a different question and must not trigger kernel restart merely because a sibling is unhealthy. The [liveness watchdog](../../deploy/README.md#http-liveness-watchdog) documents bounded checks, persistent cooldown/outbox, node-operator attribution and explicit installation. Its source and stub tests do not establish installation on a host.
+PM2 `online` proves a process exists, not that HTTP responds. Kernel process-liveness
+checks use a bounded shared-pool query and process-local required-vault readiness,
+with no vault I/O or sibling HTTP fan-out. Pending required loads return 503 even
+after DB recovery. Failed boot loads retry single-flight after 1/2/4/8/16 seconds,
+then at most 30 seconds between attempts until recovery; act-as stays fail-closed
+with authenticated not-ready 503 rather than a membership 403. The
+[reboot-ordering runbook](../../deploy/README.md#reboot-ordering-and-required-vault-credentials)
+owns optional host ordering and diagnostics. Aggregate readiness must not trigger
+kernel restart merely because a sibling is unhealthy. The
+[liveness watchdog](../../deploy/README.md#http-liveness-watchdog) owns cooldown/outbox
+and explicit installation; source/tests do not establish host rollout.
 
 Both kernel health modes also return `pool: {max, inFlight, oldestCheckoutMs}`.
 Checkout age strictly above `DB_POOL_CHECKOUT_THRESHOLD_MS` (default 300000 ms)
@@ -221,6 +231,20 @@ The probe exclusively locks its state file. A lock whose recorded owner is prova
 Database waits on the auth and session paths are bounded (they answer `503` with `Retry-After` instead of hanging). The reaper terminates only stale `ClientRead` backends matching its database/role predicate, so a stuck pool has a recovery path rather than an unbounded wait.
 
 ## Rollback and recovery
+
+Use the [PM2 rotation procedure](../../deploy/README.md#pm2-log-rotation-proliant-operator-only)
+for operator-only installation, pre-install incident snapshots and count-bounded
+compressed archives; no deploy hook installs it and active logs must not be flushed.
+The [repository-owned Postgres backup runbook](../../ops/backup/README.md) owns
+confirmed host settings, diff/install and daily NAS checks. It syncs the full
+completed local backlog and permits local retention only after successful rsync;
+partial/failed sync retains dumps. Neither script's source proves host adoption
+or a successful restore drill.
+
+The [DFOS recovery runbook](dfos-relay-recovery.md) separates missing node genesis,
+original-byte replay, and per-peer gossip pauses. The alert-only chain-health
+probe is not restart liveness; never remint an existing chain or reset cursors
+to silence an alert.
 
 Use [the rollback runbook](ROLLBACK.md) to redeploy the reviewed prior ref through the existing approved production workflow. Migration history remains forward-only. Code rollback is safe only if its schema contract is compatible with the already-applied migrations; otherwise use reviewed corrective forward migration or backup recovery.
 

@@ -134,6 +134,15 @@ separately from its provision card. Reloading still loses the key, and a downloa
 click/acknowledgment is not a durable receipt proving safe storage. Hosted
 minting/custody and the direct personal Create download are unchanged.
 
+### OpenClaw tool-output compaction
+
+OpenClaw renders enable `plugins.entries.tokenjuice.enabled` by default.
+The programmatic renderer accepts `{ tokenjuice: false }` to emit off for one
+agent; no persisted provision preference is added. Install `@openclaw/tokenjuice`
+if missing and merge the generated entry on deliberate bundle apply.
+Existing runtime config is unchanged by rendering; see
+[first boot](openclaw-first-boot.md).
+
 ## 3. Data model
 
 `auth.agent_provisions` (`migrations/0123_agent_provisions.sql`), one row per
