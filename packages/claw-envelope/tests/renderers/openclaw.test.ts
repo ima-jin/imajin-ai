@@ -27,6 +27,54 @@ const input: ContextEnvelopeInput = {
 };
 
 describe('renderOpenClaw', () => {
+  const configOf = (rendered: ReturnType<typeof renderOpenClaw>) =>
+    JSON.parse(rendered.files.find(file => file.relativePath === 'openclaw/openclaw.json')!.content);
+
+  it.each(['did:imajin:person', 'did:imajin:business'])('enables Tokenjuice by default for a fresh bundle owned by %s', ownerDid => {
+    const rendered = renderOpenClaw(generateEnvelope({ ...input, ownerDid }));
+    const config = configOf(rendered);
+    expect(config.plugins.entries.tokenjuice).toEqual({ enabled: true });
+    expect(config.plugins.entries.imajin.config.agents.main.actAs).toBe(ownerDid);
+    expect(validatesCore(config), JSON.stringify(validatesCore.errors)).toBe(true);
+  });
+
+  it.each(['did:imajin:person', 'did:imajin:business'])('preserves an explicit Tokenjuice opt-out for the agent owned by %s', ownerDid => {
+    const envelope = generateEnvelope({ ...input, ownerDid });
+    const before = JSON.stringify(envelope);
+    const disabled = configOf(renderOpenClaw(envelope, { tokenjuice: false }));
+    expect(disabled.plugins.entries.tokenjuice).toEqual({ enabled: false });
+    expect(disabled.plugins.entries.imajin.config.agents.main.actAs).toBe(ownerDid);
+    expect(validatesCore(disabled), JSON.stringify(validatesCore.errors)).toBe(true);
+    expect(configOf(renderOpenClaw(envelope)).plugins.entries.tokenjuice.enabled).toBe(true);
+    expect(configOf(renderOpenClaw(envelope, { tokenjuice: true })).plugins.entries.tokenjuice.enabled).toBe(true);
+    expect(JSON.stringify(envelope)).toBe(before);
+  });
+
+  it.each(['false', null, 0, {}])('core schema rejects a non-boolean Tokenjuice enabled value %j', enabled => {
+    const config = configOf(renderOpenClaw(generateEnvelope(input)));
+    config.plugins.entries.tokenjuice.enabled = enabled;
+    expect(validatesCore(config)).toBe(false);
+  });
+
+  it('re-renders a ryan-artifact-jin fixture with only the Tokenjuice config toggle changed', () => {
+    // Offline fixture replay, not a fetch or apply of the live dev bundle.
+    const envelope = generateEnvelope({
+      ...input, agentDid: 'did:imajin:fixture-ryan-artifact-jin',
+      ownerDid: 'did:imajin:fixture-artifact', handle: 'ryan-artifact-jin',
+    });
+    const enabled = configOf(renderOpenClaw(envelope));
+    const { tokenjuice, ...previousEntries } = enabled.plugins.entries;
+    expect(tokenjuice).toEqual({ enabled: true });
+    const optedOut = configOf(renderOpenClaw(envelope, { tokenjuice: false }));
+    expect(optedOut).toEqual({
+      ...enabled,
+      plugins: { ...enabled.plugins, entries: { ...previousEntries, tokenjuice: { enabled: false } } },
+    });
+    const setup = renderOpenClaw(envelope).files.find(file => file.relativePath === 'openclaw/SETUP.md')!.content;
+    expect(setup).toContain('Also merge the generated `plugins.entries.tokenjuice` entry');
+    expect(setup).toContain('agents change only on their next deliberate bundle apply');
+  });
+
   it.each([false, true])('loads the whole rendered config through pinned OpenClaw core schema (embeddings=%s)', embeddings => {
     const rendered = renderOpenClaw(generateEnvelope({ ...input, intent: { ...input.intent,
       ...(embeddings ? { memoryEmbeddings: { connector: 'openai', model: 'text-embedding-3-small' } } : {}),
