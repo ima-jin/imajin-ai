@@ -83,6 +83,13 @@ On `/auth/agents`, zero-grant cards use the same registry-backed scope picker as
 
 Grant reads and both grant UIs derive expiry from `expiresAt`, even if storage still says active; revoked takes precedence. `/jin` and `/auth/agents` flag expired or within-seven-day grants and link to the existing issuer-controlled renewal flow. These presentation labels do not rewrite stored authority or alter enforcement.
 
+GitHub pins must match the grant's single exact OAuth, PAT or installation audience;
+the audience is authoritative. Conflicting or unbound pin writes return 400 without
+changing the audience, credential kind, scopes or lease. Existing mismatches show
+**Use audience slot** on `/auth/agents`; the owner repairs only the pin through the
+signed update rail, with that slot connected under the same owner. Another
+credential requires a newly issued credential-bound grant, never silent retargeting.
+
 
 Personal OAuth, native and credential-paste cards share one selected connection
 slot with add/rename/remove controls. Missing or removed selections never mount
@@ -103,9 +110,28 @@ than being removed. Agent/delegated custody callers and unauthorized org members
 are refused. The [GitHub spec](https://jin.imajin.ai/github/api/spec) owns the contract.
 GitHub grant issuance requires an explicitly selected, available credential audience and matching `connectionPins.github`, never an implicit `all` audience. The picker shows the verified acting grantor: personal employee OAuth/PAT connections and organization App installations belong to different owners. Installation grants provide the read baseline; employee connections provide the write path. Collapsed cards show the audience and slot. Slot cards identify connector/provider kind and the slot's own captured GitHub login or installation ID; missing legacy metadata is unknown, not disconnected. New slots require a label. Slots list only their owner's live grant references, with agent DID, capabilities, expiry and grant links. Remove/disconnect re-reads those dependencies before confirmation, names affected grants and refuses on metadata failure or owner mismatch; cancellation makes no mutation. This warning is not grant renewal or reassignment. See the [GitHub runbook](../../docs/agents/github-git-read-proxy.md).
 
+GitHub authorization-code and device connections request `repo workflow`.
+Existing repo-only tokens remain usable; reconnect to approve workflow-file
+writes. The slot's `oauthWorkflowPermission` is GitHub-recorded granted scope
+metadata (`granted`, `missing`, `unknown`, or null without a usable OAuth bundle),
+not an Imajin capability or a permission inferred from the request. PAT and App
+installation permissions remain separate.
+
 The **Connections** control on `/auth/agents` lets a verified personal owner or current organization owner with auth-service access explicitly connect two identities they control, including presence agents without grants. The human signs a five-minute, single-use intent bound to the acting owner, agent pair and connect/disconnect action; a cookie without the login signing key is insufficient. Connection, node-witnessed owner proof, DM membership and the broker-labelled system message commit atomically. Agents retain their tier and send as themselves; the broker is not added to the DM. Disconnect timestamps the retained connection, preserves history and does not promise to revoke an existing DM thread; reconnect reuses the row. Other human invite and DM gates are unchanged.
 
 Direct-invite acceptance creates or reuses the canonical DM, inserts both members and links the personal pod in the signed transaction. A send opened by DM hash without `recipientDid` recovers the pair only from the effective sender's active, exactly-two-member personal pod with the matching canonical hash; otherwise it returns `400 recipientDid required` before chat writes. Existing access/consent gates remain. Notification and mention labels follow the effective personal/org sender. For eligible historical single-member DMs, an operator can run `pnpm exec tsx --tsconfig apps/kernel/tsconfig.json scripts/repair-single-member-dms.ts` with the normal kernel database/signing environment. The idempotent repair retains conversations, messages and existing members, fills missing membership/NULL pod links with signed evidence, and sends no historical notifications. Source support is not evidence that this repair ran.
+
+Agent-subtype chat sends require the stored effective agent's own Ed25519
+signature. The kernel uses existing purpose-bound instance custody when
+available; otherwise clients supply paired `signature` and `createdAt` over
+`canonicalize({conversationDid, content, fromDid, createdAt})`, using the resolved
+conversation and effective sender. The timestamp must be exact ISO within five
+minutes. Reply/media metadata is outside this proof. Malformed proofs return 400,
+invalid proofs 403 and missing custody/proof 503 before conversation, membership
+or message writes; supplied invalid proofs never fall back. Human/presence sends
+retain best-effort node signing, and historical messages are not backfilled.
+Noncustodied plugins need compatible signing support before rollout; see the
+[chat spec](https://jin.imajin.ai/chat/api/spec).
 
 Create and Provision show the stored acting owner's `@<owner>-jin` prefix and an optional suffix. Leave the suffix blank for the base handle; enter only the suffix for another agent. API clients send the full composed handle. Minting checks the stored serving principal, not a client-supplied owner name. Invalid or doubled prefixes are rejected; a collision returns 409 and requires a chosen suffix, never a random rename. An owner without a handle must supply an explicit full handle. Active agents are not renamed by this defaulting rule.
 
@@ -118,6 +144,12 @@ OpenClaw staff provisions can select a workspace repository/path at a full commi
 OpenClaw bundles configure `wsNotifications` at both plugin top level and `agents.main`, injecting connection-request and chat-message scopes into `agent:main:main` with `sessionPerWake: false`. Plugin hook tokens use the same DID-derived store SecretRef; core `hooks.token` uses its whole `${NAME}` env template, not a SecretRef object. The generated `gateway-with-wake.mjs` resolves that exact entry through OpenClaw's SDK into the child gateway/validation environment only, never argv, config or a temporary file. The kernel seals the wake credential for the effective owner and grants it only to the agent; existing-provision preparation reuses that grant without replacing the identity. Run `openclaw imajin seal-wake --agent main` as the gateway OS user/profile, then validate and supervise the gateway through the wrapper; missing/mismatched custody fails closed without an ambient-token fallback. Workspace-only apply does not install runtime config. Follow [first boot](../../docs/agents/openclaw-first-boot.md#notification-wakes) for plugin compatibility and consumer limits. A rendered scope is not evidence of a live wake or chat consumer rollout.
 
 Keep `hooks.defaultSessionKey: "agent:main:main"` aligned with both notification targets. `allowedSessionKeyPrefixes` contains exactly `agent:main:main` and `agent:main:imajin-peer:`; the latter admits controller-routed peer DM sessions, not new controller authority. Missing, narrowed, duplicate, wrong-agent or broader lists fail verification, and stale main-only pinned bundles refuse before apply. Without the default, OpenClaw generates a `hook:` session rejected at startup. Config validation alone is insufficient: confirm sustained launcher startup and actual default/peer wakes with a compatible plugin before claiming delivery. Workspace-only apply does not change runtime hooks.
+
+New OpenClaw renders enable `plugins.entries.tokenjuice.enabled` by default.
+The renderer caller can opt out with `renderOpenClaw(envelope, { tokenjuice: false })`;
+this is not a persisted provisioning preference. Install `@openclaw/tokenjuice`
+if absent and merge the generated entry on deliberate bundle apply. Rendering
+alone changes no running agent; see the [envelope package](../../packages/claw-envelope/README.md).
 
 ## Business instances and owner boxes
 
@@ -360,9 +392,27 @@ Inference discovery returns the caller's usable model catalogue and safe route d
 
 For an agent turn, `X-Imajin-Speaker-Reference` or `turnSpeakerReference` may identify a recent human chat message in a conversation the agent belongs to, or a verified bot/org-bound channel receipt. References expire after fifteen minutes; invalid references log one sanitized warning and continue without a speaker, not a reference-related 4xx. A raw speaker DID never selects a key. Human `X-Acting-For` attribution requires a live audience-matching `intent-capture:write` grant. Credential order is verified speaker personal → agent own → speaker's live org member grant → authorized org. Speakerless scheduled/heartbeat turns use agent own → authorized org, never a registrant's unrelated key. Existing assignment, service and custody refusals remain fail-closed. Usage and signed events record `speakerDid`, `speakerReferenceId` and `keySource` separately from the billing principal; transactions and rollups bill the credential owner. The inference/auth specs own reference and channel-receipt details.
 
+Signed-registry hosted instances are the exception to that credential order.
+The authenticated agent's retained instance history must resolve uniquely to a
+started business instance with a live inference assignment; selectors, if
+present, must match its signed owner. Turn and non-turn calls use only that
+org's sealed connector, never speaker, agent, app, registrant or platform
+fallback keys. Configured malformed or unmeasurable budgets refuse before
+unseal; exhausted budgets return 402. The shared usage emitter bills the org
+and records agent DID, verified `instanceId` and session/turn correlation,
+including failed upstream attempts and interrupted streams; admission refusals
+incur nothing. Do not add a second JSONL meter for the same call. Kernel routing
+support is not proof of the separate hosted runtime/container integration or
+its live exactly-once metering.
+
 The **Keys** disclosure on `/jin` agent cards and connector landing/detail pages shows own sealed/absent/pending metadata, stored org fallback metadata, retained custody history and recent turns' recorded source/speaker/reference; legacy missing attribution stays unknown. A direct human session must be a current controller in the verified personal or acting-org context to read, seal or remove the agent's own provider key. Inputs are write-only and cleared before the request; responses never return values. Removal revokes access and appends a signed tombstone, preserving history. Stored org metadata is not a live entitlement or provider probe. See the [Jin spec](https://jin.imajin.ai/jin/api/spec).
 
 Connector owners curate **Offered models** separately from the default model. Discovery returns the offered list plus the default, even when the saved list is empty or the default is retired/unavailable. Unconfigured lists start from the newest undated family aliases and are sealed on the first successful owner discovery; subsequent reads and rotation preserve curation. Org-held consumers use the org's list/default, not a member's preferences; non-owner/delegated offer edits are refused. `imajin.contextWindow` and `imajin.maxOutputTokens` use provider metadata, then explicit family fallbacks, independently; unknown limits are null, never guessed. Offers curate discovery, not explicit-model authorization, prices or routing priority.
+
+Org model management uses canonical node self-custody or the transitional
+owner-subject grant through the same locked custody reader. Missing provenance,
+inactive/expired/one-time or foreign grants and invalid custody still refuse;
+no personal credential or model preference substitutes for the org's own state.
 
 `GET /infer/v1/self` returns the authenticated agent's identity, inference routes, authority, grant status, usable models and fixing controls. An org-held route with `key_not_loaded` links to **Renew org-held key** at `/jin/vault/renew`. Autonomous assigned org agents do not require human member grants.
 
@@ -464,6 +514,12 @@ Record reads personal or authorized organization history and distinguishes the a
 
 Inbox attention counts include actionable approvals. History retains resolved, expired, superseded and archived cards. Lease renewal, idle warnings and the agent's signer-scoped approvals-lease read are separate from granting authority. A transport delivery acknowledgement is not a signed command outcome.
 
+The Grants lane does not infer pending acknowledgement for a grant whose own
+purpose is `app-signing-key`: external apps do not acknowledge consumer use.
+Fetch time, explicit recorded outcomes and Revoke remain visible; delivery is
+not use. Runtime/runner and unknown-purpose grants retain deferred-ack behavior,
+even when the key label happens to say `app-signing-key`.
+
 Only the request-bound `session-reset:once` approval adds an org reset lane: a human acting as that exact org needs live owner/admin membership, Jin access and an explicit org-issued `session-reset:decide` grant addressed to the human with the org in its audience. The human signs `actorSignature`; explicit org-to-node custody for `operator.session-reset` supplies the org `operatorSignature`. The decision retains the org principal, exact staged hash and human witness. Membership alone, acting-for agents and a personal fallback cannot decide it; ordinary personal cards and Reach keep their separate policies. Approval is not execution. See the [reset contract](../../docs/notify-operator-approvals-contract.md#session-resetonce) for custody setup, pins and refusals.
 
 A requesting signer can retire its own pending or approved-not-applied proposal with a fresh signature bound to the original content hash and an expired/superseded reason. The kernel verifies original authorship, retains the human decision and full signed retirement report with a node witness, and refuses late decision/apply revival. Reconnect adapters must prove absence from a complete successful source inventory, never infer it from a timeout. This does not forge an operator decision or execute the action; adapter adoption is separate. See the [notification contract](../../docs/notify-operator-approvals-contract.md#signer-reported-retirement).
@@ -477,6 +533,14 @@ Runs, decisions, briefs and loop events use principal-scoped recorded authority.
 Warp briefs remain private, immutable and owned by the effective principal. New briefs use descriptive repo/issue/date/run filenames under `.briefs/project/<repo>/` (`_unsorted` when unknown). The dry-run-first `scripts/backfill-warp-briefs.ts` files verified legacy briefs without changing bytes, hashes or signed records; immutable legacy filenames remain unchanged. Source support does not establish that a production backfill ran.
 
 Read-only Warp environment discovery uses the verified acting principal's `warp:dispatch` grant and sealed key, never a node or personal fallback. Configurations expose environment-variable and secret names only. Upstream refusal/unsupported statuses remain explicit rather than becoming an empty list; the [Warp spec](https://jin.imajin.ai/warp/api/spec) defines the contract.
+
+Warp upstream 401/403 maps to HTTP 403 `warp_key_rejected`, retaining
+`upstreamStatus` and `retryable: false`, not an Imajin session-login problem.
+Update the sealed key at `/auth/connectors` → Warp → Settings; dispatch/runs
+in verified org context explicitly direct an org admin to update the org-held
+key while acting as that org. Upstream 5xx remains 502 `warp_upstream_error`.
+Those catches log only typed status/code/traceId, never exception text,
+request headers or credential material.
 
 Kernel HTTP dispatch and `warp_dispatch_agent` accept an optional exact `host`,
 independent of `environmentId`. A direct human owner/org-admin registers allowed
@@ -522,7 +586,18 @@ single-owner refusal contract. See the [corpus runbook](../corpus/README.md).
 
 The corpus dashboard edits signed per-source sync intervals and shows last success/error. A single daemon serializes scheduled, manual and verified GitHub-webhook refreshes; the hook secret comes only from its purpose-bound vault grant. Decision-filtered search projects cards and ruled lines with verbatim quotes, source permalinks and unambiguous same-thread links, retaining old revisions but exposing only active evidence. Existing indexes need a full crawl or thread re-ingestion for historical decisions; an incremental sync is not a promised backfill.
 
-DFOS relay recovery replays a legacy derived projection from its complete signed log without rewriting history. A local replay cannot repair a remote relay or enable its ingestion. Three consecutive chain-emission failures raise a structured degraded alert; the first success reports recovery. Follow the [recovery runbook](../../docs/ops/dfos-relay-recovery.md) and [key-rotation runbook](../../docs/security/node-key-roles-and-rotation.md); source support is not proof of a live repair or rotation.
+DFOS relay recovery replays a legacy derived projection without rewriting signed
+history. Missing node genesis is minted only from the configured existing node
+key; any existing chain is a no-op, and failed local delivery replays original
+bytes rather than reminting. New-node bootstrap consumes its provisioned signer.
+Three consecutive chain-emission failures degrade the alert-only
+`/api/health?chain=1` probe to 503; the first success clears the streak. This is
+not the restart watchdog. `RELAY_GOSSIP_PAUSED_PEERS` defaults to pausing outbound
+gossip to relay.dfos.com; reads, sync, local writes and other peers remain
+independent. A local repair cannot repair a remote relay or authorize resuming
+gossip. Follow the [recovery runbook](../../docs/ops/dfos-relay-recovery.md) and
+[key-rotation runbook](../../docs/security/node-key-roles-and-rotation.md);
+source support is not proof of a live repair or rotation.
 
 Relay API-AUTH binds the configured `RELAY_AUTHORITY`, not request host headers. Registry-host `/relay` routing and retained kernel mounts use that same canonical authority; OpenAPI is advertised by the relay. Operation writes use one compatibility gate for DFOS JWT/attested peers or Imajin credentials, while content routes retain upstream resource authorization. The internal relay must never be exposed without the kernel gate. See [relay admission](../../docs/relay-dfos-peer-admission.md) and [environment/routing configuration](../../docs/ENVIRONMENTS.md#dfos-relay-authority).
 
@@ -548,6 +623,15 @@ The listener keeps one five-socket pool, with two shared background admissions
 diagnostics and bounded retries do not certify live recovery. Follow the
 [connection budget](../../docs/ops/postgres-connection-budget.md) for hold bounds,
 exhausted-work handling and the separate extracted-app rollout checks.
+
+Required vault boot loads await one bounded attempt, then retry single-flight
+after 1/2/4/8/16 seconds and every 30 seconds until successful. Both health modes
+return 503 with `requiredVault.ready: false` while loads remain pending, without
+fetching or acknowledging secrets. Authenticated act-as returns not-ready 503
+rather than membership 403; server components throw `VaultNotReadyError`, never
+substitute personal identity. Recovery needs no restart/event; rotation also
+refreshes the handoff. SDK app-signing-key bootstrap has a different finite
+deadline. See [reboot ordering](../../deploy/README.md#reboot-ordering-and-required-vault-credentials).
 
 `PROFILE_INTERNAL_API_KEY` authenticates trusted backend profile-resolution requests that may read email; configure the matching protected key on the kernel and authorized service callers, never in browser code.
 

@@ -33,6 +33,12 @@ and the provisioner it informs ([#1933](https://github.com/ima-jin/imajin-ai/iss
    narrowed, duplicate, wrong-agent or over-broad lists and other defaults;
    stale main-only pinned bundles fail before apply. Workspace-only refresh
    does not install runtime hooks or establish live delivery.
+   Newly rendered OpenClaw configs also set `plugins.entries.tokenjuice.enabled`
+   to true. `renderOpenClaw(envelope, { tokenjuice: false })` emits false for
+   that render; there is no new persisted provisioning preference. Install
+   `@openclaw/tokenjuice` through OpenClaw's plugin installer if absent and merge
+   the generated plugin entry. Existing agents change only on deliberate bundle
+   apply, not when source is rendered.
    The canonical `mcp.servers.imajin` declaration is disabled and credential-free.
    Rendering does not repair the host's trusted calling-agent authentication seam:
    keep it disabled until verified, or use a separately verified isolated one-agent

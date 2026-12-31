@@ -17,6 +17,7 @@ Use Node.js 22.24.0 as pinned in root `package.json`, its pinned pnpm release, B
 PostgreSQL client tools with access to an isolated development database. Windows
 contributors need a compatible Bash environment for repository scripts. Some
 crypto/deploy tests also require OpenSSH clients and Python.
+Backup script tests additionally require rsync and ShellCheck, matching CI.
 
 Work in a dedicated git worktree for changes, not the shared main checkout.
 Install from the lockfile without editing package versions:
@@ -90,6 +91,15 @@ request-inclusive 120-second budget, then exit with code 1 for supervisor restar
 Explicit HTTP 4xx fails fast; first-boot claims remain single-shot. See the
 [SDK failure policy](../packages/auth-client/README.md);
 consumer dependency upgrades and rebuild/restart remain separate from kernel rollout.
+
+This SDK signing-key deadline differs from required kernel/userspace vault
+boot loads: those await one bounded attempt, release boot on failure and retry
+single-flight after 1/2/4/8/16 seconds, then every 30 seconds until successful.
+Health remains 503 with `requiredVault.ready: false`; authenticated act-as
+returns not-ready 503 rather than membership 403 while the auth key is unloaded.
+Server components throw `VaultNotReadyError` instead of substituting personal
+identity. Recovery needs no manual restart; see
+[reboot ordering](../deploy/README.md#reboot-ordering-and-required-vault-credentials).
 
 ## Database and migrations
 
@@ -318,6 +328,13 @@ are distinct from the billed principal, which remains the credential owner.
 Current human controllers inspect these records and manage the agent's own
 write-only key in **Keys** on `/jin` or connector pages; removal retains history.
 See the [inference guide](../apps/kernel/README.md#connectors-and-inference).
+Signed-registry hosted instances bypass ordinary speaker priority: started
+state and live inference assignment select only the signed owning org's sealed
+connector. No personal/agent/app/platform fallback is allowed. Invalid or
+unmeasurable configured budgets refuse before unseal; signed usage bills the org
+with verified instance and agent attribution. Keep the existing emitter as the
+single meter for each call; separate hosted runtime/container adoption and live
+turn proof remain unverified by kernel fixtures.
 Unknown models use the explicitly estimated connector fallback rate; missing
 token counts stay unpriced. Moonshot JSON and SSE use our rate card, never an
 upstream `usage.cost` or account balance. The existing OpenRouter-specific

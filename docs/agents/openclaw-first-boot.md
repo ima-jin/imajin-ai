@@ -18,6 +18,12 @@ Reloading still loses the response-only key; provision reads and idempotent
 retries cannot recover it. An acknowledgment does not prove safe file storage.
 The owner and defaults use the verified personal or organization acting identity.
 Install OpenClaw and the Imajin plugin using their supported installation paths.
+Merge the generated `plugins.entries.tokenjuice` entry as well: new bundles
+enable Tokenjuice tool-output compaction by default. Install
+`@openclaw/tokenjuice` through OpenClaw's plugin installer if absent. Renderer
+callers can explicitly emit off with `renderOpenClaw(envelope, { tokenjuice: false })`;
+there is no persisted provisioning toggle. Rendering alone neither applies
+config nor restarts an existing agent; use the deliberate bundle-apply procedure.
 For pinned staff provisions, use the [workspace manifest and apply contract](../../deploy/openclaw/README.md#staff-workspace-pinned-artifact-owned-templates)
 to install the complete listed instruction/skill tree and verify its source
 receipt. Re-apply refreshes template-owned files, preserves staff-owned
