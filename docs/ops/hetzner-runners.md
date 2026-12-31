@@ -100,7 +100,8 @@ The VM generates its own signing key locally, proves possession through the
 existing instance-bound box claim, and retains that key in guest process memory
 only. The operator verifies its public proof, signs the claim and signs a fresh
 vault import proposal bound to that exact box DID, business, purpose, fingerprint
-and expiry. The unrelated instance signer stays encrypted and is not used.
+and expiry. A CI claim returns only a public consumption receipt; no instance
+agent signer or tailnet credential is delivered, even encrypted.
 The box authenticates as itself and fetches only its exact `vdg_` JIT grant.
 No Hetzner token, GitHub App key, operator key or kernel key reaches the VM.
 

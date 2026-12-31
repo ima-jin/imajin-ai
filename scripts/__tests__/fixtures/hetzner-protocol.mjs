@@ -33,7 +33,7 @@ export function protocol(config) {
       if (!state.approved) return ok({}, 428);
       if (body.exchangeToken !== state.exchangeToken || body.instanceId !== 'inst_ci') return ok({}, 403);
       state.claimed = true;
-      return ok({ instanceId: 'inst_ci', encrypted: opaque() });
+      return ok({ instanceId: 'inst_ci', recipientDid: state.claim.recipient.did });
     }
     if (path.endsWith('/box-claims')) {
       state.claim = body;

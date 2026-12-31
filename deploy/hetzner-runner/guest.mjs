@@ -38,11 +38,14 @@ export async function guest(config, {
     const result = await call('/api/agents/box-claims/exchange', {
       instanceId: config.instanceId, claimId: issued.claimId, exchangeToken: issued.exchangeToken,
     });
-    if (result) { exchanged = true; break; }
+    if (result) {
+      if (result.instanceId !== config.instanceId || result.recipientDid !== identity.did) throw new Error('Foreign claim receipt');
+      exchanged = true; break;
+    }
     await pause(2000);
   }
   if (!exchanged) throw new Error('Box claim expired');
-  // The unrelated instance signer remains encrypted; this box uses only its own key.
+  // CI claims return only a public receipt, never an instance signer or tailnet credential.
   await publish(`${ROOT}/claimed.json`, JSON.stringify({ did: identity.did, instanceId: config.instanceId }), { mode: 0o600, flag: 'wx' });
   let delivery;
   while (now() < until) {

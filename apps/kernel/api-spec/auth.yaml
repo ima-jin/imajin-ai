@@ -780,6 +780,8 @@ paths:
         registers actor/box and its serviceOf owner binding in signed history.
         Existing identities cannot be taken over. Calls without recipient keep
         the existing signer/Tailscale exchange and create no box principal.
+        github-actions instances require recipient and never receive an instance
+        signer or tailnet credential, even encrypted.
         Returns 201 {claimId,code,exchangeToken,agentDid,expiresAt,pollInterval:5}.
         A recipient request additionally returns recipientDid.
         Display only the 12-character uppercase hex code. Keep the independent
@@ -820,11 +822,16 @@ paths:
     post:
       tags: [auth]
       operationId: exchangeOwnerBoxClaim
-      summary: Consume an approved claim and deliver ciphertext only to its bound box
+      summary: Consume an approved claim; CI receives a public receipt only
       description: |
         Body has exactly {instanceId,claimId,exchangeToken}. No caller-selected
         recipient, owner, agent or replacement key. The display code alone is
-        not an exchange credential. Checks live instance and vault custody,
+        not an exchange credential. For the stored github-actions harness,
+        requires a bound recipient and returns only {instanceId,recipientDid}
+        after the same live owner/claim checks and consumed attestation. No
+        instance signer or tailnet credential is exported on this path.
+        The sealed-delivery contract below applies to the other harnesses.
+        Checks live instance and vault custody,
         authenticated signed claim history and expiry under the owner row lock.
         Atomically appends instance.claim.consumed with sealed delivery; a
         signing/storage/unseal failure returns no delivery and rolls back.
@@ -856,7 +863,7 @@ paths:
         lifetime. Vault grant expiry and withdrawal remain independent gates.
       security: []
       responses:
-        "200": { description: One box-bound sealed delivery }
+        '200': { description: Public recipient receipt for GitHub Actions; box-bound sealed delivery for other harnesses }
         "400": { description: Malformed JSON, unknown fields or invalid identifiers/token }
         "403": { description: Suspended owner or revoked claim }
         "404": { description: Unknown claim, wrong token or foreign instance }

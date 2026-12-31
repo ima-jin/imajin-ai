@@ -80,7 +80,7 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
   return {
     async up(count = 1) {
       if (!Number.isSafeInteger(count) || count < 1 || count > 5) throw new Error('Count must be 1–5');
-      // This check precedes credentials, JIT registration and ALL cloud spend.
+      // This check precedes JIT registration and ALL cloud spend.
       await delivery.assertReady();
       const hourly = await cloud.price(config);
       const archive = await delivery.archive();
