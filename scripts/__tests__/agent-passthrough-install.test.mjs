@@ -16,11 +16,73 @@ const files = [`${LIBEXEC}/update.mjs`, '/etc/imajin/agent-passthrough.json', `$
 const directories = [LIBEXEC, '/var/lib/imajin', STATE, '/etc/imajin', UNITS];
 let root;
 
+const fixtureIO = vi.hoisted(() => {
+  const pending = new Set();
+  return {
+    pending,
+    track(operation) {
+      pending.add(operation);
+      operation.then(() => pending.delete(operation), () => pending.delete(operation));
+      return operation;
+    },
+  };
+});
+
+vi.mock('node:fs/promises', async importOriginal => {
+  const fs = await importOriginal();
+  // Observe the installer's real I/O, including siblings left by Promise.all's
+  // early rejection. Reads can also precede another write in those siblings.
+  const operations = ['chown', 'chmod', 'copyFile', 'lstat', 'mkdir', 'mkdtemp', 'readFile', 'stat', 'writeFile'];
+  return { ...fs, ...Object.fromEntries(operations.map(name => [
+    name, (...args) => fixtureIO.track(fs[name](...args)),
+  ])) };
+});
+
+async function cleanup(directory, remove = rm) {
+  // Settled operations may enqueue follow-up I/O, so drain until quiescent.
+  while (fixtureIO.pending.size) await Promise.allSettled([...fixtureIO.pending]);
+  await remove(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+}
+
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'imajin-install-')); });
-afterEach(async () => {
-  // An early normalization rejection can precede other parallel mkdir callbacks.
-  // Keep the fail-closed assertions unchanged; bound retries to fixture teardown.
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+afterEach(async () => { await cleanup(root); });
+
+it('waits for pending and follow-up fixture writes before removing the temp directory', async () => {
+  const writing = mkdir(join(root, 'pending'));
+  expect(fixtureIO.pending.has(writing)).toBe(true);
+  await writing;
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const remove = vi.fn(rm);
+  fixtureIO.track(first.promise).then(() => fixtureIO.track(second.promise));
+  const cleaning = cleanup(root, remove);
+  try {
+    expect(remove).not.toHaveBeenCalled();
+    first.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(remove).not.toHaveBeenCalled();
+  } finally {
+    first.resolve();
+    second.resolve();
+    await cleaning;
+  }
+  expect(remove).toHaveBeenCalledOnce();
+  expect(remove).toHaveBeenCalledWith(root, {
+    recursive: true, force: true, maxRetries: 5, retryDelay: 50,
+  });
+  await expect(lstat(root)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('drains rejected fixture I/O without skipping temp-directory removal', async () => {
+  const operation = Promise.withResolvers();
+  const remove = vi.fn(rm);
+  fixtureIO.track(operation.promise);
+  const cleaning = cleanup(root, remove);
+  expect(remove).not.toHaveBeenCalled();
+  operation.reject(new Error('ownership denied'));
+  await cleaning;
+  expect(remove).toHaveBeenCalledOnce();
+  await expect(lstat(root)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 it('checks every bundle input and its ancestry even on dry-run', async () => {
@@ -132,5 +194,5 @@ it.skipIf(process.getuid?.() !== 0)('writes real root-owned outputs from staged 
       await expect(trustedPath(prefix + path)).resolves.toBeUndefined();
     }
     expect(await readFile(prefix + files[0], 'utf8')).toContain('verifyArtifact');
-  } finally { await rm(stage, { recursive: true, force: true }); }
+  } finally { await cleanup(stage); }
 });
