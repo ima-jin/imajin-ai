@@ -258,8 +258,11 @@ function normalizeLegacyMemberships(memberships: LegacyAgentMembership[]): Grant
   }));
 }
 
-function vaultAckState(ackOutcome: string | null, lastFetchedAt: string | null): DeferredAckState | null {
+function vaultAckState(ackOutcome: string | null, lastFetchedAt: string | null, purpose: string | null): DeferredAckState | null {
   if (ackOutcome === 'used' || ackOutcome === 'failed' || ackOutcome === 'discarded') return ackOutcome;
+  // External apps do not ack signing-key use. Delivery is not consumer use
+  // (#2257), so keep the fetch timestamp without inventing an ack obligation.
+  if (purpose === 'app-signing-key') return null;
   return lastFetchedAt ? 'pending' : null;
 }
 
@@ -293,7 +296,7 @@ function normalizeVaultDelegationGrants(cards: Awaited<ReturnType<typeof listVau
         capabilities: [grant.purpose ?? card.purpose],
         issuedAt: grant.createdAt,
         lastUsedAt: grant.lastFetchedAt,
-        ackState: vaultAckState(grant.ackOutcome, grant.lastFetchedAt),
+        ackState: vaultAckState(grant.ackOutcome, grant.lastFetchedAt, grant.purpose),
         ackEvidence: grant.ackEvidence,
         status: grant.status,
         revocable: grant.status === 'active',
