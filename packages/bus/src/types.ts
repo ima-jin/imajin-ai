@@ -11,7 +11,7 @@ export interface InstanceLifecycleData {
   name: string;
   template: string;
   target: 'imajin-ml' | 'owner-box';
-  harness: 'nanoclaw' | 'openclaw';
+  harness: 'nanoclaw' | 'openclaw' | 'github-actions';
   sequence: number;
   previousEventId: string | null;
   at: string;

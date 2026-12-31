@@ -1208,7 +1208,7 @@ paths:
                 handle: { type: string, minLength: 3, maxLength: 64, pattern: '^[a-z0-9_-]+-jin$', description: Defaults to the stored business handle plus -jin; conflicts return 409 }
                 template: { type: string, maxLength: 512, description: "owner/repo@ref:path; relative path and ref without empty or dot/traversal segments", example: "artifactadsinc/artifact-jin@main:templates/staff-jin" }
                 target: { type: string, enum: [imajin-ml, owner-box] }
-                harness: { type: string, enum: [openclaw, nanoclaw] }
+                harness: { type: string, enum: [openclaw, nanoclaw, github-actions], description: GitHub Actions is owner-box only; the external controller owns runtime setup and ephemeral JIT grants }
       responses:
         "201": { description: "Private no-store {instance,event}; distinct agentDid and serviceOf [ownerDid], signed instance.created" }
         "400": { description: Invalid JSON, name, handle, template, target, harness or unknown field }

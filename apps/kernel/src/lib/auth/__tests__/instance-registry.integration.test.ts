@@ -121,6 +121,18 @@ let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let responses: unknown[];
 const input = { name: 'Sample Jin', template: 'example-org/fictional-jin@main:templates/sample-jin', target: 'owner-box', harness: 'openclaw' };
+it('registers a business-owned GitHub Actions box without pretending it is OpenClaw', async () => {
+  const result = await created({ harness: 'github-actions' });
+  expect(result.instance.harness).toBe('github-actions');
+  expect(result.instance.ownerDid).toBe(ORG);
+  expect(result.event.payload.actorDid).toBe(HUMAN);
+  expect(verifyInstanceEvent(result.event)).toBe(true);
+});
+it('refuses GitHub Actions on imajin-ml and preserves the personal-context boundary', async () => {
+  expect(() => validateInstanceInput({ ...input, harness: 'github-actions', target: 'imajin-ml' })).toThrow();
+  h.auth = { identity: { id: HUMAN, scope: 'actor', subtype: 'human' } };
+  expect((await create(request({ ...input, harness: 'github-actions' }))).status).toBe(403);
+});
 const context = (id: string) => ({ params: Promise.resolve({ id }) });
 const request = (body: unknown = input, method = 'POST') => new Request('https://kernel.test/auth/api/agents/instances', {
   method, headers: { 'content-type': 'application/json', 'x-acting-as': ORG },

@@ -1,11 +1,5 @@
 import { spawn } from 'node:child_process';
 import { URL } from 'node:url';
-import { BLOCKED } from './config.mjs';
-
-/** No existing unattended ephemeral claim/delivery integration; never bypass it. */
-export const boxDelivery = {
-  assertReady() { throw new Error(BLOCKED); },
-};
 
 export async function vaultLoad(params) {
   const { loadFromVault } = await import('@imajin/auth');
@@ -14,7 +8,7 @@ export async function vaultLoad(params) {
 
 /** Invoke under imajin-ci, after its own box claim; no shared key or kernel signer. */
 export async function consumeJit({ identity, grantId, authServiceUrl }, load = vaultLoad, execute = executeJit) {
-  if (!identity?.did || !identity.privateKey || !/^v?grant[_-][A-Za-z0-9_-]+$/.test(grantId)) {
+  if (!identity?.did || !identity.privateKey || !/^vdg_[A-Za-z0-9_-]+$/.test(grantId)) {
     throw new Error('Claimed box identity and exact grant required');
   }
   const url = new URL(authServiceUrl);

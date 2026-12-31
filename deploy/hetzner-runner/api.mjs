@@ -56,6 +56,7 @@ export function createHetzner(token, transport) {
       if (!Number.isSafeInteger(result?.server?.id) || result.server.id <= 0) throw new Error('Invalid server creation response');
       return result.server;
     },
+    get: async id => (await request('GET', `/servers/${id}`)).server,
     async remove(id) {
       await request('DELETE', `/servers/${id}`, undefined, true);
       // DELETE is asynchronous: do not claim deletion/cost completion on acceptance.
@@ -99,6 +100,12 @@ export function createGitHub(config, appKey, ack, transport, now = Date.now) {
   const request = jsonClient('https://api.github.com', installationToken, transport);
   const base = `/repos/${REPOSITORY}/actions/runners`;
   return {
+    async archive() {
+      const downloads = await request('GET', `${base}/downloads`);
+      const item = downloads.find(value => value.os === 'linux' && value.architecture === 'x64');
+      if (!item) throw new Error('Runner archive unavailable');
+      return { url: item.download_url, sha256: item.sha256_checksum };
+    },
     list: () => pages(request, base, 'runners'),
     async jit(name) {
       const result = await request('POST', `${base}/generate-jitconfig`, {

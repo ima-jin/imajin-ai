@@ -19,7 +19,7 @@ export interface CreateInstanceInput {
   handle?: string;
   template: string;
   target: 'imajin-ml' | 'owner-box';
-  harness: 'nanoclaw' | 'openclaw';
+  harness: 'nanoclaw' | 'openclaw' | 'github-actions';
 }
 
 /** Closed selectors only; templates are data, never shell commands or URLs. */
@@ -39,9 +39,10 @@ export function validateInstanceInput(value: unknown): CreateInstanceInput {
     throw new InstanceError('template must be owner/repo@ref:path without traversal', 400);
   }
   if (input.target !== 'imajin-ml' && input.target !== 'owner-box') throw new InstanceError('Unsupported target', 400);
-  if (input.harness !== 'nanoclaw' && input.harness !== 'openclaw') throw new InstanceError('Unsupported harness', 400);
+  if (!['nanoclaw', 'openclaw', 'github-actions'].includes(input.harness as string)) throw new InstanceError('Unsupported harness', 400);
+  if (input.harness === 'github-actions' && input.target !== 'owner-box') throw new InstanceError('GitHub Actions requires owner-box placement', 400);
   return { name: input.name.trim(), handle: input.handle as string | undefined,
-    template: input.template, target: input.target, harness: input.harness };
+    template: input.template, target: input.target, harness: input.harness as CreateInstanceInput['harness'] };
 }
 
 export async function announceInstanceEvent(event: InstanceEvent) {

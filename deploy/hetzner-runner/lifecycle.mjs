@@ -84,7 +84,6 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
       await delivery.assertReady();
       const hourly = await cloud.price(config);
       const archive = await delivery.archive();
-      const userData = renderCloudInit(config, archive);
       const created = [];
       try {
         for (let index = 0; index < count; index++) {
@@ -92,6 +91,8 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
           if (!new RegExp(`^${config.prefix}[a-f0-9]{16}$`).test(name)) throw new Error('Invalid run identifier');
           const pending = { name };
           created.push(pending);
+          const boot = await delivery.prepare(name);
+          const userData = renderCloudInit(config, archive, boot);
           await record('vm.requested', { name, hourly });
           pending.server = await cloud.create({
             name, server_type: config.serverType, location: config.location, image: 'ubuntu-24.04',
@@ -113,13 +114,14 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
         return { created: created.map(item => ({ name: item.name, serverId: item.server.id, runnerId: item.runner.id })) };
       } catch {
         const outcomes = await Promise.allSettled(created.map(item => cleanup(item.server, item.runner, 'rollback')));
+        await delivery.reconcile((await cloud.list(config.owner)).map(item => item.name));
         if (outcomes.some(item => item.status === 'rejected')) throw new Error('Runner up failed; cleanup pending, run down');
         throw new Error('Runner up failed; known resources removed, run status to check ambiguous creates');
       }
     },
     async status() {
       const { servers, runners } = await inventory();
-      return { enabled: false, blockedBy: ['#3785', '#3792'],
+      return { enabled: true,
         servers: servers.map(server => ({ id: server.id, name: server.name, status: server.status, created: server.created,
           cost: estimatedCost(server.created, now(), Number(server.labels.hourly) / 1_000_000),
           runner: runners.filter(item => item.name === server.name).map(item => ({ id: item.id, busy: item.busy, status: item.status })) })),
@@ -131,6 +133,7 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
         ...servers.map(server => cleanup(server, runners.find(item => item.name === server.name), 'operator')),
         ...runners.filter(runner => !servers.some(server => server.name === runner.name)).map(runner => cleanup(null, runner, 'orphan')),
       ]);
+      await delivery.reconcile((await cloud.list(config.owner)).map(item => item.name));
       if (!githubAvailable || outcomes.some(item => item.status === 'rejected')) throw new Error('Cleanup incomplete; retry down');
       return { remaining: 0 };
     },
@@ -146,6 +149,7 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
       for (const runner of runners.filter(item => !servers.some(server => server.name === item.name))) {
         try { await cleanup(null, runner, 'orphan'); } catch { failures.push(runner.id); }
       }
+      await delivery.reconcile((await cloud.list(config.owner)).map(item => item.name));
       if (!githubAvailable || failures.length) throw new Error('Reap incomplete; retry reap or down');
       return { checked: servers.length };
     },

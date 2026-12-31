@@ -138,14 +138,14 @@ describe('vault fetch and deferred ack', () => {
   function consumer() {
     const handle = ack();
     const credentials = { values: { JIT_CONFIG: opaque() }, acks: { JIT_CONFIG: handle } };
-    return { handle, credentials, params: { identity: identity(), grantId: 'grant_test', authServiceUrl: 'https://jin.example/auth' },
+    return { handle, credentials, params: { identity: identity(), grantId: 'vdg_test', authServiceUrl: 'https://jin.example/auth' },
       load: vi.fn(async () => credentials) };
   }
   it('fetches as the box and sends ONE ack after a job, not at fetch', async () => {
     const f = consumer();
     const execute = vi.fn(async () => { expect(f.handle.used).not.toHaveBeenCalled(); });
     await consumeJit(f.params, f.load, execute);
-    expect(f.load).toHaveBeenCalledWith(expect.objectContaining({ identity: f.params.identity, grant: 'grant_test', purpose: 'ci.hetzner.jit' }));
+    expect(f.load).toHaveBeenCalledWith(expect.objectContaining({ identity: f.params.identity, grant: 'vdg_test', purpose: 'ci.hetzner.jit' }));
     expect(f.handle.used).toHaveBeenCalledOnce();
     expect(f.handle.failed).not.toHaveBeenCalled();
     expect(f.credentials.values).toEqual({});
@@ -203,13 +203,12 @@ describe('vault fetch and deferred ack', () => {
     expect(credentials.acks.HETZNER_TOKEN.used).not.toHaveBeenCalled();
     expect(credentials.acks.GITHUB_APP_KEY.used).not.toHaveBeenCalled();
   });
-  it('rejects incomplete controller grants and never reads an up bootstrap', async () => {
+  it('rejects incomplete controller grants and missing operator identity', async () => {
     const handle = ack();
     await expect(loadControllerCredentials(validateConfig(rawConfig()), identity(), async () => ({ values: {}, acks: { HETZNER_TOKEN: handle } }))).rejects.toThrow();
     expect(handle.discarded).toHaveBeenCalledOnce();
-    const read = vi.fn();
-    await expect(runController(validateConfig(rawConfig()), { action: 'up', count: 1 }, { read })).rejects.toThrow('#3785');
-    expect(read).not.toHaveBeenCalled();
+    const read = vi.fn(async () => { throw new Error('Operator unavailable'); });
+    await expect(runController(validateConfig(rawConfig()), { action: 'up', count: 1 }, { read })).rejects.toThrow('Operator unavailable');
   });
   it('runs real status orchestration through mock providers, then releases all credential references', async () => {
     const credentials = { values: { HETZNER_TOKEN: opaque(), GITHUB_APP_KEY: appKey }, acks: { HETZNER_TOKEN: ack(), GITHUB_APP_KEY: ack() } };
@@ -221,8 +220,9 @@ describe('vault fetch and deferred ack', () => {
     });
     const status = await runController(validateConfig(rawConfig()), { action: 'status', count: 1 }, {
       read: async () => identity(), load: async () => credentials, journal: async () => journal, transport,
+      makeDelivery: async () => ({}),
     });
-    expect(status).toMatchObject({ enabled: false, servers: [], orphanRunners: [] });
+    expect(status).toMatchObject({ enabled: true, servers: [], orphanRunners: [] });
     expect(credentials.values).toEqual({});
     expect(credentials.acks.HETZNER_TOKEN.used).toHaveBeenCalledOnce();
     expect(credentials.acks.GITHUB_APP_KEY.used).toHaveBeenCalledOnce();

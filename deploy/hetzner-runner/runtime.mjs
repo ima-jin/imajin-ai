@@ -4,9 +4,11 @@ import { dirname, parse } from 'node:path';
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
-import { vaultLoad, boxDelivery } from './consumer.mjs';
+import { vaultLoad } from './consumer.mjs';
 import { createGitHub, createHetzner } from './api.mjs';
 import { controller } from './lifecycle.mjs';
+import { kernelClient } from './kernel.mjs';
+import { createDelivery } from './delivery.mjs';
 
 export async function protectedPath(path, directory = false) {
   const stat = await lstat(path);
@@ -84,12 +86,15 @@ export async function loadControllerCredentials(config, identity, load = vaultLo
 
 export async function runController(config, args, {
   read = readProtectedJson, load = loadControllerCredentials, journal = signedJournal, transport,
+  makeDelivery = async deps => {
+    const wire = await import('./dist/wire.mjs');
+    return createDelivery(config, { ...deps, kernel: await kernelClient(config, deps.identity, wire, transport) });
+  },
 } = {}) {
-  // Production cannot provision through an incomplete principal/credential rail.
-  if (args.action === 'up') boxDelivery.assertReady();
   const identity = await read(config.bootstrapPath);
   const credentials = await load(config, identity);
   let audit;
+  let delivery;
   let cloudUsed = false;
   const acknowledgeCloud = () => {
     if (!cloudUsed) { credentials.acks.HETZNER_TOKEN.used('hetzner-request-accepted'); cloudUsed = true; }
@@ -101,10 +106,11 @@ export async function runController(config, args, {
   };
   try {
     audit = await journal(config.statePath, identity);
+    const cloud = createHetzner(credentials.values.HETZNER_TOKEN, cloudTransport);
+    const github = createGitHub(config, credentials.values.GITHUB_APP_KEY, credentials.acks.GITHUB_APP_KEY, transport);
+    delivery = await makeDelivery({ cloud, github, audit, identity });
     const instance = controller(config, {
-      cloud: createHetzner(credentials.values.HETZNER_TOKEN, cloudTransport),
-      github: createGitHub(config, credentials.values.GITHUB_APP_KEY, credentials.acks.GITHUB_APP_KEY, transport),
-      audit, delivery: boxDelivery,
+      cloud, github, audit, delivery,
     });
     return await instance[args.action](args.count);
   } finally {
@@ -113,6 +119,7 @@ export async function runController(config, args, {
     credentials.acks.GITHUB_APP_KEY.discarded();
     delete credentials.values.HETZNER_TOKEN;
     delete credentials.values.GITHUB_APP_KEY;
+    await delivery?.close?.();
     await audit?.close();
   }
 }

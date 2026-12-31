@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { parseArgs, validateConfig } from '../../deploy/hetzner-runner/config.mjs';
-import { boxDelivery } from '../../deploy/hetzner-runner/consumer.mjs';
 import { renderCloudInit } from '../../deploy/hetzner-runner/cloud-init.mjs';
 import { controller, estimatedCost, managedRunner, managedServer } from '../../deploy/hetzner-runner/lifecycle.mjs';
 import { fixture, rawConfig, archive } from './fixtures/hetzner-runner.mjs';
@@ -52,10 +51,11 @@ describe('mocked one-action lifecycle', () => {
     expect(f.cloud.create.mock.calls[0][0]).toMatchObject({ image: 'ubuntu-24.04', automount: false });
     expect((await f.instance.status()).servers).toHaveLength(2);
   });
-  it('production up refuses BEFORE fetching credentials or spending', async () => {
+  it('up refuses before spend when bootstrap prerequisites fail', async () => {
     const f = fixture();
-    const instance = controller(f.config, { ...f, delivery: boxDelivery });
-    await expect(instance.up()).rejects.toThrow('#3785');
+    f.delivery.assertReady.mockRejectedValue(new Error('Supervision unavailable'));
+    const instance = controller(f.config, f);
+    await expect(instance.up()).rejects.toThrow('Supervision unavailable');
     expect(f.cloud.price).not.toHaveBeenCalled();
     expect(f.cloud.create).not.toHaveBeenCalled();
     expect(f.github.jit).not.toHaveBeenCalled();

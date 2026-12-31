@@ -38,7 +38,8 @@ export function fixture() {
     }),
     remove: vi.fn(async id => { const index = runners.findIndex(runner => runner.id === id); if (index >= 0) runners.splice(index, 1); }),
   };
-  const delivery = { assertReady: vi.fn(), archive: vi.fn(async () => archive()), grant: vi.fn() };
+  const delivery = { assertReady: vi.fn(), archive: vi.fn(async () => archive()), grant: vi.fn(),
+    prepare: vi.fn(), reconcile: vi.fn() };
   const instance = controller(config, { cloud, github, audit, delivery, now: () => time });
   return { config, events, servers, runners, audit, cloud, github, delivery, instance,
     advance: seconds => { time += seconds * 1000; }, now: () => time };
