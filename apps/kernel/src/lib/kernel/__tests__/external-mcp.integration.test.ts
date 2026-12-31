@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   app: null as null | { appDid: string; userDid: string; isServiceToken: boolean; scopes: string[] },
   fetch: vi.fn(), upstream: vi.fn(), saveError: false, outputs: [] as unknown[], secrets: [] as string[],
   openTransactions: 0, transactionsStarted: 0, selectReads: 0,
+  custodyQueries: [] as { query: string; openTransactions: number }[],
 }));
 vi.mock('@/src/db', async () => {
   const auth = await import('@/src/db/schemas/auth');
@@ -813,7 +814,11 @@ beforeAll(async () => {
     CREATE UNIQUE INDEX owner_envelope ON kernel.vault_owner_envelopes (field,key_id);
     CREATE UNIQUE INDEX uniq_vault_delegation_active ON kernel.vault_delegation_grants (subject,granted_to,field,key_id) WHERE status='active';
   `);
-  database = drizzle(client);
+  database = drizzle(client, { logger: { logQuery(query) {
+    if (query.includes('pg_advisory_xact_lock') || (query.startsWith('select') && query.includes('"vault_delegation_grants"'))) {
+      h.custodyQueries.push({ query, openTransactions: h.openTransactions });
+    }
+  } } });
   h.db = database;
   // Real additive migration twice: no data/history deletion and no renumbered baseline.
   const migration = readFileSync('migrations/0225_external_mcp_org_context.sql', 'utf8');
@@ -847,6 +852,7 @@ beforeEach(async () => {
   h.app = null; h.authError = false; h.appError = false; h.saveError = false;
   h.outputs = []; h.secrets = [];
   h.openTransactions = 0; h.transactionsStarted = 0; h.selectReads = 0;
+  h.custodyQueries = [];
   h.publish.mockResolvedValue(undefined);
   h.upstream.mockImplementation(async () => {
     expect(h.openTransactions).toBe(0);
@@ -888,59 +894,122 @@ describe('org provider management: real auth policy, SQL and vault crypto', () =
     h.outputs.push(body);
     return { status: response.status, body, headers: response.headers };
   }
-  async function prepare() {
+  async function prepare(shape = 'node-self') {
     await asOrg();
     await database.update(identities).set({ subtype: 'human' }).where(eq(identities.id, member));
-    expect((await orgRequest('POST', 'anthropic', orgKey())).status).toBe(201);
+    if (shape === 'owner-subject') {
+      expect((await orgRequest('POST', 'anthropic', orgKey())).status).toBe(201);
+    } else {
+      const field = `anthropic-api-key:${org}`;
+      const { grantId } = await sealAndStoreV2(field, orgKey().secret);
+      const [grant] = await database.select().from(vaultDelegationGrants).where(eq(vaultDelegationGrants.id, grantId!));
+      expect(grant).toMatchObject({ subject: h.nodeDid, grantedTo: h.nodeDid, status: 'active', oneTime: false });
+      await database.insert(connectors).values({
+        id: `conn_${org}_anthropic`, ownerDid: org, provider: 'anthropic', channel: 'anthropic',
+        connectorDid: 'did:imajin:anthropic', sealedKeyField: field, loadedByDid: member, loadedAt: new Date(),
+      });
+    }
     h.fetch.mockImplementation(async () => {
       expect(h.openTransactions).toBe(0);
       return Response.json({ data: [{ id: 'test-model', display_name: 'Test model' }] });
     });
   }
-  it('lists and saves the model using the loaded org credential without touching the human key or custody', async () => {
-    await prepare();
-    const before = await orgRows();
-    const vaultBefore = h.vault.entries.length;
-    const result = await section('anthropic', 'models');
-    expect(result.status).toBe(200);
-    expect(result.body).toMatchObject({ models: [{ id: 'test-model', name: 'Test model' }], currentModelId: null });
-    expect(h.fetch.mock.calls.at(-1)?.[1].headers['x-api-key']).toBe(h.secrets.at(-1));
-    expect((await section('anthropic', 'models', 'PUT', { modelId: 'test-model', ownerDid: member })).status).toBe(200);
-    expect((await section('anthropic', 'models')).body.currentModelId).toBe('test-model');
-    expect((await loadOrgPickerCredentials({ actorDid: member, orgDid: org }))?.modelId).toBe('test-model');
-    expect(await loadAndUnseal(`anthropic-model-id:${member}`)).toBeUndefined();
-    expect(await orgRows()).toEqual(before);
-    expect(h.vault.entries.length).toBeGreaterThan(vaultBefore);
-    expect(result.headers.get('cache-control')).toBe('no-store');
-  });
-  it.each(['loadedByDid', 'loadedAt', 'revoked', 'expired', 'missing-field', 'foreign-field'])(
-    'refuses legacy or unusable org picker custody: %s', async boundary => {
-      await prepare();
-      const [row] = await orgRows();
-      const changes = boundary === 'revoked' ? { status: 'revoked' }
-        : boundary === 'expired' ? { expiresAt: new Date(0) }
-          : boundary === 'missing-field' ? { sealedKeyField: null }
-            : boundary === 'foreign-field' ? { sealedKeyField: `anthropic-api-key:${member}` }
-              : { [boundary]: null };
-      await database.update(connectors).set(changes).where(eq(connectors.id, row.id));
-      expect((await section('anthropic', 'models')).status).toBe(400);
-      expect(h.fetch).not.toHaveBeenCalled();
+  describe.each(['node-self', 'owner-subject'])('%s model-picker custody', shape => {
+    it('lists and saves the model using the loaded org credential without touching the human key or custody', async () => {
+      const personalValue = randomUUID();
+      h.secrets.push(personalValue);
+      await sealAndStoreV2(`anthropic-api-key:${member}`, personalValue);
+      await prepare(shape);
+      const permanentBefore = await permanentState();
+      h.custodyQueries = [];
+      const credentials = await loadOrgPickerCredentials({ actorDid: member, orgDid: org });
+      expect(credentialHash(credentials!.apiKey)).toBe(credentialHash(h.secrets.at(-1)!));
+      expect(await permanentState()).toBe(permanentBefore);
+      const lockIndex = h.custodyQueries.findIndex(({ query }) => query.includes('pg_advisory_xact_lock'));
+      const custodyIndex = h.custodyQueries.findIndex(({ query }) => query.includes('"vault_delegation_grants"'));
+      expect(lockIndex).toBeGreaterThanOrEqual(0);
+      expect(custodyIndex).toBeGreaterThan(lockIndex);
+      expect(h.custodyQueries[custodyIndex]).toMatchObject({ openTransactions: 1 });
+      expect(h.custodyQueries[custodyIndex].query).toContain('for update');
+      const before = await orgRows();
+      const vaultBefore = h.vault.entries.length;
+      const result = await section('anthropic', 'models');
+      expect(result.status).toBe(200);
+      expect(requireAuth).toHaveBeenCalledWith(expect.any(NextRequest), { sessionOnly: true, service: 'connections' });
+      expect(result.body).toMatchObject({ models: [{ id: 'test-model', name: 'Test model' }], currentModelId: null });
+      expect(h.fetch.mock.calls.at(-1)?.[1].headers['x-api-key']).toBe(h.secrets.at(-1));
+      expect((await section('anthropic', 'models', 'PUT', { modelId: 'test-model', ownerDid: member })).status).toBe(200);
+      expect((await section('anthropic', 'models')).body.currentModelId).toBe('test-model');
+      expect((await loadOrgPickerCredentials({ actorDid: member, orgDid: org }))?.modelId).toBe('test-model');
+      expect(await loadAndUnseal(`anthropic-model-id:${member}`)).toBeUndefined();
+      expect(await orgRows()).toEqual(before);
+      expect(h.vault.entries.length).toBeGreaterThan(vaultBefore);
+      expect(result.headers.get('cache-control')).toBe('no-store');
     });
-  it.each(['revoked', 'expired', 'one-time', 'missing-entry', 'bad-signer'])('refuses invalid picker custody %s', async boundary => {
-    await prepare();
-    const vaultBefore = structuredClone(h.vault);
-    const [row] = await orgRows();
-    if (boundary === 'revoked') await database.update(vaultDelegationGrants).set({ status: 'revoked' }).where(eq(vaultDelegationGrants.subject, org));
-    if (boundary === 'expired') await database.update(vaultDelegationGrants).set({ expiresAt: new Date(0) }).where(eq(vaultDelegationGrants.subject, org));
-    if (boundary === 'one-time') await database.update(vaultDelegationGrants).set({ oneTime: true }).where(eq(vaultDelegationGrants.subject, org));
-    if (boundary === 'missing-entry') h.vault.entries = h.vault.entries.filter(entry => entry.field !== row.sealedKeyField);
-    if (boundary === 'bad-signer') {
-      const entry = h.vault.entries.find(entry => entry.field === row.sealedKeyField)!;
-      entry.senderPubkey = generateKeypair().publicKey;
-    }
-    expect((await section('anthropic', 'models')).status).toBe(boundary === 'bad-signer' ? 503 : 400);
-    expect(h.fetch).not.toHaveBeenCalled();
-    h.vault = vaultBefore;
+    it.each(['loadedByDid', 'loadedAt', 'revoked', 'revoked-at', 'expired', 'missing-field', 'foreign-field', 'foreign-owner', 'wrong-slot'])(
+      'refuses legacy or unusable org picker custody: %s', async boundary => {
+        await prepare(shape);
+        if (boundary === 'foreign-field') {
+          await sealAndStoreV2(`anthropic-api-key:${member}`, orgKey().secret);
+        }
+        const [row] = await orgRows();
+        const changes: Record<string, Partial<typeof connectors.$inferInsert>> = {
+          loadedByDid: { loadedByDid: null }, loadedAt: { loadedAt: null },
+          revoked: { status: 'revoked' }, 'revoked-at': { revokedAt: new Date() },
+          'foreign-owner': { ownerDid: member }, 'wrong-slot': { slot: 'other' },
+          expired: { expiresAt: new Date(0) }, 'missing-field': { sealedKeyField: null },
+          'foreign-field': { sealedKeyField: `anthropic-api-key:${member}` },
+        };
+        await database.update(connectors).set(changes[boundary]).where(eq(connectors.id, row.id));
+        const before = await permanentState();
+        expect((await section('anthropic', 'models')).status).toBe(400);
+        expect((await section('anthropic', 'models', 'PUT', { modelId: 'test-model' })).status).toBe(400);
+        expect(h.fetch).not.toHaveBeenCalled();
+        expect(await permanentState()).toBe(before);
+      });
+    it.each([
+      ['revoked', { status: 'revoked' }],
+      ['superseded', { status: 'superseded' }],
+      ['revoked-at', { revokedAt: new Date() }],
+      ['expired', { expiresAt: new Date(0) }],
+      ['one-time', { oneTime: true }],
+      ['foreign-field', { field: 'anthropic-api-key:did:imajin:foreign' }],
+      ['foreign-recipient', { grantedTo: 'did:imajin:foreign-node' }],
+      ['foreign-subject', { subject: 'did:imajin:foreign-owner' }],
+      ['bad-signature', { ownerSignature: '00'.repeat(64) }],
+      ['bad-wrapped-key', { wrappedKey: '00'.repeat(48) }],
+      ['wrong-key-id', { keyId: 'unrelated-key' }],
+    ] satisfies [string, Partial<typeof vaultDelegationGrants.$inferInsert>][])(
+      'refuses invalid picker grant %s', async (boundary, changes) => {
+        await prepare(shape);
+        const [row] = await orgRows();
+        await database.update(vaultDelegationGrants).set(changes).where(eq(vaultDelegationGrants.field, row.sealedKeyField!));
+        const before = await permanentState();
+        const expected = ['bad-signature', 'bad-wrapped-key', 'wrong-key-id'].includes(boundary) ? 503 : 400;
+        expect((await section('anthropic', 'models')).status).toBe(expected);
+        expect((await section('anthropic', 'models', 'PUT', { modelId: 'test-model' })).status).toBe(expected);
+        expect(h.fetch).not.toHaveBeenCalled();
+        expect(await permanentState()).toBe(before);
+      });
+    it.each(['missing-entry', 'bad-signer', 'bad-entry-signature', 'wrong-custody-scheme', 'deleted-entry'])(
+      'refuses invalid picker vault entry %s', async boundary => {
+        await prepare(shape);
+        const vaultBefore = structuredClone(h.vault);
+        const [row] = await orgRows();
+        if (boundary === 'missing-entry') h.vault.entries = h.vault.entries.filter(entry => entry.field !== row.sealedKeyField);
+        const entry = h.vault.entries.find(entry => entry.field === row.sealedKeyField);
+        if (entry && boundary === 'bad-signer') entry.senderPubkey = generateKeypair().publicKey;
+        if (entry && boundary === 'bad-entry-signature') entry.signature = '00'.repeat(64);
+        if (entry && boundary === 'wrong-custody-scheme') entry.custodyScheme = 'node-sealed';
+        if (entry && boundary === 'deleted-entry') entry.deleted = true;
+        const before = await permanentState();
+        const expected = ['missing-entry', 'deleted-entry'].includes(boundary) ? 400 : 503;
+        expect((await section('anthropic', 'models')).status).toBe(expected);
+        expect((await section('anthropic', 'models', 'PUT', { modelId: 'test-model' })).status).toBe(expected);
+        expect(h.fetch).not.toHaveBeenCalled();
+        expect(await permanentState()).toBe(before);
+        h.vault = vaultBefore;
+      });
   });
   it('validates model input/probe before saving and sanitizes upstream failures', async () => {
     await prepare();

@@ -1,9 +1,10 @@
 import { NextResponse, NextRequest } from 'next/server';
 import { requireAuth, resolveActingDid } from '@imajin/auth';
-import { and, eq, sql } from 'drizzle-orm';
-import { db, vaultDelegationGrants } from '@/src/db';
+import { sql } from 'drizzle-orm';
+import { db } from '@/src/db';
 import { _applyDelegationGrant, loadAndUnseal, vaultService } from '@/src/lib/vault';
 import { getNodeSigningIdentity, getNodeXPrivateKey } from '@/src/lib/vault/sealing';
+import { findNodeCustodyGrant } from '@/src/lib/vault/node-custody-grant';
 import { listModels, probeModel } from '@/src/lib/anthropic/model-handlers';
 import { setModelId } from '@/src/lib/anthropic/connector';
 import { sealBillingKey, billingKeySealed, billingKeyPending, revokeBillingKey } from '@/src/lib/anthropic/billing-connector';
@@ -51,10 +52,7 @@ export function loadOrgPickerCredentials(actor: OrgConnectionActor) {
       return undefined;
     }
     const node = getNodeSigningIdentity();
-    const [grant] = await tx.select().from(vaultDelegationGrants).where(and(
-      eq(vaultDelegationGrants.field, row.sealedKeyField), eq(vaultDelegationGrants.subject, actor.orgDid),
-      eq(vaultDelegationGrants.grantedTo, node.senderDid), eq(vaultDelegationGrants.status, 'active'),
-    )).limit(1).for('share');
+    const grant = await findNodeCustodyGrant({ field: row.sealedKeyField, ownerDid: actor.orgDid, tx, lock: true });
     if (!grant || !isLiveConnection(grant) || grant.oneTime) return undefined;
     const entry = await vaultService.get(row.sealedKeyField);
     if (!entry || entry.deleted || entry.senderPubkey !== node.senderPubkey
