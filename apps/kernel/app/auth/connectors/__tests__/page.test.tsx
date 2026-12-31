@@ -8,7 +8,7 @@
  * "Coming soon". These tests pin the per-connector flag names.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, within, act } from '@testing-library/react';
+import { render, screen, cleanup, within, act, waitFor } from '@testing-library/react';
 import ConnectionsPage from '../page';
 
 // next/link needs an app-router context that does not exist outside the Next
@@ -75,7 +75,7 @@ describe('connector status pills', () => {
     render(<ConnectionsPage />);
     const card = await screen.findByRole('region', { name: 'Anthropic Claude' });
     await within(card).findByText('Unavailable');
-    expect(card.querySelector('details')?.open).toBe(true);
+    await waitFor(() => expect(card.querySelector('details')?.open).toBe(true));
   });
 
   it('reports Gemini connected from `keySealed`', async () => {

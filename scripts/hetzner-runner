@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run as the dedicated controller account on the existing trusted ops host.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# Every action uses the same OS lock; flock releases on crashes, including SIGKILL.
+exec flock --nonblock /var/lib/imajin-hetzner-runner/controller.lock \
+  node "$root/scripts/hetzner-runner.mjs" "$@"

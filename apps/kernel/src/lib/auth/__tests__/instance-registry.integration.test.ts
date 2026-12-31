@@ -121,6 +121,18 @@ let client: PGlite;
 let database: ReturnType<typeof drizzle>;
 let responses: unknown[];
 const input = { name: 'Sample Jin', template: 'example-org/fictional-jin@main:templates/sample-jin', target: 'owner-box', harness: 'openclaw' };
+it('registers a business-owned GitHub Actions box without pretending it is OpenClaw', async () => {
+  const result = await created({ harness: 'github-actions' });
+  expect(result.instance.harness).toBe('github-actions');
+  expect(result.instance.ownerDid).toBe(ORG);
+  expect(result.event.payload.actorDid).toBe(HUMAN);
+  expect(verifyInstanceEvent(result.event)).toBe(true);
+});
+it('refuses GitHub Actions on imajin-ml and preserves the personal-context boundary', async () => {
+  expect(() => validateInstanceInput({ ...input, harness: 'github-actions', target: 'imajin-ml' })).toThrow();
+  h.auth = { identity: { id: HUMAN, scope: 'actor', subtype: 'human' } };
+  expect((await create(request({ ...input, harness: 'github-actions' }))).status).toBe(403);
+});
 const context = (id: string) => ({ params: Promise.resolve({ id }) });
 const request = (body: unknown = input, method = 'POST') => new Request('https://kernel.test/auth/api/agents/instances', {
   method, headers: { 'content-type': 'application/json', 'x-acting-as': ORG },
@@ -588,6 +600,25 @@ describe('owner-box claim ceremony', () => {
     return { id: sealed.grantId!, secret };
   }
   const grantContext = (grantId: string) => ({ params: Promise.resolve({ grantId }) });
+
+  it('consumes a CI claim with only a public recipient receipt, never an agent signer', async () => {
+    const signer = generateKeypair();
+    const f = await fixture({ harness: 'github-actions' }, signer);
+    const id = f.instance.instanceId;
+    expect((await approveClaim(post(approval(id, f.claim.code)), context(id))).status).toBe(200);
+    const seal = vi.spyOn(await import('@/src/lib/vault/agent-key-delivery'), 'sealAgentKeyToBox');
+    const response = await exchangeClaim(post(exchangeBody(id, f.claim)));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ instanceId: id, recipientDid: didFromPublicKey(signer.publicKey) });
+    expect(seal).not.toHaveBeenCalled();
+    seal.mockRestore();
+    expect(await requireBoxRecipient(didFromPublicKey(signer.publicKey), ORG)).toMatchObject({ instanceId: id, ownerDid: ORG });
+    expect((await exchangeClaim(post(exchangeBody(id, f.claim)))).status).toBe(410);
+  });
+  it('refuses CI claim issuance without the box’s own signing recipient', async () => {
+    const { instance } = await created({ harness: 'github-actions' });
+    expect((await issueClaim(post({ instanceId: instance.instanceId, boxPublicKey: box().publicKey }))).status).toBe(400);
+  });
 
   it('registers only the locally generated public identity at owner signing, then authenticates and fetches as the box', async () => {
     const signer = generateKeypair();

@@ -206,6 +206,7 @@ export function issueBoxClaim(raw: unknown) {
   const recipient = input.recipient === undefined ? undefined : parseBoxRecipient(input.recipient, instanceId, boxPublicKey);
   return db.transaction(async tx => {
     const instance = await lockInstance(tx, instanceId);
+    if (instance.harness === 'github-actions' && !recipient) throw new InstanceError('CI box recipient required', 400);
     const history = await claims(tx, instanceId);
     requireUnrevokedClaim(history);
     if (history.some(row => row.type === 'instance.claim.consumed')) throw new InstanceError('Instance already claimed', 409);
@@ -266,7 +267,7 @@ export function exchangeBoxClaim(raw: unknown) {
   const claimId = claimString(input.claimId, /^bclaim_[a-f0-9]{32}$/);
   const token = claimString(input.exchangeToken, /^[a-f0-9]{64}$/);
   return db.transaction(async tx => {
-    await lockInstance(tx, instanceId);
+    const instance = await lockInstance(tx, instanceId);
     const history = await claims(tx, instanceId);
     const issued = history.find(row => row.type === 'instance.claim.issued' && row.contextId === claimId);
     if (!issued || verified(issued).tokenHash !== hash(token)) throw new InstanceError('Claim not found', 404);
@@ -279,6 +280,12 @@ export function exchangeBoxClaim(raw: unknown) {
       throw new InstanceError('Approval pending', 428);
     }
     await requireLiveOwner(tx, data.ownerDid, (approval.payload as { actorDid: string }).actorDid);
+    if (data.expiresAt <= Date.now()) throw new InstanceError('Claim expired', 410);
+    if (instance.harness === 'github-actions') {
+      if (!data.recipient) throw new InstanceError('CI box recipient required', 403);
+      await audit(tx, claimId, 'instance.claim.consumed', data);
+      return { instanceId, recipientDid: data.recipient.did };
+    }
     const sealed = await sealAgentKeyToBox(tx, data.ownerDid, data.agentDid, data.boxPublicKey);
     const approved = verified(approval);
     const config = latestTailnetConfig(await tailnetHistory(tx, instanceId));
