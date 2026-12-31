@@ -103,6 +103,33 @@ describe('real protocol with mocked network and VM', () => {
   });
 });
 
+describe('retirement and channel boundaries', () => {
+  it('never retires another owner’s entries from a shared operator journal', async () => {
+    const f = fixture();
+    const retire = vi.fn();
+    f.events.push({ event: 'principal.prepared', name: 'foreign', instanceId: 'inst_other', ownerDid: 'did:imajin:other' });
+    await createDelivery(f.config, { kernel: { retire }, audit: f.audit }).reconcile([]);
+    expect(retire).not.toHaveBeenCalled();
+  });
+  it('validates all retirement selectors before mutation', async () => {
+    const f = fixture(); const p = protocol(f.config); vi.stubGlobal('fetch', p.transport);
+    const kernel = await kernelClient(f.config, p.identity, p.wire, p.transport);
+    await expect(kernel.retire({ instanceId: '../foreign', field: 'vault-imported-key:vimport_ci' })).rejects.toThrow('Invalid instance');
+    await expect(kernel.retire({ instanceId: 'inst_ci', field: 'agent-key:foreign' })).rejects.toThrow('Invalid JIT field');
+    expect(p.state.retired).toBe(false); expect(p.state.revoked).not.toBe(true);
+  });
+  it.each([{ sshPublicKey: 'not-an-ssh-key', instanceId: 'inst_ci' },
+    { sshPublicKey: publicKey(), instanceId: '../foreign' }])('refuses invalid public bootstrap %j', boot => {
+    expect(() => renderCloudInit(fixture().config, archive(), boot)).toThrow();
+  });
+  it.each([
+    { name: 'invalid', public_net: { ipv4: { ip: '192.0.2.1' } } },
+    { name: `imajin-hz-${'a'.repeat(16)}-${'b'.repeat(16)}`, public_net: { ipv4: { ip: 'host;command' } } },
+  ])('refuses an invalid SSH target', server => {
+    expect(() => sshChannel('/run/mock', server, 'claim')).toThrow();
+  });
+});
+
 describe('public bootstrap and pre-spend safety', () => {
   it('renders valid complete cloud-init below the provider 32KiB limit and no credentials', () => {
     const f = fixture();
@@ -110,6 +137,7 @@ describe('public bootstrap and pre-spend safety', () => {
       sshPublicKey: publicKey(), instanceId: 'inst_ci', authServiceUrl: f.config.authServiceUrl, bootSeconds: 900,
     });
     const yaml = parse(content);
+    expect(yaml.groups).toContain('docker');
     expect(Buffer.byteLength(content)).toBeLessThan(32768);
     const files = yaml.write_files.map(item => ({ ...item,
       decoded: item.encoding === 'b64' ? Buffer.from(item.content, 'base64').toString() : item.content }));

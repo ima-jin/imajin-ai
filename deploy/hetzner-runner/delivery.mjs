@@ -42,6 +42,7 @@ export function createDelivery(config, { kernel, github, cloud, audit, channel =
     throw new Error('VM bootstrap deadline exceeded');
   };
   return {
+    authorize: () => kernel.authorize(),
     async assertReady() {
       if (!/^[a-f0-9]{40}$/.test(config.sourceRef)) throw new Error('Pinned controller source required');
       guestCode = await read(new globalThis.URL('./dist/guest.mjs', import.meta.url), 'utf8');
@@ -86,7 +87,8 @@ export function createDelivery(config, { kernel, github, cloud, audit, channel =
     },
     async reconcile(liveNames) {
       const events = await audit.read();
-      const prepared = events.filter(item => item.event === 'principal.prepared' && !liveNames.includes(item.name));
+      const prepared = events.filter(item => item.event === 'principal.prepared'
+        && item.ownerDid === config.ownerDid && item.name.startsWith(config.prefix) && !liveNames.includes(item.name));
       for (const item of prepared) {
         if (events.some(entry => entry.event === 'principal.retired' && entry.name === item.name)) continue;
         const grant = events.find(entry => entry.name === item.name && entry.event === 'principal.granted');

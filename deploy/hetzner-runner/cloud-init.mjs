@@ -71,6 +71,7 @@ packages:
   - libssl3t64
   - openssh-server
   - xz-utils
+groups: [docker]
 users:
   - name: imajin-ci
     shell: /bin/sh
@@ -98,7 +99,8 @@ write_files:
 ${files}runcmd:
   - [systemctl, enable, --now, imajin-ci-deadline.timer]
   - [systemctl, enable, --now, docker]
-  - [mkdir, -p, /srv/ci/pnpm-store, /srv/ci/turbo-cache, /run/imajin-ci]
+  - [mkdir, -p, /srv/ci/pnpm-store, /srv/ci/turbo-cache, /srv/ci/work, /run/imajin-ci]
+  - [chown, 'imajin-ci:imajin-ci', /srv/ci/work]
   - [mount, -t, tmpfs, -o, 'size=2G,mode=0700,nosuid,nodev', tmpfs, /run/imajin-ci]
   - [mkdir, -p, /run/imajin-ci/runner]
   - [curl, --fail, --silent, --show-error, --proto, '=https', --proto-redir, '=https', --tlsv1.2, --location, --output, /run/imajin-ci/runner.tar.gz, '${archive.url}']

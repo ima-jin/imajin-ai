@@ -32,6 +32,7 @@ describe('GitHub App JIT only', () => {
     expect(requests[1][0]).toBe('https://api.github.com/repos/ima-jin/imajin-ai/actions/runners/generate-jitconfig');
     expect(JSON.parse(requests[1][1].body).labels).toContain('imajin-self-hosted');
     expect(JSON.parse(requests[1][1].body).labels).toContain(f.config.label);
+    expect(JSON.parse(requests[1][1].body).work_folder).toBe('/srv/ci/work');
     expect(f.handle.used).toHaveBeenCalledOnce();
     expect(f.handle.used).toHaveBeenCalledWith('installation-token-created');
     expect(f.handle.failed).not.toHaveBeenCalled();
@@ -227,6 +228,26 @@ describe('vault fetch and deferred ack', () => {
     expect(credentials.acks.HETZNER_TOKEN.used).toHaveBeenCalledOnce();
     expect(credentials.acks.GITHUB_APP_KEY.used).toHaveBeenCalledOnce();
     expect(journal.close).toHaveBeenCalledOnce();
+  });
+  it.each(['up', 'down', 'status', 'reap'])('refuses %s before provider calls when business authorization is lost', async action => {
+    const credentials = { values: { HETZNER_TOKEN: opaque(), GITHUB_APP_KEY: appKey }, acks: { HETZNER_TOKEN: ack(), GITHUB_APP_KEY: ack() } };
+    const transport = vi.fn();
+    await expect(runController(validateConfig(rawConfig()), { action, count: 1 }, {
+      read: async () => identity(), load: async () => credentials,
+      journal: async () => ({ close: vi.fn() }), transport,
+      makeDelivery: async () => ({ authorize: async () => { throw new Error('Business authority refused'); } }),
+    })).rejects.toThrow('Business authority refused');
+    expect(transport).not.toHaveBeenCalled();
+  });
+  it('acks a refused cloud credential as failed without exposing diagnostics', async () => {
+    const credentials = { values: { HETZNER_TOKEN: opaque(), GITHUB_APP_KEY: appKey }, acks: { HETZNER_TOKEN: ack(), GITHUB_APP_KEY: ack() } };
+    await expect(runController(validateConfig(rawConfig()), { action: 'status', count: 1 }, {
+      read: async () => identity(), load: async () => credentials,
+      journal: async () => ({ close: vi.fn() }), makeDelivery: async () => ({}),
+      transport: async () => response({}, 403),
+    })).rejects.toThrow('Runner provider request unavailable');
+    expect(credentials.acks.HETZNER_TOKEN.failed).toHaveBeenCalledOnce();
+    expect(credentials.acks.HETZNER_TOKEN.used).not.toHaveBeenCalled();
   });
   it('discards unused controller credentials when opening its journal fails', async () => {
     const credentials = { values: { HETZNER_TOKEN: opaque(), GITHUB_APP_KEY: appKey }, acks: { HETZNER_TOKEN: ack(), GITHUB_APP_KEY: ack() } };

@@ -102,6 +102,10 @@ export async function runController(config, args, {
   const cloudTransport = async (...params) => {
     const response = await (transport ?? globalThis.fetch)(...params);
     if (response.ok) acknowledgeCloud();
+    else if (!cloudUsed && [401, 403].includes(response.status)) {
+      credentials.acks.HETZNER_TOKEN.failed('hetzner-auth-refused');
+      cloudUsed = true;
+    }
     return response;
   };
   try {
@@ -109,6 +113,7 @@ export async function runController(config, args, {
     const cloud = createHetzner(credentials.values.HETZNER_TOKEN, cloudTransport);
     const github = createGitHub(config, credentials.values.GITHUB_APP_KEY, credentials.acks.GITHUB_APP_KEY, transport);
     delivery = await makeDelivery({ cloud, github, audit, identity });
+    await delivery.authorize?.();
     const instance = controller(config, {
       cloud, github, audit, delivery,
     });

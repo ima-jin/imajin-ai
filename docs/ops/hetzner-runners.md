@@ -106,8 +106,10 @@ No Hetzner token, GitHub App key, operator key or kernel key reaches the VM.
 
 `Runner.Listener run` receives JIT through `ACTIONS_RUNNER_INPUT_JITCONFIG`,
 never argv. GitHub consumes/removes that input before jobs. The listener,
-credentials and diagnostics use tmpfs; output is not forwarded. Successful
-single-job exit acks `used`; refused start/exit acks `failed`. Fetch does not ack
+credentials and diagnostics use tmpfs; output is not forwarded.
+CI workspaces use `/srv/ci/work` on the disposable VM disk, not the bounded
+credential tmpfs, so monorepo installs do not exhaust its capacity.
+A successful single-job exit acks `used`; refused start/exit acks `failed`. Fetch does not ack
 early. The SDK retains its one-outcome and exit/discard safety net.
 The oneshot guest is not restarted/reclaimed after completion.
 ## TTL, recovery and cost

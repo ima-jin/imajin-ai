@@ -83,13 +83,13 @@ export async function kernelClient(config, identity, wire, transport = globalThi
       return { field: grant.field, grantId: grant.grantId, recipientDid, expiresAt };
     },
     async retire({ instanceId, field }) {
+      if (field && !wire.isImportedKeyField(field)) throw new Error('Invalid JIT field');
+      if (instanceId && !/^inst_[A-Za-z0-9_-]+$/.test(instanceId)) throw new Error('Invalid instance');
       const outcomes = [];
       if (field) {
-        if (!wire.isImportedKeyField(field)) throw new Error('Invalid JIT field');
         outcomes.push(call('DELETE', '/api/vault/import', { ownerDid: config.ownerDid, field }));
       }
       if (instanceId) {
-        if (!/^inst_[A-Za-z0-9_-]+$/.test(instanceId)) throw new Error('Invalid instance');
         outcomes.push(call('POST', `/auth/api/agents/instances/${instanceId}`, { action: 'destroy' }));
       }
       const settled = await Promise.allSettled(outcomes);

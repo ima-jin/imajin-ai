@@ -110,7 +110,7 @@ export function createGitHub(config, appKey, ack, transport, now = Date.now) {
     async jit(name) {
       const result = await request('POST', `${base}/generate-jitconfig`, {
         name, runner_group_id: 1, labels: ['self-hosted', 'Linux', 'X64', 'imajin-self-hosted', config.label],
-        work_folder: '_work',
+        work_folder: '/srv/ci/work',
       });
       if (!Number.isSafeInteger(result?.runner?.id) || result.runner.id <= 0 || typeof result.encoded_jit_config !== 'string'
         || !result.encoded_jit_config) throw new Error('Invalid JIT response');
