@@ -72,8 +72,8 @@ export async function loadControllerCredentials(config, identity, load = vaultLo
   const credentials = await load({
     identity, authServiceUrl: config.authServiceUrl, purpose: 'ci.hetzner.controller',
     keys: [
-      { key: 'HETZNER_TOKEN', resolveGrantByPurpose: 'ci.hetzner.api', onMissing: 'fail' },
-      { key: 'GITHUB_APP_KEY', resolveGrantByPurpose: 'ci.hetzner.github-app', onMissing: 'fail' },
+      { key: 'HETZNER_TOKEN', resolveGrantByPurpose: config.vaultPurposes.cloud, onMissing: 'fail' },
+      { key: 'GITHUB_APP_KEY', resolveGrantByPurpose: config.vaultPurposes.app, onMissing: 'fail' },
     ],
   });
   if (!credentials.values.HETZNER_TOKEN || !credentials.values.GITHUB_APP_KEY
@@ -119,7 +119,7 @@ export async function runController(config, args, {
     credentials.acks.GITHUB_APP_KEY.discarded();
     delete credentials.values.HETZNER_TOKEN;
     delete credentials.values.GITHUB_APP_KEY;
-    await delivery?.close?.();
-    await audit?.close();
+    try { await delivery?.close?.(); }
+    finally { await audit?.close(); }
   }
 }

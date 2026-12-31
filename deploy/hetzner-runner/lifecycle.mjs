@@ -86,7 +86,7 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
       const archive = await delivery.archive();
       const created = [];
       try {
-        for (let index = 0; index < count; index++) {
+        const outcomes = await Promise.allSettled(Array.from({ length: count }, async () => {
           const name = `${config.prefix}${id()}`;
           if (!new RegExp(`^${config.prefix}[a-f0-9]{16}$`).test(name)) throw new Error('Invalid run identifier');
           const pending = { name };
@@ -110,7 +110,8 @@ export function controller(config, { cloud, github, audit, delivery, now = Date.
               ownerDid: config.ownerDid, purpose: 'ci.hetzner.jit', expiresAt: now() + config.bootSeconds * 1000 });
           } finally { jit.value = undefined; }
           await record('runner.granted', { name, runnerId: jit.id, serverId: pending.server.id });
-        }
+        }));
+        if (outcomes.some(item => item.status === 'rejected')) throw new Error('Runner provisioning refused');
         return { created: created.map(item => ({ name: item.name, serverId: item.server.id, runnerId: item.runner.id })) };
       } catch {
         const outcomes = await Promise.allSettled(created.map(item => cleanup(item.server, item.runner, 'rollback')));

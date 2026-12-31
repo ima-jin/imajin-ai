@@ -47,5 +47,6 @@ export function validateConfig(raw) {
   config.owner = createHash('sha256').update(raw.ownerDid).digest('hex').slice(0, 16);
   config.prefix = `imajin-hz-${config.owner}-`;
   config.label = `imajin-hetzner-${config.owner}`;
+  config.vaultPurposes = { cloud: `ci.hetzner.api:${config.owner}`, app: `ci.hetzner.github-app:${config.owner}` };
   return config;
 }

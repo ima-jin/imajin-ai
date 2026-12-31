@@ -28,14 +28,14 @@ export function sshChannel(directory, server, command, input, run = execFile) {
 }
 
 export function createDelivery(config, { kernel, github, cloud, audit, channel = sshChannel,
-  run = execute, read = readFile, now = Date.now, sleep = pause } = {}) {
+  run = execute, read = readFile, now = Date.now, sleep = pause,
+  scratch = { mkdtemp, statfs, unlink, rmdir } } = {}) {
   let directory;
   let guestCode;
   let sshPublicKey;
   const instances = new Map();
   const event = (type, value) => audit.append({ event: type, at: now(), ownerDid: config.ownerDid, ...value });
-  const wait = async action => {
-    const deadline = now() + config.bootSeconds * 1000;
+  const wait = async (action, deadline) => {
     while (now() < deadline) {
       try { return await action(); } catch { await sleep(2000); }
     }
@@ -48,8 +48,8 @@ export function createDelivery(config, { kernel, github, cloud, audit, channel =
       if (!guestCode || guestCode.length > 2 * 1024 * 1024) throw new Error('Guest bundle unavailable');
       // Refuse cloud spend unless persistent deletion supervision is already installed.
       await run('/usr/bin/systemctl', ['is-active', '--quiet', 'imajin-hetzner-reap.timer']);
-      if ((await statfs(ROOT)).type !== 0x01021994) throw new Error('Controller ephemeral key directory must use tmpfs');
-      directory = await mkdtemp(join(ROOT, 'bootstrap-'));
+      if ((await scratch.statfs(ROOT)).type !== 0x01021994) throw new Error('Controller ephemeral key directory must use tmpfs');
+      directory = await scratch.mkdtemp(join(ROOT, 'bootstrap-'));
       await run('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'imajin-ci', '-f', join(directory, 'key')]);
       sshPublicKey = (await read(join(directory, 'key.pub'), 'utf8')).trim();
       await kernel.authorize();
@@ -63,20 +63,26 @@ export function createDelivery(config, { kernel, github, cloud, audit, channel =
     },
     async grant({ server, name, value, expiresAt }) {
       const instance = instances.get(name);
-      const liveServer = await wait(() => cloud.get(server.id));
+      const until = Math.min(expiresAt, now() + config.bootSeconds * 1000);
+      const attempt = action => wait(action, until);
+      const liveServer = await attempt(async () => {
+        const allocated = await cloud.get(server.id);
+        if (isIP(allocated.public_net?.ipv4?.ip) !== 4) throw new Error('VM address pending');
+        return allocated;
+      });
       // Pin by fresh provider allocation and instance-specific known_hosts; never reuse TOFU across VMs.
       if (liveServer.id !== server.id || liveServer.name !== name) throw new Error('VM allocation changed');
-      await wait(() => channel(directory, liveServer, 'guest', guestCode));
-      const claim = await wait(async () => JSON.parse(await channel(directory, liveServer, 'claim')));
+      await attempt(() => channel(directory, liveServer, 'guest', guestCode));
+      const claim = await attempt(async () => JSON.parse(await channel(directory, liveServer, 'claim')));
       const recipientDid = await kernel.approve(instance.instanceId, claim);
-      await wait(async () => {
+      await attempt(async () => {
         const result = JSON.parse(await channel(directory, liveServer, 'claimed'));
         if (result.did !== recipientDid || result.instanceId !== instance.instanceId) throw new Error('Foreign box consumption');
       });
       const grant = await kernel.grant({ name, value, recipientDid, expiresAt });
       await event('principal.granted', { name, ...instance, field: grant.field });
       await channel(directory, liveServer, 'grant', JSON.stringify({ ...grant, instanceId: instance.instanceId }));
-      await wait(() => channel(directory, liveServer, 'ready'));
+      await attempt(() => channel(directory, liveServer, 'ready'));
     },
     async reconcile(liveNames) {
       const events = await audit.read();
@@ -92,9 +98,9 @@ export function createDelivery(config, { kernel, github, cloud, audit, channel =
       if (!directory) return;
       // These are generated short-lived SSH credentials, not retained application history.
       for (const file of ['key', 'key.pub', 'known_hosts', 'known_hosts.old']) {
-        await unlink(join(directory, file)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+        await scratch.unlink(join(directory, file)).catch(error => { if (error.code !== 'ENOENT') throw error; });
       }
-      await rmdir(directory);
+      await scratch.rmdir(directory);
       directory = undefined;
     },
   };

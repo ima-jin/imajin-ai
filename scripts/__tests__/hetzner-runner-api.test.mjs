@@ -197,8 +197,8 @@ describe('vault fetch and deferred ack', () => {
     const load = vi.fn(async () => credentials);
     await loadControllerCredentials(validateConfig(rawConfig()), identity(), load);
     expect(load.mock.calls[0][0].keys).toEqual([
-      { key: 'HETZNER_TOKEN', resolveGrantByPurpose: 'ci.hetzner.api', onMissing: 'fail' },
-      { key: 'GITHUB_APP_KEY', resolveGrantByPurpose: 'ci.hetzner.github-app', onMissing: 'fail' },
+      { key: 'HETZNER_TOKEN', resolveGrantByPurpose: validateConfig(rawConfig()).vaultPurposes.cloud, onMissing: 'fail' },
+      { key: 'GITHUB_APP_KEY', resolveGrantByPurpose: validateConfig(rawConfig()).vaultPurposes.app, onMissing: 'fail' },
     ]);
     expect(credentials.acks.HETZNER_TOKEN.used).not.toHaveBeenCalled();
     expect(credentials.acks.GITHUB_APP_KEY.used).not.toHaveBeenCalled();

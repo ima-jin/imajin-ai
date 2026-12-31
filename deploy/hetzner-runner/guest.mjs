@@ -9,7 +9,7 @@ const ROOT = '/run/imajin-ci';
 
 export async function guest(config, {
   transport = globalThis.fetch, pause = sleep, now = Date.now, publish = writeFile,
-  read = readFile, remove = unlink, consume = consumeJit,
+  read = readFile, remove = unlink, consume = consumeJit, loadVault = loadFromVault,
 } = {}) {
   const until = now() + config.bootSeconds * 1000;
   const call = async (path, body) => {
@@ -54,7 +54,7 @@ export async function guest(config, {
     || !Number.isFinite(delivery.expiresAt) || delivery.expiresAt <= now() || delivery.expiresAt > until) throw new Error('Foreign or expired JIT grant');
   await remove(`${ROOT}/grant.json`);
   const load = async params => {
-    const credentials = await loadFromVault(params);
+    const credentials = await loadVault(params);
     await publish(`${ROOT}/fetched.json`, JSON.stringify({ fetched: true }), { mode: 0o600, flag: 'wx' });
     return credentials;
   };

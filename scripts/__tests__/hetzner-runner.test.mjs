@@ -20,6 +20,7 @@ describe('operator command and validation', () => {
     const business = validateConfig(rawConfig());
     expect(business.ownerDid).toBe('did:imajin:business');
     expect(personal.owner).not.toBe(business.owner);
+    expect(personal.vaultPurposes).not.toEqual(business.vaultPurposes);
     expect(() => validateConfig({ ...rawConfig(), ownerDid: undefined })).toThrow();
     expect(() => validateConfig({ ...rawConfig(), session: { handle: 'personal' } })).toThrow();
   });
@@ -31,6 +32,7 @@ describe('operator command and validation', () => {
     { appId: 0 }, { installationId: 1.2 }, { idleSeconds: 59 }, { idleSeconds: 3601 },
     { bootSeconds: 59 }, { bootSeconds: 3601 }, { maxSeconds: 86401 }, { maxSeconds: 100 },
     { maxHourlyEur: undefined }, { maxHourlyEur: 0 }, { maxHourlyEur: 11 }, { maxHourlyEur: Number.NaN },
+    { sourceRef: 'main' }, { sourceRef: 'a'.repeat(39) },
   ])('rejects invalid configuration %j', changes => {
     expect(() => validateConfig(changes === null || Array.isArray(changes) ? changes : { ...rawConfig(), ...changes })).toThrow();
   });
@@ -219,7 +221,8 @@ describe('cost and public bootstrap', () => {
     const book = readFileSync(new URL('../../docs/ops/hetzner-runners.md', import.meta.url), 'utf8');
     expect(book).toContain('From Ryan’s phone');
     expect(book).toContain('bash scripts/hetzner-runner up');
-    expect(book).toContain('#3792');
+    expect(book).toContain('generate-jitconfig');
+    expect(book).toContain('box claim');
     expect(book).toContain('Post-merge verify');
     expect(book).toContain('total_count');
     expect(book).toContain('VM deletion');

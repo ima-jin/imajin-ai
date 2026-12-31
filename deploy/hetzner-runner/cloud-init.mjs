@@ -23,7 +23,7 @@ case "$SSH_ORIGINAL_COMMAND" in
   claim) cat /run/imajin-ci/claim-public.json ;;
   claimed) cat /run/imajin-ci/claimed.json ;;
   ready) test -f /run/imajin-ci/fetched.json ;;
-  guest) umask 077; cat > /run/imajin-ci/guest.pending; mv /run/imajin-ci/guest.pending /run/imajin-ci/guest.mjs ;;
+  guest) test ! -e /run/imajin-ci/guest-running.mjs || exit 0; umask 077; cat > /run/imajin-ci/guest.pending; mv /run/imajin-ci/guest.pending /run/imajin-ci/guest.mjs ;;
   grant) umask 077; cat > /run/imajin-ci/grant.pending; mv /run/imajin-ci/grant.pending /run/imajin-ci/grant.json ;;
   *) exit 1 ;;
 esac
@@ -50,7 +50,8 @@ User=imajin-ci
 Group=imajin-ci
 SupplementaryGroups=docker
 WorkingDirectory=/run/imajin-ci
-ExecStart=/opt/imajin-node/bin/node /run/imajin-ci/guest.mjs
+ExecStartPre=/usr/bin/mv /run/imajin-ci/guest.mjs /run/imajin-ci/guest-running.mjs
+ExecStart=/opt/imajin-node/bin/node /run/imajin-ci/guest-running.mjs
 TimeoutStartSec=${maxSeconds}
 UMask=0077
 LimitCORE=0
