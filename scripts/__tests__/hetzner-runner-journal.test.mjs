@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { mkdtemp, writeFile, readFile, chmod, symlink, mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { readProtectedJson, signedJournal, protectedPath } from '../../deploy/hetzner-runner/runtime.mjs';
 
 const identity = () => ({ did: 'did:imajin:controller', privateKey: randomBytes(32).toString('hex') });
-const directory = () => mkdtemp(join(homedir(), '.hetzner-runner-test-'));
+// GitHub sets HOME=/github/home beneath writable container mounts. That is
+// intentionally invalid for production custody; use the passwd account home.
+const directory = () => mkdtemp(join(userInfo().homedir, '.hetzner-runner-test-'));
 
 describe('protected append-only signed journal', () => {
   it('retains and verifies all cost/lifecycle observations across restarts', async () => {
