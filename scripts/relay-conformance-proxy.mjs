@@ -3,6 +3,31 @@ import { request as httpsRequest } from 'node:https';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+const REQUEST_HEADERS = ['content-type', 'content-length', 'accept', 'authorization', 'x-credential'];
+const RESPONSE_HEADERS = ['content-type', 'content-length', 'content-encoding', 'cache-control', 'etag', 'retry-after', 'www-authenticate'];
+
+function allowedHeaders(source, names) {
+  const headers = Object.create(null);
+  for (const name of names) {
+    if (Object.hasOwn(source, name)) headers[name] = source[name];
+  }
+  return headers;
+}
+
+function resolveRequestTarget(requestTarget, base) {
+  if (typeof requestTarget !== 'string' || !requestTarget.startsWith('/') || requestTarget.startsWith('//')) return null;
+  try {
+    const resolved = new URL(requestTarget, base);
+    // Reject normalization of signed targets as well as encoded traversal.
+    const segments = decodeURIComponent(requestTarget.split('?')[0]).split('/');
+    if (resolved.origin !== base.origin || requestTarget.includes('#')
+      || segments.some(segment => segment === '.' || segment === '..' || segment.includes('\\'))) return null;
+    return resolved;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The upstream suite mixes explicit relay-local proof targets with targets
  * taken from its request URL. Give it a root URL, forwarding unchanged proof
@@ -16,12 +41,22 @@ export function createConformanceProxy(target) {
   const prefix = base.pathname.replace(/\/$/, '');
   const send = base.protocol === 'https:' ? httpsRequest : httpRequest;
   return createServer((incoming, outgoing) => {
+    const resolved = resolveRequestTarget(incoming.url, base);
+    if (!resolved) {
+      outgoing.writeHead(400);
+      outgoing.end();
+      return;
+    }
+    const headers = allowedHeaders(incoming.headers, REQUEST_HEADERS);
+    headers.host = base.host;
     const upstream = send({
       protocol: base.protocol, hostname: base.hostname, port: base.port,
-      method: incoming.method, path: `${prefix}${incoming.url}`,
-      headers: { ...incoming.headers, host: base.host },
+      method: incoming.method, path: `${prefix}${resolved.pathname}${resolved.search}`,
+      headers,
     }, response => {
-      outgoing.writeHead(response.statusCode ?? 502, response.headers);
+      // No Location or Set-Cookie forwarding: this transport cannot redirect
+      // the suite to another origin or establish a session on its behalf.
+      outgoing.writeHead(response.statusCode ?? 502, allowedHeaders(response.headers, RESPONSE_HEADERS));
       response.pipe(outgoing);
     });
     upstream.on('error', () => {
