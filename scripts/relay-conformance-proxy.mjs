@@ -41,7 +41,15 @@ export function createConformanceProxy(target) {
   const prefix = base.pathname.replace(/\/$/, '');
   const send = base.protocol === 'https:' ? httpsRequest : httpRequest;
   return createServer((incoming, outgoing) => {
-    const resolved = resolveRequestTarget(incoming.url, base);
+    const requestTarget = incoming.url ?? '';
+    // Only visible RFC 3986 origin-form bytes; browsers/clients must encode
+    // spaces, non-ASCII and delimiters rather than have this proxy normalize them.
+    if (!/^\/(?!\/)[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$/.test(requestTarget)) {
+      outgoing.writeHead(400);
+      outgoing.end();
+      return;
+    }
+    const resolved = resolveRequestTarget(requestTarget, base);
     if (!resolved) {
       outgoing.writeHead(400);
       outgoing.end();

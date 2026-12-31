@@ -53,6 +53,7 @@ it('transports the root suite to a mount without changing proof bytes, query, me
 it.each([
   '/proof/v1/identities/did%3Adfos%3Atest?after=a%2Fb&next=%26',
   '/proof/v1/log?next=https%3A%2F%2Fattacker.invalid%2Foutside',
+  '/proof/v1/log?after=a%7Cb',
 ])('preserves the mounted path/query bytes without changing the fixed destination: %s', async path => {
   const seen = [];
   const target = createServer((incoming, outgoing) => {
@@ -83,6 +84,9 @@ it.each([
   '/proof/%5c..%5coutside',
   '/invalid%ZZ',
   '/proof/v1/log#fragment',
+  '/raw-é',
+  '/raw|pipe',
+  '/raw{brace}',
 ])('refuses request target %s with 400 before contacting the upstream', async path => {
   const seen = [];
   const target = createServer((incoming, outgoing) => {
