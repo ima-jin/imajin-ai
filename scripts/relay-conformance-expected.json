@@ -1,0 +1,33 @@
+{
+  "issue": 3689,
+  "reason": "The first 26 tests assume synchronous index projection; this relay deliberately projects externally. The signing-disabled test expects anonymous mailbox POSTs to return 501, but all non-ingestion/blob writes retain requireAuth and return 401. These are not suppressed in the workflow.",
+  "tests": [
+    "TestIndexCreditsPublicSnapshotFiltersAndCursor",
+    "TestIndexArtifactsFiltersAndReceiptTime",
+    "TestIndexArtifactsOrderedPaginationAndBadInputs",
+    "TestIndexOperationsFiltersAndBadInputs",
+    "TestIndexIdentitiesKeyMatchesEveryKeyArray",
+    "TestIndexIdentitiesKeyIgnoresUnprovedDeclarations",
+    "TestIndexIdentitiesKeyIsHasEverProved",
+    "TestIndexIdentitiesKeyIsOpaque",
+    "TestIndexOperationsSignerKeyPerRowKind",
+    "TestIndexOperationsSignerKeyIsOpaque",
+    "TestIndexOperationsSignerKeyComposesAndPages",
+    "TestIndexOperationsSignerKeySurvivesRotation",
+    "TestIndexOperationsSignerKeyOmitsUnprovedSigner",
+    "TestIndexIdentitiesHappyPath",
+    "TestIndexContentCreatorFilter",
+    "TestIndexContentDocSchemaFilter",
+    "TestIndexContentDocumentCIDFilter",
+    "TestIndexContentPublicReadFilter",
+    "TestIndexContentPublicReadClearsSynchronouslyOnRevocation",
+    "TestIndexIdentitiesKeysetPagination",
+    "TestIndexContentKeysetPagination",
+    "TestIndexOrderTitleAndSignerIteration2",
+    "TestIndexContentHappyPath",
+    "TestIndexCountersignaturesByWitnessHappyPath",
+    "TestIndexProfileNameGatedOnPublicRead",
+    "TestProvedKeyIntroductionLandsEverywhere",
+    "TestSigningDisabledRoutes501"
+  ]
+}

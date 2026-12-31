@@ -12,6 +12,7 @@ import {
   isRelayWriteDenied,
 } from '@/src/lib/registry/relay/auth';
 import type { DfosWriteAuthDeps } from '@/src/lib/registry/relay/dfos-write-auth';
+import { isOperationIngestion, limitRelaySubmission, usesProtocolAdmission } from '@/src/lib/registry/relay/admission';
 import { db } from '@/src/db';
 import { relayConfig, relayPeers } from '@/src/db/schemas/relay';
 import { createLogger } from '@imajin/logger';
@@ -183,11 +184,14 @@ async function handler(request: Request) {
   const url = new URL(request.url);
   const relayPath = url.pathname.replace(/^\/registry\/relay/, '') || '/';
 
-  // AuthZ (#454, #2132): writes require either a verified Imajin DID or an
-  // attested DFOS peer's proof; reads stay open. Checked before the relay
-  // is initialised so rejected writes never touch it.
+  const limited = limitRelaySubmission(request, relayPath);
+  if (limited) return limited;
+
+  // Only the two protocol write routes may reach upstream's own verifiers.
+  // Anonymous operation deposit is self-certifying, not an authenticated
+  // Imajin action. Every other write retains the existing auth/delegation gate.
   let writerDid: string | null = null;
-  if (isRelayWrite(request.method)) {
+  if (isRelayWrite(request.method) && !usesProtocolAdmission(request, relayPath)) {
     const auth = await authorizeRelayWrite(request, {
       dfos: { identities: createDfosIdentityResolver(), getAudience: resolveRelayAudience },
     });
@@ -219,7 +223,7 @@ async function handler(request: Request) {
   // non-API-AUTH Authorization headers instead of treating them as anonymous.
   // Only operation ingestion bypasses that second verifier; content routes
   // retain their independent API-AUTH/resource-authorization requirements.
-  if (writerDid && request.method === 'POST' && relayPath.replace(/\/$/, '') === '/proof/v1/operations') {
+  if (writerDid && isOperationIngestion(request.method, relayPath)) {
     headers.delete('authorization');
     headers.delete('cookie');
   }

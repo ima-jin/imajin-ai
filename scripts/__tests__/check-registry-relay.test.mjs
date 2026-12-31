@@ -178,8 +178,9 @@ describe('registry routing acceptance artifacts', () => {
     const text = readFileSync(join(root, '.github/workflows/relay-conformance.yml'), 'utf8');
     const workflow = parse(text);
     expect(workflow.on.workflow_dispatch.inputs.relay_url.default).toBe(`${hosts[1]}/relay`);
-    const step = workflow.jobs.conformance.steps.find(value => value.env?.RELAY_URL);
-    expect(step.env.RELAY_URL).toBe("${{ github.event.inputs.relay_url || 'https://dev-registry.imajin.ai/relay' }}");
+    const step = workflow.jobs.conformance.steps.find(value => value.env?.CONFORMANCE_TARGET_URL);
+    expect(step.env.CONFORMANCE_TARGET_URL).toBe("${{ github.event.inputs.relay_url || 'https://dev-registry.imajin.ai/relay' }}");
+    expect(step.run).toContain('node scripts/relay-conformance-proxy.mjs');
     expect(text).toContain('no redirect hop (#3309)');
     expect(text).not.toContain('retired');
   });

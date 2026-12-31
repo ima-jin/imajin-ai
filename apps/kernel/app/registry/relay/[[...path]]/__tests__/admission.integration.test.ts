@@ -108,24 +108,33 @@ describe('single write gate against the actual 0.55 relay', () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
-  it('rejects a missing credential without trusting a forged writer header', async () => {
+  it('admits a new self-certifying identity without trusting client identity headers', async () => {
+    const pair = createNewEd25519Keypair();
+    const chain = await createIdentityChain({
+      privateKeyHex: bytesToHex(pair.privateKey), publicKeyHex: bytesToHex(pair.publicKey),
+    });
     const res = await route.POST(new Request(`${mount}/proof/v1/operations`, {
-      method: 'POST', headers: { 'x-imajin-relay-writer': peer.chain.did },
-      body: JSON.stringify({ operations: peer.chain.log }),
+      method: 'POST', headers: { 'x-imajin-relay-writer': peer.chain.did, 'x-acting-as': 'did:imajin:org' },
+      body: JSON.stringify({ operations: chain.log }),
     }));
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ results: [{ status: 'new' }] });
+    expect(await state.store.getIdentityChain(chain.did)).toBeDefined();
     expect(state.attested).not.toHaveBeenCalled();
+    expect(state.requireAuth).not.toHaveBeenCalled();
   });
 
-  it('does not silently reinterpret an API-AUTH identity proof as the retained legacy JWT', async () => {
+  it('verifies native API-AUTH rather than reinterpreting it as a legacy JWT, and refuses replay', async () => {
     const body = new TextEncoder().encode(JSON.stringify({ operations: peer.chain.log }));
     const { proof } = await signApiIdentityRequest({
       method: 'POST', host: authority, path: '/proof/v1/operations', body,
       kid: `${peer.chain.did}#${peer.keyId}`, jti: 'compatibility-boundary-fixture',
       sign: async message => signPayloadEd25519(message, peer.pair.privateKey),
     });
-    expect((await submit(proof)).status).toBe(401);
+    expect((await submit(proof)).status).toBe(200);
+    expect((await submit(proof)).status).toBe(409);
     expect(state.attested).not.toHaveBeenCalled();
+    expect(state.requireAuth).not.toHaveBeenCalled();
   });
 
   it.each([{ aud: 'another-relay' }, { exp: 1 }])('rejects invalid real JWT claims %j', async claims => {
@@ -146,6 +155,120 @@ describe('single write gate against the actual 0.55 relay', () => {
     }));
     expect(res.status).toBe(200);
     expect(state.attested).not.toHaveBeenCalled();
+  });
+});
+
+describe('native blob write authorization', () => {
+  async function blobFixture() {
+    const operation = await contentOperation();
+    expect((await ingestOperations([operation.jwsToken], state.store))[0].status).toBe('new');
+    const contentId = (await state.store.getOperation(operation.operationCID))!.chainId;
+    return {
+      path: `/content/${contentId}/blob/${operation.operationCID}`,
+      body: new TextEncoder().encode(JSON.stringify({ title: 'authority fixture' })),
+    };
+  }
+
+  async function blobProof(fixture: Awaited<ReturnType<typeof blobFixture>>, overrides = {}, signer = peer) {
+    return (await signApiIdentityRequest({
+      method: 'PUT', host: authority, path: fixture.path, body: fixture.body,
+      kid: `${signer.chain.did}#${signer.keyId}`, jti: 'blob-write-fixture',
+      sign: async message => signPayloadEd25519(message, signer.pair.privateKey),
+      ...overrides,
+    })).proof;
+  }
+
+  function putBlob(fixture: Awaited<ReturnType<typeof blobFixture>>, proof?: string) {
+    return route.PUT(new Request(`${mount}${fixture.path}`, {
+      method: 'PUT', headers: proof ? { authorization: `DFOS ${proof}` } : {}, body: fixture.body,
+    }));
+  }
+
+  it('admits only the verified operation signer and rejects replay', async () => {
+    const fixture = await blobFixture();
+    const proof = await blobProof(fixture);
+    expect((await putBlob(fixture, proof)).status).toBe(200);
+    expect((await putBlob(fixture, proof)).status).toBe(409);
+    expect(state.requireAuth).not.toHaveBeenCalled();
+    expect(state.attested).not.toHaveBeenCalled();
+  });
+
+  it('refuses a valid proof from a different DID without committing a blob', async () => {
+    const fixture = await blobFixture();
+    const stranger = await makePeer();
+    const commit = vi.spyOn(state.store, 'commit');
+    expect((await putBlob(fixture, await blobProof(fixture, {}, stranger))).status).toBe(403);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('does not admit an anonymous blob upload', async () => {
+    expect((await putBlob(await blobFixture())).status).toBe(401);
+  });
+
+  it.each([
+    { host: 'attacker.example' }, { path: '/different' }, { method: 'POST' },
+    { body: new Uint8Array([1]) }, { iat: 1 }, { jti: undefined },
+  ])('rejects a proof with incorrect binding or freshness %j', async overrides => {
+    const fixture = await blobFixture();
+    const commit = vi.spyOn(state.store, 'commit');
+    expect((await putBlob(fixture, await blobProof(fixture, overrides))).status).toBe(401);
+    expect(commit).not.toHaveBeenCalled();
+  });
+});
+
+describe('self-certifying operation validation', () => {
+  it('accepts signed content and deduplicates replay without extending the log', async () => {
+    const operation = await contentOperation();
+    const deposit = () => route.POST(new Request(`${mount}/proof/v1/operations`, {
+      method: 'POST', body: JSON.stringify({ operations: [operation.jwsToken] }),
+    }));
+    expect(await (await deposit()).json()).toMatchObject({ results: [{ status: 'new' }] });
+    const before = await state.store.readLog({ limit: 100 });
+    expect(await (await deposit()).json()).toMatchObject({ results: [{ status: 'duplicate' }] });
+    expect(await state.store.readLog({ limit: 100 })).toEqual(before);
+  });
+
+  it('never commits an operation whose own signature is invalid', async () => {
+    const operation = await contentOperation();
+    const parts = operation.jwsToken.split('.');
+    const signature = Buffer.from(parts[2], 'base64url');
+    signature[0] ^= 1;
+    parts[2] = signature.toString('base64url');
+    const commit = vi.spyOn(state.store, 'commit');
+    const res = await route.POST(new Request(`${mount}/proof/v1/operations`, {
+      method: 'POST', body: JSON.stringify({ operations: [parts.join('.')] }),
+    }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ results: [{ status: 'rejected' }] });
+    expect(commit).not.toHaveBeenCalled();
+    expect(await state.store.getOperation(operation.operationCID)).toBeUndefined();
+  });
+
+  it.each([{}, { operations: [] }, { operations: [1] }, { operations: Array(101).fill('invalid') }])(
+    'rejects invalid operation envelope %j before committing', async body => {
+      const commit = vi.spyOn(state.store, 'commit');
+      const res = await route.POST(new Request(`${mount}/proof/v1/operations`, {
+        method: 'POST', body: JSON.stringify(body),
+      }));
+      expect(res.status).toBe(400);
+      expect(commit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['declared', 'streamed'])('enforces the 16 MiB body bound for %s requests', async mode => {
+    const commit = vi.spyOn(state.store, 'commit');
+    const res = await route.POST(new Request(`${mount}/proof/v1/operations`, {
+      method: 'POST',
+      headers: mode === 'declared' ? { 'content-length': String((16 << 20) + 1) } : {},
+      body: mode === 'streamed' ? new Uint8Array((16 << 20) + 1) : '{}',
+    }));
+    expect(res.status).toBe(413);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid JSON before ingestion', async () => {
+    const res = await route.POST(new Request(`${mount}/proof/v1/operations`, { method: 'POST', body: '{' }));
+    expect(res.status).toBe(400);
   });
 });
 

@@ -1,15 +1,7 @@
 name: DFOS Relay Conformance
 
-# #2132 (2026-09-26): relay writes now also accept `Authorization: DFOS
-# <proof>` from an attested peer (see docs/relay-dfos-peer-admission.md).
-# That does NOT flip this suite green by itself: createIdentity()/
-# createContent() in packages/relay-conformance submit unsigned-request
-# identity/content-chain operations (no Authorization header of any scheme,
-# self-certifying by the operation's own JWS signature per the upstream
-# protocol) and still fall through to the unchanged Imajin requireAuth path
-# -> still 401. Reconciling this suite's expectations with the attested-peer
-# admission model is tracked separately (see the #2132 PR body); this
-# workflow's pass/fail semantics are intentionally left as-is here.
+# Open ingestion admits self-certifying operations without an Imajin session.
+# Keep the pinned upstream suite unchanged; every failed run notifies #3689.
 on:
   workflow_run:
     workflows: ['Deploy to Dev']
@@ -33,6 +25,11 @@ on:
 jobs:
   conformance:
     name: DFOS Conformance Suite
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      summary: ${{ steps.suite.outputs.summary }}
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: imajin-self-hosted
     # `imajin-ci:latest` was a runner-local tag on the imajin-self-hosted host
@@ -54,6 +51,12 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -67,13 +70,29 @@ jobs:
           git -C dfos fetch --depth 1 origin 0d09b39c3079b7c9f25f0845fd6c2a63db9a67cd
           git -C dfos checkout --detach FETCH_HEAD
 
+      - name: Start mounted relay transport
+        env:
+          CONFORMANCE_TARGET_URL: ${{ github.event.inputs.relay_url || 'https://dev-registry.imajin.ai/relay' }}
+        run: |
+          export CONFORMANCE_PROXY_ENV="$RUNNER_TEMP/relay-conformance.env"
+          node scripts/relay-conformance-proxy.mjs > "$RUNNER_TEMP/relay-conformance-proxy.log" 2>&1 &
+          PROXY_PID=$!
+          for attempt in $(seq 1 30); do
+            if [ -s "$CONFORMANCE_PROXY_ENV" ]; then
+              cat "$CONFORMANCE_PROXY_ENV" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            kill -0 "$PROXY_PID" || exit 1
+            sleep 1
+          done
+          exit 1
+
       - name: Run conformance tests
+        id: suite
         # Conformance suite moved to its own Go module: packages/relay-conformance
         # (was packages/dfos-web-relay/conformance — that path is now empty and
         # silently passed zero tests).
         working-directory: dfos/packages/relay-conformance
-        env:
-          RELAY_URL: ${{ github.event.inputs.relay_url || 'https://dev-registry.imajin.ai/relay' }}
         run: |
           echo "🔍 Testing relay at: $RELAY_URL"
           # Preserve Go's status even for a panic/build failure after some passes.
@@ -86,6 +105,7 @@ jobs:
           PASS=$(grep -c "^--- PASS:" results.txt || true) # ci-guard: allow grep -c returns 1 when count is zero; value is used in arithmetic below
           FAIL=$(grep -c "^--- FAIL:" results.txt || true) # ci-guard: allow grep -c returns 1 when count is zero; value is used in arithmetic below
           TOTAL=$((PASS + FAIL))
+          printf 'summary=DFOS 0.55.0: %s/%s passed (%s failed); go exit %s.\n' "$PASS" "$TOTAL" "$FAIL" "$SUITE_STATUS" >> "$GITHUB_OUTPUT"
           echo "✅ Passed: $PASS"
           echo "❌ Failed: $FAIL"
           echo "📊 Total: $TOTAL"
@@ -114,3 +134,27 @@ jobs:
             exit 1
           fi
           exit "$SUITE_STATUS"
+
+  notify-failure:
+    name: Notify conformance failure
+    needs: conformance
+    if: always() && needs.conformance.result == 'failure'
+    # Independent runner, no relay image/toolchain: initialization failures
+    # must notify too, even when the suite never writes a summary.
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Comment on tracking issue
+        uses: actions/github-script@v7
+        env:
+          CONFORMANCE_SUMMARY: ${{ needs.conformance.outputs.summary }}
+        with:
+          script: |
+            const summary = process.env.CONFORMANCE_SUMMARY || 'Conformance did not finish; inspect job initialization/setup logs.';
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: 3689,
+              body: `DFOS relay conformance is red.\n\n${summary}\n\n[Run and job summary](${url})\n\n@imajin-jin please investigate; compare failures with the explicit expected-test list in #3689.`,
+            });
